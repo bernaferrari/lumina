@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.OmarchyDropdownMenu
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -89,7 +89,7 @@ internal fun ComputerConnectionRow(
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.MoreVert, stringResource(Res.string.ux_computer_options_for, title))
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     extraActions { menuOpen = false }
                     onWake?.let { wake ->
                         DropdownMenuItem(text = { Text(stringResource(Res.string.ux_wake_computer)) }, onClick = {

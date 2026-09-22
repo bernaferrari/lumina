@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -164,7 +165,7 @@ internal fun CompanionStreamKeyboard(
         Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(fineKeyboard, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { composing = !composing }) { Text(if (composing) fineHideText else fineComposeText) }
+                OmarchyTextButton(onClick = { composing = !composing }) { Text(if (composing) fineHideText else fineComposeText) }
                 IconButton(onClick = {
                     clearFocus()
                     onDismiss()
@@ -191,7 +192,7 @@ internal fun CompanionStreamKeyboard(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
                 )
-                TextButton(onClick = ::submit, enabled = draft.isNotEmpty(), modifier = Modifier.align(Alignment.End)) {
+                OmarchyTextButton(onClick = ::submit, enabled = draft.isNotEmpty(), modifier = Modifier.align(Alignment.End)) {
                     Text(fineSendText)
                 }
             }
@@ -220,7 +221,7 @@ internal fun CompanionStreamKeyboard(
 ) {
     var draft by remember { mutableStateOf("") }
     if (!visible) return
-    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = null) {
+    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = null, shape = RoundedCornerShape(4.dp), tonalElevation = 0.dp) {
         Box(Modifier.imePadding()) {
             CompanionStreamKeyboard(true, draft, { draft = it }, onPaste, onDismiss, onInput, onChord)
         }

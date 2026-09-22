@@ -11,17 +11,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -39,6 +38,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaLoadingIndicator
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.home.HomeConnectValidation
 import kotlinx.coroutines.launch
@@ -124,6 +125,9 @@ fun HostOnboardingSheet(
     }
 
     ModalBottomSheet(
+        shape = RoundedCornerShape(4.dp),
+        tonalElevation = 0.dp,
+        dragHandle = null,
         onDismissRequest = { if (!relayApplyBusy && !startBusy) onDismiss() },
     ) {
         Box(
@@ -143,6 +147,7 @@ fun HostOnboardingSheet(
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                OmarchyTextButton(onClick = onDismiss, enabled = !relayApplyBusy && !startBusy) { Text("Close") }
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
@@ -262,7 +267,7 @@ fun HostOnboardingSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (stepIndex > 0) {
-                        TextButton(
+                        OmarchyTextButton(
                             onClick = { currentStep = HostOnboardingPolicy.previousBefore(step, steps) },
                             enabled = !relayApplyBusy && !startBusy && !isRegisteringRelay,
                         ) {
@@ -280,7 +285,7 @@ fun HostOnboardingSheet(
                                 permissionSatisfied = remoteControlPermissionSatisfied,
                                 canRequestPermission = onOpenRemoteControlSettings != null,
                             )
-                        Button(
+                        OmarchyButton(
                             onClick = {
                                 when (step) {
                                     HostOnboardingStep.RelayUrlSetup -> {
@@ -325,7 +330,7 @@ fun HostOnboardingSheet(
                             )
                         }
                     } else {
-                        Button(
+                        OmarchyButton(
                             onClick = {
                                 scope.launch {
                                     startBusy = true

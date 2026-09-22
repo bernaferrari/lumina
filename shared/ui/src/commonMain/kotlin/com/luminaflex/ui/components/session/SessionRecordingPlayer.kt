@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.PixelFormat
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.LrecTimedVideoFrame
 import com.luminaflex.ui.platform.SessionRecording
 import com.luminaflex.ui.platform.SessionRecordingLrecReader
@@ -277,7 +278,7 @@ private fun Controls(
         ) {
             // Play / pause / replay.
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(56.dp),
             ) {
@@ -336,7 +337,7 @@ fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, 
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.size(40.dp),
             ) {
@@ -407,8 +408,11 @@ fun SessionRecordingsSheet(
 ) {
     if (!visible) return
     ModalBottomSheet(
+        shape = RoundedCornerShape(4.dp),
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { OmarchyTextButton(onClick = onDismiss) { Text("Close") } },
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             Text(
@@ -452,7 +456,7 @@ private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.size(40.dp),
             ) {

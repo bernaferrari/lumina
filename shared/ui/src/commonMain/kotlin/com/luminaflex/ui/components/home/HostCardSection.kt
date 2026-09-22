@@ -8,13 +8,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaContinueDeviceCard
 import com.luminaflex.ui.components.LuminaErrorCard
 import com.luminaflex.ui.components.LuminaExpressiveSurface
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.HostModeButton
 import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.homeViewerSubtitle
@@ -46,7 +46,7 @@ internal fun HomeWelcomeHeader(canShareInvitation: Boolean = false, onShareInvit
             )
             HostModeButton(modifier = Modifier.padding(top = 8.dp))
             if (canShareInvitation) {
-                TextButton(
+                OmarchyTextButton(
                     onClick = onShareInvitation,
                     modifier = Modifier.padding(top = 2.dp),
                 ) {
@@ -65,7 +65,7 @@ internal fun HomeWelcomeHeader(canShareInvitation: Boolean = false, onShareInvit
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (supportsHostMode && !showHostProminentOnHome) {
-                TextButton(
+                OmarchyTextButton(
                     onClick = { requestHostOnboarding() },
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
@@ -73,7 +73,7 @@ internal fun HomeWelcomeHeader(canShareInvitation: Boolean = false, onShareInvit
                 }
             }
             if (canShareInvitation) {
-                TextButton(
+                OmarchyTextButton(
                     onClick = onShareInvitation,
                     modifier = Modifier.padding(top = 2.dp),
                 ) {

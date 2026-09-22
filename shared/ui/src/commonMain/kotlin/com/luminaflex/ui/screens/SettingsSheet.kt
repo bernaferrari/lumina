@@ -1,5 +1,6 @@
 package com.luminaflex.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,8 +34,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -44,11 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -80,8 +76,11 @@ import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.ui.components.LuminaExpressiveDialog
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
+import com.luminaflex.ui.components.settings.SettingsChoice
 import com.luminaflex.ui.components.settings.SettingsGroupItem
 import com.luminaflex.ui.components.settings.SettingsSectionHeader
 import com.luminaflex.ui.components.settings.SettingsToggle
@@ -405,7 +404,7 @@ private fun SettingsBody(
 
         if (page == SettingsPage.Streaming) {
             var showAdvancedVideo by remember { mutableStateOf(false) }
-            TextButton(onClick = { showAdvancedVideo = !showAdvancedVideo }) {
+            OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { showAdvancedVideo = !showAdvancedVideo }) {
                 Text(stringResource(Res.string.ux_advanced_video))
             }
             if (showAdvancedVideo) {
@@ -551,7 +550,7 @@ private fun SettingsBody(
                 shape = settingsGroupShape(index = 0, count = 1),
             )
             var showAdvancedTransport by remember { mutableStateOf(false) }
-            TextButton(onClick = { showAdvancedTransport = !showAdvancedTransport }) {
+            OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { showAdvancedTransport = !showAdvancedTransport }) {
                 Text(stringResource(Res.string.ux_advanced_transport))
             }
             if (showAdvancedTransport) {
@@ -560,6 +559,7 @@ private fun SettingsBody(
                     subtitle = transportSummary(settings.transportPreference),
                 )
                 Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 0, count = 1),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -668,6 +668,7 @@ private fun SettingsBody(
                 subtitle = "Screen, input, and clipboard data are encrypted end to end.",
             )
             Surface(
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 0, count = 1),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -706,6 +707,7 @@ private fun SettingsBody(
                     shape = settingsGroupShape(index = 0, count = 2),
                 )
                 Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 1, count = 2),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -843,6 +845,7 @@ private fun SettingsBody(
                     )
                 }
                 Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 0, count = 1),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -946,6 +949,7 @@ private fun TrustedDevicesSettings(
     )
     if (settings.trustedHosts.isEmpty()) {
         Surface(
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
             shape = settingsGroupShape(index = 0, count = 1),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -974,6 +978,7 @@ private fun TrustedDevicesSettings(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             settings.trustedHosts.forEachIndexed { index, hostId ->
                 Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = index, count = settings.trustedHosts.size),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -995,7 +1000,7 @@ private fun TrustedDevicesSettings(
                             )
                             Text(hostId, style = MaterialTheme.typography.bodyLarge)
                         }
-                        TextButton(onClick = { pendingRemoval = hostId }) {
+                        OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { pendingRemoval = hostId }) {
                             Text(stringResource(Res.string.remove))
                         }
                     }
@@ -1008,6 +1013,7 @@ private fun TrustedDevicesSettings(
         lastHost == null -> Unit
         lastHostIsTrusted ->
             Surface(
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 0, count = 1),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1069,6 +1075,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
 @Composable
 private fun SettingsDestinationRow(page: SettingsPage, index: Int, count: Int, onClick: () -> Unit) {
     Surface(
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
         shape = settingsGroupShape(index = index, count = count),
@@ -1144,6 +1151,7 @@ private fun SettingsSectionCard(title: String, subtitle: String?, content: @Comp
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsSectionHeader(title = title, subtitle = subtitle)
         Surface(
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1174,6 +1182,7 @@ private fun PictureQualitySettingsGroup(
         )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Surface(
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 0, count = if (expanded) 4 else 1),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1201,6 +1210,7 @@ private fun PictureQualitySettingsGroup(
                     shape = settingsGroupShape(index = 2, count = 4),
                 )
                 Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 3, count = 4),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1314,6 +1324,7 @@ private fun <T> SettingsDropdown(
     val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
     Box {
         Surface(
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
             shape = shape,
@@ -1331,7 +1342,7 @@ private fun <T> SettingsDropdown(
                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
             }
         }
-        DropdownMenu(
+        OmarchyDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
@@ -1381,47 +1392,31 @@ private fun ThemePicker(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
         Surface(
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
             shape = settingsGroupShape(index = 0, count = 1),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                modifier = Modifier.fillMaxWidth().padding(14.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                modes.forEachIndexed { index, (value, label, icon) ->
+                modes.forEach { (value, label, icon) ->
                     val isSelected = selected == value && !selectedAccent.startsWith("omarchy:")
-                    ToggleButton(
-                        checked = isSelected,
-                        onCheckedChange = { checked -> if (checked) selectMode(value) },
-                        shapes =
-                        when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        },
-                        colors =
-                        ToggleButtonDefaults.toggleButtonColors(
-                            checkedContainerColor = MaterialTheme.colorScheme.primary,
-                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        modifier = Modifier.semantics { role = Role.RadioButton },
-                    ) {
+                    SettingsChoice(selected = isSelected, onClick = { selectMode(value) }) {
                         Icon(
                             imageVector = if (isSelected) Icons.Rounded.Check else icon,
                             contentDescription = null,
-                            modifier = Modifier.size(ToggleButtonDefaults.IconSize),
+                            modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.size(ToggleButtonDefaults.IconSpacing))
                         Text(label, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
-        TextButton(
+        OmarchyTextButton(
+            shape = MaterialTheme.shapes.small,
             onClick = onCustomAccentToggle,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
@@ -1429,6 +1424,7 @@ private fun ThemePicker(
         }
         if (customAccentExpanded) {
             Surface(
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 1, count = 2),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1463,14 +1459,14 @@ private fun ThemePicker(
 private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
     val displayColor = seedColor ?: dynamicColor
     Column(
-        modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
+        modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(4.dp))
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { stateDescription = if (isSelected) "Selected" else "Not selected" }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(shape = RoundedCornerShape(8.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
+        Surface(shape = RoundedCornerShape(4.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
             Box(contentAlignment = Alignment.Center) {
                 if (isSelected) {
                     Icon(

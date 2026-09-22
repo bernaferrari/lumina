@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -36,6 +34,8 @@ import com.luminaflex.engine.sunshine.SunshineSessionDiagnosticCode
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamState
 import com.luminaflex.engine.sunshine.sunshineDiagnosticReport
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.Res
 import com.luminaflex.ui.res.session_diagnostic_codec_available
 import com.luminaflex.ui.res.session_diagnostic_codec_fallback
@@ -159,7 +159,7 @@ internal fun SessionDiagnosticsPanel(
         modifier = modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(3.dp),
         color = if (hasFailure) {
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f)
         } else {
@@ -210,12 +210,12 @@ internal fun SessionDiagnosticsPanel(
             )
             when (remedy) {
                 DiagnosticRemedy.RETRY -> onRetry?.let {
-                    Button(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
+                    OmarchyButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
                         Text(stringResource(Res.string.session_diagnostic_retry))
                     }
                 }
                 DiagnosticRemedy.RECONNECT -> onReconnect?.let {
-                    TextButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
+                    OmarchyTextButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
                         Text(stringResource(Res.string.session_diagnostic_reconnect))
                     }
                 }

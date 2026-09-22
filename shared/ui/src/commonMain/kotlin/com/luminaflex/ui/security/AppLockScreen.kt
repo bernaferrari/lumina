@@ -16,16 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +41,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyFilledTonalButton
+import com.luminaflex.ui.components.OmarchyOutlinedButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -98,11 +98,11 @@ fun AppLockScreen(
     }
 
     if (help) {
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { help = false },
             title = { Text(stringResource(Res.string.ux_unlock_help)) },
             text = { Text(stringResource(Res.string.ux_unlock_help_body)) },
-            confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(Res.string.done)) } },
+            confirmButton = { OmarchyTextButton(onClick = { help = false }) { Text(stringResource(Res.string.done)) } },
         )
     }
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -180,16 +180,16 @@ fun AppLockScreen(
                 },
             )
             Spacer(modifier = Modifier.height(20.dp))
-            Button(
+            OmarchyButton(
                 onClick = ::submitPin,
                 enabled = pin.length >= 4,
             ) {
                 Text("Unlock")
             }
-            TextButton(onClick = { help = true }) { Text(stringResource(Res.string.ux_unlock_help)) }
+            OmarchyTextButton(onClick = { help = true }) { Text(stringResource(Res.string.ux_unlock_help)) }
             if (biometricAvailable && biometricEnabled && onBiometricUnlock != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                FilledTonalButton(
+                OmarchyFilledTonalButton(
                     onClick = { requestBiometrics(showFailure = true) },
                     enabled = !biometricInProgress,
                 ) {
@@ -235,7 +235,7 @@ private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
                                 Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
                             }
                         else ->
-                            OutlinedButton(
+                            OmarchyOutlinedButton(
                                 onClick = { onDigit(key) },
                                 modifier = Modifier.size(72.dp),
                             ) {

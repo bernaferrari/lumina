@@ -10,17 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -29,11 +25,16 @@ import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.LuminaGlassMetricsPanel
 import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaRdpPasswordDialog
 import com.luminaflex.ui.components.LuminaVncPasswordDialog
-import com.luminaflex.ui.components.SessionControlsHint
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyFilledTonalButton
+import com.luminaflex.ui.components.OmarchyTextButton
+import com.luminaflex.ui.components.sessionStatusHint
 import com.luminaflex.ui.components.whiteboardClearJson
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.screens.sessionStatusLabel
@@ -78,9 +79,8 @@ internal fun SessionPermissionControls(
 ) {
     val watchOnly = permissions.watchOnly
     Surface(
-        tonalElevation = 3.dp,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(3.dp),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -89,7 +89,7 @@ internal fun SessionPermissionControls(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                FilledTonalButton(onClick = onToggleAnnotation) {
+                OmarchyFilledTonalButton(onClick = onToggleAnnotation) {
                     Text(
                         if (annotationMode) {
                             stringResource(
@@ -101,7 +101,7 @@ internal fun SessionPermissionControls(
                     )
                 }
                 if (annotationMode) {
-                    TextButton(onClick = onClearAnnotation) { Text(stringResource(Res.string.clear)) }
+                    OmarchyTextButton(onClick = onClearAnnotation) { Text(stringResource(Res.string.clear)) }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Text(stringResource(Res.string.session_permissions), style = MaterialTheme.typography.labelLarge)
@@ -198,7 +198,7 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
     )
 
     state.pendingCertTrust?.let { pending ->
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { viewModel.rejectCertTrust() },
             title = { Text(stringResource(Res.string.session_trust_host)) },
             text = {
@@ -214,12 +214,12 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.confirmCertTrust() }) {
+                OmarchyButton(onClick = { viewModel.confirmCertTrust() }) {
                     Text(stringResource(Res.string.session_trust_connect))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.rejectCertTrust() }) {
+                OmarchyTextButton(onClick = { viewModel.rejectCertTrust() }) {
                     Text(stringResource(Res.string.cancel))
                 }
             },
@@ -228,8 +228,7 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
 }
 
 /**
- * Top-aligned status cluster: header bar, controls hint, mode chips, permission
- * controls, and dev metrics. The [Modifier] passed in carries the box alignment
+ * Compact session identity with opt-in connection and access panels. The [Modifier] passed in carries the box alignment
  * + safe-drawing + content padding from the session screen.
  */
 @Composable
@@ -239,41 +238,28 @@ internal fun SessionTopOverlay(
     viewModel: SessionViewModel,
     sessionTitle: String,
     pathLabel: String?,
-    showControlsHint: Boolean,
-    onDismissControlsHint: () -> Unit,
     diagnosticReport: SessionDiagnosticReport? = null,
     onDiagnosticRetry: (() -> Unit)? = null,
     onDiagnosticReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var detailsVisible by remember { mutableStateOf(false) }
+    var accessVisible by remember { mutableStateOf(false) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SessionHeaderBar(
             title = sessionTitle,
             pathLabel = pathLabel,
             connectionStatus = state.connectionStatus,
             onBack = { viewModel.disconnect() },
+            onConnectionDetails = { detailsVisible = true },
+            awaitingAuthentication = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
+            companionAvailable = !state.isVncSession && !state.isRdpSession,
             onToggleToolbar = { viewModel.toggleToolbar() },
             toolbarVisible = state.toolbarVisible,
             companionMode = state.companionMode,
             companionDeckVisible = state.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
         )
-
-        diagnosticReport?.let { report ->
-            SessionDiagnosticsPanel(
-                report = report,
-                advanced = config.features.developerMode,
-                onRetry = onDiagnosticRetry,
-                onReconnect = onDiagnosticReconnect,
-            )
-        }
-
-        if (showControlsHint && state.connectionStatus == ConnectionStatus.CONNECTED) {
-            SessionControlsHint(
-                hotCornersEnabled = config.features.hotCorners,
-                onDismiss = onDismissControlsHint,
-            )
-        }
 
         if ((state.watchOnlyMode || state.curtainMode) &&
             state.connectionStatus == ConnectionStatus.CONNECTED
@@ -283,19 +269,46 @@ internal fun SessionTopOverlay(
                 curtainMode = state.curtainMode,
             )
         }
-
-        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+    }
+    if (detailsVisible) {
+        LuminaConnectionDialog(title = "Connection", onDismiss = { detailsVisible = false }) {
+            Text(sessionTitle, style = MaterialTheme.typography.titleSmall)
+            Text(
+                pathLabel ?: sessionStatusHint(state.connectionStatus),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+                OmarchyTextButton(onClick = {
+                    detailsVisible = false
+                    accessVisible = true
+                }) { Text("Session access") }
+            }
+            diagnosticReport?.let { report ->
+                SessionDiagnosticsPanel(
+                    report = report,
+                    advanced = true,
+                    onRetry = onDiagnosticRetry,
+                    onReconnect = onDiagnosticReconnect,
+                )
+            }
+            if (config.features.developerMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
+                SessionDevMetrics(state)
+            }
+        }
+    }
+    if (accessVisible) {
+        LuminaConnectionDialog(title = "Session access", onDismiss = { accessVisible = false }) {
             SessionPermissionControls(
                 permissions = state.permissions,
                 annotationMode = state.annotationMode,
-                onToggleAnnotation = { viewModel.toggleAnnotationMode() },
+                onToggleAnnotation = {
+                    viewModel.toggleAnnotationMode()
+                    accessVisible = false
+                },
                 onClearAnnotation = { viewModel.sendWhiteboard(whiteboardClearJson()) },
                 onUpdatePermission = { transform -> viewModel.updatePermission(transform) },
             )
-        }
-
-        if (config.features.developerMode) {
-            SessionDevMetrics(state)
         }
     }
 }
@@ -323,7 +336,7 @@ internal fun SessionPermissionDialog(
     onDeny: () -> Unit,
 ) {
     val request = pending ?: return
-    AlertDialog(
+    OmarchyAlertDialog(
         onDismissRequest = onDeny,
         title = { Text(stringResource(Res.string.permission_request_title)) },
         text = {
@@ -340,12 +353,12 @@ internal fun SessionPermissionDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onAllowAlways) { Text(stringResource(Res.string.permission_always)) }
-                Button(onClick = onAllowOnce) { Text(stringResource(Res.string.permission_allow_once)) }
+                OmarchyTextButton(onClick = onAllowAlways) { Text(stringResource(Res.string.permission_always)) }
+                OmarchyButton(onClick = onAllowOnce) { Text(stringResource(Res.string.permission_allow_once)) }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDeny) { Text(stringResource(Res.string.permission_deny)) }
+            OmarchyTextButton(onClick = onDeny) { Text(stringResource(Res.string.permission_deny)) }
         },
     )
 }
@@ -359,7 +372,7 @@ internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier
     val pos = position ?: return
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(3.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {

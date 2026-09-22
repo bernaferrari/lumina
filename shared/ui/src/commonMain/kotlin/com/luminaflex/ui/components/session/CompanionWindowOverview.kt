@@ -46,6 +46,8 @@ import androidx.compose.ui.zIndex
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
 @Composable
@@ -405,7 +407,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             arrangementMode = "workspace_move"
                             gestureStatus = null
@@ -413,7 +415,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         enabled = destinations.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text("Workspace") }
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             arrangementMode = "reorder"
                             gestureStatus = null
@@ -423,7 +425,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
                         },
                     ) { Text("Reorder tiles") }
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             arrangementMode = "resize"
                             gestureStatus = null
@@ -433,7 +435,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
                         },
                     ) { Text("Resize tile") }
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             arrangementMode = "fullscreen"
                             gestureStatus = null
@@ -445,7 +447,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     ) { Text("Fullscreen drop") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             companionWindowStateAction(latestSnapshot, latestEnabled, "fullscreen_window", focused.address)
                                 ?.let {
@@ -458,7 +460,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
                         },
                     ) { Text("Fullscreen") }
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)
                                 ?.let {
@@ -495,7 +497,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
-                                TextButton(
+                                OmarchyTextButton(
                                     onClick = {
                                         applyGestureResult(
                                             companionWindowReorderGesture(
@@ -510,7 +512,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     enabled = canReorder,
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) { Text("Before") }
-                                TextButton(
+                                OmarchyTextButton(
                                     onClick = {
                                         applyGestureResult(
                                             companionWindowReorderGesture(
@@ -550,7 +552,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 "Taller" to (currentWidth to currentHeight + 80),
                                 "Shorter" to (currentWidth to (currentHeight - 80).coerceAtLeast(1)),
                             ).forEach { (label, dimensions) ->
-                                TextButton(
+                                OmarchyTextButton(
                                     onClick = {
                                         applyGestureResult(
                                             companionWindowResizeGesture(
@@ -603,7 +605,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.onGloballyPositioned { destinationBounds[workspace.id] = it.boundsInRoot() },
                         color = if (draggingAddress != null && hovered == workspace.id) scheme.primary else scheme.surface,
                         contentColor = if (draggingAddress != null && hovered == workspace.id) scheme.onPrimary else scheme.onSurface,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(4.dp),
                         border = BorderStroke(1.dp, if (draggingAddress != null) scheme.primary else scheme.outlineVariant),
                     ) {
                         Box(
@@ -752,10 +754,10 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             )
                         }
                         Box {
-                            TextButton(onClick = {
+                            OmarchyTextButton(onClick = {
                                 moveMenu = true
                             }, enabled = canMove && destinations.isNotEmpty(), shape = RectangleShape) { Text("Move…") }
-                            DropdownMenu(expanded = moveMenu && canMove, onDismissRequest = { moveMenu = false }) {
+                            OmarchyDropdownMenu(expanded = moveMenu && canMove, onDismissRequest = { moveMenu = false }) {
                                 destinations.forEach { workspace ->
                                     DropdownMenuItem(text = { Text("${workspace.id} · ${workspace.name}") }, onClick = {
                                         moveMenu = false
@@ -769,7 +771,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         if (!arranging && hasArrangementUi) {
-            TextButton(onClick = {
+            OmarchyTextButton(onClick = {
                 arranging = true
                 gestureStatus = null
             }, enabled = true, shape = RoundedCornerShape(8.dp)) {

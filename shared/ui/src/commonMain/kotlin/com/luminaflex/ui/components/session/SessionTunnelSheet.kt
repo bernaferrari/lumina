@@ -6,19 +6,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.ConnectionFormField
+import com.luminaflex.ui.components.LuminaConnectionDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -46,13 +42,10 @@ internal fun SessionTunnelSheet(
 ) {
     if (!visible) return
     var port by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    LuminaConnectionDialog(title = stringResource(Res.string.session_tunnels), onDismiss = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().imePadding().verticalScroll(
-                rememberScrollState(),
-            ).padding(horizontal = 24.dp, vertical = 20.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(stringResource(Res.string.session_tunnels), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(Res.string.session_tunnels_desc),
@@ -60,17 +53,17 @@ internal fun SessionTunnelSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+            Row(verticalAlignment = Alignment.Bottom) {
+                ConnectionFormField(
                     value = port,
                     onValueChange = { s -> port = s.filter { it.isDigit() }.take(5) },
                     modifier = Modifier.weight(1f),
-                    label = { Text(stringResource(Res.string.session_local_port)) },
+                    label = stringResource(Res.string.session_local_port),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
                 Spacer(Modifier.width(8.dp))
-                Button(
+                OmarchyButton(
                     onClick = { port.toIntOrNull()?.let(onOpen) },
                     enabled = port.toIntOrNull()?.let { it in 1..65535 } == true,
                 ) { Text(stringResource(Res.string.open)) }
@@ -85,7 +78,7 @@ internal fun SessionTunnelSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(id, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { onClose(id) }) { Text(stringResource(Res.string.close)) }
+                        OmarchyTextButton(onClick = { onClose(id) }) { Text(stringResource(Res.string.close)) }
                     }
                 }
             }

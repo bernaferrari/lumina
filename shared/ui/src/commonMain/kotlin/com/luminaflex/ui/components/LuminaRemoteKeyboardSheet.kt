@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,24 +12,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,8 +66,11 @@ fun LuminaRemoteKeyboardSheet(
     var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.TYPE) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier,
+        shape = RoundedCornerShape(4.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+        dragHandle = { LuminaToolSheetDismiss(onDismiss) },
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
     ) {
         Column(
             modifier =
@@ -77,7 +78,7 @@ fun LuminaRemoteKeyboardSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
                 .luminaSafeDrawingPadding()
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -91,7 +92,7 @@ fun LuminaRemoteKeyboardSheet(
                 Column {
                     Text(
                         text = "Remote keyboard",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
@@ -109,15 +110,11 @@ fun LuminaRemoteKeyboardSheet(
             }
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                RemoteTextDeliveryMode.entries.forEachIndexed { index, mode ->
+                RemoteTextDeliveryMode.entries.forEach { mode ->
                     SegmentedButton(
                         selected = deliveryMode == mode,
                         onClick = { deliveryMode = mode },
-                        shape =
-                        SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = RemoteTextDeliveryMode.entries.size,
-                        ),
+                        shape = RoundedCornerShape(2.dp),
                     ) {
                         Text(
                             when (mode) {
@@ -151,7 +148,8 @@ fun LuminaRemoteKeyboardSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                OmarchyOutlinedButton(
+                    shape = RoundedCornerShape(4.dp),
                     onClick = {
                         onReadClipboard()?.let { clip ->
                             draft = if (draft.isEmpty()) clip else "$draft\n$clip"
@@ -162,7 +160,8 @@ fun LuminaRemoteKeyboardSheet(
                     Icon(Icons.Rounded.ContentPaste, contentDescription = null)
                     Text("Clipboard", modifier = Modifier.padding(start = 6.dp))
                 }
-                Button(
+                OmarchyButton(
+                    shape = RoundedCornerShape(4.dp),
                     onClick = {
                         if (draft.isNotEmpty()) {
                             onSendText(draft, deliveryMode)
@@ -197,13 +196,16 @@ fun LuminaRemoteKeyboardSheet(
                 ) {
                     (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
                         FilterChip(
+                            shape = RoundedCornerShape(4.dp),
                             selected = false,
                             onClick = { onSendSpecialKey(key) },
                             label = { Text(key.label) },
                         )
                     }
                 }
-                TextButton(onClick = { showFunctionKeys = !showFunctionKeys }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                OmarchyTextButton(onClick = {
+                    showFunctionKeys = !showFunctionKeys
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (showFunctionKeys) "Hide function keys" else "Show function keys")
                 }
                 if (showFunctionKeys) {
@@ -214,6 +216,7 @@ fun LuminaRemoteKeyboardSheet(
                     ) {
                         remoteFunctionKeys.forEach { key ->
                             FilterChip(
+                                shape = RoundedCornerShape(4.dp),
                                 selected = false,
                                 onClick = { onSendSpecialKey(key) },
                                 label = { Text(key.label) },

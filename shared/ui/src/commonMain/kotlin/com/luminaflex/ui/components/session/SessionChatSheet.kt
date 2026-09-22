@@ -3,23 +3,16 @@ package com.luminaflex.ui.components.session
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.ChatMessage
+import com.luminaflex.ui.components.ConnectionFormField
+import com.luminaflex.ui.components.LuminaConnectionDialog
+import com.luminaflex.ui.components.OmarchyButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -43,54 +39,48 @@ import org.jetbrains.compose.resources.stringResource
 internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onSend: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
     var draft by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .imePadding().padding(24.dp)
-                .heightIn(min = 240.dp, max = 440.dp),
-        ) {
-            Text(stringResource(Res.string.session_chat), style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(
-                modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Text(
-                            "A conversation alongside your desktop.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 24.dp),
-                        )
-                    }
-                }
-                items(messages) { message -> ChatBubble(message) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+    fun send() {
+        if (draft.isNotBlank()) {
+            onSend(draft)
+            draft = ""
+        }
+    }
+    LuminaConnectionDialog(
+        title = stringResource(Res.string.session_chat),
+        onDismiss = onDismiss,
+        footer = {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConnectionFormField(
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.weight(1f),
-                    label = { Text(stringResource(Res.string.session_message)) },
+                    label = stringResource(Res.string.session_message),
                     singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+                    ),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
                 )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        onSend(draft)
-                        draft = ""
-                    },
-                    enabled = draft.isNotBlank(),
-                ) {
+                OmarchyButton(onClick = ::send, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 56.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(Res.string.session_send_cd))
                 }
             }
+        },
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Text(
+                        "A conversation alongside your desktop.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                }
+            }
+            items(messages) { message -> ChatBubble(message) }
         }
     }
 }

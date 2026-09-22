@@ -36,6 +36,8 @@ import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionActionKind
 import com.luminaflex.engine.protocol.DesktopCompanionOperation
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.ui.components.OmarchyOutlinedButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.LuminaHapticType
 import com.luminaflex.ui.platform.rememberLuminaHaptics
 import com.luminaflex.ui.res.*
@@ -124,7 +126,7 @@ internal fun CompanionActionDeck(
                     style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
                 )
             }
-            TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            OmarchyTextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(Res.string.edit))
@@ -146,7 +148,7 @@ internal fun CompanionActionDeck(
                 ),
                 style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
             )
-            OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            OmarchyOutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(Res.string.companion_deck_choose_buttons))
             }
         } else {
@@ -187,7 +189,7 @@ internal fun CompanionActionDeck(
             if (!enabled && unavailableReason != null) {
                 Text(unavailableReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (onRetry != null) {
-                    TextButton(onClick = onRetry) { Text(stringResource(Res.string.companion_deck_try_again)) }
+                    OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.companion_deck_try_again)) }
                 }
             }
         }
@@ -352,6 +354,8 @@ private fun DeckEditor(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
+        shape = RoundedCornerShape(4.dp),
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = null,
@@ -393,7 +397,7 @@ internal fun DeckEditorContent(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                OmarchyTextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(Res.string.done))
                 }
             }

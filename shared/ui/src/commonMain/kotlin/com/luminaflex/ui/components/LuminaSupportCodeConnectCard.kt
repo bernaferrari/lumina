@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +48,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 ),
                 onSubmit = { if (code.length == 6) onConnect(code) },
             )
-            Button(
+            OmarchyButton(
                 onClick = { onConnect(code) },
                 enabled = code.length == 6,
                 shape = RoundedCornerShape(4.dp),

@@ -46,11 +46,11 @@ internal fun FineControlToolPanel(
     ) {
         Surface(
             modifier = modifier.imePadding().width(panelWidth).heightIn(max = availableHeight).semantics { paneTitle = "Session tools" },
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 12.dp,
+
             content = content,
         )
     }

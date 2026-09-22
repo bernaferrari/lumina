@@ -19,6 +19,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luminaflex.engine.protocol.*
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -187,7 +189,7 @@ internal fun CompanionWindowPicker(
                     Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (query.isBlank()) fineNoWindows else fineNoMatches, style = MaterialTheme.typography.bodyMedium)
                         if (query.isNotBlank()) {
-                            TextButton(onClick = {
+                            OmarchyTextButton(onClick = {
                                 query = ""
                                 highlighted = null
                             }) { Text("Show all windows") }
@@ -197,7 +199,7 @@ internal fun CompanionWindowPicker(
             }
             groups.forEach { group ->
                 item(key = "workspace:${group.workspaceId}") {
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = {
                             latestInvoke(DesktopCompanionAction("workspace", group.workspaceId.toString()).scopedTo(latestSnapshot))
                         },
@@ -236,7 +238,7 @@ internal fun CompanionWindowPicker(
             }
         }
         HorizontalDivider()
-        TextButton(onClick = onArrange, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(fineArrange) }
+        OmarchyTextButton(onClick = onArrange, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(fineArrange) }
     }
 }
 
@@ -344,7 +346,7 @@ private fun PickerWindowRow(
         }
         Box {
             IconButton(onClick = { options = true }, enabled = enabled) { Icon(Icons.Rounded.MoreHoriz, "Options for $title") }
-            DropdownMenu(options, { options = false }) {
+            OmarchyDropdownMenu(options, { options = false }) {
                 DropdownMenuItem(text = { Text("Open window") }, onClick = {
                     options = false
                     onSelect()

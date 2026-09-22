@@ -25,6 +25,9 @@ import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.LuminaManualConnectCard
 import com.luminaflex.ui.components.LuminaRelayConnectCard
 import com.luminaflex.ui.components.LuminaSupportCodeConnectCard
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyOutlinedButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.readClipboardText
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.writeClipboardText
@@ -111,12 +114,12 @@ internal fun OmarchySetupSheet(
             Text(preview.name, style = MaterialTheme.typography.titleLarge)
             Text(preview.address, style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(Res.string.ux_pairing_trust), style = MaterialTheme.typography.bodyLarge)
-            TextButton(onClick = { showIdentity = !showIdentity }) { Text(stringResource(Res.string.ux_identity_details)) }
+            OmarchyTextButton(onClick = { showIdentity = !showIdentity }) { Text(stringResource(Res.string.ux_identity_details)) }
             if (showIdentity) {
                 Text(stringResource(Res.string.ux_fingerprint_help), style = MaterialTheme.typography.bodyMedium)
                 SelectionContainer { Text(preview.certificateFingerprint.chunked(4).joinToString(" ")) }
             }
-            Button(
+            OmarchyButton(
                 onClick = onConfirm,
                 shape = RoundedCornerShape(4.dp),
                 enabled = !busy,
@@ -166,11 +169,11 @@ internal fun OmarchySetupSheet(
                                 AddComputerPage.Address
                         },
                     )
-                    TextButton(onClick = { page = AddComputerPage.Other }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = { page = AddComputerPage.Other }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.ux_more_options))
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = { page = AddComputerPage.Setup },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
@@ -205,7 +208,7 @@ internal fun OmarchySetupSheet(
                         maxLines = 4,
                         enabled = !busy,
                     )
-                    OutlinedButton(onClick = {
+                    OmarchyOutlinedButton(onClick = {
                         val text = readClipboardText()
                         clipboardEmpty = text.isNullOrBlank()
                         if (!text.isNullOrBlank()) {
@@ -221,7 +224,7 @@ internal fun OmarchySetupSheet(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Button(
+                    OmarchyButton(
                         onClick = {
                             pairingErrorDismissed = false
                             onPreview(link.trim())
@@ -252,12 +255,12 @@ internal fun OmarchySetupSheet(
                         stringResource(Res.string.ux_setup_network_title),
                         stringResource(Res.string.ux_setup_network_body),
                     )
-                    Button(
+                    OmarchyButton(
                         onClick = { page = AddComputerPage.Pairing },
                         shape = RoundedCornerShape(4.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(stringResource(Res.string.ux_have_link)) }
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = { technicalSetup = !technicalSetup },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
@@ -277,13 +280,13 @@ internal fun OmarchySetupSheet(
                         HorizontalDivider()
                         Text(stringResource(Res.string.ux_setup_beta), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(Res.string.ux_setup_beta_body), style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = {
+                        OmarchyOutlinedButton(onClick = {
                             uriHandler.openUri("https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md")
                         }) { Text(stringResource(Res.string.ux_host_guide)) }
                         Text(stringResource(Res.string.ux_setup_omarchy), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(Res.string.ux_setup_omarchy_body), style = MaterialTheme.typography.bodyMedium)
                         SelectionContainer { Text(setupCommand, style = MaterialTheme.typography.bodyMedium) }
-                        TextButton(onClick = {
+                        OmarchyTextButton(onClick = {
                             writeClipboardText(setupCommand)
                             copied = true
                         }) { Text(stringResource(if (copied) Res.string.ux_copied else Res.string.ux_copy_command)) }
@@ -297,7 +300,7 @@ internal fun OmarchySetupSheet(
                     )
                     Spacer(Modifier.height(4.dp))
                     LuminaManualConnectCard(onAddress, enabled = !busy)
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = { page = AddComputerPage.Setup },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(stringResource(Res.string.ux_address_help_action)) }
@@ -364,7 +367,7 @@ internal fun OmarchySetupSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Button(onClick = {
+                        OmarchyButton(onClick = {
                             page = AddComputerPage.Address
                         }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(stringResource(Res.string.ux_manual_address))

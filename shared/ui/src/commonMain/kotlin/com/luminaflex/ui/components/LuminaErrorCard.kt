@@ -10,14 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,10 +82,10 @@ fun LuminaErrorCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    OmarchyTextButton(onClick = onDismiss, shape = RoundedCornerShape(4.dp)) {
                         Text("Dismiss")
                     }
-                    Button(onClick = onRetry) {
+                    OmarchyButton(onClick = onRetry, shape = RoundedCornerShape(4.dp)) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null)
                         Text("Try again", modifier = Modifier.padding(start = 6.dp))
                     }

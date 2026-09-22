@@ -1,12 +1,7 @@
 package com.luminaflex.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,14 +11,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,14 +28,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 
 @Composable
@@ -70,14 +62,11 @@ fun LuminaHeroHeader(title: String, subtitle: String, modifier: Modifier = Modif
 
 @Composable
 fun LuminaExpressiveSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    ElevatedCard(
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors =
-        CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Box(modifier = Modifier.padding(20.dp)) {
             content()
@@ -89,22 +78,23 @@ fun LuminaExpressiveSurface(modifier: Modifier = Modifier, content: @Composable 
 fun LuminaPathChip(label: String, leadingIcon: ImageVector? = null, modifier: Modifier = Modifier, highlighted: Boolean = false) {
     val containerColor =
         if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+            MaterialTheme.colorScheme.surface
         }
     val labelColor =
         if (highlighted) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
 
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(2.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = containerColor,
-        tonalElevation = if (highlighted) 2.dp else 0.dp,
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -137,16 +127,16 @@ fun LuminaHostCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalLuminaExpressiveTokens.current
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors =
         CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surface,
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
             modifier =
@@ -159,19 +149,15 @@ fun LuminaHostCard(
             Box(
                 modifier =
                 Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(tokens.gradientPrimary, tokens.gradientSecondary),
-                        ),
-                    ),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = displayName.firstOrNull()?.uppercase() ?: "?",
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -195,45 +181,11 @@ fun LuminaHostCard(
 
 @Composable
 fun LuminaEmptyState(title: String, body: String, modifier: Modifier = Modifier) {
-    val tokens = LocalLuminaExpressiveTokens.current
-    val transition = rememberInfiniteTransition(label = "emptyPulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
-        animationSpec =
-        infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
-
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                modifier =
-                Modifier
-                    .size((120 * pulse).dp)
-                    .clip(CircleShape)
-                    .background(tokens.glowPrimary),
-            )
-            Box(
-                modifier =
-                Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(tokens.gradientPrimary, tokens.gradientSecondary),
-                        ),
-                    ),
-            )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
@@ -295,7 +247,7 @@ fun LuminaNetworkRow(modeLabel: String, tailscaleActive: Boolean, onEnableTailsc
             }
         }
         if (!tailscaleActive) {
-            FilledTonalButton(onClick = onEnableTailscale) {
+            OmarchyOutlinedButton(onClick = onEnableTailscale, shape = RoundedCornerShape(4.dp)) {
                 Text("Tailscale")
             }
         } else {
@@ -316,10 +268,11 @@ fun LuminaGlassMetricsPanel(
 ) {
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -371,9 +324,9 @@ fun LuminaToolbarAction(
     val containerColor by animateColorAsState(
         targetValue =
         if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+            MaterialTheme.colorScheme.surface
         },
         animationSpec = LuminaExpressiveMotion.fastEffectsSpec(),
         label = "toolbarActionBg",
@@ -381,7 +334,7 @@ fun LuminaToolbarAction(
     val contentColor by animateColorAsState(
         targetValue =
         if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
@@ -389,34 +342,23 @@ fun LuminaToolbarAction(
         label = "toolbarActionFg",
     )
 
-    Column(
-        modifier = modifier.width(56.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.widthIn(min = 64.dp).semantics {
+            if (!enabled) disabledReason?.let { stateDescription = "Unavailable: $it" }
+        },
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = containerColor,
     ) {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            shape = CircleShape,
-            color = containerColor,
-            modifier = Modifier.size(48.dp).semantics {
-                disabledReason?.let { stateDescription = "Unavailable: $it" }
-            },
+        Column(
+            modifier = Modifier.heightIn(min = 48.dp).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = contentColor)
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }

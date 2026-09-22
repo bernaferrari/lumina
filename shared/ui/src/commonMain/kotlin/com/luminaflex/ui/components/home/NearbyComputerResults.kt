@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.ui.components.OmarchyOutlinedButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -93,16 +95,16 @@ internal fun NearbyComputerResults(
             }
         }
     }
-    OutlinedButton(
+    OmarchyOutlinedButton(
         onClick = onRetry,
         enabled = !discovering,
         shape = RoundedCornerShape(4.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(stringResource(Res.string.nearby_search_again)) }
-    TextButton(onClick = onAddress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    OmarchyTextButton(onClick = onAddress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(Res.string.nearby_use_address))
     }
-    TextButton(onClick = onHelp, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    OmarchyTextButton(onClick = onHelp, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(Res.string.ux_setup_help_action))
     }
 }

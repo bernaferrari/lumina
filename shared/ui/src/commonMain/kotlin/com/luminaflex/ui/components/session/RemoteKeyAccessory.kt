@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -95,7 +96,7 @@ internal fun RemoteKeyAccessory(
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 (1..12).forEach { number -> RemoteAccessoryKey("F$number", "F$number", enabled) { send(0x6F + number) } }
             }
-            TextButton(onClick = { options = !options }, modifier = Modifier.heightIn(min = 48.dp)) { Text(fineModifierOptions) }
+            OmarchyTextButton(onClick = { options = !options }, modifier = Modifier.heightIn(min = 48.dp)) { Text(fineModifierOptions) }
             if (options) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(fineKeepModifiers, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -165,7 +166,7 @@ private fun RemoteAccessoryKey(
             repeatJob?.cancel()
         }
     }
-    TextButton(
+    OmarchyTextButton(
         onClick = {
             if (!repeated && windowFocused) latestClick()
             repeated = false

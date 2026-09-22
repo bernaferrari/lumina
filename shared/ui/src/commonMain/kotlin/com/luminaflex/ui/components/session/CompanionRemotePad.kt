@@ -29,6 +29,8 @@ import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
@@ -336,7 +338,7 @@ internal fun CompanionRemotePad(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
+                OmarchyTextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(Res.string.companion_remote_pad_windows))
@@ -354,10 +356,10 @@ internal fun CompanionRemotePad(
                     }) { Icon(Icons.Rounded.TouchApp, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
                 }
                 Box {
-                    TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.MoreHoriz, stringResource(Res.string.companion_remote_pad_more_controls_cd))
                     }
-                    DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                    OmarchyDropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                         if (splitLayout && hasPreview) {
                             DropdownMenuItem(text = { Text(stringResource(Res.string.companion_remote_pad_more_controls)) }, onClick = {
                                 semanticSplit = .33f

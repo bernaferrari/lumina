@@ -6,17 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -45,19 +42,20 @@ fun LuminaInvitationSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    LuminaConnectionDialog(
+        title = "Share invitation",
+        onDismiss = onDismiss,
+        footer = {
+            OmarchyButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
+                Text("Done")
+            }
+        },
     ) {
         Column(
             modifier =
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Share invitation", style = MaterialTheme.typography.headlineSmall)
             Text(
                 text =
                 "Scan the code or share a link to connect to this device.",
@@ -91,14 +89,6 @@ fun LuminaInvitationSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Text("Done")
-            }
         }
     }
 }
@@ -121,9 +111,9 @@ private fun InvitationLinkRow(label: String, value: String, onCopy: (String) -> 
                 .horizontalScroll(rememberScrollState())
                 .widthIn(max = 480.dp),
         )
-        FilledTonalButton(
+        OmarchyOutlinedButton(
             onClick = { onCopy(value) },
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(4.dp),
         ) {
             Text("Copy $label")
         }

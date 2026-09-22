@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaBrandMark
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.res.*
@@ -25,7 +27,7 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     LuminaBrandMark(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                     Text("LuminaFlex", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.ux_explore))
                     }
                 }
@@ -51,13 +53,17 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                         stringResource(Res.string.ux_control_body),
                     )
                 }
-                Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = MaterialTheme.shapes.small) {
+                OmarchyButton(
+                    onClick = onConnect,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    shape = MaterialTheme.shapes.small,
+                ) {
                     Icon(Icons.Rounded.Add, null)
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(Res.string.ux_add_computer))
                 }
                 if (supportsHostMode) {
-                    TextButton(onClick = onShare, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = onShare, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(homeShareLinkLabel().removeSuffix("…"))
                     }
                 } else {

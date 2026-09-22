@@ -21,16 +21,13 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Tablet
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -191,7 +188,7 @@ fun LuminaHostPreviewCard(
                                 tint = if (preview != null) Color.White else MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             onOpenCompanion?.let { openCompanion ->
                                 DropdownMenuItem(
                                     text = { Text("Open companion") },
@@ -247,14 +244,14 @@ fun LuminaHostPreviewCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        OutlinedButton(
+                        OmarchyOutlinedButton(
                             onClick = onWake,
                             modifier = Modifier.weight(1f),
                             shape = MaterialTheme.shapes.large,
                         ) {
                             Text("Wake", style = MaterialTheme.typography.labelLarge)
                         }
-                        Button(
+                        OmarchyButton(
                             onClick = onConnect,
                             modifier = Modifier.weight(1f),
                             shape = MaterialTheme.shapes.large,
@@ -268,7 +265,7 @@ fun LuminaHostPreviewCard(
                         }
                     }
                 } else {
-                    Button(
+                    OmarchyButton(
                         onClick = onConnect,
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.large,

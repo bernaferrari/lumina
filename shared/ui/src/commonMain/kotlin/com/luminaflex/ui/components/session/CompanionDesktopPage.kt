@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -21,6 +20,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -133,7 +134,7 @@ internal fun CompanionDesktopPage(
                                             scope.launch { pager.animateScrollToPage(page) }
                                         }
                                     },
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(3.dp),
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f),
                                     border = BorderStroke(
                                         1.5.dp,
@@ -200,7 +201,7 @@ private fun WindowStoryStage(
     val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.onSurface.copy(alpha = .035f)),
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(colors.onSurface.copy(alpha = .035f)),
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
@@ -264,11 +265,11 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
     var expanded by remember { mutableStateOf(false) }
     val active = snapshot.workspaces.firstOrNull { it.active }
     Box {
-        TextButton(onClick = { expanded = true }) {
+        OmarchyTextButton(onClick = { expanded = true }) {
             Text(active?.let(::workspaceLabel) ?: "Workspaces", style = MaterialTheme.typography.labelMedium)
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
                 DropdownMenuItem(
                     text = { Text(workspaceLabel(workspace)) },
@@ -306,7 +307,7 @@ private fun WindowStoryActions(
     var expanded by remember(window.address) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = {
                 Text("Refresh preview")
             }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = {
