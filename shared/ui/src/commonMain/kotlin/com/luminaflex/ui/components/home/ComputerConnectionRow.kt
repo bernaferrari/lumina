@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.ui.components.OmarchyDropdownMenu
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
@@ -46,26 +47,30 @@ internal fun ComputerConnectionRow(
     status: String? = null,
     onWake: (() -> Unit)? = null,
     desktopLayout: Boolean = false,
+    groupedDesktopRow: Boolean = false,
     editLabel: String = stringResource(Res.string.ux_edit_connection),
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box(
         modifier.fillMaxWidth()
-            .background(
-                if (desktopLayout) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f)
-                else MaterialTheme.colorScheme.surface.copy(alpha = 0.12f),
-            ).border(
-                0.5.dp,
-                if (desktopLayout) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-            ).heightIn(min = if (desktopLayout) 84.dp else 72.dp)
+            .then(
+                if (groupedDesktopRow) Modifier
+                else Modifier.background(
+                    if (desktopLayout) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f)
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.12f),
+                ).border(
+                    0.5.dp,
+                    if (desktopLayout) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                ),
+            ).heightIn(min = if (desktopLayout) 80.dp else 72.dp)
             .clickable(role = Role.Button, onClick = onConnect)
             .padding(
                 start = if (desktopLayout) 20.dp else 14.dp,
                 end = if (desktopLayout) 10.dp else 4.dp,
-                top = if (desktopLayout) 12.dp else 10.dp,
-                bottom = if (desktopLayout) 12.dp else 10.dp,
+                top = if (desktopLayout) 14.dp else 10.dp,
+                bottom = if (desktopLayout) 14.dp else 10.dp,
             ),
     ) {
         val statusLabel = status?.takeIf { it.isNotBlank() }
@@ -74,7 +79,7 @@ internal fun ComputerConnectionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (desktopLayout) {
+            if (desktopLayout && !groupedDesktopRow) {
                 Box(
                     Modifier.size(38.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f), MaterialTheme.shapes.small)
@@ -84,14 +89,26 @@ internal fun ComputerConnectionRow(
                     Icon(Icons.Outlined.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             } else {
-                Icon(Icons.Outlined.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    Icons.Outlined.Computer,
+                    null,
+                    Modifier.size(if (desktopLayout) 25.dp else 22.dp),
+                    tint = if (groupedDesktopRow) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    title,
+                    style = if (groupedDesktopRow) MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                    else MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (subtitle.isNotBlank()) {
                     Text(
                         subtitle,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = if (groupedDesktopRow) MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                        else MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

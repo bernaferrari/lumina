@@ -20,6 +20,8 @@ import com.luminaflex.ui.platform.SessionWindowHost
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.security.AppLockGate
 import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.LocalOmarchyWallpaper
+import com.luminaflex.ui.theme.omarchyWallpaperForAccent
 import com.luminaflex.ui.theme.omarchyWebsiteTheme
 import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
@@ -68,7 +70,10 @@ fun LuminaApp(
         }
     val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme, config.app.accent)
 
-    CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {
+    CompositionLocalProvider(
+        LocalSessionWindowHost provides sessionWindowHost,
+        LocalOmarchyWallpaper provides omarchyWallpaperForAccent(config.app.accent),
+    ) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
             RelayBootstrapOnLaunch()
             AppLockGate(config = config) {

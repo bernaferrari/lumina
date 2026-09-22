@@ -1,6 +1,8 @@
 package com.luminaflex.ui.components.home
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -11,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -91,10 +94,10 @@ internal fun OmarchyHome(
             }
         }.focusable(),
         contentPadding = PaddingValues(
-            start = if (desktopLayout) 32.dp else 20.dp,
-            end = if (desktopLayout) 32.dp else 20.dp,
-            top = if (desktopLayout) 38.dp else 16.dp,
-            bottom = if (desktopLayout) 112.dp else 32.dp,
+            start = if (desktopLayout) 40.dp else 20.dp,
+            end = if (desktopLayout) 40.dp else 20.dp,
+            top = if (desktopLayout) 55.dp else 16.dp,
+            bottom = if (desktopLayout) 34.dp else 32.dp,
         ),
         verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) androidx.compose.ui.Alignment.CenterHorizontally else androidx.compose.ui.Alignment.Start,
@@ -136,14 +139,30 @@ internal fun OmarchyHome(
                     Text(
                         stringResource(Res.string.ux_computers),
                         style = if (desktopLayout) MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 34.sp,
+                            fontSize = 32.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                             letterSpacing = (-1.05).sp,
                         ) else MaterialTheme.typography.labelMedium,
                         color = if (desktopLayout) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
-                    if (!desktopLayout) {
+                    if (desktopLayout && onSearch != null) {
+                        IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Find a computer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (desktopLayout) {
+                        OmarchyButton(
+                            onClick = onAdd,
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.heightIn(min = 44.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(Res.string.ux_add_computer))
+                        }
+                    } else {
                         OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -153,42 +172,74 @@ internal fun OmarchyHome(
                 }
             }
         }
-        itemsIndexed(hosts, key = { _, host -> host.id }) { _, host ->
-            ComputerConnectionRow(
-                title = host.displayName,
-                subtitle = "${friendlyPlatformLabel(host.platform)} · ${homeConnectionPathLabel(host)}",
-                status = when {
-                    desktopLayout && host.presence.discoverySighting == DiscoverySighting.MDNS -> null
-                    host.online || reachability[host.id]?.online == true -> Res.string.ux_available
-                    reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
-                    host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.home_nearby
-                    else -> null
-                }?.let { stringResource(it) },
-                desktopLayout = desktopLayout,
-                onConnect = { onConnect(host) },
-                onEdit = { onRename(host) },
-                onRemove = { onRemove(host) },
-                editLabel = "Rename",
-                extraActions = { dismiss ->
-                    if (onOpenCompanion != null) {
-                        DropdownMenuItem(text = { Text("Open remote controls") }, onClick = {
-                            dismiss()
-                            onOpenCompanion(host)
-                        })
+        if (desktopLayout && hosts.isNotEmpty()) {
+            item(key = "saved-computer-group") {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f), RoundedCornerShape(4.dp)),
+                ) {
+                    hosts.forEachIndexed { index, host ->
+                        if (index > 0) androidx.compose.material3.HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f),
+                        )
+                        ComputerConnectionRow(
+                            title = host.displayName,
+                            subtitle = "${friendlyPlatformLabel(host.platform)} · ${homeConnectionPathLabel(host)}",
+                            status = when {
+                                host.presence.discoverySighting == DiscoverySighting.MDNS -> null
+                                host.online || reachability[host.id]?.online == true -> Res.string.ux_available
+                                reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
+                                else -> null
+                            }?.let { stringResource(it) },
+                            desktopLayout = true,
+                            groupedDesktopRow = true,
+                            onConnect = { onConnect(host) },
+                            onEdit = { onRename(host) },
+                            onRemove = { onRemove(host) },
+                            editLabel = "Rename",
+                            extraActions = { dismiss ->
+                                if (onOpenCompanion != null) {
+                                    DropdownMenuItem(text = { Text("Open remote controls") }, onClick = {
+                                        dismiss()
+                                        onOpenCompanion(host)
+                                    })
+                                }
+                                if (!isVncHostId(host.id) && !isRdpHostId(host.id)) {
+                                    onSetTransport?.let { setTransport ->
+                                        HostTransportMenuItems(
+                                            selected = transportOverrides[host.id] ?: defaultTransport,
+                                            onSelect = { preference ->
+                                                dismiss()
+                                                setTransport(host, preference)
+                                            },
+                                        )
+                                    }
+                                }
+                            },
+                        )
                     }
-                    if (!isVncHostId(host.id) && !isRdpHostId(host.id)) {
-                        onSetTransport?.let { setTransport ->
-                            HostTransportMenuItems(
-                                selected = transportOverrides[host.id] ?: defaultTransport,
-                                onSelect = { preference ->
-                                    dismiss()
-                                    setTransport(host, preference)
-                                },
-                            )
-                        }
-                    }
-                },
-            )
+                }
+            }
+        } else {
+            itemsIndexed(hosts, key = { _, host -> host.id }) { _, host ->
+                ComputerConnectionRow(
+                    title = host.displayName,
+                    subtitle = "${friendlyPlatformLabel(host.platform)} · ${homeConnectionPathLabel(host)}",
+                    status = when {
+                        host.presence.discoverySighting == DiscoverySighting.MDNS -> null
+                        host.online || reachability[host.id]?.online == true -> Res.string.ux_available
+                        reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
+                        else -> null
+                    }?.let { stringResource(it) },
+                    desktopLayout = desktopLayout,
+                    onConnect = { onConnect(host) },
+                    onEdit = { onRename(host) },
+                    onRemove = { onRemove(host) },
+                    editLabel = "Rename",
+                )
+            }
         }
         // Protocol entries use these same compact rows, before utility actions.
         otherComputers()

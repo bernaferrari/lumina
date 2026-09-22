@@ -9,9 +9,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
@@ -28,31 +27,29 @@ import com.luminaflex.ui.components.OmarchyTextButton
 @Composable
 internal fun OmarchyDesktopHeader(
     onShare: () -> Unit,
-    onSearch: (() -> Unit)?,
-    onOpenAddressBook: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(88.dp).padding(horizontal = 56.dp),
+            modifier = Modifier.fillMaxWidth().height(72.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.42f))
+                .padding(horizontal = 32.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LuminaPixelWordmark(Modifier.width(212.dp).height(42.dp))
+            LuminaPixelWordmark(Modifier.width(101.dp).height(22.dp))
             Spacer(Modifier.weight(1f))
-            OmarchyTextButton(onClick = onShare, modifier = Modifier.height(48.dp)) {
+            OmarchyTextButton(
+                onClick = onShare,
+                modifier = Modifier.height(48.dp),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) {
                 Icon(Icons.Outlined.Share, null, Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
                 androidx.compose.material3.Text("Share this computer")
-            }
-            if (onSearch != null) {
-                IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Search, contentDescription = "Find a computer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.ContactPage, contentDescription = "Address book", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
