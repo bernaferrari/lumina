@@ -38,6 +38,7 @@ class UnifiedHomeLayoutTest {
                             if (desktopLayout) {
                                 OmarchyDesktopHeader(
                                     onShare = { calls.add("share") },
+                                    onOpenAddressBook = { calls.add("address-book") },
                                     onOpenSettings = { calls.add("settings") },
                                 )
                             }
@@ -92,6 +93,7 @@ class UnifiedHomeLayoutTest {
                     val add = scene.nodes().first { it.hasLabel("Add computer") }
                     assertTrue(add.boundsInRoot.right > width - 320f, "Desktop add action aligns with the list edge")
                     assertTrue(add.boundsInRoot.top < 240f, "Desktop add action sits beside the Computers heading")
+                    assertTrue(scene.nodes().any { it.hasLabel("Address book") }, "Desktop retains access to the address book")
                 }
                 row.config[SemanticsActions.OnClick].action!!.invoke()
                 assertEquals(listOf("studio"), calls)
