@@ -1,0 +1,356 @@
+package com.luminaflex.ui.components.session
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.luminaflex.engine.protocol.*
+import com.luminaflex.ui.res.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+
+internal class WindowPickerState {
+    var feedback by mutableStateOf<String?>(null)
+    var pendingAddress by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+    var order by mutableStateOf(emptyList<String>())
+    val list = LazyListState()
+}
+
+/** One virtualized, title-first view works as a phone picker or a desktop sidebar. */
+@Composable
+internal fun CompanionWindowPicker(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    invoke: (DesktopCompanionAction) -> Unit,
+    onClose: () -> Unit,
+    onFocused: () -> Unit = {},
+    onArrange: () -> Unit = {},
+    onSelectionPending: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    state: WindowPickerState = remember(snapshot.generation) {
+        WindowPickerState()
+    },
+) {
+    val fineWaiting = stringResource(Res.string.fine_waiting)
+    val fineWindowGone = stringResource(Res.string.fine_window_gone)
+    val fineControlsUnavailable = stringResource(Res.string.fine_controls_unavailable)
+    val fineUnconfirmed = stringResource(Res.string.fine_unconfirmed)
+    val fineWindows = stringResource(Res.string.fine_windows)
+    val fineCloseWindows = stringResource(Res.string.fine_close_windows)
+    val fineFindWindow = stringResource(Res.string.fine_find_window)
+    val fineNoWindows = stringResource(Res.string.fine_no_windows)
+    val fineNoMatches = stringResource(Res.string.fine_no_matches)
+    val fineArrange = stringResource(Res.string.fine_arrange)
+    var query by state::query
+    var order by state::order
+    val currentOrder = stableWindowOrder(order, snapshot.windows)
+    SideEffect { if (order != currentOrder) order = currentOrder }
+    val groups = windowPickerGroups(snapshot, currentOrder, query)
+    val candidates = groups.flatMap { it.windows }
+    var highlighted by remember(snapshot.generation) { mutableStateOf<String?>(null) }
+    var pending by state::pendingAddress
+    var feedback by state::feedback
+    val latestSnapshot by rememberUpdatedState(snapshot)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestInvoke by rememberUpdatedState(invoke)
+    val latestFocused by rememberUpdatedState(onFocused)
+    val latestPending by rememberUpdatedState(onSelectionPending)
+    val list = state.list
+    val scope = rememberCoroutineScope()
+    fun select(address: String) {
+        val action = windowFocusAction(latestSnapshot, address, latestEnabled) ?: return
+        if (pending == address) return
+        if (latestSnapshot.windows.any { it.address == address && it.focused }) {
+            latestFocused()
+            return
+        }
+        pending = address
+        latestPending(true)
+        feedback = fineWaiting
+        latestInvoke(action)
+    }
+    LaunchedEffect(snapshot, enabled) {
+        val address = pending ?: return@LaunchedEffect
+        when {
+            snapshot.windows.none { it.address == address } -> {
+                pending = null
+                feedback = fineWindowGone
+            }
+            !enabled -> {
+                pending = null
+                feedback = fineControlsUnavailable
+            }
+            snapshot.windows.any { it.address == address && it.focused } -> {
+                pending = null
+                feedback = null
+                latestFocused()
+            }
+        }
+    }
+    LaunchedEffect(pending) {
+        latestPending(pending != null)
+        if (pending != null) {
+            delay(5_000)
+            pending = null
+            feedback = fineUnconfirmed
+        }
+    }
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                fineWindows,
+                Modifier.weight(1f),
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+            )
+            Text(snapshot.windows.distinctBy { it.address }.size.toString(), style = MaterialTheme.typography.labelMedium)
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, fineCloseWindows) }
+        }
+        OutlinedTextField(
+            query,
+            {
+                query = it
+                highlighted = null
+            },
+            placeholder = { Text(fineFindWindow, style = MaterialTheme.typography.bodySmall) },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            shape = RoundedCornerShape(3.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp).onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionDown, Key.DirectionUp -> {
+                        val old = candidates.indexOfFirst { it.address == highlighted }
+                        val index = if (event.key == Key.DirectionDown) {
+                            (old + 1).coerceAtMost(candidates.lastIndex)
+                        } else if (old < 0) {
+                            candidates.lastIndex
+                        } else {
+                            (old - 1).coerceAtLeast(0)
+                        }
+                        candidates.getOrNull(index)?.let { candidate ->
+                            highlighted = candidate.address
+                            val precedingGroups = groups.indexOfFirst { g -> g.workspaceId == candidate.workspaceId }
+                            scope.launch { list.scrollToItem(index + precedingGroups + 1) }
+                        }
+                        true
+                    }
+                    Key.Enter -> {
+                        highlighted?.let(::select)
+                        true
+                    }
+                    Key.Escape -> {
+                        onClose()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        )
+        feedback?.let {
+            Text(it, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        }
+        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+            if (groups.isEmpty()) {
+                item {
+                    Text(
+                        if (query.isBlank()) fineNoWindows else fineNoMatches,
+                        Modifier.padding(vertical = 20.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            groups.forEach { group ->
+                item(key = "workspace:${group.workspaceId}") {
+                    TextButton(
+                        onClick = {
+                            latestInvoke(DesktopCompanionAction("workspace", group.workspaceId.toString()).scopedTo(latestSnapshot))
+                        },
+                        enabled = enabled && snapshot.workspaces.any { it.id == group.workspaceId },
+                        modifier = Modifier.fillMaxWidth().padding(
+                            top = 12.dp,
+                        ).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .025f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant).heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            "${group.workspaceId}  ${group.name}",
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(group.windows.size.toString(), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                items(group.windows, key = { "${snapshot.generation}:${it.address}" }) { window ->
+                    PickerWindowRow(
+                        window,
+                        snapshot,
+                        enabled,
+                        window.address == highlighted,
+                        window.address == pending,
+                        onFocus = { highlighted = window.address },
+                        onSelect = { select(window.address) },
+                        invoke = invoke,
+                        compact = compact,
+                        groupLast = window.address == group.windows.lastOrNull()?.address,
+                    )
+                }
+            }
+        }
+        HorizontalDivider()
+        TextButton(onClick = onArrange, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(fineArrange) }
+    }
+}
+
+@Composable
+private fun PickerWindowRow(
+    window: DesktopCompanionWindow,
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    highlighted: Boolean,
+    pending: Boolean,
+    onFocus: () -> Unit,
+    onSelect: () -> Unit,
+    invoke: (DesktopCompanionAction) -> Unit,
+    compact: Boolean,
+    groupLast: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
+    val title = window.title.ifBlank { window.app.ifBlank { "Untitled window" } }
+    Row(
+        Modifier.fillMaxWidth().background(if (window.focused) colors.primary.copy(alpha = .14f) else colors.surface)
+            .drawBehind {
+                val line = colors.outlineVariant
+                drawLine(line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
+                drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx())
+                drawLine(
+                    line.copy(alpha = if (groupLast) line.alpha else .12f),
+                    Offset(if (groupLast) 0f else 46.dp.toPx(), size.height),
+                    Offset(size.width, size.height),
+                    1.dp.toPx(),
+                )
+                if (window.focused) {
+                    drawLine(
+                        colors.primary,
+                        Offset(1.dp.toPx(), 12.dp.toPx()),
+                        Offset(
+                            1.dp.toPx(),
+                            size.height - 12.dp.toPx(),
+                        ),
+                        2.dp.toPx(),
+                    )
+                }
+            }
+            .then(if (highlighted) Modifier.border(1.dp, colors.primary) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = if (compact) 60.dp else 65.dp).onFocusChanged { if (it.isFocused) onFocus() }
+                .clickable(enabled = enabled, role = Role.Button, onClick = onSelect).padding(horizontal = 9.dp, vertical = 6.dp)
+                .semantics {
+                    contentDescription = "Open $title, ${window.app}"
+                    selected = window.focused
+                    if (pending) stateDescription = "Waiting for computer"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+            Surface(
+                color = colors.primary.copy(alpha = .07f),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = .20f)),
+                modifier = Modifier.size(if (compact) 28.dp else 33.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (icon !=
+                        null
+                    ) {
+                        Image(icon, null, Modifier.size(20.dp))
+                    } else {
+                        Icon(
+                            when (window.app.lowercase()) {
+                                "ghostty", "terminal", "kitty", "foot" -> Icons.Rounded.Terminal
+                                "neovim", "code" -> Icons.Rounded.Code
+                                "notes", "obsidian" -> Icons.Rounded.Description
+                                else -> Icons.Rounded.CropSquare
+                            },
+                            null,
+                            Modifier.size(18.dp),
+                            tint = colors.primary,
+                        )
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    title,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    window.app.ifBlank { "Window" },
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (pending) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else if (window.focused && !compact) {
+                Icon(Icons.Rounded.Check, "Current window", Modifier.size(16.dp), tint = colors.primary)
+            }
+        }
+        Box {
+            IconButton(onClick = { options = true }, enabled = enabled) { Icon(Icons.Rounded.MoreHoriz, "Options for $title") }
+            DropdownMenu(options, { options = false }) {
+                DropdownMenuItem(text = { Text("Open window") }, onClick = {
+                    options = false
+                    onSelect()
+                })
+                if ("move_window_to_workspace" in snapshot.capabilities) {
+                    snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
+                        DropdownMenuItem(text = { Text("Move to ${workspace.name.ifBlank { "Workspace ${workspace.id}" }}") }, onClick = {
+                            options = false
+                            companionMoveAction(snapshot, enabled, window.address, workspace.id)?.let { invoke(it.scopedTo(snapshot)) }
+                        })
+                    }
+                }
+                if ("window_state" in snapshot.capabilities) {
+                    DropdownMenuItem(text = { Text(if (window.floating) "Tile window" else "Float window") }, onClick = {
+                        options = false
+                        companionWindowStateAction(snapshot, enabled, "floating_window", window.address)?.let {
+                            invoke(it.scopedTo(snapshot))
+                        }
+                    })
+                }
+            }
+        }
+    }
+}

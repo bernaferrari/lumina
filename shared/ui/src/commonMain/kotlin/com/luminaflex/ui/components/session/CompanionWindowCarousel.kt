@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,19 +12,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionRevision
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal fun carouselWindows(snapshot: DesktopCompanionSnapshot): List<DesktopCompanionWindow> {
@@ -112,170 +107,103 @@ internal fun observeCarouselFocusRequest(
     return CarouselFocusObservation.WAITING
 }
 
-/** Square window tiles; a user fling focuses once, host updates never echo input. */
+/** A readable current-window strip. Browsing never crosses a workspace boundary. */
 @Composable
 internal fun CompanionWindowCarousel(
     snapshot: DesktopCompanionSnapshot,
     enabled: Boolean,
     invoke: (DesktopCompanionAction) -> Unit,
     unavailableReason: String? = null,
+    onOverview: () -> Unit = {},
 ) {
-    val windows = carouselWindows(snapshot)
-    if (windows.isEmpty()) {
-        Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
-            Text("No open windows", style = MaterialTheme.typography.bodySmall)
-        }
-        return
-    }
-    val focusedPage = windows.indexOfFirst { it.focused }.coerceAtLeast(0)
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+    var order by remember(snapshot.generation) { mutableStateOf(emptyList<String>()) }
+    val currentOrder = stableWindowOrder(order, snapshot.windows)
+    SideEffect { if (order != currentOrder) order = currentOrder }
+    val workspace = snapshot.workspaces.firstOrNull { it.active }?.id ?: snapshot.windows.firstOrNull { it.focused }?.workspaceId
+    val windows = currentOrder.mapNotNull { id -> snapshot.windows.firstOrNull { it.address == id && it.workspaceId == workspace } }
+    val current = windows.indexOfFirst { it.focused }
+    val focused = windows.getOrNull(current)
+    val latestSnapshot by rememberUpdatedState(snapshot)
+    val latestOrder by rememberUpdatedState(currentOrder)
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestInvoke by rememberUpdatedState(invoke)
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(
-            onClick = { carouselDirection(snapshot, enabled, false)?.let(invoke) },
-            enabled = carouselDirection(snapshot, enabled, false) != null,
-            modifier = Modifier.semantics {
-                if (carouselDirection(snapshot, enabled, false) == null && unavailableReason != null) {
-                    stateDescription = "Unavailable: $unavailableReason"
-                }
-            },
+            onClick = { adjacentWindowAction(latestSnapshot, latestOrder, -1, latestEnabled)?.let(latestInvoke) },
+            enabled = adjacentWindowAction(snapshot, currentOrder, -1, enabled) != null,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Focus window left")
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous window in this workspace")
         }
-        key(snapshot.workspaces.firstOrNull { it.active }?.id) {
-            val pager = rememberPagerState(initialPage = focusedPage, pageCount = { windows.size })
-            val scope = rememberCoroutineScope()
-            val dragging by pager.interactionSource.collectIsDraggedAsState()
-            val latestWindows by rememberUpdatedState(windows)
-            val latestEnabled by rememberUpdatedState(enabled)
-            val latestInvoke by rememberUpdatedState(invoke)
-            val latestSnapshot by rememberUpdatedState(snapshot)
-            var requestSequence by remember { mutableStateOf(0L) }
-            var pendingRequest by remember { mutableStateOf<CarouselFocusRequest?>(null) }
-            var userScroll by remember { mutableStateOf(false) }
-            val confirmedFocusedAddress = windows.firstOrNull { it.focused }?.address
-
-            fun beginFocusRequest(address: String) {
-                if (!latestEnabled) return
-                if (pendingRequest?.targetAddress == address) return
-                requestSequence += 1L
-                val request = CarouselFocusRequest(
-                    actionId = "carousel-focus-$requestSequence",
-                    targetAddress = address,
-                    focusedAddressAtRequest = latestSnapshot.windows.firstOrNull { it.focused }?.address,
-                    revisionAtRequest = latestSnapshot.revisionToken,
-                )
-                pendingRequest = request
-                latestInvoke(request.action())
-            }
-
-            // Geometry changes must not retarget a gesture or trigger a second snap.
-            // Wait for a matching host observation, rejection, or disappearance,
-            // then follow the host's confirmed focus.
-            LaunchedEffect(
-                confirmedFocusedAddress,
-                snapshot.revision,
-                snapshot.generation,
-                enabled,
-                pendingRequest?.actionId,
-                windows.map { it.address },
+        Surface(
+            onClick = onOverview,
+            shape = RoundedCornerShape(2.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
+            modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                .pointerInput(snapshot.generation, workspace) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val before = latestSnapshot
+                        val beforeOrder = latestOrder
+                        var distance = 0f
+                        var cancelled = false
+                        var dragging = false
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1) cancelled = true
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || change.isConsumed) cancelled = true
+                            if (change != null) {
+                                distance = change.position.x - down.position.x
+                                if (kotlin.math.abs(distance) > viewConfiguration.touchSlop && !cancelled) {
+                                    dragging = true
+                                    change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                        if (dragging &&
+                            !cancelled &&
+                            kotlin.math.abs(distance) >= 48.dp.toPx() &&
+                            latestEnabled &&
+                            latestSnapshot.generation == before.generation
+                        ) {
+                            adjacentWindowAction(before, beforeOrder, if (distance < 0) 1 else -1, true)?.let { action ->
+                                if (latestSnapshot.windows.any { it.address == action.target }) latestInvoke(action)
+                            }
+                        }
+                    }
+                }.semantics {
+                    contentDescription = "Choose a window"
+                    if (!enabled && unavailableReason != null) stateDescription = unavailableReason
+                },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val request = pendingRequest
-                val observation = request?.let { observeCarouselFocusRequest(it, snapshot, enabled) }
-                if (request != null && observation != CarouselFocusObservation.WAITING) {
-                    // Match by action identity so an old effect cannot clear a
-                    // newer gesture aimed at another window.
-                    if (pendingRequest?.actionId == request.actionId) pendingRequest = null
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        focused?.title?.ifBlank { focused.app } ?: "Choose a window",
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        focused?.app ?: if (windows.isEmpty()) "No windows in this workspace" else "${windows.size} windows",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
                 }
-                if (request == null || observation != CarouselFocusObservation.WAITING) {
-                    snapshotFlow { !pager.isScrollInProgress && !userScroll }.first { it }
-                    val target = latestWindows.indexOfFirst { it.focused }.coerceAtLeast(0)
-                    if (pager.currentPage != target || abs(pager.currentPageOffsetFraction) > .02f) {
-                        pager.animateScrollToPage(target)
-                    }
-                }
-            }
-            LaunchedEffect(pager) {
-                snapshotFlow { Triple(dragging, pager.isScrollInProgress, pager.settledPage) }.collect { (dragged, scrolling, page) ->
-                    if (dragged) userScroll = true
-                    if (!dragged && !scrolling && userScroll) {
-                        userScroll = false
-                        latestWindows.getOrNull(page)?.let { window ->
-                            if (!window.focused) beginFocusRequest(window.address)
-                        }
-                    }
-                }
-            }
-            BoxWithConstraints(Modifier.weight(1f)) {
-                HorizontalPager(
-                    state = pager,
-                    pageSize = PageSize.Fixed(56.dp),
-                    contentPadding = PaddingValues(horizontal = ((maxWidth - 56.dp) / 2).coerceAtLeast(0.dp)),
-                    pageSpacing = 10.dp,
-                    userScrollEnabled = enabled,
-                    flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                    key = { windows[it].address },
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                ) { page ->
-                    val window = windows[page]
-                    val centered = window.address == (pendingRequest?.targetAddress ?: confirmedFocusedAddress)
-                    Surface(
-                        onClick = {
-                            if (!window.focused) beginFocusRequest(window.address)
-                            scope.launch { pager.animateScrollToPage(page) }
-                        },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (centered) colors.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent,
-                        modifier = Modifier.size(56.dp).graphicsLayer {
-                            val proximity = (1f - abs(pager.currentPage - page + pager.currentPageOffsetFraction)).coerceIn(0f, 1f)
-                            scaleX = .88f + .12f * proximity
-                            scaleY = scaleX
-                            alpha = .65f + .35f * proximity
-                        }.drawWithContent {
-                            drawContent()
-                            if (centered) {
-                                drawRoundRect(
-                                    colors.primary,
-                                    Offset((size.width - 18.dp.toPx()) / 2f, size.height - 3.dp.toPx()),
-                                    Size(18.dp.toPx(), 2.dp.toPx()),
-                                    CornerRadius(1.dp.toPx()),
-                                )
-                            }
-                        }.semantics {
-                            contentDescription = "${companionWindowLabel(window)}: ${window.title}"
-                            selected = window.focused
-                            stateDescription = when {
-                                window.focused -> "Focused window"
-                                !enabled && unavailableReason != null -> "Unavailable: $unavailableReason"
-                                else -> "Tap to focus"
-                            }
-                        },
-                    ) {
-                        Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
-                            if (window.icon != null) {
-                                WindowStoryIcon(window, Modifier.size(28.dp))
-                            } else {
-                                Text(
-                                    companionWindowLabel(window).take(1),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = colors.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
+                if (current >= 0) Text("${current + 1} / ${windows.size}", style = MaterialTheme.typography.labelSmall)
             }
         }
         IconButton(
-            onClick = { carouselDirection(snapshot, enabled, true)?.let(invoke) },
-            enabled = carouselDirection(snapshot, enabled, true) != null,
-            modifier = Modifier.semantics {
-                if (carouselDirection(snapshot, enabled, true) == null && unavailableReason != null) {
-                    stateDescription = "Unavailable: $unavailableReason"
-                }
-            },
+            onClick = { adjacentWindowAction(latestSnapshot, latestOrder, 1, latestEnabled)?.let(latestInvoke) },
+            enabled = adjacentWindowAction(snapshot, currentOrder, 1, enabled) != null,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Focus window right")
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next window in this workspace")
         }
     }
 }

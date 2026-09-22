@@ -1,0 +1,126 @@
+package com.luminaflex.ui.components.session
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import com.luminaflex.engine.sunshine.SunshineInputEvent
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
+
+internal enum class RemoteModifier(val label: String, val code: Int) {
+    Ctrl("Ctrl", 0xA2),
+    Super("Super", 0x5B),
+    Alt("Alt", 0xA4),
+    Shift("Shift", 0xA0),
+}
+
+/** Selection is local. Modifiers are only held on the host for one balanced key batch. */
+internal data class RemoteKeySelection(val modifiers: Set<RemoteModifier> = emptySet(), val sticky: Boolean = false) {
+    fun toggle(modifier: RemoteModifier) = copy(
+        modifiers = if (modifier in modifiers) modifiers - modifier else modifiers + modifier,
+    )
+    fun afterKey() = if (sticky) this else copy(modifiers = emptySet())
+    fun chord(code: Int) = streamKeyChord(code, RemoteModifier.entries.filter { it in modifiers }.map { it.code }.toSet())
+}
+
+/** Literal keys, not compositor navigation. The platform IME still owns text entry. */
+@Composable
+internal fun RemoteKeyAccessory(
+    resetKey: Any?,
+    enabled: Boolean,
+    onChord: (List<SunshineInputEvent>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fineModifierOptions = stringResource(Res.string.fine_modifier_options)
+    val fineKeepModifiers = stringResource(Res.string.fine_keep_modifiers)
+    val fineModifierHint = stringResource(Res.string.fine_modifier_hint)
+    var selection by remember(resetKey) { mutableStateOf(RemoteKeySelection()) }
+    var functions by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused, enabled) {
+        if (!windowFocused || !enabled) selection = selection.copy(modifiers = emptySet())
+    }
+    fun send(code: Int) {
+        if (!enabled) return
+        onChord(selection.chord(code))
+        selection = selection.afterKey()
+    }
+    Column(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            RemoteModifier.entries.forEach { key ->
+                RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) { selection = selection.toggle(key) }
+            }
+            RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
+            RemoteAccessoryKey("Tab", "Tab", enabled) { send(0x09) }
+            RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            listOf(
+                Triple("←", "Arrow left", 0x25),
+                Triple("↓", "Arrow down", 0x28),
+                Triple("↑", "Arrow up", 0x26),
+                Triple("→", "Arrow right", 0x27),
+                Triple("⌫", "Backspace", 0x08),
+                Triple("↵", "Enter", 0x0D),
+            ).forEach { (label, name, code) ->
+                RemoteAccessoryKey(label, name, enabled, modifier = Modifier.weight(1f)) { send(code) }
+            }
+        }
+        if (functions) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf("Home" to 0x24, "End" to 0x23, "PgUp" to 0x21, "PgDn" to 0x22, "Delete" to 0x2E).forEach { (label, code) ->
+                    RemoteAccessoryKey(label, label, enabled) { send(code) }
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                (1..12).forEach { number -> RemoteAccessoryKey("F$number", "F$number", enabled) { send(0x6F + number) } }
+            }
+            TextButton(onClick = { options = !options }, modifier = Modifier.heightIn(min = 48.dp)) { Text(fineModifierOptions) }
+            if (options) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fineKeepModifiers, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        selection.sticky,
+                        { selection = selection.copy(sticky = it, modifiers = emptySet()) },
+                        modifier = Modifier.semantics { contentDescription = fineKeepModifiers },
+                    )
+                }
+                Text(fineModifierHint, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteAccessoryKey(
+    label: String,
+    name: String,
+    enabled: Boolean,
+    selected: Boolean? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RectangleShape,
+        modifier = modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics {
+            contentDescription = name
+            if (selected != null) this.selected = selected
+        },
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (selected == true) colors.primary.copy(alpha = 0.18f) else colors.onSurface.copy(alpha = 0.05f),
+            contentColor = if (selected == true) colors.primary else colors.onSurface,
+        ),
+    ) { Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}

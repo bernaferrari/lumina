@@ -35,6 +35,7 @@ internal fun CompanionStreamControls(
     onOverview: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    onChord: (List<SunshineInputEvent>) -> Unit = { events -> events.forEach(onInput) },
 ) {
     var keyboard by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
@@ -120,7 +121,7 @@ internal fun CompanionStreamControls(
             }
         }
     }
-    CompanionStreamKeyboard(visible = keyboard && enabled, onDismiss = { keyboard = false }, onInput = onInput)
+    CompanionStreamKeyboard(visible = keyboard && enabled, onDismiss = { keyboard = false }, onInput = onInput, onChord = onChord)
     if (help) {
         AlertDialog(
             onDismissRequest = { help = false },

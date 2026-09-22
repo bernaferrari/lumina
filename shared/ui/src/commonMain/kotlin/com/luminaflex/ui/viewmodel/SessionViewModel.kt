@@ -1584,7 +1584,7 @@ class SessionViewModel(
             // Every mutating action is scoped to the exact desktop snapshot the
             // user acted on. The host can then reject a stale target instead of
             // applying a gesture to a replacement window/workspace.
-            val request = action.scopedTo(before ?: return@action).copy(
+            val request = (if (action.revisionToken != null) action else action.scopedTo(before ?: return@action)).copy(
                 actionId = action.actionId ?: "ui-action-$sequence",
             )
             reduce {

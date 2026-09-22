@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
@@ -138,17 +140,30 @@ internal fun CompanionLiveRemote(
     unavailableReason: String? = null,
     onOverview: () -> Unit = {},
     modifier: Modifier = Modifier,
+    hideWindowStrip: Boolean = false,
+    interactionsBlocked: Boolean = false,
+    immersive: Boolean = false,
+    onExitImmersive: () -> Unit = {},
+    onEnterImmersive: () -> Unit = {},
+    videoSurface: (@Composable () -> Unit)? = null,
+    onEnableVideo: () -> Unit = onRetry,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     var keyboard by remember { mutableStateOf(false) }
-    var keyboardDraft by remember { mutableStateOf("") }
+    val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
+    val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: "desktop"
+    val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(immersive) {
+        controlsExpanded = !immersive
+        keyboard = false
+    }
     val colors = MaterialTheme.colorScheme
     val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
     val keyboardGate = streamKeyboardGate(
-        sessionInputEnabled = enabled,
+        sessionInputEnabled = enabled && !interactionsBlocked,
         controllerAvailable = controller != null,
         streamLive = live,
         videoWanted = videoWanted,
@@ -168,14 +183,23 @@ internal fun CompanionLiveRemote(
     LaunchedEffect(keyboardGate.enabled, videoWanted) {
         if (!keyboardGate.enabled) {
             keyboard = false
-            keyboardDraft = ""
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier)) {
+    BoxWithConstraints(
+        modifier.onPreviewKeyEvent { event ->
+            if (keyboard && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                keyboard = false
+                true
+            } else {
+                false
+            }
+        }.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier),
+    ) {
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.clip(RoundedCornerShape(12.dp)).background(colors.background)
+                videoModifier.padding(if (immersive) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
+                    .border(1.dp, colors.outlineVariant).background(androidx.compose.ui.graphics.Color(0xFF0C1118))
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
                         contentDescription = "Remote desktop video"
@@ -214,7 +238,8 @@ internal fun CompanionLiveRemote(
                         )
                     }
                 }
-                if (!live) {
+                videoSurface?.invoke()
+                if (!live && videoSurface == null) {
                     Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
                         Column(
                             Modifier.fillMaxSize().padding(24.dp),
@@ -223,6 +248,16 @@ internal fun CompanionLiveRemote(
                         ) {
                             val failure = error ?: stream.error
                             when {
+                                !videoWanted -> {
+                                    Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(28.dp))
+                                    Text("Video is off", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "You can still switch windows and use desktop actions.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    TextButton(onClick = onEnableVideo) { Text("Turn on video") }
+                                }
                                 pairing -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                     Text("Waiting for pairing…")
@@ -273,55 +308,64 @@ internal fun CompanionLiveRemote(
                         },
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
-                        onClick = { controlsExpanded = true },
+                        onClick = {
+                            controlsExpanded = true
+                            if (immersive) onExitImmersive()
+                        },
                         shape = RoundedCornerShape(8.dp),
                         color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.KeyboardArrowUp, "Show window controls", Modifier.size(22.dp))
+                            Icon(
+                                if (immersive) Icons.Rounded.FullscreenExit else Icons.Rounded.KeyboardArrowUp,
+                                if (immersive) "Exit full screen" else "Show window controls",
+                                Modifier.size(22.dp),
+                            )
                         }
                     }
                 }
             }
         }
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
-            Column(dockModifier) {
+            Column(dockModifier, horizontalAlignment = Alignment.CenterHorizontally) {
                 AnimatedVisibility(
-                    visible = controlsExpanded && !keyboard,
+                    visible = controlsExpanded && !keyboard && !hideWindowStrip,
                     enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
                     exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
                 ) {
                     Column {
-                        CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason)
+                        CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
                 }
-                HorizontalDivider(color = colors.onSurface.copy(alpha = 0.10f))
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    Modifier.widthIn(max = 550.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp)).background(colors.surface).heightIn(min = 48.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Dashboard, "Windows", Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Windows")
+                        Text("Windows", color = colors.onSurface)
                     }
-                    IconButton(onClick = { controlsExpanded = !controlsExpanded }) {
-                        Icon(
-                            if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                            if (controlsExpanded) "Hide window controls" else "Show window controls",
-                            tint = colors.onSurface,
-                        )
+                    TextButton(onClick = onEnterImmersive, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.Fullscreen, null, Modifier.size(18.dp), tint = colors.onSurface)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Full screen", color = colors.onSurface)
                     }
-                    IconButton(
+                    TextButton(
                         onClick = { keyboard = true },
                         enabled = keyboardGate.enabled,
                         modifier = Modifier.semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
-                    ) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
+                    ) {
+                        Icon(Icons.Rounded.Keyboard, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Keyboard", color = if (keyboardGate.enabled) colors.onSurface else colors.onSurface.copy(alpha = .4f))
+                    }
                 }
             }
         }
@@ -329,7 +373,10 @@ internal fun CompanionLiveRemote(
             CompanionStreamKeyboard(
                 visible = streamKeyboardVisibility(keyboard, keyboardGate),
                 draft = keyboardDraft,
-                onDraftChange = { keyboardDraft = it },
+                onDraftChange = {
+                    if (keyboardDrafts.size >= 32 && keyboardTarget !in keyboardDrafts) keyboardDrafts.remove(keyboardDrafts.keys.first())
+                    keyboardDrafts[keyboardTarget] = it
+                },
                 onPaste = if (keyboardGate.enabled &&
                     "paste_text" in snapshot.capabilities
                 ) {
@@ -339,9 +386,11 @@ internal fun CompanionLiveRemote(
                 },
                 onDismiss = { keyboard = false },
                 onInput = { controller?.sendInput(it) },
+                onChord = { controller?.sendInputs(it) },
+                targetKey = Pair(snapshot.generation, keyboardTarget),
             )
         }
-        val layout = companionRemoteLayout(maxWidth, maxHeight)
+        val layout = if (keyboard) companionRemoteLayout(maxWidth, maxHeight) else CompanionRemoteLayout.STACKED
         val panel: @Composable () -> Unit = {
             if (layout == CompanionRemoteLayout.SPLIT) {
                 Row(
@@ -354,7 +403,7 @@ internal fun CompanionLiveRemote(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         keyboardPanel()
-                        if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) {
+                        if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
                             dock(Modifier.fillMaxWidth().weight(1f))
                         }
                     }
@@ -362,7 +411,7 @@ internal fun CompanionLiveRemote(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     keyboardPanel()
-                    if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) {
+                    if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
                         dock(Modifier.fillMaxWidth())
                     }
                 }
@@ -370,7 +419,7 @@ internal fun CompanionLiveRemote(
         }
         CompanionRemoteSurfaceLayout(
             layout = layout,
-            videoWanted = videoWanted,
+            videoWanted = true,
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
             modifier = Modifier.fillMaxSize(),

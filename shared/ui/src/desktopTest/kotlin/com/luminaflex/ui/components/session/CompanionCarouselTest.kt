@@ -14,7 +14,7 @@ import kotlin.test.*
 class CompanionCarouselTest {
     private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
 
-    @Test fun desktopFocusCentersSquareTileWithoutSendingFocusBack() {
+    @Test fun confirmedWindowTitleAndExactNeighborDoNotEchoHostUpdates() {
         var snapshot by mutableStateOf(
             DesktopCompanionSnapshot(
                 schema = 1,
@@ -42,7 +42,10 @@ class CompanionCarouselTest {
         fun all() = scene.semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
         try {
             settle()
-            fun focusedTile() = all().single { it.config.getOrNull(SemanticsProperties.Selected) == true }
+            fun focusedTile() = all().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Choose a window") ==
+                    true
+            }
             assertEquals(195f, focusedTile().boundsInRoot.center.x, 1f, "Focus stays centered even when two windows share the monitor")
             snapshot = snapshot.copy(workspaceViewport = DesktopCompanionViewport(400, 0, 1200, 600))
             settle()
@@ -50,14 +53,17 @@ class CompanionCarouselTest {
             focusedTile().config[SemanticsActions.OnClick].action!!.invoke()
             settle()
             assertTrue(actions.isEmpty(), "Tapping the focused app must not resend focus")
-            val arrow = all().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Focus window right") == true }
+            val arrow = all().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Next window in this workspace") ==
+                    true
+            }
             arrow.config[SemanticsActions.OnClick].action!!.invoke()
-            assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:focus_right")), actions)
+            assertEquals(listOf(DesktopCompanionAction("focus_window", "b")), actions)
             snapshot = snapshot.copy(windows = snapshot.windows.map { it.copy(focused = it.address == "b") })
             settle()
-            val tile = all().single { it.config.getOrNull(SemanticsProperties.Selected) == true }
-            assertEquals(56f, tile.boundsInRoot.width, .1f)
-            assertEquals(tile.boundsInRoot.width, tile.boundsInRoot.height, .1f)
+            val tile = focusedTile()
+            assertTrue(tile.boundsInRoot.width > 200f, "The title needs room to be readable")
+            assertTrue(tile.boundsInRoot.height >= 48f)
             assertEquals(195f, tile.boundsInRoot.center.x, 1f)
             assertEquals(1, actions.size, "Host focus synchronization must not send a second focus action")
         } finally {

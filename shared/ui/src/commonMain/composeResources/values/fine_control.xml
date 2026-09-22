@@ -1,0 +1,23 @@
+<resources>
+    <string name="fine_text_requested">Text requested. Check the result on your computer.</string>
+    <string name="fine_remote_keyboard">Remote keyboard</string>
+    <string name="fine_keyboard">Keyboard</string>
+    <string name="fine_hide_text">Hide text</string>
+    <string name="fine_compose_text">Send text…</string>
+    <string name="fine_text_to_send">Text to send</string>
+    <string name="fine_text_hint">Nothing is sent until you choose Send text. Enter above sends only the Enter key.</string>
+    <string name="fine_send_text">Send text</string>
+    <string name="fine_waiting">Waiting for computer…</string>
+    <string name="fine_window_gone">That window is no longer available.</string>
+    <string name="fine_controls_unavailable">Window controls are unavailable.</string>
+    <string name="fine_unconfirmed">The computer has not confirmed the window. Try again.</string>
+    <string name="fine_windows">Windows</string>
+    <string name="fine_close_windows">Close windows</string>
+    <string name="fine_find_window">Find a window</string>
+    <string name="fine_no_windows">No open windows</string>
+    <string name="fine_no_matches">No matching windows. Try an app or workspace name.</string>
+    <string name="fine_arrange">Arrange windows…</string>
+    <string name="fine_modifier_options">Modifier options</string>
+    <string name="fine_keep_modifiers">Keep modifiers selected</string>
+    <string name="fine_modifier_hint">Selected keys clear when you leave this keyboard or change windows.</string>
+</resources>

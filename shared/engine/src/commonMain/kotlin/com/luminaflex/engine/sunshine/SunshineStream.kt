@@ -60,6 +60,7 @@ expect class SunshineStreamController() {
     fun start(request: SunshineStreamRequest)
     fun stop()
     fun sendInput(event: SunshineInputEvent)
+    fun sendInputs(events: List<SunshineInputEvent>)
     fun close()
 }
 

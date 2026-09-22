@@ -1,29 +1,21 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
@@ -40,7 +32,7 @@ internal fun streamKeyChord(keyCode: Int, modifiers: Set<Int> = emptySet()): Lis
 
 /** Encode one bounded Unicode submission for the native Sunshine input path. */
 internal fun streamTextSubmission(text: String): List<SunshineInputEvent> = when {
-    text.isEmpty() -> streamKeyChord(0x0D)
+    text.isEmpty() -> emptyList()
     text.encodeToByteArray().size > 16 * 1024 -> emptyList()
     else -> listOf(SunshineInputEvent.Text(text))
 }
@@ -115,7 +107,7 @@ internal enum class StreamKeyboardFocusAction {
 internal fun streamKeyboardFocusAction(visible: Boolean, textEntryAvailable: Boolean): StreamKeyboardFocusAction =
     if (visible && textEntryAvailable) StreamKeyboardFocusAction.Request else StreamKeyboardFocusAction.Clear
 
-/** Inline composer above the IME. The remote remains visible and interactive. */
+/** Literal key accessories and an explicit local text composer above the native IME. */
 @Composable
 internal fun CompanionStreamKeyboard(
     visible: Boolean,
@@ -124,179 +116,95 @@ internal fun CompanionStreamKeyboard(
     onPaste: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onInput: (SunshineInputEvent) -> Unit,
+    onChord: (List<SunshineInputEvent>) -> Unit = { events -> events.forEach(onInput) },
+    targetKey: Any? = null,
 ) {
+    val fineTextRequested = stringResource(Res.string.fine_text_requested)
+    val fineRemoteKeyboard = stringResource(Res.string.fine_remote_keyboard)
+    val fineKeyboard = stringResource(Res.string.fine_keyboard)
+    val fineHideText = stringResource(Res.string.fine_hide_text)
+    val fineComposeText = stringResource(Res.string.fine_compose_text)
+    val fineTextToSend = stringResource(Res.string.fine_text_to_send)
+    val fineTextHint = stringResource(Res.string.fine_text_hint)
+    val fineSendText = stringResource(Res.string.fine_send_text)
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    // Every Sunshine controller has a bounded native Unicode path. Host
-    // semantic paste remains preferred when advertised because it preserves
-    // multiline clipboard behavior for native Wayland apps.
-    val textEntryAvailable = true
-    var focused by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<StreamKeyboardFeedback?>(null) }
-    val enterSent = stringResource(Res.string.companion_enter_sent)
-    val textInputRequested = stringResource(
-        if (onPaste != null) Res.string.companion_text_paste_requested else Res.string.companion_text_input_requested,
-    )
-    val textInputFocused = stringResource(
-        if (onPaste != null) Res.string.companion_text_paste_focused else Res.string.companion_text_input_focused,
-    )
-    val textInputNotFocused = stringResource(
-        if (onPaste != null) {
-            Res.string.companion_keyboard_text_paste_not_focused
-        } else {
-            Res.string.companion_keyboard_text_input_not_focused
-        },
-    )
-    val textInputLabel = stringResource(
-        if (onPaste != null) Res.string.companion_text_paste_label else Res.string.companion_text_input_label,
-    )
-    val textInputPlaceholder = stringResource(
-        if (onPaste != null) Res.string.companion_text_paste_placeholder else Res.string.companion_text_input_placeholder,
-    )
-    val textInputSendDescription = stringResource(
-        if (onPaste != null) Res.string.companion_paste_text_cd else Res.string.companion_send_text_cd,
-    )
-    val backspaceSent = stringResource(Res.string.companion_backspace_sent)
-    val remoteKeyboardDescription = stringResource(Res.string.companion_remote_keyboard)
-    val keyboardStateDescription = when {
-        focused -> textInputFocused
-        else -> textInputNotFocused
-    }
-
-    fun clearInputFocus() {
-        focused = false
+    var composing by remember(targetKey, visible) { mutableStateOf(false) }
+    var feedback by remember(targetKey, visible) { mutableStateOf<String?>(null) }
+    fun clearFocus() {
         focusManager.clearFocus(force = true)
         keyboard?.hide()
     }
-
-    fun dismiss() {
-        clearInputFocus()
-        onDismiss()
-    }
-
-    fun submit() {
-        if (draft.isEmpty()) {
-            streamKeyChord(0x0D).forEach(onInput)
-            feedback = StreamKeyboardFeedback(enterSent)
-        } else if (onPaste != null) {
-            onPaste(draft)
-            onDraftChange("")
-            feedback = StreamKeyboardFeedback(textInputRequested)
+    LaunchedEffect(visible, composing, targetKey) {
+        if (visible && composing) {
+            if (focus.requestFocus()) keyboard?.show()
         } else {
-            val submitted = streamTextSubmission(draft)
-            if (submitted.isEmpty()) return
-            submitted.forEach(onInput)
-            onDraftChange("")
-            feedback = StreamKeyboardFeedback(textInputRequested)
+            clearFocus()
         }
     }
-
-    val focusAction = streamKeyboardFocusAction(visible, textEntryAvailable)
-    LaunchedEffect(focusAction) {
-        when (focusAction) {
-            StreamKeyboardFocusAction.Request -> if (focus.requestFocus()) keyboard?.show()
-            StreamKeyboardFocusAction.Clear -> clearInputFocus()
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { clearInputFocus() }
-    }
-
+    DisposableEffect(Unit) { onDispose { clearFocus() } }
     if (!visible) return
+    fun submit() {
+        if (draft.isEmpty()) return
+        val input = streamTextSubmission(draft)
+        if (input.isEmpty()) return
+        if (onPaste != null) onPaste(draft) else onChord(input)
+        onDraftChange("")
+        feedback = fineTextRequested
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.semantics {
-            contentDescription = remoteKeyboardDescription
-            stateDescription = keyboardStateDescription
-        },
+        modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { if (focus.requestFocus()) keyboard?.show() },
-                    enabled = textEntryAvailable,
-                ) {
-                    Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_show_phone_keyboard))
-                }
-                TextField(
-                    value = draft,
-                    onValueChange = {
-                        if (textEntryAvailable &&
-                            it.encodeToByteArray().size <= 16 * 1024
-                        ) {
-                            feedback = null
-                            onDraftChange(it)
-                        }
-                    },
-                    enabled = textEntryAvailable,
-                    label = { Text(textInputLabel) },
-                    placeholder = {
-                        Text(
-                            textInputPlaceholder,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    },
-                    modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { state ->
-                        focused = state.isFocused
-                    },
-                    minLines = 1,
-                    maxLines = 4,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submit() }),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                        unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                )
-                if (draft.isEmpty()) {
-                    IconButton(onClick = {
-                        streamKeyChord(0x08).forEach(onInput)
-                        feedback = StreamKeyboardFeedback(backspaceSent)
-                    }) {
-                        Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(Res.string.companion_backspace_cd), Modifier.size(20.dp))
-                    }
-                }
-                IconButton(onClick = { submit() }) {
-                    Icon(
-                        when {
-                            draft.isEmpty() -> Icons.AutoMirrored.Rounded.KeyboardReturn
-                            onPaste != null -> Icons.Rounded.ContentPaste
-                            else -> Icons.AutoMirrored.Rounded.Send
-                        },
-                        if (draft.isEmpty()) stringResource(Res.string.companion_enter_cd) else textInputSendDescription,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(onClick = ::dismiss) {
-                    Icon(Icons.Rounded.Close, stringResource(Res.string.companion_close_keyboard), Modifier.size(20.dp))
+        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(fineKeyboard, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { composing = !composing }) { Text(if (composing) fineHideText else fineComposeText) }
+                IconButton(onClick = {
+                    clearFocus()
+                    onDismiss()
+                }) {
+                    Icon(Icons.Rounded.Close, stringResource(Res.string.companion_close_keyboard))
                 }
             }
-            feedback?.let { message ->
+            key(targetKey, visible, composing) {
+                RemoteKeyAccessory(targetKey, true, onChord)
+            }
+            if (composing) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        if (it.encodeToByteArray().size <= 16 * 1024) {
+                            onDraftChange(it)
+                            feedback = null
+                        }
+                    },
+                    label = { Text(fineTextToSend) },
+                    supportingText = { Text(fineTextHint) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).focusRequester(focus),
+                    minLines = 1, maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                )
+                TextButton(onClick = ::submit, enabled = draft.isNotEmpty(), modifier = Modifier.align(Alignment.End)) {
+                    Text(fineSendText)
+                }
+            }
+            feedback?.let {
                 Text(
-                    message.text,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp).semantics {
+                    it,
+                    Modifier.padding(8.dp).semantics {
                         liveRegion = LiveRegionMode.Polite
                     },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (message.isError) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
     }
 }
 
-private data class StreamKeyboardFeedback(val text: String, val isError: Boolean = false)
-
-/** Compact sheet adapter for session layouts that do not host the inline bar. */
+/** Compact adapter keeps the same key and text semantics in other session layouts. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CompanionStreamKeyboard(
@@ -304,12 +212,13 @@ internal fun CompanionStreamKeyboard(
     onDismiss: () -> Unit,
     onInput: (SunshineInputEvent) -> Unit,
     onPaste: ((String) -> Unit)? = null,
+    onChord: (List<SunshineInputEvent>) -> Unit = { events -> events.forEach(onInput) },
 ) {
     var draft by remember { mutableStateOf("") }
     if (!visible) return
     ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = null) {
         Box(Modifier.imePadding()) {
-            CompanionStreamKeyboard(true, draft, { draft = it }, onPaste = onPaste, onDismiss = onDismiss, onInput = onInput)
+            CompanionStreamKeyboard(true, draft, { draft = it }, onPaste, onDismiss, onInput, onChord)
         }
     }
 }

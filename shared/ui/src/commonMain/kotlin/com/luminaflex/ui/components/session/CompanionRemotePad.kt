@@ -199,6 +199,7 @@ internal fun CompanionRemotePad(
                     },
                     transform = viewportTransform, onTransform = { viewportTransform = it },
                     enabled = pointerEnabled, onInput = { sunshineController.sendInput(it) },
+                    onChord = { sunshineController.sendInputs(it) },
                     onOmarchy = { pointerControls = false }, onOverview = onOverview,
                     modifier = Modifier.fillMaxWidth(), compact = true,
                 )
@@ -218,7 +219,7 @@ internal fun CompanionRemotePad(
                 ).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             ) {
-                CompanionWindowCarousel(snapshot, enabled, invoke)
+                CompanionWindowCarousel(snapshot, enabled, invoke, onOverview = onOverview)
             }
             Surface(
                 color = Color.Transparent,

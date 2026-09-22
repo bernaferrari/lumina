@@ -33,7 +33,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     private class Request(val config: SunshineStreamRequest)
     private data class Intent<S>(val request: Request? = null, val surface: S? = null, val closed: Boolean = false)
     private data class Active<S>(val intent: Intent<S>, val connection: SunshineSessionConnection)
-    private data class Input<S>(val active: Active<S>, val event: SunshineInputEvent)
+    private data class Input<S>(val active: Active<S>, val events: List<SunshineInputEvent>)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val intent = MutableStateFlow(Intent<S>())
     private val active = MutableStateFlow<Active<S>?>(null)
@@ -46,7 +46,14 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         scope.launch {
             for (input in inputs) {
                 if (active.value !== input.active || intent.value !== input.active.intent || state.value.phase != SunshineStreamPhase.STREAMING) continue
-                try { input.active.connection.sendInput(input.event) }
+                try {
+                    for (event in input.events) {
+                        if (active.value !== input.active || intent.value !== input.active.intent ||
+                            state.value.phase != SunshineStreamPhase.STREAMING
+                        ) break
+                        input.active.connection.sendInput(event)
+                    }
+                }
                 catch (timeout: TimeoutCancellationException) {
                     fail(input.active.intent, timeout, SunshineFailureContext.INPUT)
                 }
@@ -138,10 +145,15 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     fun attachSurface(surface: S) { intent.update { if (it.closed || it.surface === surface) it else it.copy(surface = surface) } }
     fun detachSurface(surface: S) { intent.update { if (it.surface === surface) it.copy(surface = null) else it } }
     fun stop() { intent.update { it.copy(request = null) } }
-    fun sendInput(event: SunshineInputEvent) {
+    fun sendInput(event: SunshineInputEvent) = sendInputs(listOf(event))
+
+    /** A chord is admitted as a unit and cannot interleave with pointer or other key input. */
+    fun sendInputs(events: List<SunshineInputEvent>) {
+        if (events.isEmpty()) return
+        require(events.size <= 32) { "Input batches must be bounded" }
         val owner = active.value ?: return
         if (owner.intent !== intent.value || state.value.phase != SunshineStreamPhase.STREAMING) return
-        if (inputs.trySend(Input(owner, event)).isFailure) {
+        if (inputs.trySend(Input(owner, events.toList())).isFailure) {
             fail(owner.intent, SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.INPUT_FAILURE))
         }
     }
