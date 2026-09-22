@@ -94,6 +94,18 @@ class HomeViewModel(
 
     init {
         scope.launch {
+            try {
+                val overrides = sessionRepository.getProfiles().distinctBy { it.hostId }.mapNotNull { profile ->
+                    profile.preferredTransportOverride?.let { profile.hostId to it }
+                }.toMap()
+                intent { reduce { state.copy(transportOverrides = overrides + state.transportOverrides) } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                intent { postSideEffect(HomeSideEffect.ShowMessage("Couldn’t load saved connection preferences.")) }
+            }
+        }
+        scope.launch {
             refreshVncMachines()
             refreshRdpMachines()
         }
@@ -339,6 +351,7 @@ class HomeViewModel(
                 ?: state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
         homeConnect.setSavedHostTransport(hostId, preference, displayName)
+        reduce { state.copy(transportOverrides = state.transportOverrides + (hostId to preference)) }
         postSideEffect(HomeSideEffect.ShowMessage(homeConnect.transportSavedMessage(preference)))
     }
 

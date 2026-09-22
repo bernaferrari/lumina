@@ -16,6 +16,18 @@ class OmarchyWebsiteThemesTest {
         }
     }
 
+    @Test fun formControlsRemainLegibleOnEveryThemeSurface() {
+        omarchyWebsiteThemes.forEach { theme ->
+            val scheme = theme.colorScheme()
+            listOf(scheme.surface, scheme.surfaceContainerLow, scheme.surfaceContainer, scheme.surfaceContainerHigh).forEach { surface ->
+                assertTrue(contrastRatio(scheme.outline, surface) >= 3f, "${theme.id}: input boundary")
+                assertTrue(contrastRatio(scheme.primary, surface) >= 4.5f, "${theme.id}: focus and accent text")
+                assertTrue(contrastRatio(scheme.onSurface, surface) >= 4.5f, "${theme.id}: input text")
+                assertTrue(contrastRatio(scheme.onSurfaceVariant, surface) >= 4.5f, "${theme.id}: placeholder")
+            }
+        }
+    }
+
     @Test fun persistedPaletteIdsAreUniqueAndUnknownValuesFallBack() {
         assertEquals(22, omarchyWebsiteThemes.size)
         assertEquals(22, omarchyWebsiteThemes.map { it.id }.toSet().size)

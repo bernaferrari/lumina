@@ -20,10 +20,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.luminaflex.connectivity.vnc.isVncHostId
+import com.luminaflex.connectivity.rdp.isRdpHostId
 import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportPreference
-import com.luminaflex.domain.model.userLabel
 import com.luminaflex.ui.components.OmarchyButton
 import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
@@ -52,6 +53,8 @@ internal fun OmarchyHome(
     onSearch: (() -> Unit)? = null,
     onOpenCompanion: ((RemoteHost) -> Unit)? = null,
     onSetTransport: ((RemoteHost, TransportPreference) -> Unit)? = null,
+    transportOverrides: Map<String, TransportPreference> = emptyMap(),
+    defaultTransport: TransportPreference = TransportPreference.AUTO,
     modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
@@ -124,11 +127,6 @@ internal fun OmarchyHome(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
-                    if (onSearch != null) {
-                        IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.Search, stringResource(Res.string.home_search_computers))
-                        }
-                    }
                     OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -158,12 +156,15 @@ internal fun OmarchyHome(
                             onOpenCompanion(host)
                         })
                     }
-                    onSetTransport?.let { setTransport ->
-                        TransportPreference.entries.forEach { preference ->
-                            DropdownMenuItem(text = { Text("Transport: ${preference.userLabel()}") }, onClick = {
-                                dismiss()
-                                setTransport(host, preference)
-                            })
+                    if (!isVncHostId(host.id) && !isRdpHostId(host.id)) {
+                        onSetTransport?.let { setTransport ->
+                            HostTransportMenuItems(
+                                selected = transportOverrides[host.id] ?: defaultTransport,
+                                onSelect = { preference ->
+                                    dismiss()
+                                    setTransport(host, preference)
+                                },
+                            )
                         }
                     }
                 },

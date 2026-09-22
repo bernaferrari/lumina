@@ -11,17 +11,18 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.luminaflex.domain.model.*
 import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.omarchyWebsiteTheme
 import java.io.File
 import kotlin.test.*
 
-@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 class ComputerSearchDialogTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
-    private inner class Search(val width: Int = 390, val height: Int = 800) : AutoCloseable {
+    private inner class Search(val width: Int = 390, val height: Int = 800, val theme: String = "tokyo-night") : AutoCloseable {
         val calls = mutableListOf<String>()
         var visible by mutableStateOf(true)
         val scene = ImageComposeScene(width, height, Density(1f)) {
-            LuminaTheme {
+            LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:$theme")!!.colorScheme()) {
                 if (visible) {
                     ComputerSearchDialog(
                         listOf(
@@ -59,6 +60,35 @@ class ComputerSearchDialogTest {
         }
         fun text(value: String) = nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == value } == true }
         override fun close() = scene.close()
+    }
+
+    @Test fun searchHasOneDismissActionAndAppBarOpensSearch() {
+        Search().use { search ->
+            val descriptions = search.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            assertFalse("Back" in descriptions)
+            assertEquals(1, descriptions.count { it == "Cancel" })
+        }
+        var opened = false
+        val scene = ImageComposeScene(800, 160, Density(1f)) {
+            LuminaTheme {
+                HomeTopAppBar(
+                    statusMessage = "",
+                    onOpenAddressBook = {},
+                    onOpenSettings = {},
+                    onSearch = { opened = true },
+                    scrollBehavior = androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior(),
+                )
+            }
+        }
+        try {
+            scene.render(System.nanoTime())
+            val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            val button = nodes.first { "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            button.config[SemanticsActions.OnClick].action!!.invoke()
+            assertTrue(opened)
+        } finally {
+            scene.close()
+        }
     }
 
     @Test fun discoveredVncRetainsItsConnectionTypeInSearch() {
@@ -100,7 +130,7 @@ class ComputerSearchDialogTest {
 
     @Test fun searchKeepsResultsVisibleAtPhoneLandscapeAndDesktopWidths() {
         for ((width, height) in listOf(390 to 800, 844 to 390, 1280 to 800)) {
-            Search(width, height).use { search ->
+            for (theme in listOf("tokyo-night", "gruvbox")) Search(width, height, theme).use { search ->
                 search.input("office")
                 assertTrue(search.text("Work PC"))
                 assertFalse(search.text("Studio"))
@@ -108,7 +138,7 @@ class ComputerSearchDialogTest {
                     File(directory).mkdirs()
                     File(
                         directory,
-                        "computer-search-${width}x$height.png",
+                        "computer-search-$theme-${width}x$height.png",
                     ).writeBytes(search.scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
             }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContactPage
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -17,6 +18,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaBrandMark
@@ -33,11 +35,17 @@ internal fun HomeTopAppBar(
     statusMessage: String,
     onOpenAddressBook: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSearch: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
     modifier: Modifier = Modifier,
 ) {
     TopAppBar(
-        modifier = modifier.padding(horizontal = 8.dp),
+        modifier = modifier.padding(horizontal = 8.dp).onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && event.key == Key.K && (event.isMetaPressed || event.isCtrlPressed)) {
+                onSearch()
+                true
+            } else false
+        },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LuminaBrandMark(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
@@ -50,6 +58,9 @@ internal fun HomeTopAppBar(
             }
         },
         actions = {
+            IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.Search, contentDescription = stringResource(Res.string.home_search_computers))
+            }
             IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.ContactPage, contentDescription = stringResource(Res.string.home_address_book_cd))
             }

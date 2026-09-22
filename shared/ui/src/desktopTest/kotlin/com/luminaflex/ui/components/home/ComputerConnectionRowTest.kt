@@ -46,14 +46,9 @@ class ComputerConnectionRowTest {
                 val status = scene.nodes().single { it.hasText("Nearby") }.boundsInRoot
                 val address = scene.nodes().single { it.hasText("192.0.2.10:4433") }.boundsInRoot
                 assertTrue(status.left >= 0 && status.right <= width)
-                if (width >= 560 && scale <= 1.3f) {
-                    assertTrue(
-                        status.left > address.left && status.top < address.bottom,
-                        "Wide normal text uses trailing status: width=$width scale=$scale status=$status address=$address",
-                    )
-                } else {
-                    assertTrue(status.top >= address.bottom, "Compact or enlarged text stacks status below identity")
-                }
+                assertTrue(status.top >= address.bottom, "Status stays with the identity, separate from the Connect action")
+                val connect = scene.nodes().single { it.hasText("Connect") }.boundsInRoot
+                assertTrue(connect.right <= width && connect.left > status.left)
                 val options = scene.nodes().filter { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(node).any {
