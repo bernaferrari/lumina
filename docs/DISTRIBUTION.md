@@ -71,6 +71,11 @@ declaring a new product release. The app's runtime identity and native build ID
 retain the canonical normalized source version (`0.1.0` in the first example).
 Other desktop platforms use that canonical version for packaging too.
 
+The trimmed desktop Java runtime includes the modules reported by
+`./gradlew :app:desktop:suggestModules`, including `java.sql` for startup database
+initialization. Re-run that check when changing JVM dependencies; successful
+tests on a full developer JDK do not prove that the packaged runtime can launch.
+
 **One-click packaging (host bundle + Compose installer):**
 
 ```bash

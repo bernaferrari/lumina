@@ -90,6 +90,10 @@ compose.desktop {
         mainClass = "com.luminaflex.desktop.MainKt"
 
         nativeDistributions {
+            // Full runtime classpath, verified by :app:desktop:suggestModules.
+            // JDBC is required at startup; native/reflection libraries also use
+            // instrumentation, management, authentication, and Unsafe APIs.
+            modules("java.instrument", "java.management", "java.sql", "jdk.security.auth", "jdk.unsupported")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "LuminaFlex"
             // Runtime identity keeps this canonical version on every platform.
