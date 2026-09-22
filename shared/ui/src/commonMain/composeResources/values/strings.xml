@@ -467,4 +467,26 @@
     <string name="ux_transfer_device">Receiving device ID</string>
     <string name="ux_transfer_helper">Use the ID shown in LuminaFlex on the receiving device.</string>
     <string name="ux_transfer_action">Request transfer</string>
+    <string name="ux_connect_by_address">Connect by address</string>
+    <string name="ux_more_ways_to_connect">More ways to connect</string>
+    <string name="ux_connection_code_title">Connection code</string>
+    <string name="ux_support_code_title">Support code</string>
+    <string name="ux_setup_computer_title">Set up your computer</string>
+    <string name="ux_add_computer_intro">Your computer, wherever you are.</string>
+    <string name="ux_computer_address">Computer address</string>
+    <string name="ux_computer_address_body">Connect with an IP address or hostname.</string>
+    <string name="ux_pairing_link_placeholder">lumina://host?data=…</string>
+    <string name="ux_computer_address_help">Enter the address of the computer you want to control.</string>
+    <string name="ux_existing_service_help">Choose the service already set up on your computer.</string>
+    <string name="ux_windows_remote_desktop">Windows Remote Desktop</string>
+    <string name="ux_windows_remote_desktop_body">Connect to a PC using RDP.</string>
+    <string name="ux_vnc">VNC</string>
+    <string name="ux_vnc_body">Connect to an existing VNC server.</string>
+    <string name="ux_connection_code_body">Use a device ID and password.</string>
+    <string name="ux_support_code_body">Join a shared support session.</string>
+    <string name="ux_setup_connection_codes">Set up connection codes</string>
+    <string name="ux_setup_connection_codes_body">Add your relay address in Settings → Connections to use a code. You can also connect with an address or pairing link.</string>
+    <string name="ux_address_label">IP address or hostname</string>
+    <string name="ux_address_placeholder">192.168.1.5</string>
+    <string name="ux_address_hint">You can also use a network name, like desktop.local.</string>
 </resources>

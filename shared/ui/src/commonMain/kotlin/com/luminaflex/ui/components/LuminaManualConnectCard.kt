@@ -1,39 +1,70 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier) {
+fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     var address by rememberSaveable { mutableStateOf("") }
+    val addressFocus = remember { FocusRequester() }
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(Res.string.ux_address_label)
     fun connect() {
-        address.trim().takeIf { it.isNotEmpty() }?.let(onConnect)
+        if (enabled) address.trim().takeIf { it.isNotEmpty() }?.let(onConnect)
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = address, onValueChange = { address = it },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("IP address or hostname") },
-            placeholder = { Text("192.168.1.5") },
-            shape = RectangleShape,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { connect() }),
-        )
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.clickable(enabled = enabled, interactionSource = null, indication = null) {
+                    addressFocus.requestFocus()
+                },
+            )
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().focusRequester(addressFocus).semantics { contentDescription = label },
+                singleLine = true,
+                placeholder = { Text(stringResource(Res.string.ux_address_placeholder)) },
+                textStyle = MaterialTheme.typography.bodyLarge,
+                shape = RoundedCornerShape(8.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainerLow,
+                    unfocusedContainerColor = colors.surfaceContainerLow,
+                    unfocusedBorderColor = colors.outlineVariant,
+                ),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onGo = { connect() }),
+            )
+            Text(
+                stringResource(Res.string.ux_address_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
         Button(
             onClick = ::connect,
-            enabled = address.isNotBlank(),
-            shape = RectangleShape,
-            modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
-        ) { Text("Connect") }
+            enabled = enabled && address.isNotBlank(),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(stringResource(Res.string.connect)) }
     }
 }
