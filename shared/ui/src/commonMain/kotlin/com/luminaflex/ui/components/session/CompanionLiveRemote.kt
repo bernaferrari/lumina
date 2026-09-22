@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.*
+import com.luminaflex.ui.platform.sunshineHardwareInput
 import com.luminaflex.ui.render.SunshineVideoSurface
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
@@ -41,9 +42,9 @@ internal enum class CompanionRemoteLayout {
     SPLIT,
 }
 
-/** Keep a roomy landscape surface from making the video compete with its dock. */
+/** Short landscape keeps keys beside the video; roomy screens use a compact bottom accessory. */
 internal fun companionRemoteLayout(width: Dp, height: Dp): CompanionRemoteLayout =
-    if (width >= 640.dp && height >= 360.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
+    if (width >= 640.dp && height <= 480.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
 
 /**
  * Measure the video and controls as siblings while keeping one composition slot
@@ -144,9 +145,10 @@ internal fun CompanionLiveRemote(
     interactionsBlocked: Boolean = false,
     immersive: Boolean = false,
     onExitImmersive: () -> Unit = {},
-    onEnterImmersive: () -> Unit = {},
     videoSurface: (@Composable () -> Unit)? = null,
     onEnableVideo: () -> Unit = onRetry,
+    onTools: () -> Unit = {},
+    onMenu: () -> Unit = {},
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -156,6 +158,7 @@ internal fun CompanionLiveRemote(
     val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: "desktop"
     val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
+    var toolsMenu by remember { mutableStateOf(false) }
     LaunchedEffect(immersive) {
         controlsExpanded = !immersive
         keyboard = false
@@ -172,8 +175,6 @@ internal fun CompanionLiveRemote(
     val inputEnabled = keyboardGate.enabled
     val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
-    val focused = snapshot.windows.firstOrNull { it.focused }
-    val workspace = snapshot.workspaces.firstOrNull { it.active }
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
     LaunchedEffect(viewport, videoSize) {
         transform =
@@ -191,14 +192,22 @@ internal fun CompanionLiveRemote(
             if (keyboard && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                 keyboard = false
                 true
+            } else if (immersive && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                onExitImmersive()
+                true
             } else {
                 false
             }
         }.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier),
     ) {
+        val compactDock = maxWidth < 500.dp
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.padding(if (immersive) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
+                videoModifier.sunshineHardwareInput(
+                    enabled = inputEnabled && !keyboard,
+                    targetKey = Triple(controller, snapshot.generation, keyboardTarget),
+                    onInput = { controller?.sendInput(it) },
+                ).padding(if (immersive) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
                     .border(1.dp, colors.outlineVariant).background(androidx.compose.ui.graphics.Color(0xFF0C1118))
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
@@ -335,7 +344,7 @@ internal fun CompanionLiveRemote(
                     enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
                     exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
                 ) {
-                    Column {
+                    Column(Modifier.widthIn(max = 550.dp).fillMaxWidth()) {
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
                 }
@@ -345,26 +354,49 @@ internal fun CompanionLiveRemote(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.Dashboard, "Windows", Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Windows", color = colors.onSurface)
-                    }
-                    TextButton(onClick = onEnterImmersive, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.Fullscreen, null, Modifier.size(18.dp), tint = colors.onSurface)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Full screen", color = colors.onSurface)
-                    }
-                    TextButton(
-                        onClick = { keyboard = true },
-                        enabled = keyboardGate.enabled,
-                        modifier = Modifier.semantics {
+                    FineControlDockButton(
+                        "Windows",
+                        Icons.Rounded.Dashboard,
+                        onOverview,
+                        Modifier.weight(1f).semantics { contentDescription = "Windows" },
+                        compact = compactDock,
+                    )
+                    FineControlDockButton(
+                        "Keyboard",
+                        Icons.Rounded.Keyboard,
+                        { keyboard = true },
+                        Modifier.weight(1f).semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
-                    ) {
-                        Icon(Icons.Rounded.Keyboard, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Keyboard", color = if (keyboardGate.enabled) colors.onSurface else colors.onSurface.copy(alpha = .4f))
+                        compact = compactDock,
+                        enabled = keyboardGate.enabled,
+                    )
+                    Box(Modifier.weight(1f)) {
+                        FineControlDockButton(
+                            "Tools",
+                            Icons.Rounded.Tune,
+                            { toolsMenu = true },
+                            Modifier.fillMaxWidth(),
+                            compact = compactDock,
+                        )
+                        DropdownMenu(toolsMenu, { toolsMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Apps & commands") },
+                                leadingIcon = { Icon(Icons.Rounded.Apps, null) },
+                                onClick = {
+                                    toolsMenu = false
+                                    onMenu()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Computer controls") },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                onClick = {
+                                    toolsMenu = false
+                                    onTools()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -410,7 +442,9 @@ internal fun CompanionLiveRemote(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    keyboardPanel()
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.widthIn(max = 760.dp).fillMaxWidth()) { keyboardPanel() }
+                    }
                     if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
                         dock(Modifier.fillMaxWidth())
                     }
@@ -448,5 +482,36 @@ internal fun CompanionLiveRemote(
                 }) { Text("Cancel") }
             },
         )
+    }
+}
+
+/** Stack labels only where horizontal controls would crowd the available width. */
+@Composable
+private fun FineControlDockButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    enabled: Boolean = true,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = if (compact) 56.dp else 48.dp),
+        shape = RoundedCornerShape(3.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    ) {
+        if (compact) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(icon, null, Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        } else {
+            Icon(icon, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
     }
 }

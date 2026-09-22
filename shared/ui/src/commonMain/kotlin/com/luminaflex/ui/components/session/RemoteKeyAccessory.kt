@@ -1,6 +1,8 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -12,6 +14,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
 import com.luminaflex.ui.res.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal enum class RemoteModifier(val label: String, val code: Int) {
@@ -59,7 +64,7 @@ internal fun RemoteKeyAccessory(
                 RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) { selection = selection.toggle(key) }
             }
             RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
-            RemoteAccessoryKey("Tab", "Tab", enabled) { send(0x09) }
+            RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = selection.modifiers.isEmpty(), resetKey = resetKey) { send(0x09) }
             RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -71,7 +76,14 @@ internal fun RemoteKeyAccessory(
                 Triple("⌫", "Backspace", 0x08),
                 Triple("↵", "Enter", 0x0D),
             ).forEach { (label, name, code) ->
-                RemoteAccessoryKey(label, name, enabled, modifier = Modifier.weight(1f)) { send(code) }
+                RemoteAccessoryKey(
+                    label,
+                    name,
+                    enabled,
+                    modifier = Modifier.weight(1f),
+                    repeatable = code != 0x0D && selection.modifiers.isEmpty(),
+                    resetKey = resetKey,
+                ) { send(code) }
             }
         }
         if (functions) {
@@ -106,11 +118,57 @@ private fun RemoteAccessoryKey(
     enabled: Boolean,
     selected: Boolean? = null,
     modifier: Modifier = Modifier,
+    repeatable: Boolean = false,
+    resetKey: Any? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val interactions = remember { MutableInteractionSource() }
+    val latestClick by rememberUpdatedState(onClick)
+    val latestRepeatable by rememberUpdatedState(repeatable)
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var repeated by remember { mutableStateOf(false) }
+    // The button owns tap/accessibility activation. Only long presses add strokes,
+    // and the eventual release click is suppressed after the first repeat.
+    LaunchedEffect(interactions, enabled, windowFocused, resetKey) {
+        var repeatJob: Job? = null
+        try {
+            interactions.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        repeatJob?.cancel()
+                        repeated = false
+                        // Capture eligibility before one-shot modifiers can clear.
+                        if (enabled && windowFocused && latestRepeatable) {
+                            repeatJob = launch {
+                                delay(400)
+                                repeat(160) {
+                                    // Bound accidental holds to roughly ten seconds.
+                                    if (!latestRepeatable) return@launch
+                                    repeated = true
+                                    latestClick()
+                                    delay(60)
+                                }
+                            }
+                        }
+                    }
+                    is PressInteraction.Release -> repeatJob?.cancel()
+                    is PressInteraction.Cancel -> {
+                        repeatJob?.cancel()
+                        repeated = false
+                    }
+                }
+            }
+        } finally {
+            repeatJob?.cancel()
+        }
+    }
     TextButton(
-        onClick = onClick,
+        onClick = {
+            if (!repeated && windowFocused) latestClick()
+            repeated = false
+        },
+        interactionSource = interactions,
         enabled = enabled,
         shape = RectangleShape,
         modifier = modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics {

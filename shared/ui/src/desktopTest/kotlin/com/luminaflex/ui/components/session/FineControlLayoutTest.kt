@@ -125,6 +125,68 @@ class FineControlLayoutTest {
         }
     }
 
+    @Test fun sessionToolbarFitsPhoneLandscapeAndLargeText() {
+        for ((width, height, scale) in listOf(Triple(360, 640, 1f), Triple(390, 844, 2f), Triple(844, 390, 1.5f))) {
+            val scene = ImageComposeScene(width, height, Density(1f, scale)) {
+                LuminaTheme(darkTheme = true) {
+                    SessionControlDeck(
+                        true, fineControlFixture(), false, null, false,
+                        onRefresh = {}, onDismiss = {}, onInvokeAction = {}, fullScreen = true,
+                        hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {},
+                    )
+                }
+            }
+            try {
+                scene.draw("toolbar-$width-$scale")
+                listOf("Windows", "Keyboard", "Tools").forEach { label ->
+                    val control = scene.nodes().single { it.text(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                    val bounds = control.boundsInRoot
+                    assertTrue(bounds.width >= 44f && bounds.height >= 44f, "$label must keep a full target")
+                    assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= height, "$label must remain in view")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun desktopToolsAreBoundedAndRetainTheRemoteSurface() {
+        var mounts = 0
+        var disposals = 0
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onInvokeAction = actions::add, fullScreen = true,
+                    hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {
+                        DisposableEffect(Unit) {
+                            mounts++
+                            onDispose { disposals++ }
+                        }
+                    },
+                )
+            }
+        }
+        try {
+            scene.draw("tools-closed")
+            scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-menu")
+            scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-apps-panel")
+            val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            assertTrue(panel.boundsInRoot.width <= 461f, "Desktop tools must remain a bounded panel")
+            assertTrue(panel.boundsInRoot.height <= 672f, "Tools must leave room around the remote canvas")
+            assertEquals(1, mounts)
+            assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
+            assertTrue(actions.isEmpty(), "Browsing tools is local")
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun windowSwipeCommitsOnlyOnReleaseAndRejectsReplacedGeneration() {
         var snapshot by mutableStateOf(fineControlFixture())
         val actions = mutableListOf<DesktopCompanionAction>()

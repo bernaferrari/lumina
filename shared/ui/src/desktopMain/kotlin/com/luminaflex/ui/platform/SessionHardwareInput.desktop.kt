@@ -97,7 +97,13 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
  * and supplementary-plane scripts while still filtering control characters.
  */
 internal fun typedCodePointText(codePoint: Int): String? {
-    if (!Character.isValidCodePoint(codePoint) || Character.isISOControl(codePoint)) return null
+    if (!Character.isValidCodePoint(codePoint) ||
+        Character.isISOControl(codePoint) ||
+        codePoint == AwtKeyEvent.CHAR_UNDEFINED.code ||
+        codePoint in 0xD800..0xDFFF
+    ) {
+        return null
+    }
     return String(Character.toChars(codePoint))
 }
 
