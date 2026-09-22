@@ -178,14 +178,12 @@ impl BoundedAssetCache {
     }
 
     fn get_named(&mut self, identity: &str, revision: &str) -> Option<CompanionAsset> {
-        let Some((content, stale)) = self.named.get(identity).map(|entry| {
+        let (content, stale) = self.named.get(identity).map(|entry| {
             (
                 entry.content,
                 entry.created.elapsed() >= CACHE_TTL || entry.revision != revision,
             )
-        }) else {
-            return None;
-        };
+        })?;
         if stale {
             self.named.remove(identity);
             return None;
@@ -386,7 +384,8 @@ struct DesktopEntry {
 }
 
 fn desktop_entries() -> Vec<DesktopEntry> {
-    static ENTRIES: OnceLock<Mutex<Option<(Instant, Vec<DesktopEntry>)>>> = OnceLock::new();
+    type CachedEntries = Option<(Instant, Vec<DesktopEntry>)>;
+    static ENTRIES: OnceLock<Mutex<CachedEntries>> = OnceLock::new();
     let cache = ENTRIES.get_or_init(|| Mutex::new(None));
     let mut cached = cache.lock();
     if let Some((created, entries)) = cached.as_ref() {
@@ -675,7 +674,7 @@ fn load_icon(path: &Path, identity: &str, revision: &str) -> Option<CompanionAss
         asset.revision = Some(revision.to_owned());
         return Some(asset);
     }
-    let metadata = std::fs::metadata(&path).ok()?;
+    let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ICON_BYTES {
         return None;
     }
@@ -1016,7 +1015,7 @@ pub(super) fn focused_preview(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (active, monitors);
-        return preview("unsupported", window_address, None);
+        preview("unsupported", window_address, None)
     }
     #[cfg(target_os = "linux")]
     {

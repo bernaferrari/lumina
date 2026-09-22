@@ -283,6 +283,8 @@ impl CompanionPermissions {
         }
     }
 
+    // This adapter spells out the independent permission bits from the wire contract.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) const fn from_scopes(
         view: bool,
         input: bool,

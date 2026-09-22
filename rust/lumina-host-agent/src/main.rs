@@ -2,6 +2,9 @@ mod audio_capture;
 mod audio_playback;
 mod audit;
 mod clipboard_sync;
+// Keep the platform-independent parser tests available on every host; the
+// Hyprland adapter is intentionally inactive outside Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod companion;
 mod companion_replay;
 mod control;
@@ -9,6 +12,7 @@ mod curtain;
 mod direct_viewers;
 mod doctor;
 mod file_ops;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod input_injection;
 mod moq_control;
 mod moq_publish;
@@ -685,7 +689,6 @@ async fn main() -> anyhow::Result<()> {
                 device_id: "anonymous".to_owned(),
                 credential: Vec::new(),
                 scopes,
-                credential_version: 0,
             }]
         } else {
             active
@@ -846,7 +849,7 @@ async fn main() -> anyhow::Result<()> {
                     audio_rx: audio_tx.subscribe(),
                     max_session_millis,
                     idle_timeout_millis,
-                    allow_power_actions: allow_power_actions,
+                    allow_power_actions,
                     permissions: host_permissions,
                 },
             )

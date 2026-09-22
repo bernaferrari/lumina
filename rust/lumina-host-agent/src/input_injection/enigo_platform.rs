@@ -103,7 +103,7 @@ impl InputInjector {
                 last_error = Some(error.to_string());
             }
         }
-        last_error.map_or(Ok(()), |error| Err(io::Error::new(ErrorKind::Other, error)))
+        last_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
     }
 
     pub(super) fn paste_text(&mut self, text: &str) -> io::Result<()> {
@@ -137,7 +137,7 @@ impl InputInjector {
         if let Err(value) = enigo.key(modifier, Direction::Release) {
             error.get_or_insert_with(|| value.to_string());
         }
-        error.map_or(Ok(()), |value| Err(io::Error::new(ErrorKind::Other, value)))
+        error.map_or(Ok(()), |value| Err(io::Error::other(value)))
     }
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
@@ -179,10 +179,10 @@ impl InputInjector {
         };
         enigo
             .key(key, Direction::Press)
-            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string()))?;
+            .map_err(|error| io::Error::other(error.to_string()))?;
         enigo
             .key(key, Direction::Release)
-            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string()))
+            .map_err(|error| io::Error::other(error.to_string()))
     }
 
     pub(super) fn remote_navigation_available() -> bool {
@@ -207,7 +207,7 @@ fn set_host_clipboard(text: &str) -> io::Result<()> {
     match arboard::Clipboard::new() {
         Ok(mut clipboard) => clipboard
             .set_text(text.to_owned())
-            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string())),
+            .map_err(|error| io::Error::other(error.to_string())),
         Err(error) => {
             warn!("clipboard unavailable for paste: {error}");
             Err(io::Error::new(ErrorKind::NotFound, error.to_string()))

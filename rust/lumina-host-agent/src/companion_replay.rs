@@ -9,9 +9,10 @@
 
 use std::collections::VecDeque;
 
+#[cfg(test)]
+use lumina_core::companion::CompanionActionOutcome;
 use lumina_core::companion::{
-    CompanionActionFingerprint, CompanionActionOutcome, CompanionCorrelationId, CompanionRequest,
-    CompanionResponse,
+    CompanionActionFingerprint, CompanionCorrelationId, CompanionRequest, CompanionResponse,
 };
 
 /// Keep the replay window small enough that a long-lived viewer cannot grow

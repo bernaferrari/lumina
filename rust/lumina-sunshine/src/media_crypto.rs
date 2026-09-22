@@ -227,7 +227,7 @@ impl AudioDecryptor {
     pub(crate) fn open(&self, sequence: u16, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
         if ciphertext.is_empty()
             || ciphertext.len() > MAX_AUDIO_CIPHERTEXT
-            || ciphertext.len() % 16 != 0
+            || !ciphertext.len().is_multiple_of(16)
         {
             return Err(Error::Protocol(
                 "encrypted Sunshine audio packet is invalid".into(),

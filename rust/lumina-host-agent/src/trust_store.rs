@@ -74,7 +74,6 @@ pub struct TrustedCredential {
     pub device_id: String,
     pub credential: Vec<u8>,
     pub scopes: Vec<String>,
-    pub credential_version: u64,
 }
 
 pub struct DeviceTrustStore {
@@ -149,7 +148,6 @@ impl DeviceTrustStore {
                 device_id: device.device_id.clone(),
                 credential: device.credential.as_bytes().to_vec(),
                 scopes: device.scopes.clone(),
-                credential_version: device.credential_version,
             })
             .collect()
     }

@@ -43,6 +43,28 @@ const CV_PIXEL_FORMAT_420F: u32 = u32::from_le_bytes(*b"420f");
 const CV_PIXEL_FORMAT_BGRA: u32 = u32::from_le_bytes(*b"BGRA");
 
 impl CapturedFrame {
+    /// Construct a CPU-backed frame without exposing optional capture backends
+    /// to consumers (Cargo may enable those backends through another crate).
+    pub fn from_cpu_pixels(
+        width: u32,
+        height: u32,
+        stride: u32,
+        timestamp_us: u64,
+        data: Vec<u8>,
+        format: PixelFormat,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            stride,
+            timestamp_us,
+            data,
+            format,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+
     /// True when a retained `CVPixelBuffer` can be fed to VideoToolbox without a CPU copy.
     pub fn prefers_zero_copy_encode(&self, max_width: u32, max_height: u32) -> bool {
         #[cfg(all(feature = "sck", target_os = "macos"))]
