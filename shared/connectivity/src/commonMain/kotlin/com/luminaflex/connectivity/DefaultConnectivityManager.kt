@@ -23,9 +23,11 @@ import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.engine.platform.PlatformRust
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [ConnectivityManager::class])
@@ -42,18 +44,20 @@ class DefaultConnectivityManager(
 
     override fun observeConnectionState(): Flow<ConnectionState> = connectionState.asStateFlow()
 
-    override suspend fun discoverHosts(forceLocalDiscovery: Boolean): List<RemoteHost> {
+    override suspend fun discoverHosts(forceLocalDiscovery: Boolean, localOnly: Boolean): List<RemoteHost> {
         val config = configRepository.getConfig()
         val connectivity = config.connectivity
         connectionState.value = connectionState.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
 
         val discovered = mutableListOf<RegisteredHost>()
         var discoveryFailed = false
+        var localDiscoveryFailed = (forceLocalDiscovery || localOnly) && !platformSupportsMdnsDiscovery
 
-        if ((connectivity.mdnsDiscovery || forceLocalDiscovery) && platformSupportsMdnsDiscovery) {
+        if ((connectivity.mdnsDiscovery || forceLocalDiscovery || localOnly) && platformSupportsMdnsDiscovery) {
             val localResult = runDiscovery { mdns.discover() }
             if (localResult.isFailure) {
                 discoveryFailed = true
+                localDiscoveryFailed = true
             } else {
                 localResult.getOrThrow().forEach { host ->
                     discovered +=
@@ -68,7 +72,9 @@ class DefaultConnectivityManager(
                         )
                 }
             }
-            val vncResult = runDiscovery { PlatformRust.vncDiscoverHosts(timeoutMs = 2_500) }
+            val vncResult = runDiscovery {
+                withContext(Dispatchers.Default) { PlatformRust.vncDiscoverHosts(timeoutMs = 2_500) }
+            }
             if (vncResult.isFailure) {
                 discoveryFailed = true
             } else {
@@ -90,7 +96,7 @@ class DefaultConnectivityManager(
             }
         }
 
-        if (connectivity.tailscaleEnabled) {
+        if (!localOnly && connectivity.tailscaleEnabled) {
             val tailscaleResult = runDiscovery { tailscaleProbe.status() }
             if (tailscaleResult.isFailure) {
                 discoveryFailed = true
@@ -114,7 +120,7 @@ class DefaultConnectivityManager(
             }
         }
 
-        connectivity.preconnectHosts
+        connectivity.preconnectHosts.takeUnless { localOnly }.orEmpty()
             .mapNotNull { parsePreconnectEntry(it, connectivity.defaultQuicPort) }
             .forEach { entry ->
                 discovered +=
@@ -129,7 +135,7 @@ class DefaultConnectivityManager(
                     )
             }
 
-        connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { relayUrl ->
+        connectivity.relayUrl?.trim()?.takeIf { !localOnly && it.isNotEmpty() }?.let { relayUrl ->
             val relayResult = runDiscovery { relayDeviceRegistry.listDevices(relayUrl) }
             if (relayResult.isFailure) {
                 discoveryFailed = true
@@ -183,8 +189,14 @@ class DefaultConnectivityManager(
 
         val current = discovered.distinctBy { it.id }
         hostRegistry.upsertAll(current)
+        // A local-only scan makes no claim about relay/tailnet presence.
+        val untouchedIds = if (localOnly) {
+            hostRegistry.snapshot().filter { it.path != ConnectivityPath.MDNS }.map { it.id }.toSet()
+        } else {
+            emptySet()
+        }
         hostRegistry.markUndiscovered(
-            discoveredIds = current.map { it.id }.toSet(),
+            discoveredIds = current.map { it.id }.toSet() + untouchedIds,
             recovery = if (discoveryFailed) {
                 RecoveryState.RETRY_DISCOVERY
             } else {
@@ -194,7 +206,7 @@ class DefaultConnectivityManager(
 
         val hosts = hostRegistry.toRemoteHosts(
             discoveredIds = current.map { it.id }.toSet(),
-            preserveCachedEndpoints = discoveryFailed,
+            preserveCachedEndpoints = discoveryFailed || localOnly,
         )
         // A failed backend is not an authoritative empty result. Publish the retained
         // cache with its presence claims cleared so a transient outage cannot erase saved
@@ -205,6 +217,7 @@ class DefaultConnectivityManager(
                 mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,
                 endpoint = hosts.firstOrNull()?.address,
             )
+        if ((forceLocalDiscovery || localOnly) && localDiscoveryFailed) throw NearbyDiscoveryException()
         return hosts
     }
 
@@ -278,3 +291,9 @@ class DefaultConnectivityManager(
         -> ConnectionMode.DIRECT_P2P
     }
 }
+
+/** A failed local scan is not a successful scan with zero nearby computers. */
+class NearbyDiscoveryException :
+    IllegalStateException(
+        "Nearby search is unavailable. Check local network access, then try again.",
+    )

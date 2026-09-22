@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 interface ConnectivityManager {
     fun observeConnectionState(): Flow<ConnectionState>
 
-    suspend fun discoverHosts(forceLocalDiscovery: Boolean = false): List<RemoteHost>
+    suspend fun discoverHosts(forceLocalDiscovery: Boolean = false, localOnly: Boolean = false): List<RemoteHost>
 
     suspend fun connectP2P(hostId: String): P2PSession
 

@@ -3,11 +3,11 @@ package com.luminaflex.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,11 +28,12 @@ fun LuminaRelayConnectCard(
     myDevicePassword: String?,
     onConnect: (deviceId: String, password: String) -> Unit,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
 ) {
     var deviceId by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
-    LuminaExpressiveSurface(modifier = modifier) {
+    val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = "Connect with a code",
@@ -84,12 +85,12 @@ fun LuminaRelayConnectCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedTextField(
+                ConnectionFormField(
                     value = deviceId,
                     onValueChange = { deviceId = it.filter { character -> character in '0'..'9' }.take(9) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Connection code") },
+                    label = "Connection code",
                     placeholder = { Text("123456789") },
                     keyboardOptions =
                     KeyboardOptions(
@@ -97,26 +98,23 @@ fun LuminaRelayConnectCard(
                         imeAction = ImeAction.Next,
                     ),
                 )
-                OutlinedTextField(
+                ConnectionFormField(
                     value = password,
                     onValueChange = { password = it.take(32) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Password") },
+                    label = "Password",
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions =
                     KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Go,
                     ),
-                    keyboardActions =
-                    KeyboardActions(
-                        onGo = {
-                            val id = deviceId.trim()
-                            val pass = password.trim()
-                            if (id.length == 9 && pass.isNotEmpty()) onConnect(id, pass)
-                        },
-                    ),
+                    onSubmit = {
+                        val id = deviceId.trim()
+                        val pass = password.trim()
+                        if (id.length == 9 && pass.isNotEmpty()) onConnect(id, pass)
+                    },
                 )
             }
 
@@ -127,10 +125,16 @@ fun LuminaRelayConnectCard(
                     if (id.length == 9 && pass.isNotEmpty()) onConnect(id, pass)
                 },
                 enabled = deviceId.length == 9 && password.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text("Connect")
             }
         }
+    }
+    if (embedded) {
+        content()
+    } else {
+        LuminaExpressiveSurface(modifier = modifier) { content() }
     }
 }

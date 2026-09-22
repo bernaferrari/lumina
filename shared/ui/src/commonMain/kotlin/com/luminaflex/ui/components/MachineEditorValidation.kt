@@ -1,5 +1,7 @@
 package com.luminaflex.ui.components
 
+import com.luminaflex.connectivity.util.parseProtocolComputerAddress
+
 internal object MachineEditorValidation {
     fun port(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -11,7 +13,7 @@ internal object MachineEditorValidation {
         sshHost: String,
         sshUsername: String,
         sshPortText: String,
-    ): Boolean = host.isNotBlank() &&
+    ): Boolean = parseProtocolComputerAddress(host, "rdp", port(portText) ?: 3389) != null &&
         username.isNotBlank() &&
         port(portText) != null &&
         (!sshEnabled || (sshHost.isNotBlank() && sshUsername.isNotBlank() && port(sshPortText) != null))
@@ -23,7 +25,7 @@ internal object MachineEditorValidation {
         sshHost: String,
         sshUsername: String,
         sshPortText: String,
-    ): Boolean = host.isNotBlank() &&
+    ): Boolean = parseProtocolComputerAddress(host, "vnc", port(portText) ?: 5900) != null &&
         port(portText) != null &&
         (!sshEnabled || (sshHost.isNotBlank() && sshUsername.isNotBlank() && port(sshPortText) != null))
 }

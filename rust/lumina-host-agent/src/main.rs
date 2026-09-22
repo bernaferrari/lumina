@@ -710,6 +710,35 @@ async fn main() -> anyhow::Result<()> {
         args.cert_out.display()
     );
 
+    // Nearby discovery announces the listening endpoint, never pairing secrets.
+    // Keep the registry alive with this server; mDNS failure must not stop QUIC.
+    let _nearby = if !args.bind.ip().is_loopback() {
+        let fingerprint =
+            lumina_crypto::cert_fingerprint_hex(quic_server.identity().cert().as_ref());
+        match lumina_discovery::MdnsRegistry::new().and_then(|registry| {
+            registry.advertise_on_address(
+                &format!("cert_{fingerprint}"),
+                &args.host_name,
+                quic_server
+                    .local_addr()
+                    .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?
+                    .port(),
+                std::env::consts::OS,
+                Some(&fingerprint),
+                Some(args.bind.ip()),
+            )?;
+            Ok(registry)
+        }) {
+            Ok(registry) => Some(registry),
+            Err(error) => {
+                warn!("Nearby advertisement unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let stream_config = Arc::new(StreamRuntimeConfig::new(
         args.max_width,
         args.max_height,

@@ -1,9 +1,13 @@
 package com.luminaflex.connectivity.relay
 
 import com.luminaflex.connectivity.DefaultConnectivityManager
+import com.luminaflex.connectivity.NearbyDiscoveryException
 import com.luminaflex.connectivity.discovery.DiscoveredHost
 import com.luminaflex.connectivity.discovery.MdnsDiscovery
 import com.luminaflex.connectivity.registry.HostRegistry
+import com.luminaflex.connectivity.registry.HostRouteState
+import com.luminaflex.connectivity.registry.PresenceSource
+import com.luminaflex.connectivity.registry.RegisteredHost
 import com.luminaflex.connectivity.resolver.DefaultHostEndpointResolver
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
 import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
@@ -55,7 +59,12 @@ class RelayOnboardingIntegrationTest {
             val resolver = DefaultHostEndpointResolver(config, HostRegistry(), registry, TailscaleProbe(), WireGuardProbe())
             val connect = ConnectToHostUseCase(config, NegotiateCapabilitiesUseCase(config), resolver)
             val session = connect(
-                ConnectionProfile(id = "support", name = "Support", hostId = authorized.deviceId, preferredTransportOverride = TransportPreference.MOQ),
+                ConnectionProfile(
+                    id = "support",
+                    name = "Support",
+                    hostId = authorized.deviceId,
+                    preferredTransportOverride = TransportPreference.MOQ,
+                ),
                 StreamQualityProfiles.hostCapability(),
                 StreamQualityProfiles.clientCapability(config.getConfig().streaming),
             )
@@ -86,14 +95,20 @@ class RelayOnboardingIntegrationTest {
         }
         server.start()
         try {
-            val config = TestConfig(LuminaConfig().let {
-                it.copy(
-                    connectivity = it.connectivity.copy(relayUrl = "http://127.0.0.1:${server.address.port}"),
-                    viewer = it.viewer.copy(relayConnectPassword = "test-password"),
-                )
-            })
-            val resolver = DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
-            val endpoint = resolver.resolve("123456789", ConnectionProfile(id = "device", name = "Device", hostId = "123456789")).getOrThrow()
+            val config = TestConfig(
+                LuminaConfig().let {
+                    it.copy(
+                        connectivity = it.connectivity.copy(relayUrl = "http://127.0.0.1:${server.address.port}"),
+                        viewer = it.viewer.copy(relayConnectPassword = "test-password"),
+                    )
+                },
+            )
+            val resolver =
+                DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
+            val endpoint = resolver.resolve(
+                "123456789",
+                ConnectionProfile(id = "device", name = "Device", hostId = "123456789"),
+            ).getOrThrow()
             assertTrue(requestBody.contains("123456789"))
             assertTrue(requestBody.contains("test-password"))
             assertEquals("device-session", endpoint.relaySessionId)
@@ -105,9 +120,11 @@ class RelayOnboardingIntegrationTest {
 
     @Test
     fun explicitNearbySearchInvokesDiscoveryWhenAutomaticDiscoveryIsOff() = runBlocking {
-        val config = TestConfig(LuminaConfig().let {
-            it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = false, tailscaleEnabled = false, relayUrl = null))
-        })
+        val config = TestConfig(
+            LuminaConfig().let {
+                it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = false, tailscaleEnabled = false, relayUrl = null))
+            },
+        )
         var scans = 0
         val discovery = object : MdnsDiscovery {
             override suspend fun discover(): List<DiscoveredHost> {
@@ -122,18 +139,164 @@ class RelayOnboardingIntegrationTest {
             private val flow = MutableStateFlow(emptyList<RemoteHost>())
             override fun observeHosts() = flow
             override suspend fun getHost(id: String) = flow.value.firstOrNull { it.id == id }
-            override suspend fun upsertHost(host: RemoteHost) { flow.value = flow.value.filterNot { it.id == host.id } + host }
-            override suspend fun removeHost(id: String) { flow.value = flow.value.filterNot { it.id == id } }
+            override suspend fun upsertHost(host: RemoteHost) {
+                flow.value = flow.value.filterNot { it.id == host.id } + host
+            }
+            override suspend fun removeHost(id: String) {
+                flow.value = flow.value.filterNot { it.id == id }
+            }
             override suspend fun discoverLocalHosts() = flow.value
-            override suspend fun publishDiscovered(hosts: List<RemoteHost>) { flow.value = hosts }
+            override suspend fun publishDiscovered(hosts: List<RemoteHost>) {
+                flow.value = hosts
+            }
         }
-        val connectivity = DefaultConnectivityManager(config, discovery, KtorRelayClient(config, registry), registry, HostRegistry(), TailscaleProbe(), hosts)
+        val connectivity =
+            DefaultConnectivityManager(
+                config,
+                discovery,
+                KtorRelayClient(config, registry),
+                registry,
+                HostRegistry(),
+                TailscaleProbe(),
+                hosts,
+            )
         connectivity.discoverHosts()
         assertEquals(0, scans)
         val found = connectivity.discoverHosts(forceLocalDiscovery = true)
         assertEquals(1, scans)
         assertTrue(found.any { it.id == "nearby" && it.address == "192.0.2.10" })
-        assertFalse(config.getConfig().connectivity.mdnsDiscovery, "One explicit search must not change the saved automatic-discovery preference")
+        assertFalse(
+            config.getConfig().connectivity.mdnsDiscovery,
+            "One explicit search must not change the saved automatic-discovery preference",
+        )
+    }
+
+    @Test
+    fun localOnlySearchSkipsRelayAndPreservesUnscannedPresence() = runBlocking {
+        val config = TestConfig(
+            LuminaConfig().let {
+                it.copy(
+                    connectivity = it.connectivity.copy(
+                        mdnsDiscovery = false,
+                        tailscaleEnabled = true,
+                        relayUrl = "https://relay.example.test",
+                    ),
+                )
+            },
+        )
+        var scans = 0
+        val discovery = object : MdnsDiscovery {
+            override suspend fun discover(): List<DiscoveredHost> {
+                scans++
+                return listOf(DiscoveredHost("nearby", "Nearby computer", "192.0.2.10", 4433, Platform.LINUX))
+            }
+            override suspend fun advertise(hostId: String, name: String, port: Int) = Unit
+            override suspend fun stopAdvertising() = Unit
+        }
+        var relayRequests = 0
+        val registry = object : RelayDeviceRegistry by KtorRelayDeviceRegistry(config) {
+            override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> {
+                relayRequests++
+                error("Local search must not contact the relay")
+            }
+        }
+        val cache = HostRegistry()
+        cache.upsert(
+            RegisteredHost(
+                "relay-host",
+                "Remote computer",
+                "relay.example.test",
+                4433,
+                Platform.LINUX,
+                ConnectivityPath.RELAY,
+                routeState = HostRouteState.observed(PresenceSource.RELAY),
+            ),
+        )
+        val hosts = object : HostRepository {
+            private val flow = MutableStateFlow(emptyList<RemoteHost>())
+            override fun observeHosts() = flow
+            override suspend fun getHost(id: String) = flow.value.firstOrNull { it.id == id }
+            override suspend fun upsertHost(host: RemoteHost) {
+                flow.value = flow.value.filterNot { it.id == host.id } + host
+            }
+            override suspend fun removeHost(id: String) {
+                flow.value = flow.value.filterNot { it.id == id }
+            }
+            override suspend fun discoverLocalHosts() = flow.value
+            override suspend fun publishDiscovered(hosts: List<RemoteHost>) {
+                flow.value = hosts
+            }
+        }
+        val connectivity =
+            DefaultConnectivityManager(config, discovery, KtorRelayClient(config, registry), registry, cache, TailscaleProbe(), hosts)
+        val found = connectivity.discoverHosts(localOnly = true)
+        assertEquals(1, scans)
+        assertEquals(0, relayRequests)
+        assertEquals(DiscoverySighting.PRODUCT_RELAY, found.first { it.id == "relay-host" }.presence.discoverySighting)
+        assertEquals(DiscoverySighting.MDNS, found.first { it.id == "nearby" }.presence.discoverySighting)
+        assertTrue(found.any { it.id == "nearby" && it.address == "192.0.2.10" })
+        assertFalse(
+            config.getConfig().connectivity.mdnsDiscovery,
+            "One explicit search must not change the saved automatic-discovery preference",
+        )
+    }
+
+    @Test
+    fun explicitNearbySearchReportsBackendFailureInsteadOfAnEmptySuccessfulScan() = runBlocking {
+        val config = TestConfig(
+            LuminaConfig().let {
+                it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = false, tailscaleEnabled = false, relayUrl = null))
+            },
+        )
+        var scans = 0
+        var backendUnavailable = true
+        val discovery = object : MdnsDiscovery {
+            override suspend fun discover(): List<DiscoveredHost> {
+                scans++
+                if (backendUnavailable) error("mDNS service unavailable")
+                return emptyList()
+            }
+            override suspend fun advertise(hostId: String, name: String, port: Int) = Unit
+            override suspend fun stopAdvertising() = Unit
+        }
+        val registry = KtorRelayDeviceRegistry(config)
+        val hosts = object : HostRepository {
+            private val flow = MutableStateFlow(emptyList<RemoteHost>())
+            override fun observeHosts() = flow
+            override suspend fun getHost(id: String) = flow.value.firstOrNull { it.id == id }
+            override suspend fun upsertHost(host: RemoteHost) {
+                flow.value = flow.value.filterNot { it.id == host.id } + host
+            }
+            override suspend fun removeHost(id: String) {
+                flow.value = flow.value.filterNot { it.id == id }
+            }
+            override suspend fun discoverLocalHosts() = flow.value
+            override suspend fun publishDiscovered(hosts: List<RemoteHost>) {
+                flow.value = hosts
+            }
+        }
+        val connectivity =
+            DefaultConnectivityManager(
+                config,
+                discovery,
+                KtorRelayClient(config, registry),
+                registry,
+                HostRegistry(),
+                TailscaleProbe(),
+                hosts,
+            )
+        connectivity.discoverHosts()
+        assertEquals(0, scans)
+        assertFailsWith<NearbyDiscoveryException> {
+            connectivity.discoverHosts(forceLocalDiscovery = true)
+        }
+        assertEquals(1, scans)
+        backendUnavailable = false
+        assertTrue(
+            connectivity.discoverHosts(forceLocalDiscovery = true).isEmpty(),
+            "Successful zero-host scan must remain an empty result, not an error",
+        )
+        assertEquals(2, scans)
     }
 }
 
@@ -141,7 +304,9 @@ private class TestConfig(initial: LuminaConfig) : ConfigRepository {
     private val flow = MutableStateFlow(initial)
     override fun observeConfig() = flow
     override suspend fun getConfig() = flow.value
-    override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) { flow.value = transform(flow.value) }
+    override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+        flow.value = transform(flow.value)
+    }
     override suspend fun loadFromYaml(yaml: String) = flow.value
     override suspend fun exportToYaml() = ""
 }

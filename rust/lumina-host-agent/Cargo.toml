@@ -24,6 +24,7 @@ lumina-encode = { path = "../lumina-encode" }
 lumina-moq = { path = "../lumina-moq" }
 lumina-transport = { path = "../lumina-transport", features = ["webrtc"] }
 lumina-crypto = { path = "../lumina-crypto" }
+lumina-discovery = { path = "../lumina-discovery" }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

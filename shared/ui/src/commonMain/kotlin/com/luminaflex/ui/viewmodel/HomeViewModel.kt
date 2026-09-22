@@ -12,6 +12,7 @@ import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostOnlineStatus
@@ -40,6 +41,7 @@ import com.luminaflex.ui.relay.RelayDevicePresence
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeConnectionPolicy
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -97,7 +99,7 @@ class HomeViewModel(
         }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
-                val nearby = hosts.filter { it.online }
+                val nearby = hosts.filter { it.presence.discoverySighting == DiscoverySighting.MDNS }
                 val saved =
                     hosts
                         .filter { !it.online }
@@ -105,7 +107,7 @@ class HomeViewModel(
                 intent {
                     reduce {
                         state.copy(
-                            hosts = nearby,
+                            hosts = hosts.filter { it.online },
                             nearbyHosts = nearby,
                             savedHosts = saved,
                         )
@@ -186,15 +188,15 @@ class HomeViewModel(
         }
     }
 
-    fun discoverHosts(showErrors: Boolean = true) = intent {
+    fun discoverHosts(showErrors: Boolean = true, localOnly: Boolean = false) = intent {
         if (state.isDiscovering) return@intent
         interactionLogger.action("screen.home", "hosts.discover")
-        reduce { state.copy(isDiscovering = true, error = null, statusMessage = "Looking for your computers…") }
+        reduce { state.copy(isDiscovering = true, discoveryError = null, error = null, statusMessage = "Looking for your computers…") }
         try {
-            state.relayUrl?.let { url ->
+            state.relayUrl?.takeUnless { localOnly }?.let { url ->
                 runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
             }
-            val hosts = connectivity.discoverHosts(forceLocalDiscovery = showErrors)
+            val hosts = connectivity.discoverHosts(forceLocalDiscovery = showErrors || localOnly, localOnly = localOnly)
             hostPreviewStore.warmCache(hosts.map { it.id })
             val message =
                 when {
@@ -204,15 +206,19 @@ class HomeViewModel(
             reduce {
                 state.copy(
                     hosts = hosts,
+                    nearbyHosts = hosts.filter { it.presence.discoverySighting == DiscoverySighting.MDNS },
                     isDiscovering = false,
                     statusMessage = message,
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             reduce {
                 state.copy(
                     isDiscovering = false,
                     error = e.message,
+                    discoveryError = e.message ?: "Nearby search is unavailable. Try again.",
                     statusMessage = "Couldn't find devices. Try again in a moment.",
                 )
             }

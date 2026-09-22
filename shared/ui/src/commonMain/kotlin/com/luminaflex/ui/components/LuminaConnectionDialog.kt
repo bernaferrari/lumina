@@ -1,0 +1,124 @@
+package com.luminaflex.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
+
+/** A bounded connection form with its dismiss and primary action always reachable. */
+@Composable
+fun LuminaConnectionDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    busy: Boolean = false,
+    scrollKey: Any? = null,
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, 520.dp)
+        val panelHeight = (maxHeight - 32.dp).coerceAtLeast(120.dp)
+        Dialog(
+            onDismissRequest = { if (!busy) onDismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
+        ) {
+            Surface(
+                Modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)),
+                shadowElevation = 16.dp,
+            ) {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack, enabled = !busy) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(Res.string.back))
+                            }
+                        }
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        IconButton(onClick = onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, stringResource(Res.string.cancel)) }
+                    }
+                    Column(
+                        Modifier.weight(
+                            1f,
+                            fill = false,
+                        ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(horizontal = 24.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        content = content,
+                    )
+                    if (footer != null) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) { footer() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** External labels remain visible; the label and field both expose the same accessible name. */
+@Composable
+fun ConnectionFormField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: (@Composable () -> Unit)? = null,
+    singleLine: Boolean = true,
+    enabled: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = Int.MAX_VALUE,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    isError: Boolean = false,
+    supportingText: (@Composable () -> Unit)? = null,
+    onSubmit: (() -> Unit)? = null,
+) {
+    val focus = remember { FocusRequester() }
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() })
+        OutlinedTextField(
+            value, onValueChange,
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
+            placeholder = placeholder, singleLine = singleLine, enabled = enabled, minLines = minLines, maxLines = maxLines,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            shape = RoundedCornerShape(8.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceContainer,
+                unfocusedContainerColor = colors.surfaceContainer,
+                unfocusedBorderColor = colors.outlineVariant.copy(alpha = .6f),
+            ),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
+            visualTransformation = visualTransformation,
+            isError = isError,
+        )
+        supportingText?.invoke()
+    }
+}

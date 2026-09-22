@@ -259,10 +259,14 @@ fun HomeScreen(
             error = state.pairingError,
             busy = state.pairingBusy,
             relayEnabled = !state.relayUrl.isNullOrBlank(),
-            onDiscover = {
+            nearbyHosts = state.nearbyHosts,
+            discovering = state.isDiscovering,
+            discoveryError = state.discoveryError,
+            onSelectHost = { hostId ->
                 showOmarchySetup = false
-                viewModel.discoverHosts()
+                viewModel.connectToHost(hostId)
             },
+            onDiscover = { viewModel.discoverHosts(localOnly = true) },
             onAddress = { address ->
                 showOmarchySetup = false
                 viewModel.connectToAddress(address)

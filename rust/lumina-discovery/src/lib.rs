@@ -1,7 +1,6 @@
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
@@ -36,6 +35,7 @@ pub struct DiscoveredHost {
 pub struct MdnsRegistry {
     daemon: ServiceDaemon,
     registered: Mutex<Option<ServiceInfo>>,
+    browsing: Mutex<()>,
 }
 
 impl MdnsRegistry {
@@ -45,6 +45,7 @@ impl MdnsRegistry {
         Ok(Self {
             daemon,
             registered: Mutex::new(None),
+            browsing: Mutex::new(()),
         })
     }
 
@@ -62,33 +63,35 @@ impl MdnsRegistry {
         timeout: Duration,
         map_host: fn(&ResolvedService) -> Option<DiscoveredHost>,
     ) -> Result<Vec<DiscoveredHost>> {
+        // mdns-sd owns one subscriber per service type. Serialize scans so one
+        // request cannot replace another's receiver or cancel its subscription.
+        let _scan = self.browsing.lock();
         let receiver = self
             .daemon
             .browse(service_type)
             .map_err(|error| LuminaError::Transport(format!("mDNS browse: {error}")))?;
-        let results = Arc::new(Mutex::new(HashMap::<String, DiscoveredHost>::new()));
-        let results_clone = Arc::clone(&results);
-        let browse_handle = std::thread::spawn(move || {
-            while let Ok(event) = receiver.recv() {
-                match event {
-                    ServiceEvent::ServiceResolved(info) => {
-                        if let Some(host) = map_host(info.as_ref()) {
-                            results_clone.lock().insert(host.id.clone(), host);
-                        }
+        let started = Instant::now();
+        let mut results = HashMap::<String, DiscoveredHost>::new();
+        while let Some(remaining) = timeout.checked_sub(started.elapsed()) {
+            let Ok(event) = receiver.recv_timeout(remaining) else {
+                break;
+            };
+            match event {
+                ServiceEvent::ServiceResolved(info) => {
+                    if let Some(host) = map_host(info.as_ref()) {
+                        results.insert(info.get_fullname().to_string(), host);
                     }
-                    ServiceEvent::ServiceFound(_, _) => {}
-                    ServiceEvent::ServiceRemoved(_, fullname) => {
-                        let id = fullname.split('.').next().unwrap_or(&fullname).to_string();
-                        results_clone.lock().remove(&id);
-                    }
-                    _ => {}
                 }
+                ServiceEvent::ServiceRemoved(_, fullname) => {
+                    results.remove(&fullname);
+                }
+                _ => {}
             }
-        });
-        std::thread::sleep(timeout);
-        drop(browse_handle);
-        let hosts = results.lock().values().cloned().collect::<Vec<_>>();
-        Ok(hosts)
+        }
+        self.daemon
+            .stop_browse(service_type)
+            .map_err(|error| LuminaError::Transport(format!("mDNS stop browse: {error}")))?;
+        Ok(results.into_values().collect())
     }
 
     pub fn advertise(&self, host_id: &str, name: &str, port: u16, platform: &str) -> Result<()> {
@@ -105,8 +108,32 @@ impl MdnsRegistry {
         platform: &str,
         cert_fingerprint: Option<&str>,
     ) -> Result<()> {
+        self.advertise_on_address(host_id, name, port, platform, cert_fingerprint, None)
+    }
+
+    /// A concrete bind address must never be replaced with unrelated LAN addresses.
+    pub fn advertise_on_address(
+        &self,
+        host_id: &str,
+        name: &str,
+        port: u16,
+        platform: &str,
+        cert_fingerprint: Option<&str>,
+        bind_address: Option<IpAddr>,
+    ) -> Result<()> {
         self.stop_advertising()?;
-        let instance = format!("{host_id}.{SERVICE_TYPE}");
+        let instance_id: String = host_id
+            .chars()
+            .take(48)
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let instance = format!("{instance_id}.local.");
         let mut properties = HashMap::from([
             ("id".to_string(), host_id.to_string()),
             ("name".to_string(), name.to_string()),
@@ -115,15 +142,23 @@ impl MdnsRegistry {
         if let Some(fp) = cert_fingerprint {
             properties.insert(FP_TXT_KEY.to_string(), fp.to_string());
         }
+        let address = bind_address
+            .filter(|ip| !ip.is_unspecified())
+            .map(|ip| ip.to_string());
         let info = ServiceInfo::new(
             SERVICE_TYPE,
-            host_id,
+            &instance_id,
             &instance,
-            Ipv4Addr::UNSPECIFIED.to_string().as_str(),
+            address.as_deref().unwrap_or(""),
             port,
             Some(properties),
         )
         .map_err(|error| LuminaError::Transport(format!("mDNS service info: {error}")))?;
+        let info = if address.is_none() {
+            info.enable_addr_auto()
+        } else {
+            info
+        };
         self.daemon
             .register(info.clone())
             .map_err(|error| LuminaError::Transport(format!("mDNS register: {error}")))?;
@@ -139,6 +174,13 @@ impl MdnsRegistry {
                 .map_err(|error| LuminaError::Transport(format!("mDNS unregister: {error}")))?;
         }
         Ok(())
+    }
+}
+
+impl Drop for MdnsRegistry {
+    fn drop(&mut self) {
+        // ServiceDaemon clones do not automatically stop their worker.
+        let _ = self.daemon.shutdown();
     }
 }
 
@@ -223,6 +265,90 @@ mod tests {
     fn registry_constructs() {
         let registry = MdnsRegistry::new().expect("daemon");
         registry.stop_advertising().expect("stop");
+    }
+
+    #[test]
+    fn completed_scans_do_not_keep_sending_browse_queries() {
+        let registry = MdnsRegistry::new().expect("daemon");
+        for _ in 0..3 {
+            registry.discover(Duration::from_millis(20)).expect("scan");
+        }
+        let count = || {
+            registry
+                .daemon
+                .get_metrics()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .get("browse")
+                .copied()
+                .unwrap_or_default()
+        };
+        let completed = count();
+        std::thread::sleep(Duration::from_millis(1250));
+        assert_eq!(
+            count(),
+            completed,
+            "completed scans must cancel retransmissions"
+        );
+    }
+
+    #[test]
+    fn wildcard_advertisement_uses_interface_addresses() {
+        let registry = MdnsRegistry::new().expect("daemon");
+        registry
+            .advertise("test-host", "Test host", 4433, "linux")
+            .unwrap();
+        assert!(registry.registered.lock().as_ref().unwrap().is_addr_auto());
+    }
+
+    #[test]
+    fn concrete_bind_advertises_only_that_address() {
+        let registry = MdnsRegistry::new().expect("daemon");
+        let address: IpAddr = "100.64.1.2".parse().unwrap();
+        registry
+            .advertise_on_address(
+                "test-host",
+                "Test",
+                4444,
+                "linux",
+                Some("abc"),
+                Some(address),
+            )
+            .unwrap();
+        let registered = registry.registered.lock();
+        let info = registered.as_ref().unwrap();
+        assert!(!info.is_addr_auto());
+        assert_eq!(info.get_addresses().len(), 1);
+        assert!(info.get_addresses().contains(&address));
+        assert_eq!(info.get_port(), 4444);
+    }
+
+    #[test]
+    #[ignore = "requires a multicast-capable network interface"]
+    fn real_advertisement_is_discovered_with_usable_address_and_identity() {
+        let advertiser = MdnsRegistry::new().expect("advertiser");
+        let browser = MdnsRegistry::new().expect("browser");
+        let host_id = format!("cert_{}", "a".repeat(64));
+        advertiser
+            .advertise_with_fingerprint(
+                &host_id,
+                "Nearby regression",
+                4444,
+                "linux",
+                Some("fingerprint"),
+            )
+            .unwrap();
+        let hosts = browser.discover(Duration::from_secs(3)).expect("browse");
+        let host = hosts
+            .iter()
+            .find(|host| host.id == host_id)
+            .expect("advertised host");
+        let address: IpAddr = host.address.parse().unwrap();
+        assert!(!address.is_unspecified() && !address.is_loopback());
+        assert_eq!(host.port, 4444);
+        assert_eq!(host.name, "Nearby regression");
+        assert_eq!(host.cert_fingerprint.as_deref(), Some("fingerprint"));
     }
 
     #[test]

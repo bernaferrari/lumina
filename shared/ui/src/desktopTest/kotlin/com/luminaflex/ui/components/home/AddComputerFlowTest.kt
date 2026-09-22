@@ -10,7 +10,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.luminaflex.connectivity.pairing.PairingPreview
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.ui.theme.LuminaTheme
+import java.io.File
 import kotlin.test.*
 
 /** Native UI dispatch coverage. Callback observations do not establish host connectivity. */
@@ -22,6 +25,9 @@ class AddComputerFlowTest {
         var busy by mutableStateOf(false)
         var error by mutableStateOf<String?>(null)
         var preview by mutableStateOf<PairingPreview?>(null)
+        var discovering by mutableStateOf(false)
+        var discoveryError by mutableStateOf<String?>(null)
+        var hosts by mutableStateOf<List<RemoteHost>>(emptyList())
         val calls = mutableListOf<String>()
         val scene = ImageComposeScene(1280, 900, Density(1f)) {
             LuminaTheme {
@@ -39,6 +45,8 @@ class AddComputerFlowTest {
                     onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
                     onCode = { id, password -> calls.add("code:$id:$password") },
                     onSupportCode = { calls.add("support:$it") }, relayEnabled = relayEnabled,
+                    nearbyHosts = hosts, discovering = discovering, discoveryError = discoveryError,
+                    onSelectHost = { calls.add("host:$it") },
                 )
             }
         }
@@ -48,6 +56,11 @@ class AddComputerFlowTest {
         fun draw() {
             Snapshot.sendApplyNotifications()
             scene.render(System.nanoTime())
+        }
+        fun capture(name: String) {
+            val directory = System.getenv("LUMINA_ONBOARDING_SCREENSHOTS") ?: return
+            File(directory).mkdirs()
+            File(directory, "$name.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
         }
         fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
         fun hasText(value: String) =
@@ -121,6 +134,7 @@ class AddComputerFlowTest {
     @Test fun availableConnectionMethodsDispatchExactCallbacksAndBackReturnsToServices() = Sheet().use { sheet ->
         sheet.click("Find nearby computers")
         assertEquals(listOf("discover"), sheet.calls)
+        sheet.back()
         sheet.click("More connection options")
         sheet.click("Windows Remote Desktop")
         sheet.click("VNC")
@@ -185,5 +199,34 @@ class AddComputerFlowTest {
         assertTrue(sheet.hasText("Connect by address"))
         assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
         assertTrue(sheet.calls.isEmpty(), "Experts retain a one-click address path without the helper")
+    }
+
+    @Test fun nearbyKeepsProgressErrorsAndResultsInsideTheAddFlow() = Sheet().use { sheet ->
+        sheet.discovering = true
+        sheet.click("Find nearby computers")
+        assertEquals(listOf("discover"), sheet.calls)
+        assertTrue(sheet.hasText("Looking for computers…"))
+        assertTrue(sheet.button("Search again").config.contains(SemanticsProperties.Disabled))
+        sheet.discovering = false
+        sheet.discoveryError = "Check local network access, then try again."
+        sheet.draw()
+        assertTrue(sheet.hasText("Couldn’t search this network"))
+        assertTrue(sheet.hasText("Check local network access, then try again."))
+        assertFalse(sheet.hasText("No computers found yet"))
+        sheet.click("Search again")
+        assertEquals(listOf("discover", "discover"), sheet.calls)
+        sheet.discoveryError = null
+        sheet.draw()
+        assertTrue(sheet.hasText("No computers found yet"))
+        sheet.capture("nearby-empty")
+        sheet.hosts = listOf(RemoteHost("studio", "Studio computer", Platform.LINUX, address = "192.168.1.8"))
+        sheet.draw()
+        assertTrue(sheet.hasText("Choose a computer to connect"))
+        sheet.capture("nearby-results")
+        sheet.click("Studio computer")
+        assertEquals("host:studio", sheet.calls.last())
+        sheet.click("Enter an address instead")
+        assertTrue(sheet.hasText("Connect by address"))
+        assertFalse(sheet.calls.contains("dismiss"))
     }
 }
