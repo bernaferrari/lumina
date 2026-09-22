@@ -4,10 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContactPage
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,14 +56,14 @@ internal fun HomeTopAppBar(
         actions = {
             if (onSearch != null) {
                 IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Search, contentDescription = stringResource(Res.string.home_search_computers))
+                    Icon(OmarchyHomeIcons.Search, contentDescription = stringResource(Res.string.home_search_computers))
                 }
             }
             IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.ContactPage, contentDescription = stringResource(Res.string.home_address_book_cd))
+                Icon(OmarchyHomeIcons.AddressBook, contentDescription = stringResource(Res.string.home_address_book_cd))
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Settings, contentDescription = stringResource(Res.string.home_settings_cd))
+                Icon(OmarchyHomeIcons.Settings, contentDescription = stringResource(Res.string.home_settings_cd))
             }
         },
         scrollBehavior = scrollBehavior,

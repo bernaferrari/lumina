@@ -5,9 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -46,7 +44,7 @@ internal fun NearbyComputerResults(
             if (discovering) {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             } else {
-                Icon(if (error != null) Icons.Rounded.ErrorOutline else Icons.Rounded.Radar, null)
+                Icon(if (error != null) Icons.Rounded.ErrorOutline else OmarchyHomeIcons.Nearby, null)
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -83,7 +81,7 @@ internal fun NearbyComputerResults(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.primary)
+                Icon(OmarchyHomeIcons.Computer, null, tint = MaterialTheme.colorScheme.primary)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(host.displayName, style = MaterialTheme.typography.titleSmall)
                     host.address?.let {

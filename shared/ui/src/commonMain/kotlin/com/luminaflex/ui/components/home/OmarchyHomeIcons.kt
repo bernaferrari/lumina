@@ -1,0 +1,104 @@
+package com.luminaflex.ui.components.home
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/** Fine, rounded line icons taken from the visual language of the supplied home-page reference. */
+internal object OmarchyHomeIcons {
+    private fun icon(name: String, draw: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit) =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.6f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+                pathBuilder = draw,
+            )
+        }.build()
+
+    val Computer = icon("OmarchyComputer") {
+        moveTo(3f, 4f); horizontalLineTo(21f); verticalLineTo(17f); horizontalLineTo(3f); close()
+        moveTo(8f, 21f); horizontalLineTo(16f)
+        moveTo(12f, 17f); verticalLineTo(21f)
+    }
+
+    val Search = icon("OmarchySearch") {
+        moveTo(10f, 3f)
+        curveTo(6.134f, 3f, 3f, 6.134f, 3f, 10f)
+        curveTo(3f, 13.866f, 6.134f, 17f, 10f, 17f)
+        curveTo(13.866f, 17f, 17f, 13.866f, 17f, 10f)
+        curveTo(17f, 6.134f, 13.866f, 3f, 10f, 3f)
+        close()
+        moveTo(15f, 15f); lineTo(21f, 21f)
+    }
+
+    val Add = icon("OmarchyAdd") {
+        moveTo(12f, 5f); verticalLineTo(19f)
+        moveTo(5f, 12f); horizontalLineTo(19f)
+    }
+
+    val More = icon("OmarchyMore") {
+        moveTo(5f, 12f); lineTo(5.01f, 12f)
+        moveTo(12f, 12f); lineTo(12.01f, 12f)
+        moveTo(19f, 12f); lineTo(19.01f, 12f)
+    }
+
+    val Close = icon("OmarchyClose") {
+        moveTo(6f, 6f); lineTo(18f, 18f)
+        moveTo(18f, 6f); lineTo(6f, 18f)
+    }
+
+    val Forward = icon("OmarchyForward") {
+        moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
+    }
+
+    val Nearby = icon("OmarchyNearby") {
+        moveTo(12f, 12f); lineTo(12.01f, 12f)
+        moveTo(12f, 8f)
+        curveTo(14.21f, 8f, 16f, 9.79f, 16f, 12f)
+        curveTo(16f, 14.21f, 14.21f, 16f, 12f, 16f)
+        curveTo(9.79f, 16f, 8f, 14.21f, 8f, 12f)
+        curveTo(8f, 9.79f, 9.79f, 8f, 12f, 8f)
+        moveTo(12f, 2f)
+        curveTo(17.52f, 2f, 22f, 6.48f, 22f, 12f)
+        curveTo(22f, 17.52f, 17.52f, 22f, 12f, 22f)
+        curveTo(6.48f, 22f, 2f, 17.52f, 2f, 12f)
+        curveTo(2f, 6.48f, 6.48f, 2f, 12f, 2f)
+        moveTo(12f, 12f); lineTo(19f, 5f)
+    }
+
+    val ScreenShare = icon("OmarchyScreenShare") {
+        moveTo(3f, 5f); horizontalLineTo(21f); verticalLineTo(19f); horizontalLineTo(15f)
+        moveTo(8f, 19f); horizontalLineTo(3f); verticalLineTo(5f)
+        moveTo(12f, 11f); verticalLineTo(21f)
+        moveTo(8f, 15f); lineTo(12f, 11f); lineTo(16f, 15f)
+    }
+
+    val Settings = icon("OmarchySettings") {
+        moveTo(9f, 3f); horizontalLineTo(15f); lineTo(16f, 7f); lineTo(20f, 8f)
+        lineTo(21f, 14f); lineTo(17f, 16f); lineTo(16f, 20f); horizontalLineTo(8f)
+        lineTo(7f, 16f); lineTo(3f, 14f); lineTo(4f, 8f); lineTo(8f, 7f); close()
+        moveTo(12f, 8f)
+        curveTo(9.79f, 8f, 8f, 9.79f, 8f, 12f)
+        curveTo(8f, 14.21f, 9.79f, 16f, 12f, 16f)
+        curveTo(14.21f, 16f, 16f, 14.21f, 16f, 12f)
+        curveTo(16f, 9.79f, 14.21f, 8f, 12f, 8f)
+        close()
+    }
+
+    val AddressBook = icon("OmarchyAddressBook") {
+        moveTo(4f, 3f); horizontalLineTo(17f); curveTo(18.1f, 3f, 19f, 3.9f, 19f, 5f)
+        verticalLineTo(19f); curveTo(19f, 20.1f, 18.1f, 21f, 17f, 21f); horizontalLineTo(4f); close()
+        moveTo(4f, 7f); horizontalLineTo(2f)
+        moveTo(4f, 12f); horizontalLineTo(2f)
+        moveTo(4f, 17f); horizontalLineTo(2f)
+        moveTo(11f, 9f); lineTo(11.01f, 9f)
+        moveTo(8.5f, 15f); curveTo(8.5f, 13.6f, 9.6f, 12.5f, 11f, 12.5f)
+        curveTo(12.4f, 12.5f, 13.5f, 13.6f, 13.5f, 15f)
+    }
+}

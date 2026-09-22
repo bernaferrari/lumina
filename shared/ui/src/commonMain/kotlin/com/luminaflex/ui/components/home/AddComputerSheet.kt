@@ -149,7 +149,7 @@ internal fun OmarchySetupSheet(
                     Spacer(Modifier.height(4.dp))
                     if (supportsMdnsDiscovery) {
                         SetupChoice(
-                            Icons.Rounded.Radar,
+                            OmarchyHomeIcons.Nearby,
                             stringResource(Res.string.ux_nearby),
                             stringResource(Res.string.ux_nearby_body),
                             {
@@ -170,7 +170,7 @@ internal fun OmarchySetupSheet(
                         },
                     )
                     SetupChoice(
-                        Icons.Rounded.Computer,
+                        OmarchyHomeIcons.Computer,
                         stringResource(
                             Res.string.ux_computer_address,
                         ),

@@ -10,10 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.automirrored.outlined.ScreenShare
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +46,7 @@ internal fun OmarchyDesktopHeader(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.ScreenShare, null, Modifier.size(18.dp))
+                Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 androidx.compose.material3.Text(
                     "Share this computer",
@@ -58,10 +54,10 @@ internal fun OmarchyDesktopHeader(
                 )
             }
             IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.ContactPage, contentDescription = "Address book", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(OmarchyHomeIcons.AddressBook, contentDescription = "Address book", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(OmarchyHomeIcons.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))

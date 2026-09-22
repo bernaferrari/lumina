@@ -43,7 +43,7 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                     )
                     Spacer(Modifier.height(8.dp))
                     WelcomeFeature(
-                        Icons.Rounded.Computer,
+                        OmarchyHomeIcons.Computer,
                         stringResource(Res.string.ux_pair_once),
                         stringResource(Res.string.ux_pair_once_body),
                     )
@@ -58,7 +58,7 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = MaterialTheme.shapes.small,
                 ) {
-                    Icon(Icons.Rounded.Add, null)
+                    Icon(OmarchyHomeIcons.Add, null)
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(Res.string.ux_add_computer))
                 }

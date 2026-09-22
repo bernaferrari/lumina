@@ -1,7 +1,5 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,7 +16,7 @@ internal fun HomeFloatingActions(onAddComputer: () -> Unit, modifier: Modifier =
     val label = stringResource(Res.string.ux_add_computer)
     ExtendedFloatingActionButton(
         onClick = onAddComputer,
-        icon = { Icon(Icons.Rounded.Add, null) },
+        icon = { Icon(OmarchyHomeIcons.Add, null) },
         text = { Text(label) },
         shape = MaterialTheme.shapes.medium,
         modifier = modifier.semantics {
