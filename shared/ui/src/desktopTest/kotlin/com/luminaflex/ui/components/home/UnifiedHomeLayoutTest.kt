@@ -58,6 +58,12 @@ class UnifiedHomeLayoutTest {
                 assertTrue(row.boundsInRoot.height in 48f..140f, "Computer rows must not become oversized preview cards")
                 assertTrue(row.boundsInRoot.width <= 840f)
                 assertEquals(1, scene.nodes().count { it.hasText("Studio computer") })
+                assertTrue(
+                    scene.nodes().any {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true
+                    },
+                    "Branding must remain visible after discovery populates the home",
+                )
                 assertFalse(scene.nodes().any { it.hasText("Ready to connect") }, "Discovery alone is not authenticated reachability")
                 for (label in listOf("Add computer", "Find nearby computers", "Share this computer")) {
                     assertTrue(scene.nodes().any { it.hasText(label) }, label)

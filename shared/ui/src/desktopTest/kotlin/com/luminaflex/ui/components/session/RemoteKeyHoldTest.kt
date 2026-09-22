@@ -67,9 +67,12 @@ class RemoteKeyHoldTest {
                 draw()
             }
             assertTrue(chords.size > heldCount + 2, "One-shot modifiers clear for the following held key")
-            ctrl.config[SemanticsActions.OnClick].action!!.invoke()
-            draw()
             val modifiedDuringHold = chords.size
+            ctrl.config[SemanticsActions.OnClick].action!!.invoke()
+            // An input callback can change selection before the next recomposition.
+            // Queue a repeat during that gap; it must not consume the new modifier.
+            Thread.sleep(90)
+            draw()
             repeat(8) {
                 Thread.sleep(20)
                 draw()

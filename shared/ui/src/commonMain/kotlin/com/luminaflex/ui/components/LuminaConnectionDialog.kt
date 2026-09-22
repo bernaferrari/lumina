@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -46,10 +47,10 @@ fun LuminaConnectionDialog(
         ) {
             Surface(
                 Modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(6.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)),
-                shadowElevation = 16.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)),
+                shadowElevation = 8.dp,
             ) {
                 Column {
                     Row(
@@ -61,7 +62,7 @@ fun LuminaConnectionDialog(
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(Res.string.back))
                             }
                         }
-                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         IconButton(onClick = onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, stringResource(Res.string.cancel)) }
                     }
                     Column(
@@ -108,11 +109,11 @@ fun ConnectionFormField(
             modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
             placeholder = placeholder, singleLine = singleLine, enabled = enabled, minLines = minLines, maxLines = maxLines,
             textStyle = MaterialTheme.typography.bodyLarge,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(4.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = colors.surfaceContainer,
                 unfocusedContainerColor = colors.surfaceContainer,
-                unfocusedBorderColor = colors.outlineVariant.copy(alpha = .6f),
+                unfocusedBorderColor = colors.outlineVariant.copy(alpha = .45f),
             ),
             keyboardOptions = keyboardOptions,
             keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),

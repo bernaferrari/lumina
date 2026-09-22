@@ -47,6 +47,73 @@ class ProtocolConnectionFormsTest {
         draw()
     }
 
+    private fun ImageComposeScene.settleUntil(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 2_000_000_000L
+        do {
+            draw()
+            if (condition()) return
+            Thread.sleep(5)
+        } while (System.nanoTime() < deadline)
+        assertTrue(condition(), "Dialog transition did not finish")
+    }
+
+    @Test fun protocolBackPreservesDiscardDestinationAndCancellation() {
+        for (protocol in listOf("rdp", "vnc")) {
+            for (action in listOf("blankBack", "cancelBack", "discardBack", "discardClose")) {
+                var backs = 0
+                var closes = 0
+                var visible by mutableStateOf(true)
+                val scene = ImageComposeScene(1280, 900, Density(1f)) {
+                    LuminaTheme {
+                        val close = {
+                            closes++
+                            visible = false
+                        }
+                        val back = {
+                            backs++
+                            visible = false
+                        }
+                        if (protocol == "rdp") {
+                            LuminaAddRdpMachineSheet(visible, close, { _, _ -> }, onBack = back)
+                        } else {
+                            LuminaAddVncMachineSheet(visible, close, {}, onBack = back)
+                        }
+                    }
+                }
+                try {
+                    scene.draw()
+                    val editorOwnerCount = scene.semanticsOwners.size
+                    if (action != "blankBack") scene.input("Computer address", "workstation.local")
+                    scene.toggle(if (action == "discardClose") "Cancel" else "Back")
+                    if (action == "blankBack") {
+                        assertEquals(1, backs)
+                        assertEquals(0, closes)
+                        assertFalse(visible)
+                    } else {
+                        assertEquals(0, backs)
+                        assertEquals(0, closes)
+                        scene.settleUntil { scene.nodes().any { it.text("Discard changes?") } }
+                        if (action == "cancelBack") {
+                            scene.click("Cancel")
+                            scene.settleUntil { scene.semanticsOwners.size == editorOwnerCount }
+                            assertTrue(visible)
+                            assertEquals(0, backs)
+                            assertEquals(0, closes)
+                            assertEquals("workstation.local", scene.field("Computer address").config[SemanticsProperties.EditableText].text)
+                        } else {
+                            scene.click("Discard")
+                            scene.settleUntil { !visible }
+                            assertEquals(if (action == "discardBack") 1 else 0, backs)
+                            assertEquals(if (action == "discardClose") 1 else 0, closes)
+                        }
+                    }
+                } finally {
+                    scene.close()
+                }
+            }
+        }
+    }
+
     @Test fun pastedProtocolAddressesSaveNormalizedEndpointsAndRejectMalformedInput() {
         for (protocol in listOf("rdp", "vnc")) {
             val saved = mutableListOf<Pair<String, Int>>()

@@ -29,6 +29,7 @@ fun LuminaAddRdpMachineSheet(
     onDismiss: () -> Unit,
     onSave: (RdpMachine, password: String?) -> Unit,
     existing: RdpMachine? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     if (!visible) return
     val sshAccessLabel = stringResource(Res.string.rdp_sftp_title)
@@ -49,6 +50,8 @@ fun LuminaAddRdpMachineSheet(
     var advanced by remember(existing?.id) { mutableStateOf(existing != null) }
     var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
 
+    var discardGoesBack by remember(existing?.id, visible) { mutableStateOf(false) }
+
     val isDirty =
         name != existing?.name.orEmpty() ||
             host != existing?.host.orEmpty() ||
@@ -63,8 +66,13 @@ fun LuminaAddRdpMachineSheet(
             sshUsername != existing?.sshTunnel?.username.orEmpty() ||
             sshPassword != existing?.sshTunnel?.password.orEmpty() ||
             sshKeyPath != existing?.sshTunnel?.privateKeyPath.orEmpty()
-    fun requestDismiss() {
-        if (isDirty) confirmDiscard = true else onDismiss()
+    fun requestDismiss(goBack: Boolean = false) {
+        if (isDirty) {
+            discardGoesBack = goBack
+            confirmDiscard = true
+        } else {
+            if (goBack) onBack?.invoke() else onDismiss()
+        }
     }
 
     var addressHadFocus by remember { mutableStateOf(false) }
@@ -122,12 +130,13 @@ fun LuminaAddRdpMachineSheet(
     }
     LuminaConnectionDialog(
         title = stringResource(if (existing == null) Res.string.rdp_add_title else Res.string.rdp_edit_title),
-        onDismiss = ::requestDismiss,
+        onDismiss = { requestDismiss() },
+        onBack = onBack?.let { { requestDismiss(goBack = true) } },
         footer = {
             Button(
                 onClick = ::save,
                 enabled = canSave,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
@@ -292,7 +301,10 @@ fun LuminaAddRdpMachineSheet(
         onDismiss = { confirmDiscard = false },
         title = stringResource(Res.string.protocol_discard_title),
         confirmLabel = stringResource(Res.string.protocol_discard),
-        onConfirm = onDismiss,
+        onConfirm = {
+            confirmDiscard = false
+            if (discardGoesBack) onBack?.invoke() else onDismiss()
+        },
     ) {
         Text(stringResource(Res.string.protocol_discard_body))
     }
