@@ -1,5 +1,6 @@
 package com.luminaflex.connectivity.vnc
 
+import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.TransportType
@@ -36,6 +37,7 @@ fun isVncHostId(hostId: String): Boolean {
 
 /** Returns the port only when the endpoint explicitly specifies a VNC port (5900–5999). */
 private fun explicitVncPort(endpoint: String): Int? {
+    if (endpoint.count { it == ':' } > 1 && !endpoint.startsWith("[")) return null
     val colonIndex = endpoint.lastIndexOf(':')
     if (colonIndex <= 0 || colonIndex == endpoint.length - 1) return null
     val port = endpoint.substring(colonIndex + 1).toIntOrNull() ?: return null
@@ -45,14 +47,15 @@ private fun explicitVncPort(endpoint: String): Int? {
 fun formatVncHostAddress(host: String, port: Int = VNC_DEFAULT_PORT): String = if (host.startsWith("vnc://", ignoreCase = true)) {
     host
 } else {
-    "vnc://$host:$port"
+    "vnc://${formatHostPort(host, port)}"
 }
 
 fun resolveVncPort(profile: ConnectionProfile, hostAddress: String?): Int {
-    if (profile.vncPort in VNC_PORT_RANGE) return profile.vncPort
-    val fromAddress = hostAddress?.let { parseHostPort(it, VNC_DEFAULT_PORT)?.port }
-    if (fromAddress != null && fromAddress in VNC_PORT_RANGE) return fromAddress
-    return VNC_DEFAULT_PORT
+    val fallback = profile.vncPort.takeIf { it in 1..65535 } ?: VNC_DEFAULT_PORT
+    val endpoint = hostAddress?.trim()?.let {
+        if (it.startsWith("vnc://", ignoreCase = true)) it.substring(6) else it
+    }
+    return endpoint?.let { parseHostPort(it, fallback)?.port } ?: fallback
 }
 
 fun defaultVncAuthMode(profile: ConnectionProfile): VncAuthMode = profile.vncAuthMode

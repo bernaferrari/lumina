@@ -54,13 +54,13 @@ object HomeConnectValidation {
     /** Accepts exactly six digits (after trim). */
     fun validateSupportCode(code: String): String? {
         val trimmed = code.trim()
-        return if (trimmed.length == 6) trimmed else null
+        return if (trimmed.length == 6 && trimmed.all { it in '0'..'9' }) trimmed else null
     }
 
     /** Accepts exactly nine digits (after trim). */
     fun validateRelayDeviceId(deviceId: String): String? {
         val trimmed = deviceId.trim()
-        return if (trimmed.length == 9) trimmed else null
+        return if (trimmed.length == 9 && trimmed.all { it in '0'..'9' }) trimmed else null
     }
 
     /** Rejects blank manual addresses. */

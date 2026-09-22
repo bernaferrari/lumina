@@ -1,5 +1,6 @@
 package com.luminaflex.connectivity.pairing
 
+import com.luminaflex.domain.model.DeviceTrustPermission
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
@@ -38,6 +39,36 @@ class PairingImportParserTest {
         val encoded = pairingTestLink().removePrefix("lumina://host?data=").trimEnd('=')
         val parsed = PairingImportParser.parse("lumina://host?data=$encoded").getOrThrow()
         assertTrue(parsed.certificateDer.size > 500)
+    }
+
+    @Test
+    fun acceptsPerDeviceHostExportAndItsPermissionNames() {
+        // Matches lumina-host-agent --export-pairing --pairing-device-id.
+        val json = """
+            {
+                "version":1, "name":"Omarchy", "address":"192.0.2.1:4433",
+                "certificate":"${Base64.Default.encode(validPairingCertificate)}",
+                "credential":"test-credential", "deviceId":"viewer-1", "deviceName":"My laptop",
+                "permissions":["view","input","clipboard","file_transfer"]
+            }
+        """.trimIndent()
+        val link = "lumina://host?data=${Base64.UrlSafe.encode(json.encodeToByteArray()).trimEnd('=')}"
+        val parsed = PairingImportParser.parse(link).getOrThrow()
+        assertEquals("viewer-1", parsed.deviceId)
+        assertEquals(
+            setOf(
+                DeviceTrustPermission.VIEW,
+                DeviceTrustPermission.INPUT,
+                DeviceTrustPermission.CLIPBOARD,
+                DeviceTrustPermission.FILE_TRANSFER,
+            ),
+            parsed.permissions,
+        )
+        val legacyCase = json.replace("\"view\"", "\"VIEW\"").replace("\"input\"", "\"INPUT\"")
+        val legacyLink = "lumina://host?data=${Base64.UrlSafe.encode(legacyCase.encodeToByteArray())}"
+        assertEquals(parsed.permissions, PairingImportParser.parse(legacyLink).getOrThrow().permissions)
+        val unknownPermission = json.replace("file_transfer", "unrecognized_access")
+        assertFalse(PairingImportParser.parse("lumina://host?data=${Base64.UrlSafe.encode(unknownPermission.encodeToByteArray())}").isSuccess)
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.luminaflex.connectivity.usecase
 import com.luminaflex.connectivity.rdp.formatRdpHostAddress
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.rdp.resolveRdpPort
+import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.connectivity.vnc.formatVncHostAddress
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.connectivity.vnc.resolveVncPort
@@ -53,7 +54,7 @@ class ConnectToHostUseCase(
                 !rdpSession &&
                 resolved.path == ConnectivityPath.RELAY &&
                 resolved.hostAddress.isNullOrBlank()
-        val relayTransport = SessionTransportPolicy.relayTransportType(config, profile)
+        val relayTransport = resolved.relayTransport ?: SessionTransportPolicy.relayTransportType(config, profile)
         val effectiveHostCaps =
             when {
                 vncSession ->
@@ -101,21 +102,17 @@ class ConnectToHostUseCase(
                 vncSession -> {
                     val raw = resolved.hostAddress ?: config.viewer.hostAddress
                     val port = resolveVncPort(profile, raw)
-                    val host =
-                        raw
-                            .removePrefix("vnc://")
-                            .substringAfterLast('@')
-                            .substringBeforeLast(':')
+                    val host = requireNotNull(parseHostPort(raw.substringAfter("://"), port)) {
+                        "Invalid VNC address"
+                    }.host
                     formatVncHostAddress(host, port)
                 }
                 rdpSession -> {
                     val raw = resolved.hostAddress ?: profile.hostId
                     val port = resolveRdpPort(profile, raw)
-                    val host =
-                        raw
-                            .removePrefix("rdp://")
-                            .substringAfterLast('@')
-                            .substringBeforeLast(':')
+                    val host = requireNotNull(parseHostPort(raw.substringAfter("://"), port)) {
+                        "Invalid RDP address"
+                    }.host
                     formatRdpHostAddress(host, port)
                 }
                 else -> resolved.hostAddress ?: config.viewer.hostAddress
@@ -152,7 +149,8 @@ class ConnectToHostUseCase(
             // password is the shared secret both ends already know.
             e2eeCredential =
             if (!vncSession && !rdpSession) {
-                pairingCredential?.takeIf { it.isNotBlank() }
+                resolved.sessionCredential?.takeIf { it.isNotBlank() }
+                    ?: pairingCredential?.takeIf { it.isNotBlank() }
                     ?: if (resolved.path == ConnectivityPath.RELAY) {
                         config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
                     ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }

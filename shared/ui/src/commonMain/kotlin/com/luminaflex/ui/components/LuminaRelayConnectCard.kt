@@ -86,7 +86,7 @@ fun LuminaRelayConnectCard(
             ) {
                 OutlinedTextField(
                     value = deviceId,
-                    onValueChange = { deviceId = it.filter(Char::isDigit).take(9) },
+                    onValueChange = { deviceId = it.filter { character -> character in '0'..'9' }.take(9) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("Connection code") },

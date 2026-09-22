@@ -60,5 +60,5 @@ data class VncMachine(
         wakeMacAddress = wakeMacAddress,
     )
 
-    fun hostEndpointId(): String = "vnc://$host:$port"
+    fun hostEndpointId(): String = "vnc://${formatMachineEndpoint(host, port)}"
 }

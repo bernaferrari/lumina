@@ -485,6 +485,31 @@ pub fn webrtc_connect_viewer(
     Ok(())
 }
 
+// A versioned envelope keeps this ABI stable while keeping host credentials
+// connection-local. Plain signaling tokens retain legacy behavior.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostSessionAuthorization {
+    lumina_host_auth: u8,
+    session_token: Option<String>,
+    credential: String,
+}
+
+fn host_session_authorization(
+    token: Option<String>,
+) -> Result<(Option<String>, Vec<u8>), LuminaFfiError> {
+    if let Some(encoded) = token.as_deref().filter(|value| value.starts_with('{')) {
+        let auth: HostSessionAuthorization =
+            serde_json::from_str(encoded).map_err(|_| LuminaFfiError::AuthFailed)?;
+        if auth.lumina_host_auth != 1 || auth.credential.is_empty() {
+            return Err(LuminaFfiError::AuthFailed);
+        }
+        Ok((auth.session_token, auth.credential.into_bytes()))
+    } else {
+        Ok((token, crate::host::host_session_credential()))
+    }
+}
+
 #[uniffi::export]
 pub fn webrtc_connect_host(
     signaling_url: String,
@@ -492,6 +517,7 @@ pub fn webrtc_connect_host(
     session_token: Option<String>,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
+    let (session_token, credential) = host_session_authorization(session_token)?;
     let (session, gate_epoch) = begin_connect()?;
 
     let guard = WebRtcConnectGuard {
@@ -535,10 +561,7 @@ pub fn webrtc_connect_host(
             return Err(LuminaFfiError::AuthFailed);
         }
         #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
-        match runtime.block_on(server_handshake_webrtc(
-            connection.as_ref(),
-            &crate::host::host_session_credential(),
-        )) {
+        match runtime.block_on(server_handshake_webrtc(connection.as_ref(), &credential)) {
             Ok(secret) => secret.key(LABEL_VIDEO_S2C),
             Err(_) => {
                 tracing::warn!("webrtc relay host: E2EE handshake rejected viewer");
@@ -1320,6 +1343,32 @@ pub fn webrtc_start_control_pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_host_authorization_is_connection_local_and_never_overwrites_host_credential() {
+        let original = crate::host::host_session_credential();
+        let encoded = r#"{"luminaHostAuth":1,"sessionToken":"signaling-token","credential":"support-secret"}"#;
+        let (token, credential) = host_session_authorization(Some(encoded.into())).unwrap();
+        assert_eq!(token.as_deref(), Some("signaling-token"));
+        assert_eq!(credential, b"support-secret");
+        assert_eq!(crate::host::host_session_credential(), original);
+        let (token, credential) = host_session_authorization(Some("normal-token".into())).unwrap();
+        assert_eq!(token.as_deref(), Some("normal-token"));
+        assert_eq!(credential, original);
+        assert!(host_session_authorization(Some(
+            r#"{"luminaHostAuth":2,"credential":"secret"}"#.into()
+        ))
+        .is_err());
+        assert!(
+            host_session_authorization(Some(r#"{"luminaHostAuth":1,"credential":42}"#.into()))
+                .is_err()
+        );
+        assert!(host_session_authorization(Some("{".into())).is_err());
+        assert!(
+            host_session_authorization(Some(r#"{"luminaHostAuth":1,"credential":""}"#.into()))
+                .is_err()
+        );
+    }
 
     fn session(generation: u64) -> crate::engine::SessionLease {
         crate::engine::SessionLease::new(generation)

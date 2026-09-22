@@ -58,6 +58,10 @@ internal fun OmarchySetupSheet(
     var clipboardEmpty by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
+    var pairingErrorDismissed by remember(error) { mutableStateOf(false) }
+    val visibleError = error.takeUnless {
+        pairingErrorDismissed || busy || (page != AddComputerPage.Pairing && preview == null)
+    }
     val bodyScroll = key(page, preview != null) { rememberScrollState() }
     val uriHandler = LocalUriHandler.current
     val setupCommand = stringResource(Res.string.ux_setup_command)
@@ -187,6 +191,7 @@ internal fun OmarchySetupSheet(
                                         onValueChange = {
                                             link = it
                                             clipboardEmpty = false
+                                            pairingErrorDismissed = true
                                         },
                                         label = { Text(stringResource(Res.string.ux_pairing_link)) },
                                         placeholder = { Text(stringResource(Res.string.ux_pairing_link_placeholder)) },
@@ -199,7 +204,10 @@ internal fun OmarchySetupSheet(
                                     OutlinedButton(onClick = {
                                         val text = readClipboardText()
                                         clipboardEmpty = text.isNullOrBlank()
-                                        if (!text.isNullOrBlank()) link = text
+                                        if (!text.isNullOrBlank()) {
+                                            link = text
+                                            pairingErrorDismissed = true
+                                        }
                                     }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                                         Text(stringResource(Res.string.ux_paste))
                                     }
@@ -210,6 +218,7 @@ internal fun OmarchySetupSheet(
                                         )
                                     }
                                     Button(onClick = {
+                                        pairingErrorDismissed = false
                                         onPreview(link.trim())
                                     }, enabled = link.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                                         Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_review_computer))
@@ -320,10 +329,10 @@ internal fun OmarchySetupSheet(
                                 AddComputerPage.Support -> LuminaSupportCodeConnectCard(onSupportCode)
                             }
                         }
-                        if (error != null) {
+                        if (visibleError != null) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                                Text(visibleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }

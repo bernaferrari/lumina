@@ -194,7 +194,7 @@ class HomeViewModel(
             state.relayUrl?.let { url ->
                 runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
             }
-            val hosts = connectivity.discoverHosts()
+            val hosts = connectivity.discoverHosts(forceLocalDiscovery = showErrors)
             hostPreviewStore.warmCache(hosts.map { it.id })
             val message =
                 when {
