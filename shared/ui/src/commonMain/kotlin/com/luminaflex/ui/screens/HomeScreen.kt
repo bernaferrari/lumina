@@ -37,9 +37,12 @@ import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.LuminaInvitationSheet
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaRenameHostDialog
+import com.luminaflex.ui.components.home.ComputerSearchDialog
+import com.luminaflex.ui.components.home.ComputerSearchEntry
 import com.luminaflex.ui.components.home.HomeTopAppBar
 import com.luminaflex.ui.components.home.OmarchyHome
 import com.luminaflex.ui.components.home.OmarchySetupSheet
+import com.luminaflex.ui.components.home.computerSearchDetail
 import com.luminaflex.ui.components.home.rdpMachineListItems
 import com.luminaflex.ui.components.home.vncMachineListItems
 import com.luminaflex.ui.components.session.RecordingsHomeEntry
@@ -101,6 +104,7 @@ fun HomeScreen(
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
     var showAndroidShareOnboarding by remember { mutableStateOf(false) }
     var showOmarchySetup by remember { mutableStateOf(false) }
+    var showComputerSearch by remember { mutableStateOf(false) }
     var startWithNearby by remember { mutableStateOf(false) }
     var startWithServices by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -298,6 +302,36 @@ fun HomeScreen(
         )
     }
 
+    if (showComputerSearch) {
+        val entries = (state.hosts + state.savedHosts).distinctBy { it.id }.map { host ->
+            ComputerSearchEntry(
+                "lumina:${host.id}",
+                host.displayName,
+                host.computerSearchDetail(),
+                onConnect = { viewModel.connectToHost(host.id) },
+            )
+        } + state.vncMachines.map { machine ->
+            ComputerSearchEntry(
+                "vnc:${machine.id}",
+                machine.name,
+                "VNC · ${machine.host}:${machine.port}",
+                onConnect = { viewModel.connectToVncMachine(machine) },
+            )
+        } + state.rdpMachines.map { machine ->
+            ComputerSearchEntry(
+                "rdp:${machine.id}",
+                machine.name,
+                "RDP · ${machine.host}:${machine.port}",
+                onConnect = { viewModel.connectToRdpMachine(machine) },
+            )
+        }
+        ComputerSearchDialog(entries, onDismiss = { showComputerSearch = false }, onAdd = {
+            startWithServices = false
+            startWithNearby = false
+            showOmarchySetup = true
+        })
+    }
+
     Box(Modifier.fillMaxSize()) {
         LuminaAmbientBackground {
             Scaffold(
@@ -336,6 +370,7 @@ fun HomeScreen(
                             showOmarchySetup = true
                             viewModel.discoverHosts(localOnly = true)
                         },
+                        onSearch = { showComputerSearch = true },
                         onConnect = { host -> viewModel.connectToHost(host.id) },
                         onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
                         onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
