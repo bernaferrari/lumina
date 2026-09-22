@@ -3,6 +3,11 @@ package com.luminaflex.ui.platform
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -51,6 +56,7 @@ internal fun DesktopSharingPanel(
         title = "Share this computer",
         onDismiss = onDismiss,
         busy = busy,
+        fixedHeight = 400.dp,
         footer = {
             OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (busy) "Please wait…" else if (running) "Stop sharing" else "Start sharing")
@@ -78,24 +84,26 @@ internal fun DesktopSharingPanel(
         }
         Disclosure("Connection options", optionsExpanded) { optionsExpanded = !optionsExpanded }
         if (optionsExpanded) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Findable on local network", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = nearbyEnabled, onCheckedChange = onNearbyChange,
-                    enabled = !busy && !running,
-                    modifier = Modifier.semantics { contentDescription = "Findable on local network" },
-                )
-            }
-            if (running) Text("Stop sharing to change this option.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!running || tailscaleAddress == null) {
-                SharingRoute("Tailscale", if (tailscaleAddress != null) "Connected" else tailscaleStatus) {
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(value = nearbyEnabled, enabled = !busy && !running, role = Role.Switch, onValueChange = onNearbyChange)
+                        .semantics { contentDescription = "Findable on local network" },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Findable on local network", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = nearbyEnabled, onCheckedChange = null, enabled = !busy && !running)
+                }
+                if (running) Text("Stop sharing to change this option.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!running || tailscaleAddress == null) {
+                    SharingOptionStatus("Tailscale", if (tailscaleAddress != null) "Connected" else tailscaleStatus)
                     if (onSetupTailscale != null) {
                         OmarchyTextButton(onClick = onSetupTailscale) { Text("Set up Tailscale") }
                     }
                 }
-            }
-            if (!running && relayStatus != null) {
-                SharingRoute("Connection code", relayStatus) {}
+                if (!running && relayStatus != null) {
+                    SharingOptionStatus("Connection code", relayStatus)
+                }
             }
         }
         Disclosure("Details", detailsExpanded) { detailsExpanded = !detailsExpanded }
@@ -107,6 +115,18 @@ internal fun DesktopSharingPanel(
             }
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun SharingOptionStatus(title: String, status: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(status, Modifier.weight(1f), textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
