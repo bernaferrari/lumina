@@ -50,12 +50,13 @@ internal fun OmarchySetupSheet(
     onCode: (String, String) -> Unit,
     onSupportCode: (String) -> Unit,
     relayEnabled: Boolean,
+    startWithNearby: Boolean = false,
     nearbyHosts: List<RemoteHost> = emptyList(),
     discovering: Boolean = false,
     discoveryError: String? = null,
     onSelectHost: (String) -> Unit = {},
 ) {
-    var page by rememberSaveable { mutableStateOf(AddComputerPage.Choices) }
+    var page by rememberSaveable { mutableStateOf(if (startWithNearby) AddComputerPage.Nearby else AddComputerPage.Choices) }
     var link by remember { mutableStateOf("") }
     var clipboardEmpty by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }

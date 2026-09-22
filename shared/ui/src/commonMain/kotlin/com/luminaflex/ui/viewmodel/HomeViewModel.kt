@@ -12,7 +12,6 @@ import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostOnlineStatus
@@ -41,6 +40,7 @@ import com.luminaflex.ui.relay.RelayDevicePresence
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeConnectionPolicy
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
+import com.luminaflex.ui.viewmodel.home.withDiscoveredHosts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -99,19 +99,8 @@ class HomeViewModel(
         }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
-                val nearby = hosts.filter { it.presence.discoverySighting == DiscoverySighting.MDNS }
-                val saved =
-                    hosts
-                        .filter { !it.online }
-                        .sortedByDescending { it.lastSeen.orEmpty() }
                 intent {
-                    reduce {
-                        state.copy(
-                            hosts = hosts.filter { it.online },
-                            nearbyHosts = nearby,
-                            savedHosts = saved,
-                        )
-                    }
+                    reduce { state.withDiscoveredHosts(hosts) }
                 }
             }
         }
@@ -204,9 +193,7 @@ class HomeViewModel(
                     else -> ""
                 }
             reduce {
-                state.copy(
-                    hosts = hosts,
-                    nearbyHosts = hosts.filter { it.presence.discoverySighting == DiscoverySighting.MDNS },
+                state.withDiscoveredHosts(hosts).copy(
                     isDiscovering = false,
                     statusMessage = message,
                 )
@@ -236,8 +223,7 @@ class HomeViewModel(
                 val hosts = connectivity.discoverHosts()
                 hostPreviewStore.warmCache(hosts.map { it.id })
                 reduce {
-                    state.copy(
-                        hosts = hosts,
+                    state.withDiscoveredHosts(hosts).copy(
                         tailscaleActive = true,
                         settings = state.settings.copy(tailscaleEnabled = true),
                         statusMessage = "Tailscale is on — you can connect from anywhere.",

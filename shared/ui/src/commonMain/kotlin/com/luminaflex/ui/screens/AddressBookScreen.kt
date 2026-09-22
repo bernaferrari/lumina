@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.SavedHost
+import com.luminaflex.ui.components.ConnectionFormField
+import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.HomeViewModel
@@ -137,45 +142,48 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding =
-                androidx.compose.foundation.layout.PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 96.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        label = { Text("Find a computer") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    )
-                }
-                val matchingHosts = hosts.filter {
-                    query.isBlank() || it.displayName.contains(query, true) || it.notes.contains(query, true)
-                }
-                if (matchingHosts.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                LazyColumn(
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                    contentPadding =
+                    androidx.compose.foundation.layout.PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 96.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     item {
-                        Text(
-                            "No computers match your search.",
-                            modifier = Modifier.padding(16.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = { Text("Find a computer") },
+                            shape = RoundedCornerShape(8.dp),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         )
                     }
-                }
-                items(matchingHosts, key = { it.id }) { host ->
-                    SavedHostRow(
-                        host = host,
-                        onConnect = { viewModel.connectToSavedHost(host) },
-                        onEdit = { editing = host },
-                        onDelete = { pendingDelete = host },
-                    )
+                    val matchingHosts = hosts.filter {
+                        query.isBlank() || it.displayName.contains(query, true) || it.notes.contains(query, true)
+                    }
+                    if (matchingHosts.isEmpty()) {
+                        item {
+                            Text(
+                                "No computers match your search.",
+                                modifier = Modifier.padding(16.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(matchingHosts, key = { it.id }) { host ->
+                        SavedHostRow(
+                            host = host,
+                            onConnect = { viewModel.connectToSavedHost(host) },
+                            onEdit = { editing = host },
+                            onDelete = { pendingDelete = host },
+                        )
+                    }
                 }
             }
         }
@@ -245,11 +253,11 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
     Surface(
         onClick = onConnect,
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = accent.copy(alpha = 0.15f), shape = MaterialTheme.shapes.medium, modifier = Modifier.size(48.dp)) {
+            Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Text((host.displayName.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
                 }
@@ -290,7 +298,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AddressBookEntryDialog(
+internal fun AddressBookEntryDialog(
     title: String,
     initialHostId: String,
     initialDisplayName: String,
@@ -309,36 +317,38 @@ private fun AddressBookEntryDialog(
         mutableStateOf(if (ADDRESS_BOOK_COLORS.any { it.hex == initialColorHex }) initialColorHex else null)
     }
 
-    LuminaExpressiveDialog(
-        visible = true,
+    LuminaConnectionDialog(
         onDismiss = onDismiss,
         title = title,
-        confirmLabel = stringResource(Res.string.save),
-        confirmEnabled = hostId.trim().isNotEmpty(),
-        onConfirm = {
-            onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor)
+        footer = {
+            Button(
+                onClick = { onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor) },
+                enabled = hostId.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(8.dp),
+            ) { Text(stringResource(Res.string.save)) }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            OutlinedTextField(
+            ConnectionFormField(
                 value = hostId,
                 onValueChange = { if (hostIdEditable) hostId = it },
-                label = { Text(stringResource(Res.string.ab_device_id)) },
+                label = stringResource(Res.string.ab_device_id),
                 singleLine = true,
                 enabled = hostIdEditable,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            ConnectionFormField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(stringResource(Res.string.ab_display_name)) },
+                label = stringResource(Res.string.ab_display_name),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            ConnectionFormField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text(stringResource(Res.string.ab_notes_optional)) },
+                label = stringResource(Res.string.ab_notes_optional),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -356,11 +366,6 @@ private fun AddressBookEntryDialog(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.ab_accent_color), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Used on the saved-computer avatar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AddressBookColorSwatch(
                         label = "Automatic",
@@ -379,13 +384,6 @@ private fun AddressBookEntryDialog(
                         )
                     }
                 }
-                if (selectedColor == null) {
-                    Text(
-                        "Automatic follows the LuminaFlex theme.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
     }
@@ -397,12 +395,12 @@ private fun AddressBookColorSwatch(label: String, color: Color, contentColor: Co
         modifier =
         Modifier
             .size(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(color)
             .border(
                 width = if (selected) 3.dp else 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
             ).semantics { contentDescription = label }
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,

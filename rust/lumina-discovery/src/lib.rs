@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
@@ -184,6 +184,15 @@ impl Drop for MdnsRegistry {
     }
 }
 
+fn preferred_ipv4(addresses: impl IntoIterator<Item = Ipv4Addr>) -> Option<Ipv4Addr> {
+    // Bonjour records are unordered and can include dormant adapter addresses.
+    // Keep link-local as a fallback for ad-hoc networks, not the first choice.
+    addresses
+        .into_iter()
+        .filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
+        .min_by_key(|ip| (ip.is_link_local(), ip.octets()))
+}
+
 fn vnc_host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
     let instance = info
         .get_fullname()
@@ -192,11 +201,7 @@ fn vnc_host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
         .unwrap_or("vnc")
         .to_string();
     let port = info.get_port();
-    let address = info
-        .get_addresses_v4()
-        .into_iter()
-        .find(|v4| !v4.is_unspecified() && !v4.is_loopback())
-        .map(|v4| v4.to_string())?;
+    let address = preferred_ipv4(info.get_addresses_v4())?.to_string();
     let name = info
         .get_property_val_str("name")
         .unwrap_or(&instance)
@@ -223,11 +228,7 @@ fn host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
         .unwrap_or("unknown")
         .to_string();
     let port = info.get_port();
-    let address = info
-        .get_addresses_v4()
-        .into_iter()
-        .find(|v4| !v4.is_unspecified() && !v4.is_loopback())
-        .map(|v4| v4.to_string())?;
+    let address = preferred_ipv4(info.get_addresses_v4())?.to_string();
     let cert_fingerprint = fingerprint_from_txt(|key| info.get_property_val_str(key));
     if cert_fingerprint.is_none() {
         tracing::warn!(
@@ -260,6 +261,32 @@ fn fingerprint_from_txt<'a>(lookup: impl Fn(&str) -> Option<&'a str>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usable_lan_address_wins_over_link_local_in_any_order() {
+        let local = Ipv4Addr::new(169, 254, 246, 52);
+        let lan = Ipv4Addr::new(192, 168, 0, 169);
+        assert_eq!(preferred_ipv4([local, lan]), Some(lan));
+        assert_eq!(preferred_ipv4([lan, local]), Some(lan));
+        assert_eq!(
+            preferred_ipv4([Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST, local]),
+            Some(local)
+        );
+        assert_eq!(
+            preferred_ipv4([Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST]),
+            None
+        );
+    }
+
+    #[test]
+    fn equal_rank_addresses_are_stable_across_record_order() {
+        let first = Ipv4Addr::new(192, 168, 0, 20);
+        let second = Ipv4Addr::new(192, 168, 0, 30);
+        assert_eq!(
+            preferred_ipv4([second, first]),
+            preferred_ipv4([first, second])
+        );
+    }
 
     #[test]
     fn registry_constructs() {

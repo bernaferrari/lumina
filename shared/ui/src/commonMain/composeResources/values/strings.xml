@@ -500,4 +500,8 @@
     <string name="ux_setup_network_body">Use the same home or office network, or the same private network. If you use Tailscale, both devices must be able to see each other there.</string>
     <string name="ux_show_technical_setup">Technical setup · Omarchy</string>
     <string name="ux_hide_technical_setup">Hide technical setup</string>
+    <string name="ux_edit_connection">Edit connection</string>
+    <string name="ux_computer_options_for">Options for %1$s</string>
+    <string name="ux_wake_computer">Wake computer</string>
+    <string name="ux_remove_computer">Remove computer</string>
 </resources>
