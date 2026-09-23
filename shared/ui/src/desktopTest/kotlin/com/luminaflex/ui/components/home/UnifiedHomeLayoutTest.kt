@@ -76,7 +76,7 @@ class UnifiedHomeLayoutTest {
                     node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any { it.hasText("Studio computer") }
                 }
                 assertTrue(row.boundsInRoot.height in 48f..140f, "Computer rows must not become oversized preview cards")
-                assertTrue(row.boundsInRoot.width <= if (width >= 1000) 880f else 840f)
+                assertTrue(row.boundsInRoot.width <= if (width >= 1000) 800f else 840f)
                 assertEquals(1, scene.nodes().count { it.hasText("Studio computer") })
                 assertTrue(
                     scene.nodes().any {

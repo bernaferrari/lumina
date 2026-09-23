@@ -20,7 +20,10 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.connectivity.pairing.PairingPreview
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.ui.components.ConnectionFormField
@@ -105,6 +108,7 @@ internal fun OmarchySetupSheet(
         },
         onDismiss = onDismiss,
         busy = busy,
+        maxPanelWidth = 450.dp,
         scrollKey = page to (preview != null),
         onBack = if (page == AddComputerPage.Nearby && startWithNearby && preview == null) {
             onDismiss
@@ -116,7 +120,7 @@ internal fun OmarchySetupSheet(
                 }
             }
         } else if (preview == null) {
-            onDismiss
+            null
         } else {
             null
         },
@@ -141,54 +145,47 @@ internal fun OmarchySetupSheet(
         } else {
             when (page) {
                 AddComputerPage.Choices -> {
-                    Text(
-                        stringResource(Res.string.ux_add_computer_intro),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    if (supportsMdnsDiscovery) {
-                        SetupChoice(
-                            OmarchyHomeIcons.Nearby,
-                            stringResource(Res.string.ux_nearby),
-                            stringResource(Res.string.ux_nearby_body),
-                            {
-                                page = AddComputerPage.Nearby
-                                onDiscover()
-                            },
-                        )
-                    }
-                    SetupChoice(
-                        Icons.Rounded.Link,
-                        stringResource(
-                            Res.string.ux_pairing_link,
-                        ),
-                        stringResource(Res.string.ux_pairing_body),
-                        {
-                            page =
-                                AddComputerPage.Pairing
-                        },
-                    )
-                    SetupChoice(
-                        OmarchyHomeIcons.Computer,
-                        stringResource(
-                            Res.string.ux_computer_address,
-                        ),
-                        stringResource(Res.string.ux_computer_address_body),
-                        {
-                            page =
-                                AddComputerPage.Address
-                        },
-                    )
-                    OmarchyTextButton(onClick = { page = AddComputerPage.Other }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(Res.string.ux_more_options))
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    OmarchyTextButton(
-                        onClick = { page = AddComputerPage.Setup },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Text(stringResource(Res.string.ux_setup_help_action))
+                        Column {
+                            if (supportsMdnsDiscovery) {
+                                SetupChoice(
+                                    OmarchyHomeIcons.Nearby,
+                                    stringResource(Res.string.ux_nearby),
+                                    stringResource(Res.string.ux_nearby_short),
+                                    {
+                                        page = AddComputerPage.Nearby
+                                        onDiscover()
+                                    },
+                                    grouped = true,
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                            }
+                            SetupChoice(
+                                Icons.Rounded.Link,
+                                stringResource(Res.string.ux_pairing_link),
+                                stringResource(Res.string.ux_pairing_short),
+                                { page = AddComputerPage.Pairing },
+                                grouped = true,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                            SetupChoice(
+                                OmarchyHomeIcons.Computer,
+                                stringResource(Res.string.ux_computer_address),
+                                stringResource(Res.string.ux_computer_address_short),
+                                { page = AddComputerPage.Address },
+                                grouped = true,
+                            )
+                        }
+                    }
+                    OmarchyTextButton(onClick = { page = AddComputerPage.Setup }, modifier = Modifier.heightIn(min = 44.dp)) {
+                        Text(stringResource(Res.string.ux_setup_other_computer))
+                    }
+                    OmarchyTextButton(onClick = { page = AddComputerPage.Other }, modifier = Modifier.heightIn(min = 44.dp)) {
+                        Text(stringResource(Res.string.ux_more_options))
                     }
                 }
                 AddComputerPage.Nearby -> {
@@ -304,12 +301,6 @@ internal fun OmarchySetupSheet(
                     }
                 }
                 AddComputerPage.Address -> {
-                    Text(
-                        stringResource(Res.string.ux_computer_address_help),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
                     LuminaManualConnectCard(onAddress, enabled = !busy)
                 }
                 AddComputerPage.Other -> {
@@ -394,23 +385,23 @@ internal fun OmarchySetupSheet(
 }
 
 @Composable
-private fun SetupChoice(icon: ImageVector, title: String, body: String, onClick: () -> Unit) {
+private fun SetupChoice(icon: ImageVector, title: String, body: String, onClick: () -> Unit, grouped: Boolean = false) {
     Surface(
         onClick = onClick,
         modifier = Modifier.semantics { role = Role.Button },
         shape = RoundedCornerShape(4.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
+        color = if (grouped) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (grouped) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(14.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (grouped) 66.dp else 72.dp).padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                Text(body, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         }

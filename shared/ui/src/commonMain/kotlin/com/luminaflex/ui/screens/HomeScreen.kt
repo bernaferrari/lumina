@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,6 +44,8 @@ import com.luminaflex.ui.components.home.HomeTopAppBar
 import com.luminaflex.ui.components.home.OmarchyDesktopHeader
 import com.luminaflex.ui.components.home.OmarchyHome
 import com.luminaflex.ui.components.home.OmarchySetupSheet
+import com.luminaflex.ui.components.home.RdpMachineRow
+import com.luminaflex.ui.components.home.VncMachineRow
 import com.luminaflex.ui.components.home.computerSearchDetail
 import com.luminaflex.ui.components.home.rdpMachineListItems
 import com.luminaflex.ui.components.home.vncMachineListItems
@@ -409,30 +412,61 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                                vncMachineListItems(
-                                    machines = state.vncMachines,
-                                    previewStore = previewStore,
-                                    onConnect = { viewModel.connectToVncMachine(it) },
-                                    onWake = { viewModel.wakeVncMachine(it) },
-                                    onEdit = { editingVnc = it },
-                                    onRemove = { pendingDeleteVnc = it },
-                                    desktopLayout = desktopLayout,
-                                )
-                                rdpMachineListItems(
-                                    machines = state.rdpMachines,
-                                    previewStore = previewStore,
-                                    onConnect = { viewModel.connectToRdpMachine(it) },
-                                    onWake = { viewModel.wakeRdpMachine(it) },
-                                    onEdit = { editingRdp = it },
-                                    onRemove = { pendingDeleteRdp = it },
-                                    desktopLayout = desktopLayout,
-                                )
+                                if (!desktopLayout) {
+                                    vncMachineListItems(
+                                        machines = state.vncMachines,
+                                        previewStore = previewStore,
+                                        onConnect = { viewModel.connectToVncMachine(it) },
+                                        onWake = { viewModel.wakeVncMachine(it) },
+                                        onEdit = { editingVnc = it },
+                                        onRemove = { pendingDeleteVnc = it },
+                                    )
+                                    rdpMachineListItems(
+                                        machines = state.rdpMachines,
+                                        previewStore = previewStore,
+                                        onConnect = { viewModel.connectToRdpMachine(it) },
+                                        onWake = { viewModel.wakeRdpMachine(it) },
+                                        onEdit = { editingRdp = it },
+                                        onRemove = { pendingDeleteRdp = it },
+                                    )
+                                }
+                            },
+                            desktopOtherComputers = {
+                                state.vncMachines.forEachIndexed { index, machine ->
+                                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                                    VncMachineRow(
+                                        machine = machine,
+                                        onConnect = { viewModel.connectToVncMachine(machine) },
+                                        onWake = machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } },
+                                        onEdit = { editingVnc = machine },
+                                        onRemove = { pendingDeleteVnc = machine },
+                                        desktopLayout = true,
+                                        groupedDesktopRow = true,
+                                    )
+                                }
+                                if (state.vncMachines.isNotEmpty() && state.rdpMachines.isNotEmpty()) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                                }
+                                state.rdpMachines.forEachIndexed { index, machine ->
+                                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                                    RdpMachineRow(
+                                        machine = machine,
+                                        onConnect = { viewModel.connectToRdpMachine(machine) },
+                                        onWake = machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } },
+                                        onEdit = { editingRdp = machine },
+                                        onRemove = { pendingDeleteRdp = machine },
+                                        desktopLayout = true,
+                                        groupedDesktopRow = true,
+                                    )
+                                }
                             },
                             hasOtherComputers = state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty(),
                             onShare = {
                                 if (!requestHostOnboarding()) showAndroidShareOnboarding = true
                             },
                             desktopLayout = desktopLayout,
+                            // The desktop list has 40dp internal gutters on each side.
+                            // 880dp outer width produces the reference's 800dp content column.
                             modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 840.dp),
                         )
                     }

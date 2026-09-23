@@ -18,6 +18,38 @@ class HomeEmptyStateTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
     @Test
+    fun desktopEmptyStateKeepsTheFirstActionCompactAndReachable() {
+        var added = false
+        val scene = ImageComposeScene(1200, 760, Density(1f)) {
+            LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:miasma")!!.colorScheme()) {
+                Surface(Modifier.fillMaxSize()) {
+                    OmarchyHome(
+                        hosts = emptyList(), discovering = false, error = null,
+                        onAdd = { added = true }, onDiscover = {}, onConnect = {}, onDismissError = {},
+                        desktopLayout = true,
+                    )
+                }
+            }
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+            val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            assertTrue(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Add your computer." } == true })
+            assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true })
+            val add = nodes.first { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Add computer" } == true }
+            assertNotNull(add.config.getOrNull(SemanticsActions.OnClick)?.action).invoke()
+            assertTrue(added)
+            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { directory ->
+                File(directory).mkdirs()
+                File(directory, "empty-home-desktop.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun emptyHomeGroupsRealActionsAroundLogoAcrossWindowSizes() {
         for ((width, height, scale) in listOf(Triple(1200, 760, 1f), Triple(390, 640, 1f), Triple(680, 320, 1f), Triple(390, 700, 1.6f))) {
             var added = 0

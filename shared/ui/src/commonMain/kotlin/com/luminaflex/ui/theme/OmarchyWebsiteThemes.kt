@@ -176,12 +176,13 @@ val omarchyWebsiteThemes: List<OmarchyWebsiteTheme> = listOf(
         ),
         Color(0xFF000000), Color(0xFF3264EB), Color(0xFFFFFFFF), Color(0xFFECECEC), Color(0xFF484848), Color(0xFF9E9E9E), Color(0xFFD0D0D0),
     ),
+    // The Just Connect study refines Miasma's app surfaces and contrast around its wallpaper.
     OmarchyWebsiteTheme(
         "miasma", "Miasma", true,
         Color(
-            0xFF222222,
+            0xFF171C17,
         ),
-        Color(0xFFC2C2B0), Color(0xFF78824B), Color(0xFF272727), Color(0xFF2C2C2C), Color(0xFF8C8C82), Color(0xFF666666), Color(0xFF383838),
+        Color(0xFFE0E2D4), Color(0xFFBDCD8A), Color(0xFF181C17), Color(0xFF22271E), Color(0xFFA8AB9D), Color(0xFF454B35), Color(0xFF333A28),
     ),
     OmarchyWebsiteTheme(
         "nord", "Nord", true,
