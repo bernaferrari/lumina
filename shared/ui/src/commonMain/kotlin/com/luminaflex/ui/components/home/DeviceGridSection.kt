@@ -396,7 +396,7 @@ private fun RdpMachinePreviewItem(
 }
 
 @Composable
-private fun VncMachineRow(
+internal fun VncMachineRow(
     machine: VncMachine,
     onConnect: () -> Unit,
     onWake: (() -> Unit)?,
@@ -423,7 +423,7 @@ private fun VncMachineRow(
 }
 
 @Composable
-private fun RdpMachineRow(
+internal fun RdpMachineRow(
     machine: RdpMachine,
     onConnect: () -> Unit,
     onWake: (() -> Unit)?,

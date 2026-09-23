@@ -61,7 +61,10 @@ internal fun ComputerConnectionRow(
     Box(
         modifier.fillMaxWidth()
             .then(
-                if (groupedDesktopRow) Modifier
+                if (groupedDesktopRow) Modifier.background(
+                    if (rowHovered || rowFocused) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f)
+                    else androidx.compose.ui.graphics.Color.Transparent,
+                )
                 else Modifier.background(
                     if (desktopLayout) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f)
                     else MaterialTheme.colorScheme.surface.copy(alpha = 0.12f),
@@ -87,7 +90,7 @@ internal fun ComputerConnectionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (desktopLayout && !groupedDesktopRow) {
+            if (desktopLayout) {
                 Box(
                     Modifier.size(38.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f), MaterialTheme.shapes.small)
@@ -127,7 +130,7 @@ internal fun ComputerConnectionRow(
                 }
             }
             Text(
-                stringResource(Res.string.connect),
+                if (desktopLayout) "${stringResource(Res.string.connect)} →" else stringResource(Res.string.connect),
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.graphicsLayer { alpha = if (showConnect) 1f else 0f },

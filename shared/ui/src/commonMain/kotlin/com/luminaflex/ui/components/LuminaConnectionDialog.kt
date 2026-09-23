@@ -38,12 +38,13 @@ fun LuminaConnectionDialog(
     busy: Boolean = false,
     scrollKey: Any? = null,
     fixedHeight: Dp? = null,
+    maxPanelWidth: Dp = 520.dp,
     footer: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DialogHostConstraints { maxWidth, maxHeight ->
-        val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, 520.dp)
+        val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, maxPanelWidth)
         val panelHeight = (maxHeight - 32.dp).coerceAtLeast(120.dp)
         Dialog(
             onDismissRequest = { if (!busy) onDismiss() },
@@ -73,6 +74,7 @@ fun LuminaConnectionDialog(
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         IconButton(onClick = onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, stringResource(Res.string.cancel)) }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     Column(
                         Modifier.weight(
                             1f,

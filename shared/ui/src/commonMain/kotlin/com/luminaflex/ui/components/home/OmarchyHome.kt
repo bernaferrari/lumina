@@ -52,6 +52,7 @@ internal fun OmarchyHome(
     onRemove: (RemoteHost) -> Unit = {},
     reachability: Map<String, com.luminaflex.domain.model.HostOnlineStatus> = emptyMap(),
     otherComputers: LazyListScope.() -> Unit = {},
+    desktopOtherComputers: @Composable () -> Unit = {},
     hasOtherComputers: Boolean = false,
     onShare: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
@@ -102,7 +103,7 @@ internal fun OmarchyHome(
         verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) androidx.compose.ui.Alignment.CenterHorizontally else androidx.compose.ui.Alignment.Start,
     ) {
-        if (!desktopLayout || isEmpty) {
+        if (!desktopLayout) {
             item {
                 OmarchyEditorialHero(
                     computerCount = hosts.size + if (hasOtherComputers) 1 else 0,
@@ -111,6 +112,8 @@ internal fun OmarchyHome(
                     modifier = if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier,
                 )
             }
+        } else if (isEmpty) {
+            item { DesktopEmptyHome(onAdd = onAdd) }
         }
         if (error != null) {
             item {
@@ -179,8 +182,8 @@ internal fun OmarchyHome(
                 }
             }
         }
-        if (desktopLayout && hosts.isNotEmpty()) {
-            item(key = "saved-computer-group") {
+        if (desktopLayout && (hosts.isNotEmpty() || hasOtherComputers)) {
+            item(key = "computer-group") {
                 Column(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(4.dp))
@@ -227,6 +230,10 @@ internal fun OmarchyHome(
                             },
                         )
                     }
+                    if (hosts.isNotEmpty() && hasOtherComputers) androidx.compose.material3.HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f),
+                    )
+                    desktopOtherComputers()
                 }
             }
         } else {
@@ -279,6 +286,41 @@ internal fun OmarchyHome(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopEmptyHome(onAdd: () -> Unit) {
+    Column(
+        Modifier.widthIn(max = 510.dp).fillMaxWidth().padding(vertical = 56.dp, horizontal = 16.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(60.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.3f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(5.dp)),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            stringResource(Res.string.ux_home_empty_title),
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 26.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                letterSpacing = (-0.6).sp,
+            ),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(stringResource(Res.string.ux_home_empty_subtitle), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(23.dp))
+        OmarchyButton(onClick = onAdd, shape = RoundedCornerShape(4.dp), modifier = Modifier.heightIn(min = 44.dp)) {
+            Icon(OmarchyHomeIcons.Add, null, Modifier.size(17.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(Res.string.ux_add_computer))
         }
     }
 }

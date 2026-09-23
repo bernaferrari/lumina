@@ -402,8 +402,10 @@
     <string name="ux_setup_intro">Choose how to add the computer you want to control.</string>
     <string name="ux_nearby">Find nearby computers</string>
     <string name="ux_nearby_body">Look for LuminaFlex computers on the same home or office network.</string>
+    <string name="ux_nearby_short">Computers on this network</string>
     <string name="ux_pairing_link">Use a pairing link</string>
     <string name="ux_pairing_body">Use a private link from the person who set up the computer.</string>
+    <string name="ux_pairing_short">Use a private invitation</string>
     <string name="ux_setup_computer">Set up a computer</string>
     <string name="ux_setup_body">Start here if LuminaFlex is not installed yet.</string>
     <string name="ux_more_options">More connection options</string>
@@ -437,6 +439,8 @@
     <string name="ux_unknown">Availability not checked</string>
     <string name="ux_searching">Looking nearby…</string>
     <string name="ux_home_empty">Your computers will appear here</string>
+    <string name="ux_home_empty_title">Add your computer.</string>
+    <string name="ux_home_empty_subtitle">Its desktop, wherever you are.</string>
     <string name="ux_connection_issue">Couldn’t connect</string>
     <string name="ux_connection_help">Check that the computer is awake, sharing is on, and both devices can reach each other.</string>
     <string name="ux_try_again">Try again</string>
@@ -474,6 +478,7 @@
     <string name="ux_add_computer_intro">Find a computer nearby, use a link you received, or enter its address.</string>
     <string name="ux_computer_address">Computer address</string>
     <string name="ux_computer_address_body">Already know its IP address or hostname? Enter it directly.</string>
+    <string name="ux_computer_address_short">IP address or hostname</string>
     <string name="ux_pairing_link_placeholder">lumina://host?data=…</string>
     <string name="ux_computer_address_help">For a computer already set up with LuminaFlex. Use the address its owner gave you, including any port number.</string>
     <string name="ux_existing_service_help">Choose the service already set up on your computer.</string>
@@ -489,6 +494,7 @@
     <string name="ux_address_placeholder">192.168.1.5</string>
     <string name="ux_address_hint">Examples: desktop.local or 192.168.1.5:4433. For VNC or RDP, use More connection options.</string>
     <string name="ux_setup_help_action">Setup help</string>
+    <string name="ux_setup_other_computer">Set up the other computer</string>
     <string name="ux_address_help_action">I don’t know the computer’s address</string>
     <string name="ux_setup_start">Start with the computer you want to control. If someone else manages it, ask them to help with setup.</string>
     <string name="ux_setup_ready_title">Get the computer ready</string>
