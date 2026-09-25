@@ -198,32 +198,26 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
     )
 
     state.pendingCertTrust?.let { pending ->
-        OmarchyAlertDialog(
-            onDismissRequest = { viewModel.rejectCertTrust() },
-            title = { Text(stringResource(Res.string.session_trust_host)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        stringResource(Res.string.session_trust_body, pending.displayName),
-                    )
-                    Text(
-                        text = pending.fingerprint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        com.luminaflex.ui.components.LuminaConnectionDialog(
+            title = stringResource(Res.string.session_trust_host),
+            onDismiss = { viewModel.rejectCertTrust() },
+            maxPanelWidth = 440.dp,
+            footer = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OmarchyTextButton(onClick = { viewModel.rejectCertTrust() }) {
+                        Text(stringResource(Res.string.cancel))
+                    }
+                    OmarchyButton(onClick = { viewModel.confirmCertTrust() }) {
+                        Text(stringResource(Res.string.session_trust_connect))
+                    }
                 }
             },
-            confirmButton = {
-                OmarchyButton(onClick = { viewModel.confirmCertTrust() }) {
-                    Text(stringResource(Res.string.session_trust_connect))
-                }
-            },
-            dismissButton = {
-                OmarchyTextButton(onClick = { viewModel.rejectCertTrust() }) {
-                    Text(stringResource(Res.string.cancel))
-                }
-            },
-        )
+        ) {
+            com.luminaflex.ui.components.LuminaDialogText(stringResource(Res.string.session_trust_body, pending.displayName))
+            com.luminaflex.ui.components.home.MonoBlock(
+                pending.fingerprint.uppercase().chunked(4).chunked(8).joinToString("\n") { it.joinToString(" ") },
+            )
+        }
     }
 }
 

@@ -44,6 +44,7 @@ import com.luminaflex.ui.components.session.SessionAuthDialogs
 import com.luminaflex.ui.components.session.SessionBottomBar
 import com.luminaflex.ui.components.session.SessionChatSheet
 import com.luminaflex.ui.components.session.SessionConnectionStage
+import com.luminaflex.ui.components.session.SessionConnectDialog
 import com.luminaflex.ui.components.session.SessionControlDeck
 import com.luminaflex.ui.components.session.SessionErrorOverlay
 import com.luminaflex.ui.components.session.SessionPermissionDialog
@@ -92,6 +93,8 @@ fun SessionScreen(
     exitRequested: Boolean = false,
     onExitRequestHandled: () -> Unit = {},
     onDisconnect: () -> Unit,
+    overHome: Boolean = false,
+    onConnected: () -> Unit = {},
     viewModel: SessionViewModel = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
@@ -291,6 +294,25 @@ fun SessionScreen(
             background = companionBackground,
             darkIcons = companionBackground.luminance() > 0.5f,
         )
+    }
+
+    val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    LaunchedEffect(connected) { if (connected) onConnected() }
+    if (overHome) {
+        // Until the first frame arrives, the computer list stays visible underneath. Password and
+        // identity prompts come from SessionAuthDialogs above; this covers progress and failure.
+        val prompting = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null
+        if (!prompting) {
+            SessionConnectDialog(
+                title = sessionTitle,
+                pathLabel = pathLabel,
+                status = state.connectionStatus,
+                errorMessage = state.errorMessage,
+                onCancel = { viewModel.disconnect() },
+                onRetry = { viewModel.retryConnect() },
+            )
+        }
+        return
     }
 
     LuminaAmbientBackground {

@@ -130,6 +130,13 @@ internal object OmarchyHomeIcons {
         moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
     }
 
+    val Refresh = icon("OmarchyRefresh") {
+        moveTo(20f, 11f); arcTo(8f, 8f, 0f, false, false, 5.6f, 7f)
+        moveTo(4f, 13f); arcTo(8f, 8f, 0f, false, false, 18.4f, 17f)
+        moveTo(20f, 4f); verticalLineTo(9f); horizontalLineTo(15f)
+        moveTo(4f, 20f); verticalLineTo(15f); horizontalLineTo(9f)
+    }
+
     val Check = icon("OmarchyCheck") {
         moveTo(4f, 12f); lineTo(9f, 17f); lineTo(20f, 6f)
     }

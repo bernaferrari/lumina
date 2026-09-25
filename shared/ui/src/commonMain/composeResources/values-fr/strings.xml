@@ -23,63 +23,63 @@
     <string name="home_find_devices">Rechercher mes appareils</string>
     <string name="home_searching">Recherche…</string>
     <string name="home_find_devices_cd">Rechercher des appareils</string>
-    <string name="home_address_book_cd">Carnet d\'adresses</string>
+    <string name="home_address_book_cd">Carnet d’adresses</string>
     <string name="home_settings_cd">Paramètres</string>
     <string name="home_add_windows_cd">Ajouter un PC Windows</string>
     <string name="home_add_vnc_cd">Ajouter un ordinateur VNC</string>
-    <string name="home_share_invitation">Partager le lien d\'invitation</string>
-    <string name="home_invitation_copied">Lien d\'invitation copié</string>
+    <string name="home_share_invitation">Partager le lien d’invitation</string>
+    <string name="home_invitation_copied">Lien d’invitation copié</string>
     <string name="home_connectivity_copied">Paramètres de connectivité copiés (YAML)</string>
     <string name="home_connect_header">Connectez-vous à vos ordinateurs</string>
     <string name="home_share_this_computer">Partager cet ordinateur</string>
-    <string name="home_share_subtitle">Laissez quelqu\'un d\'autre se connecter en toute sécurité — nous vous guidons pour le relais et la confiance.</string>
+    <string name="home_share_subtitle">Laissez quelqu’un d’autre se connecter en toute sécurité — nous vous guidons pour le relais et la confiance.</string>
 
     <string name="home_vnc_computers">Ordinateurs VNC</string>
     <string name="home_windows_pcs">PC Windows</string>
-    <string name="home_no_devices">Aucun appareil pour l\'instant</string>
+    <string name="home_no_devices">Aucun appareil pour l’instant</string>
     <string name="home_no_devices_desc">Activez le partage sur un ordinateur, puis recherchez sur votre réseau.</string>
     <string name="home_status_available">Disponible maintenant</string>
     <string name="home_status_offline">Hors ligne</string>
     <string name="home_status_last_seen">Vu pour la dernière fois %1$s</string>
-    <string name="home_status_just_now">à l\'instant</string>
+    <string name="home_status_just_now">à l’instant</string>
     <string name="home_status_minutes">il y a %1$d min</string>
     <string name="home_status_hours">il y a %1$d h</string>
     <string name="home_status_days">il y a %1$d j</string>
     <string name="home_status_weeks">il y a %1$d sem.</string>
     <!-- Quick start guide -->
     <string name="quick_title">Trois étapes vers votre bureau</string>
-    <string name="quick_intro">Sur l\'ordinateur que vous souhaitez atteindre, ouvrez Lumina et activez Partager cet ordinateur, puis revenez ici.</string>
-    <string name="quick_step1_title">Partager depuis l\'hôte</string>
+    <string name="quick_intro">Sur l’ordinateur que vous souhaitez atteindre, ouvrez Lumina et activez Partager cet ordinateur, puis revenez ici.</string>
+    <string name="quick_step1_title">Partager depuis l’hôte</string>
     <string name="quick_step1_body">Ouvrez Lumina sur cet ordinateur et terminez la configuration du partage (relais + confiance).</string>
     <string name="quick_step2_title">Rechercher sur cet appareil</string>
-    <string name="quick_step2_body">Appuyez sur Rechercher mes appareils sur votre réseau, ou saisissez le code à 9 chiffres de l\'hôte.</string>
+    <string name="quick_step2_body">Appuyez sur Rechercher mes appareils sur votre réseau, ou saisissez le code à 9 chiffres de l’hôte.</string>
     <string name="quick_step3_title">Ouvrir et contrôler</string>
-    <string name="quick_step3_body">Appuyez sur Ouvrir sur la carte de droite. Utilisez ≡ pour les fichiers, l\'audio, l\'écran de confidentialité et les options d\'affichage.</string>
+    <string name="quick_step3_body">Appuyez sur Ouvrir sur la carte de droite. Utilisez ≡ pour les fichiers, l’audio, l’écran de confidentialité et les options d’affichage.</string>
 
     <!-- Address book -->
-    <string name="address_book_title">Carnet d\'adresses</string>
+    <string name="address_book_title">Carnet d’adresses</string>
     <string name="ab_back_cd">Retour</string>
     <string name="ab_no_saved">Aucun ordinateur enregistré</string>
     <string name="ab_no_saved_desc">Connectez-vous à un appareil et il est enregistré automatiquement, ou ajoutez-en un manuellement.</string>
     <string name="ab_add_title">Ajouter un ordinateur</string>
-    <string name="ab_edit_title">Modifier l\'ordinateur</string>
+    <string name="ab_edit_title">Modifier l’ordinateur</string>
     <string name="ab_remove_title">Retirer %1$s ?</string>
-    <string name="ab_remove_desc">Cela supprime l\'entrée de votre carnet d\'adresses. Les identifiants sont conservés séparément.</string>
-    <string name="ab_device_id">ID d\'appareil / hôte</string>
-    <string name="ab_display_name">Nom d\'affichage</string>
+    <string name="ab_remove_desc">Cela supprime l’entrée de votre carnet d’adresses. Les identifiants sont conservés séparément.</string>
+    <string name="ab_device_id">ID d’appareil / hôte</string>
+    <string name="ab_display_name">Nom d’affichage</string>
     <string name="ab_notes_optional">Notes (facultatif)</string>
     <string name="ab_platform">Plateforme</string>
-    <string name="ab_accent_color">Couleur d\'accentuation</string>
+    <string name="ab_accent_color">Couleur d’accentuation</string>
     <string name="ab_edit_cd">Modifier</string>
     <string name="ab_delete_cd">Supprimer</string>
 
     <!-- Settings -->
     <string name="settings_title">Paramètres</string>
     <string name="settings_done">Terminé</string>
-    <string name="settings_intro">Personnalisez la découverte d\'appareils, le streaming et la confidentialité.</string>
+    <string name="settings_intro">Personnalisez la découverte d’appareils, le streaming et la confidentialité.</string>
     <string name="settings_auto_find">Rechercher les appareils automatiquement</string>
-    <string name="settings_auto_find_desc">Recherche des ordinateurs sur votre Wi‑Fi à l\'ouverture de l\'application.</string>
-    <string name="settings_auto_find_soon">Bientôt disponible sur cet appareil — saisissez une adresse ou utilisez un ordinateur enregistré pour l\'instant.</string>
+    <string name="settings_auto_find_desc">Recherche des ordinateurs sur votre Wi‑Fi à l’ouverture de l’application.</string>
+    <string name="settings_auto_find_soon">Bientôt disponible sur cet appareil — saisissez une adresse ou utilisez un ordinateur enregistré pour l’instant.</string>
     <string name="settings_auto_connect">Ouvrir le dernier ordinateur automatiquement</string>
     <string name="settings_auto_connect_desc_off">Connectez-vous une fois à un ordinateur, puis vous pourrez activer cette option.</string>
     <string name="settings_tailscale">Utiliser Tailscale</string>
@@ -87,12 +87,12 @@
     <string name="settings_phone_viewport">Fenêtre du visualiseur taille téléphone</string>
     <string name="settings_phone_viewport_desc">Réduit la fenêtre pour ressembler à un écran de téléphone — idéal pour tester des applications.</string>
     <string name="settings_host_notif">Notification pendant le partage</string>
-    <string name="settings_host_notif_desc">Affiche un petit avis sur cet appareil pendant que d\'autres peuvent voir votre écran.</string>
-    <string name="settings_picture_quality">Qualité d\'image</string>
+    <string name="settings_host_notif_desc">Affiche un petit avis sur cet appareil pendant que d’autres peuvent voir votre écran.</string>
+    <string name="settings_picture_quality">Qualité d’image</string>
     <string name="settings_high_color">Couleur haute qualité</string>
-    <string name="settings_lock_fps">Verrouiller le taux d\'images</string>
+    <string name="settings_lock_fps">Verrouiller le taux d’images</string>
     <string name="settings_lock_fps_desc">Maintient %1$d fps stables. La qualité adaptative ne modifie que la résolution et le débit.</string>
-    <string name="settings_anywhere">Se connecter depuis n\'importe où</string>
+    <string name="settings_anywhere">Se connecter depuis n’importe où</string>
     <string name="settings_relay_desc">URL de relais pour les ID à 9 chiffres, codes de support et traversée NAT. Laissez vide pour LAN uniquement.</string>
     <string name="settings_relay_url">URL du relais</string>
     <string name="settings_relay_placeholder">https://relais.exemple.com</string>
@@ -101,11 +101,11 @@
     <string name="settings_transport">Transport de session</string>
     <string name="settings_viewer">Visualiseur</string>
     <string name="settings_smooth">Lissage</string>
-    <string name="settings_smooth_desc">Adoucit l\'image lorsque le flux est redimensionné pour votre fenêtre. Désactivez pour un rendu net et précis.</string>
+    <string name="settings_smooth_desc">Adoucit l’image lorsque le flux est redimensionné pour votre fenêtre. Désactivez pour un rendu net et précis.</string>
     <string name="settings_appearance">Apparence</string>
     <string name="settings_privacy">Confidentialité</string>
     <string name="settings_e2e">Chiffrement de bout en bout</string>
-    <string name="settings_lock_pin">Verrouiller l\'application avec un code PIN</string>
+    <string name="settings_lock_pin">Verrouiller l’application avec un code PIN</string>
     <string name="settings_change_pin">Modifier le code PIN</string>
     <string name="settings_set_pin">Définir un code PIN</string>
     <string name="settings_biometric">Déverrouiller avec Face ID ou empreinte</string>
@@ -113,30 +113,30 @@
     <string name="settings_conn_security">Sécurité de connexion</string>
     <string name="settings_trusted_devices">Appareils de confiance</string>
     <string name="settings_quick_corners">Actions rapides dans les coins</string>
-    <string name="settings_quick_corners_desc">Pendant une session, appuyez sur un coin pour le menu, le mode confidentialité, l\'observation seule ou la déconnexion.</string>
+    <string name="settings_quick_corners_desc">Pendant une session, appuyez sur un coin pour le menu, le mode confidentialité, l’observation seule ou la déconnexion.</string>
     <string name="settings_background">Arrière-plan</string>
     <string name="settings_advanced">Avancé</string>
     <string name="settings_dev_mode">Mode développeur</string>
-    <string name="settings_dev_mode_desc">Journaux d\'interaction, sortie hôte détaillée et autres outils de débogage.</string>
-    <string name="settings_save_history">Enregistrer l\'historique des interactions</string>
-    <string name="settings_save_history_desc">Écrit des événements JSONL localement pour le débogage. Rien n\'est téléversé.</string>
+    <string name="settings_dev_mode_desc">Journaux d’interaction, sortie hôte détaillée et autres outils de débogage.</string>
+    <string name="settings_save_history">Enregistrer l’historique des interactions</string>
+    <string name="settings_save_history_desc">Écrit des événements JSONL localement pour le débogage. Rien n’est téléversé.</string>
     <string name="settings_copy_yaml">Copier les paramètres de connectivité (YAML)</string>
     <string name="settings_turn_server">Serveur TURN (WAN)</string>
     <string name="settings_turn_url">URL TURN</string>
-    <string name="settings_turn_user">Nom d\'utilisateur TURN</string>
+    <string name="settings_turn_user">Nom d’utilisateur TURN</string>
     <string name="settings_turn_pass">Mot de passe TURN</string>
     <string name="settings_experimental">Fonctionnalités de session expérimentales</string>
     <string name="settings_collab">Curseurs de collaboration</string>
     <string name="settings_collab_desc">Afficher les pointeurs des collaborateurs pendant les sessions natives.</string>
-    <string name="settings_ai">Points d\'extension d\'assistance IA</string>
-    <string name="settings_ai_desc">Réservé aux futures fonctions d\'assistance de session.</string>
-    <string name="settings_printing">Négociation d\'impression RDP</string>
-    <string name="settings_printing_desc">Annoncer l\'impression sur les hôtes Windows RDP compatibles.</string>
+    <string name="settings_ai">Points d’extension d’assistance IA</string>
+    <string name="settings_ai_desc">Réservé aux futures fonctions d’assistance de session.</string>
+    <string name="settings_printing">Négociation d’impression RDP</string>
+    <string name="settings_printing_desc">Annoncer l’impression sur les hôtes Windows RDP compatibles.</string>
     <string name="settings_trust_last">Approuver le dernier appareil connecté</string>
 
     <!-- Session screen -->
     <string name="session_trust_host">Approuver cet hôte ?</string>
-    <string name="session_trust_body">Vous vous connectez à %1$s. Vérifiez que cette empreinte de certificat correspond à l\'hôte avant de continuer.</string>
+    <string name="session_trust_body">Vous vous connectez à %1$s. Vérifiez que cette empreinte de certificat correspond à l’hôte avant de continuer.</string>
     <string name="session_trust_connect">Approuver et se connecter</string>
     <string name="session_watch_only">Observation seule</string>
     <string name="session_privacy_on">Confidentialité activée</string>
@@ -145,12 +145,12 @@
     <string name="session_paste_now">Coller maintenant</string>
     <string name="session_paste_photo">Coller une photo</string>
     <string name="session_sending_file">Envoi du fichier…</string>
-    <string name="session_something_wrong">Une erreur s\'est produite</string>
+    <string name="session_something_wrong">Une erreur s’est produite</string>
     <string name="session_leave_cd">Quitter la session</string>
     <string name="session_hide_controls_cd">Masquer les commandes</string>
     <string name="session_show_controls_cd">Afficher les commandes</string>
     <string name="session_couldnt_connect">Connexion impossible</string>
-    <string name="session_connect_help">Confirmez que l\'hôte partage, est réveillé et accessible sur votre réseau ou relais.</string>
+    <string name="session_connect_help">Confirmez que l’hôte partage, est réveillé et accessible sur votre réseau ou relais.</string>
     <string name="session_go_back">Retour</string>
     <string name="session_try_again">Réessayer</string>
     <string name="session_controls_hint">Les commandes apparaissent en bas une fois connecté</string>
@@ -205,7 +205,7 @@
     <string name="session_message">Message</string>
     <string name="session_send_cd">Envoyer</string>
     <string name="session_tunnels">Tunnels</string>
-    <string name="session_tunnels_desc">Ouvre un proxy SOCKS5 sur 127.0.0.1 acheminé vers l\'hôte distant.</string>
+    <string name="session_tunnels_desc">Ouvre un proxy SOCKS5 sur 127.0.0.1 acheminé vers l’hôte distant.</string>
     <string name="session_local_port">Port local</string>
     <string name="session_no_tunnels">Aucun tunnel actif</string>
 
@@ -302,8 +302,8 @@
     <string name="status_not_connected">Non connecté</string>
     <string name="connecting_decoding">Presque fini — affichage de votre écran…</string>
     <string name="connecting_reconnecting">Connexion interrompue — restauration de votre session…</string>
-    <string name="connecting_error">Vérifiez que l\'autre appareil est réveillé, que Lumina est ouvert et que vous êtes sur le même réseau (ou un code relais).</string>
-    <string name="connecting_setup">Configuration d\'une connexion sécurisée…</string>
+    <string name="connecting_error">Vérifiez que l’autre appareil est réveillé, que Lumina est ouvert et que vous êtes sur le même réseau (ou un code relais).</string>
+    <string name="connecting_setup">Configuration d’une connexion sécurisée…</string>
 
     <!-- Host mode / sharing -->
     <string name="host_start_sharing">Commencer le partage</string>
@@ -312,30 +312,30 @@
     <!-- Host onboarding -->
     <string name="onb_step_of">Étape %1$d sur %2$d</string>
     <string name="onb_welcome_title">Partager cet ordinateur</string>
-    <string name="onb_relay_title">Relais pour l\'accès à distance</string>
+    <string name="onb_relay_title">Relais pour l’accès à distance</string>
     <string name="onb_relay_body">Ajoutez votre URL de relais pour que vos amis puissent vous joindre avec un ID à 9 chiffres lorsque vous êtes loin du Wi‑Fi de la maison.</string>
     <string name="onb_pin_title">Protéger cet appareil</string>
-    <string name="onb_pin_body">Définissez un code PIN pour que vous seul puissiez ouvrir LuminaFlex sur cet ordinateur pendant le partage d\'écran.</string>
+    <string name="onb_pin_body">Définissez un code PIN pour que vous seul puissiez ouvrir LuminaFlex sur cet ordinateur pendant le partage d’écran.</string>
     <string name="onb_pin_set_continue">Code PIN défini — continuer</string>
     <string name="onb_ready_title">Tout est prêt</string>
-    <string name="onb_relay_share_body">Partagez cet ID à 9 chiffres et ce mot de passe pour que d\'autres puissent vous joindre via le relais.</string>
+    <string name="onb_relay_share_body">Partagez cet ID à 9 chiffres et ce mot de passe pour que d’autres puissent vous joindre via le relais.</string>
     <string name="onb_registering">Inscription au relais…</string>
-    <string name="onb_copy_id">Copier l\'ID</string>
+    <string name="onb_copy_id">Copier l’ID</string>
     <string name="onb_copy_password">Copier le mot de passe</string>
-    <string name="onb_create_help_code">Créer un code d\'assistance à usage unique</string>
-    <string name="onb_id_copied">ID d\'appareil copié</string>
+    <string name="onb_create_help_code">Créer un code d’assistance à usage unique</string>
+    <string name="onb_id_copied">ID d’appareil copié</string>
     <string name="onb_password_copied">Mot de passe copié</string>
     <string name="onb_support_copied">Code de support copié</string>
     <string name="onb_trust_title">Certificat de confiance</string>
     <string name="onb_trust_body">Les visualiseurs vérifient cette empreinte lors de la première connexion.</string>
     <string name="onb_remote_title">Contrôle à distance</string>
-    <string name="onb_open_accessibility">Ouvrir les réglages d\'accessibilité</string>
+    <string name="onb_open_accessibility">Ouvrir les réglages d’accessibilité</string>
     <string name="onb_start_sharing">Commencer le partage</string>
 
     <!-- Réglages du codec -->
     <string name="settings_codec">Codec</string>
     <string name="settings_resolution_cap">Limite de résolution</string>
-    <string name="settings_frame_rate_cap">Limite de fréquence d\'images</string>
+    <string name="settings_frame_rate_cap">Limite de fréquence d’images</string>
 
     <!-- Éditeur de machine RDP -->
     <string name="rdp_add_title">Ajouter un PC Windows</string>
@@ -344,23 +344,23 @@
     <string name="field_name">Nom</string>
     <string name="field_host">Hôte</string>
     <string name="field_port">Port</string>
-    <string name="field_username">Nom d\'utilisateur</string>
+    <string name="field_username">Nom d’utilisateur</string>
     <string name="field_domain_optional">Domaine (facultatif)</string>
     <string name="field_password_optional">Mot de passe (facultatif)</string>
     <string name="rdp_sftp_title">Accès aux fichiers par OpenSSH</string>
     <string name="rdp_sftp_description">Parcourez ce PC Windows via SFTP. Le serveur OpenSSH doit être activé.</string>
     <string name="rdp_ssh_host">Hôte SSH</string>
-    <string name="rdp_ssh_host_hint">Identique à l\'hôte RDP si vide</string>
+    <string name="rdp_ssh_host_hint">Identique à l’hôte RDP si vide</string>
     <string name="rdp_ssh_port">Port SSH</string>
     <string name="rdp_ssh_username">Utilisateur SSH</string>
     <string name="rdp_ssh_password">Mot de passe SSH</string>
     <string name="rdp_private_key_optional">Chemin de la clé privée (facultatif)</string>
     <string name="rdp_wake_mac_optional">MAC de réveil (facultatif)</string>
-    <string name="rdp_save">Enregistrer l\'ordinateur</string>
-    <string name="rdp_update">Mettre à jour l\'ordinateur</string>
+    <string name="rdp_save">Enregistrer l’ordinateur</string>
+    <string name="rdp_update">Mettre à jour l’ordinateur</string>
 
-    <!-- Demande d\'autorisation contrôlée par l\'hôte -->
-    <string name="permission_request_title">Demande d\'autorisation</string>
+    <!-- Demande d’autorisation contrôlée par l’hôte -->
+    <string name="permission_request_title">Demande d’autorisation</string>
     <string name="permission_viewer_requests">Le visualiseur demande : %1$s</string>
     <string name="permission_reason">Motif : %1$s</string>
     <string name="permission_always">Autoriser pour cette session</string>

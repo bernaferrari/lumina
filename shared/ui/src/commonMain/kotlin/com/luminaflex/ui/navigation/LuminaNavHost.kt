@@ -62,6 +62,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     val sessionConnect: SessionConnectCoordinator = koinInject()
     val launchGate = remember { SessionLaunchGate() }
     var launchCredential by remember { mutableStateOf<SessionLaunchCredential?>(null) }
+    // A session route stays "over home" until its first frame connects, so connecting,
+    // identity checks, and failures are answered in context instead of on an empty screen.
+    var establishedSession by remember { mutableStateOf<LuminaSessionRoute?>(null) }
 
     suspend fun requestSession(hostId: String, companionMode: Boolean = false) {
         if (!LuminaNavigationPolicy.shouldOpenSession(backStack.lastOrNull(), hostId) || !launchGate.begin()) return
@@ -135,11 +138,32 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
         }
 
+    // Entering a session is a cut (home is still drawn underneath); leaving one fades back to home.
+    val sessionTransitionMetadata =
+        remember {
+            NavDisplay.transitionSpec {
+                ContentTransform(targetContentEnter = EnterTransition.None, initialContentExit = ExitTransition.None)
+            } +
+                NavDisplay.popTransitionSpec {
+                    ContentTransform(
+                        targetContentEnter = EnterTransition.None,
+                        initialContentExit = fadeOut(tween(durationMillis = 160)),
+                    )
+                } +
+                NavDisplay.predictivePopTransitionSpec {
+                    ContentTransform(
+                        targetContentEnter = EnterTransition.None,
+                        initialContentExit = fadeOut(tween(durationMillis = 160)),
+                    )
+                }
+        }
+
     val popCurrentRoute: () -> Unit = {
         if (backStack.size > 1) {
             val current = backStack.lastOrNull()
             backStack.removeLastOrNull()
             if (LuminaNavigationPolicy.returnsFromSession(current)) homeResumeToken++
+            if (establishedSession == current) establishedSession = null
             if (requestedSessionExit == current) requestedSessionExit = null
         }
     }
@@ -252,16 +276,28 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                         viewModel = homeViewModel,
                     )
                 }
-                entry<LuminaSessionRoute> { route ->
-                    SessionScreen(
-                        hostId = route.hostId,
-                        companionMode = route.companionMode,
-                        launchCredential = launchCredential?.takeIf { it.hostId == route.hostId },
-                        onLaunchCredentialConsumed = { launchCredential = null },
-                        exitRequested = requestedSessionExit == route,
-                        onExitRequestHandled = { requestedSessionExit = null },
-                        onDisconnect = popCurrentRoute,
-                    )
+                entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
+                    val overHome = establishedSession != route && !route.companionMode
+                    Box(Modifier.fillMaxSize()) {
+                        if (overHome) {
+                            // The same home, still visible behind the connection dialog.
+                            HomeScreen(
+                                homeResumeToken = homeResumeToken,
+                                viewModel = homeViewModel,
+                            )
+                        }
+                        SessionScreen(
+                            hostId = route.hostId,
+                            companionMode = route.companionMode,
+                            launchCredential = launchCredential?.takeIf { it.hostId == route.hostId },
+                            onLaunchCredentialConsumed = { launchCredential = null },
+                            exitRequested = requestedSessionExit == route,
+                            onExitRequestHandled = { requestedSessionExit = null },
+                            onDisconnect = popCurrentRoute,
+                            overHome = overHome,
+                            onConnected = { establishedSession = route },
+                        )
+                    }
                 }
             },
         )

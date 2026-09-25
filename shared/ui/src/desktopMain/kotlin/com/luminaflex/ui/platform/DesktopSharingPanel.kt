@@ -1,33 +1,46 @@
 package com.luminaflex.ui.platform
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.luminaflex.ui.components.LuminaChoiceDivider
+import com.luminaflex.ui.components.LuminaChoiceGroup
+import com.luminaflex.ui.components.LuminaChoiceRow
 import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyOutlinedButton
 import com.luminaflex.ui.components.OmarchyTextButton
+import com.luminaflex.ui.components.home.OmarchyHomeIcons
+import com.luminaflex.ui.components.settings.LuminaSwitch
 
-/** Desktop uses one persistent control panel; mobile keeps its OS permission onboarding. */
+/**
+ * Desktop's one sharing control panel. Status comes first, then every way another
+ * device can reach this computer, each with its action inline. Nothing is hidden
+ * behind disclosures; the notes that matter stay visible but quiet.
+ */
 @Composable
 internal fun DesktopSharingPanel(
     running: Boolean,
@@ -50,98 +63,179 @@ internal fun DesktopSharingPanel(
     onCopyCode: () -> Unit,
     onStartStop: () -> Unit,
 ) {
-    var optionsExpanded by remember { mutableStateOf(false) }
-    var detailsExpanded by remember { mutableStateOf(false) }
     LuminaConnectionDialog(
         title = "Share this computer",
         onDismiss = onDismiss,
         busy = busy,
-        fixedHeight = 400.dp,
+        maxPanelWidth = 480.dp,
         footer = {
-            OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text(if (busy) "Please wait…" else if (running) "Stop sharing" else "Start sharing")
+            if (running) {
+                OmarchyOutlinedButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Icon(OmarchyHomeIcons.Power, null, Modifier.size(16.dp))
+                    Text(if (busy) "Stopping…" else "Stop sharing", Modifier.padding(start = 8.dp))
+                }
+            } else {
+                OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
+                    Text(if (busy) "Starting…" else "Start sharing", Modifier.padding(start = 8.dp))
+                }
             }
         },
     ) {
-        if (running) {
-            Text("Sharing", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            Text(nearbyStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (relayStatus != null && connectionCode != null) {
-                SharingRoute("Connection code", connectionCode) {
-                    OmarchyTextButton(onClick = onCopyCode) { Text("Copy details") }
-                }
-            }
-            if (onPairDevice != null) {
-                OmarchyTextButton(onClick = onPairDevice) { Text("Pair a device") }
-            }
-        } else {
-            Text("Only paired devices can connect.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Disclosure("Connection options", optionsExpanded) { optionsExpanded = !optionsExpanded }
-        if (optionsExpanded) {
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(value = nearbyEnabled, enabled = !busy && !running, role = Role.Switch, onValueChange = onNearbyChange)
-                        .semantics { contentDescription = "Findable on local network" },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Findable on local network", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = nearbyEnabled, onCheckedChange = null, enabled = !busy && !running)
-                }
-                if (running) Text("Stop sharing to change this option.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                SharingOptionStatus("Tailscale", if (running && tailscaleAddress != null) tailscaleAddress else tailscaleStatus) {
-                    if (running && tailscaleAddress != null) {
-                        OmarchyTextButton(onClick = onCopyAddress) { Text("Copy") }
-                    } else if (onSetupTailscale != null) {
-                        OmarchyTextButton(onClick = onSetupTailscale) { Text("Set up") }
+        SharingStatus(running)
+        SectionLabel("How other devices connect")
+        LuminaChoiceGroup {
+            val nearbyLocked = busy || running
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                    .toggleable(value = nearbyEnabled, enabled = !nearbyLocked, role = Role.Switch, onValueChange = onNearbyChange)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Visible nearby"
+                        stateDescription = if (nearbyEnabled) "On" else "Off"
                     }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(OmarchyHomeIcons.Nearby, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                RowText(
+                    "Visible nearby",
+                    if (running) "$nearbyStatus · Stop sharing to change" else nearbyStatus,
+                    Modifier.weight(1f),
+                )
+                LuminaSwitch(checked = nearbyEnabled, enabled = !nearbyLocked)
+            }
+            LuminaChoiceDivider()
+            RouteRow(
+                icon = OmarchyHomeIcons.Signal,
+                title = "Tailscale",
+                detail = if (running && tailscaleAddress != null) tailscaleAddress else tailscaleStatus,
+                monospace = running && tailscaleAddress != null,
+            ) {
+                if (running && tailscaleAddress != null) {
+                    SmallAction("Copy address", onCopyAddress)
+                } else if (onSetupTailscale != null) {
+                    SmallAction("Set up", onSetupTailscale)
                 }
-                if (!running && relayStatus != null) {
-                    SharingOptionStatus("Connection code", relayStatus)
+            }
+            if (relayStatus != null) {
+                LuminaChoiceDivider()
+                val showCode = running && connectionCode != null
+                RouteRow(
+                    icon = OmarchyHomeIcons.Link,
+                    title = "Connection code",
+                    detail = if (showCode) connectionCode!!.chunked(3).joinToString(" ") else relayStatus,
+                    monospace = showCode,
+                ) {
+                    if (showCode) SmallAction("Copy details", onCopyCode)
                 }
             }
         }
-        Disclosure("Details", detailsExpanded) { detailsExpanded = !detailsExpanded }
-        if (detailsExpanded) {
-            Text(accessNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (continuesInBackground) "Sharing continues when you close LuminaFlex." else "Sharing stops when you quit LuminaFlex.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (permissionNote != null) {
-                Text(permissionNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onPairDevice != null) {
+            LuminaChoiceGroup {
+                LuminaChoiceRow(
+                    "Pair a device",
+                    onPairDevice,
+                    icon = OmarchyHomeIcons.Add,
+                    detail = if (running) "Create a private invitation for another device" else "Start sharing first",
+                    enabled = running && !busy,
+                )
             }
         }
-        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Note(accessNote)
+            Note(if (continuesInBackground) "Sharing continues after you close Lumina." else "Sharing stops when you quit Lumina.")
+            permissionNote?.let { Note(it) }
+        }
+        error?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
+                Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp), color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 
 @Composable
-private fun SharingOptionStatus(title: String, status: String, action: @Composable () -> Unit = {}) {
+private fun SharingStatus(running: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(10.dp).background(
+                if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                CircleShape,
+            ),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                if (running) "Sharing is on" else "Sharing is off",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
+            Text(
+                if (running) "Paired devices can connect while you’re signed in." else "Only devices you pair can connect.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.1.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun RowText(title: String, detail: String, modifier: Modifier = Modifier, monospace: Boolean = false) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+        Text(
+            detail,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 12.sp,
+                letterSpacing = 0.sp,
+                fontFamily = if (monospace) FontFamily.Monospace else null,
+            ),
+            color = if (monospace) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun RouteRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    monospace: Boolean,
+    action: @Composable () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(status, Modifier.weight(1f), textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        RowText(title, detail, Modifier.weight(1f), monospace)
         action()
     }
 }
 
 @Composable
-private fun SharingRoute(title: String, status: String, action: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        action()
+private fun SmallAction(label: String, onClick: () -> Unit) {
+    OmarchyTextButton(onClick = onClick, modifier = Modifier.heightIn(min = 40.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
     }
 }
 
 @Composable
-private fun Disclosure(title: String, expanded: Boolean, onClick: () -> Unit) {
-    OmarchyTextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
-    }
+private fun Note(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

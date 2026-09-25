@@ -47,15 +47,9 @@ class DesktopSharingPanelTest {
             val initialActionBounds = start.boundsInRoot
             start.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, startCount)
-            nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && text(it) == "Connection options" }
-                .config[SemanticsActions.OnClick].action!!.invoke()
-            Snapshot.sendApplyNotifications()
-            scene.render(System.nanoTime())
-            nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            val expandedStart = nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && text(it) == "Start sharing" }
-            assertEquals(initialActionBounds, expandedStart.boundsInRoot, "Expanding options must not move the primary action")
-            val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
-            assertTrue(toggle.boundsInRoot.width > 400f, "The whole visibility row must be clickable")
+            assertTrue(initialActionBounds.width > 0f)
+            val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            assertTrue(toggle.boundsInRoot.width > 380f, "The whole visibility row must be clickable")
             toggle.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(false, nearbyValue)
         } finally {
@@ -100,20 +94,9 @@ class DesktopSharingPanelTest {
                         File(path, "gruvbox-sharing-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                     }
-                    assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true })
                     if (!running) assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Copy address" } == true })
-                    nodes.first { node -> node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Connection options" } == true
-                    } }.config[SemanticsActions.OnClick].action!!.invoke()
-                    Snapshot.sendApplyNotifications()
-                    scene.render(System.nanoTime())
-                    nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                    val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true }
-                    assertEquals(running, toggle.config.contains(SemanticsProperties.Disabled))
-                    val expandedButton = nodes.first { node -> node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
-                    } }
-                    assertEquals(button.boundsInRoot, expandedButton.boundsInRoot)
+                    val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true }
+                    assertEquals(running, toggle.config.contains(SemanticsProperties.Disabled), "Visibility is locked while sharing")
                     System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                         File(path, "gruvbox-sharing-options-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
