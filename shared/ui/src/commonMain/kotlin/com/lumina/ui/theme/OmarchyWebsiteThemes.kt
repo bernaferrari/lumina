@@ -233,3 +233,37 @@ fun omarchyWebsiteTheme(accent: String): OmarchyWebsiteTheme? =
 
 internal fun defaultOmarchyWebsiteTheme(dark: Boolean): OmarchyWebsiteTheme =
     omarchyWebsiteThemes.first { it.id == if (dark) "tokyo-night" else "flexoki-light" }
+
+/**
+ * The Lumina theme for a host's Omarchy theme, so a session looks like the computer it
+ * controls. A theme Lumina ships (matched by name) uses its full palette; any other
+ * theme is derived from the host's background, foreground and accent. Returns null when
+ * the colors are missing or unreadable, and the app keeps its own theme.
+ */
+fun hostOmarchyTheme(name: String?, background: String?, foreground: String?, accent: String?): OmarchyWebsiteTheme? {
+    val slug = name.orEmpty().trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    omarchyWebsiteThemes.firstOrNull { it.id == slug || it.name.equals(name?.trim(), ignoreCase = true) }?.let { return it }
+    val bg = parseThemeHex(background) ?: return null
+    val fg = parseThemeHex(foreground) ?: return null
+    val ac = parseThemeHex(accent) ?: return null
+    if (contrastRatio(bg, fg) < 4.5f) return null
+    return OmarchyWebsiteTheme(
+        id = "host:$slug",
+        name = name?.trim().orEmpty().ifEmpty { "Host theme" },
+        dark = bg.luminance() < 0.5f,
+        background = bg,
+        foreground = fg,
+        accent = ac,
+        surface = lerp(bg, fg, 0.05f),
+        raised = lerp(bg, fg, 0.09f),
+        muted = lerp(fg, bg, 0.38f),
+        border = lerp(bg, fg, 0.2f),
+        selection = lerp(bg, ac, 0.22f),
+    )
+}
+
+private fun parseThemeHex(value: String?): Color? {
+    val hex = value?.trim()?.removePrefix("#") ?: return null
+    if (hex.length != 6 || hex.any { it !in "0123456789abcdefABCDEF" }) return null
+    return Color(0xFF000000 or hex.toLong(16))
+}

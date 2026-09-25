@@ -19,6 +19,8 @@ data class AppSettings(
     val theme: String = "system",
     /** Material color source: dynamic follows Android wallpaper; named values use a Lumina palette. */
     val accent: String = "omarchy",
+    /** During a session with an Omarchy computer, take on that computer's theme. */
+    val matchHostTheme: Boolean = true,
     val toolbarLayout: String = "default",
     val savedLayouts: Map<String, String> = emptyMap(),
     /** Android: promoted ongoing / live-update style host notification. */

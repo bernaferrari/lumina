@@ -317,6 +317,7 @@ fun SessionScreen(
         return
     }
 
+    HostThemed(state.companionSnapshot?.theme.takeIf { config.app.matchHostTheme }) {
     LuminaAmbientBackground {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -507,5 +508,18 @@ fun SessionScreen(
                 }
             }
         }
+    }
+    }
+}
+
+/** Dresses the session in the controlled computer's Omarchy theme once its snapshot reports one. */
+@Composable
+private fun HostThemed(theme: com.lumina.engine.protocol.DesktopCompanionTheme?, content: @Composable () -> Unit) {
+    val host = remember(theme) { theme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent) } }
+    if (host == null) {
+        content()
+    } else {
+        val scheme = remember(host) { host.colorScheme() }
+        com.lumina.ui.theme.LuminaTheme(darkTheme = host.dark, colorSchemeOverride = scheme, content = content)
     }
 }
