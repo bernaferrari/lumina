@@ -36,8 +36,9 @@ async fn main() -> anyhow::Result<()> {
     store.migrate_from_json(&devices_file)?;
     let tls_cert = std::env::var("RELAY_TLS_CERT").ok();
     let tls_key = std::env::var("RELAY_TLS_KEY").ok();
+    let tls_enabled = tls_cert.is_some() && tls_key.is_some();
     let public_scheme = std::env::var("RELAY_PUBLIC_SCHEME").unwrap_or_else(|_| {
-        if tls_cert.is_some() && tls_key.is_some() {
+        if tls_enabled {
             "https".into()
         } else {
             "http".into()
@@ -64,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
         ephemeral: Arc::new(RwLock::new(RelayEphemeralState::default())),
         web_root,
         public_scheme,
+        tls_enabled,
         max_queue_size,
         oidc: oidc_config.map(|c| Arc::new(OidcProvider::new(c))),
         sso_store,

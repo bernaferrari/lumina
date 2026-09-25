@@ -96,7 +96,7 @@ CLI-only host bundle (no Gradle):
 ```bash
 SKIP_GRADLE=1 ./scripts/package-desktop.sh
 ./dist/lumina-host-bundle/share-screen.sh
-# optional FS web path:
+# override the generated device password with your own:
 DEVICE_PASSWORD=secret ./dist/lumina-host-bundle/share-screen.sh
 ```
 

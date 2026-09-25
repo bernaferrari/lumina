@@ -8,13 +8,14 @@ use serde_json::{json, Value};
 
 use crate::auth::verify_password_off_thread;
 use crate::state::{
-    AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, TransferActionRequest,
-    TransferIncomingQuery, TransferRequest, TransferSessionRequest, RATE_MAX_CONNECT,
-    RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
+    AppState, CloseSessionRequest, CreateSessionRequest, HistoryQuery, NotesUpdateRequest,
+    TransferActionRequest, TransferIncomingQuery, TransferRequest, TransferSessionRequest,
+    RATE_MAX_CONNECT, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
 };
 use crate::util::{
-    bearer_token, client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
-    rate_limited, relay_endpoint, resolve_authed_device, validate_session_token,
+    bearer_token, client_ip, constant_time_eq, device_online, device_token_matches,
+    ice_servers_for_user, now_epoch, promote_queued_viewer, rate_limited, relay_endpoint,
+    resolve_authed_device, validate_session_token,
 };
 
 use super::PeerAddr;
@@ -78,6 +79,7 @@ pub(in crate::routes) async fn create_session(
         e.sessions.insert(session_id.clone(), device.id.clone());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now_epoch());
+        e.session_created.insert(session_id.clone(), now_epoch());
     }
     state
         .store
@@ -343,6 +345,7 @@ pub(in crate::routes) async fn transfer_session(
         e.session_tokens
             .insert(new_session_id.clone(), new_token.clone());
         e.session_activity.insert(new_session_id.clone(), now);
+        e.session_created.insert(new_session_id.clone(), now);
         e.pending_transfers.insert(
             transfer_id.clone(),
             TransferRequest {
@@ -582,6 +585,8 @@ pub(in crate::routes) async fn decline_transfer(
         e.sessions.remove(&req.new_session_id);
         e.session_tokens.remove(&req.new_session_id);
         e.session_activity.remove(&req.new_session_id);
+        e.session_created.remove(&req.new_session_id);
+        e.signaled_sessions.remove(&req.new_session_id);
         e.session_transports.remove(&req.new_session_id);
         state.store.end_session(&req.new_session_id, now_epoch());
     }
@@ -598,6 +603,102 @@ pub(in crate::routes) async fn decline_transfer(
     (
         StatusCode::OK,
         Json(json!({ "transferId": transfer_id, "status": "declined" })),
+    )
+        .into_response()
+}
+
+/// `POST /v1/sessions/{id}/close` — explicitly close a live session.
+///
+/// Authenticated by either the session's viewer `token` or the owning
+/// device's bearer token (JSON body, the same convention as
+/// `/v1/webrtc/signal`). Removes the session from every ephemeral map, stamps
+/// `ended_at` in the durable session ledger and the session-history log, and
+/// — when this was the device's last live session — promotes the head of its
+/// connection queue so the next waiting viewer takes over immediately
+/// instead of waiting for the eviction sweep. Idempotent: closing an
+/// already-ended session still returns 200.
+pub(in crate::routes) async fn close_session(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<CloseSessionRequest>,
+) -> impl IntoResponse {
+    let supplied = body.token.trim().to_string();
+    if supplied.is_empty() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "session or device token required" })),
+        )
+            .into_response();
+    }
+    // Owning device: ephemeral hot index first, durable ledger second (the
+    // row survives restarts and keeps close idempotent after rehydration).
+    let record = state.store.get_session(&id);
+    let device_id = state
+        .ephemeral
+        .read()
+        .sessions
+        .get(&id)
+        .cloned()
+        .or_else(|| record.as_ref().map(|row| row.device_id.clone()));
+    let Some(device_id) = device_id else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "session not found" })),
+        )
+            .into_response();
+    };
+    // Viewer token; the durable arm keeps an already-ended session's close
+    // idempotent for the viewer too (the ephemeral cache was already torn
+    // down by the first close).
+    let viewer_ok = validate_session_token(&state, &id, &supplied)
+        || record.as_ref().is_some_and(|row| {
+            row.ended_at.is_some() && constant_time_eq(row.token.as_bytes(), supplied.as_bytes())
+        });
+    let device_ok = state
+        .store
+        .get_device(&device_id)
+        .is_some_and(|device| device_token_matches(&device.token, &supplied));
+    if !viewer_ok && !device_ok {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid session or device token" })),
+        )
+            .into_response();
+    }
+    let now = now_epoch();
+    {
+        // Close the session across every ephemeral map in one transactional
+        // write, then finalize the durable store outside any in-memory lock.
+        let mut e = state.ephemeral.write();
+        e.sessions.remove(&id);
+        e.session_tokens.remove(&id);
+        e.session_transports.remove(&id);
+        e.session_activity.remove(&id);
+        e.session_created.remove(&id);
+        e.signaled_sessions.remove(&id);
+        e.session_e2ee_secrets.remove(&id);
+    }
+    state.store.end_session(&id, now);
+    state.store.finalize_session_logs(&[id.clone()], now);
+    // Promote the next queued viewer when this was the device's last session
+    // (multi-viewer fan-out keeps the others alive).
+    let still_active = state
+        .ephemeral
+        .read()
+        .sessions
+        .values()
+        .any(|dev| dev == &device_id);
+    if !still_active {
+        promote_queued_viewer(&state, &device_id);
+    }
+    tracing::info!(
+        "session {} closed by {}",
+        id,
+        if viewer_ok { "viewer" } else { "device owner" }
+    );
+    (
+        StatusCode::OK,
+        Json(json!({ "sessionId": id, "status": "closed" })),
     )
         .into_response()
 }

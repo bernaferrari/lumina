@@ -6,15 +6,17 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 private var SunshineStreamController.captureSurface: Surface?
     get() = surfaceRegistry[this]
-    set(value) { if (value == null) surfaceRegistry.remove(this) else surfaceRegistry[this] = value }
+    set(value) {
+        if (value == null) surfaceRegistry.remove(this) else surfaceRegistry[this] = value
+    }
 
 private val surfaceRegistry = java.util.Collections.synchronizedMap(java.util.WeakHashMap<SunshineStreamController, Surface>())
 
@@ -55,7 +57,9 @@ actual suspend fun SunshineStreamController.captureScreenshot(): SunshineScreens
     return SunshineScreenshot(width, height, rgba, width * 4)
 }
 
-internal fun SunshineStreamController.registerSunshineSurface(surface: Surface) { captureSurface = surface }
+internal fun SunshineStreamController.registerSunshineSurface(surface: Surface) {
+    captureSurface = surface
+}
 internal fun SunshineStreamController.unregisterSunshineSurface(surface: Surface) {
     if (captureSurface === surface) captureSurface = null
 }

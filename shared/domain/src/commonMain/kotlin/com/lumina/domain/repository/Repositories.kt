@@ -1,9 +1,9 @@
 package com.lumina.domain.repository
 
 import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
-import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.SavedHost
 import com.lumina.domain.model.StreamMetrics

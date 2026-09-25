@@ -1,13 +1,14 @@
 package com.lumina.engine.sunshine
 
-import android.view.Surface
 import android.util.Log
+import android.view.Surface
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.audio.RemoteAudioPlayer
 import com.lumina.engine.audio.SunshineAudioJitterBuffer
 import com.lumina.engine.audio.SunshineAudioPacket
 import com.lumina.engine.decode.EncodedVideoPacket
-import kotlinx.coroutines.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 actual class SunshineStreamController actual constructor() {
     private val session = SunshineSession(AndroidSunshineSessionBackend())
@@ -17,8 +18,16 @@ actual class SunshineStreamController actual constructor() {
     actual fun sendInput(event: SunshineInputEvent) = session.sendInput(event)
     actual fun sendInputs(events: List<SunshineInputEvent>) = session.sendInputs(events)
     actual fun close() = session.close()
-    fun attachSurface(output: Surface) { if (output.isValid) { registerSunshineSurface(output); session.attachSurface(output) } }
-    fun detachSurface(output: Surface) { unregisterSunshineSurface(output); session.detachSurface(output) }
+    fun attachSurface(output: Surface) {
+        if (output.isValid) {
+            registerSunshineSurface(output)
+            session.attachSurface(output)
+        }
+    }
+    fun detachSurface(output: Surface) {
+        unregisterSunshineSurface(output)
+        session.detachSurface(output)
+    }
 }
 
 actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = withContext(Dispatchers.IO) {
@@ -57,8 +66,13 @@ internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
         )
         try {
             val native = uniffi.lumina_ffi.SunshineConnection.open(
-                request.host, request.identityJson, request.codec,
-                request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(),
+                request.host,
+                request.identityJson,
+                request.codec,
+                request.width.toUInt(),
+                request.height.toUInt(),
+                request.fps.toUInt(),
+                request.bitrateKbps.toUInt(),
             )
             return AndroidSunshineSessionConnection(native, decoder, request)
         } catch (_: uniffi.lumina_ffi.SunshineException.HostBusy) {
@@ -69,7 +83,6 @@ internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
             decoder.release()
             throw error
         }
-
     }
 }
 
@@ -106,14 +119,28 @@ private class AndroidSunshineSessionConnection(
                 audioPlayer.playPcm(audio.pcmS16le, audio.sampleRate, audio.channels)
             }
             val packet = native.pollFrame()
-            val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
-                packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), packet.keyframe, packet.payload,
-            ))
-            if (rendered > 0) SunshineDecodedFrame(
-                packet?.width?.toInt() ?: request.width,
-                packet?.height?.toInt() ?: request.height,
-                rendered.toLong(),
-            ) else null
+            val rendered = if (packet == null) {
+                decoder.drainPending()
+            } else {
+                decoder.decode(
+                    EncodedVideoPacket(
+                        packet.width.toInt(),
+                        packet.height.toInt(),
+                        packet.timestampUs.toLong(),
+                        packet.keyframe,
+                        packet.payload,
+                    ),
+                )
+            }
+            if (rendered > 0) {
+                SunshineDecodedFrame(
+                    packet?.width?.toInt() ?: request.width,
+                    packet?.height?.toInt() ?: request.height,
+                    rendered.toLong(),
+                )
+            } else {
+                null
+            }
         } catch (error: Exception) {
             Log.e("LuminaSunshine", "Sunshine frame decode/poll failed", error)
             throw error
@@ -151,4 +178,6 @@ private val sunshineNativeLoaded by lazy {
     System.loadLibrary("lumina_ffi")
     true
 }
-private fun ensureSunshineNative() { check(sunshineNativeLoaded) }
+private fun ensureSunshineNative() {
+    check(sunshineNativeLoaded)
+}

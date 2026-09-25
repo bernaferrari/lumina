@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 
-
 data class LuminaExpressiveTokens(
     val gradientPrimary: androidx.compose.ui.graphics.Color,
     val gradientSecondary: androidx.compose.ui.graphics.Color,

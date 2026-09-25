@@ -2,7 +2,6 @@ package com.lumina.ui.components.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +33,6 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.userLabel
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import kotlinx.coroutines.launch
@@ -202,7 +200,13 @@ private fun LuminaHostRow(
     ComputerConnectionRow(
         title = host.displayName,
         // Sunshine alone doesn't tell us the operating system, so show the address instead.
-        subtitle = if (sunshine) "${host.address ?: host.id.removePrefix("sunshine://")} · $where" else "${friendlyPlatformLabel(host.platform)} · $where",
+        subtitle = if (sunshine) {
+            "${host.address ?: host.id.removePrefix(
+                "sunshine://",
+            )} · $where"
+        } else {
+            "${friendlyPlatformLabel(host.platform)} · $where"
+        },
         badge = if (sunshine) "Sunshine" else null,
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
@@ -245,7 +249,10 @@ private fun AddComputerButton(onAdd: () -> Unit, label: String) {
     ) {
         Icon(OmarchyHomeIcons.Add, null, Modifier.size(17.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+        )
     }
 }
 
@@ -268,7 +275,12 @@ private fun EmptyHome(onAdd: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text(
             stringResource(Res.string.ux_home_empty_title),
-            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.6).sp),
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.6).sp,
+            ),
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))

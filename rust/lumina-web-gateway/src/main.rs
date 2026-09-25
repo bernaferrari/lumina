@@ -60,6 +60,23 @@ struct Args {
     device_password: Option<String>,
 }
 
+/// Aborts every spawned bridge task for one browser session when it goes out
+/// of scope. Without this, any early `?` return between the spawns and the
+/// explicit shutdown at the end of [`handle_client`] would leak the video,
+/// control and metrics tasks (the metrics task in particular would keep
+/// running forever once its sends started failing).
+struct BridgeGuard {
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for BridgeGuard {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct GatewayEvent<'a> {
     #[serde(rename = "type")]
@@ -399,7 +416,10 @@ async fn handle_client(
             let bytes = byte_count.load(Ordering::Relaxed);
             let fps = frames as f64 * 1000.0 / elapsed_ms;
             let mbps = bytes as f64 * 8.0 / elapsed_ms / 1000.0;
-            let _ = send_json(
+            // Exit when the browser is gone: a failing send means the socket
+            // closed, and looping forever would keep the session's counters
+            // alive after disconnect.
+            if send_json(
                 &metrics_sink,
                 GatewayEvent {
                     event_type: "metrics",
@@ -410,9 +430,20 @@ async fn handle_client(
                     }),
                 },
             )
-            .await;
+            .await
+            .is_err()
+            {
+                break;
+            }
         }
     });
+
+    // Owns every bridge task for the rest of this client session; Drop (on
+    // any exit path, including the early `?` returns in the loop above)
+    // aborts them all.
+    let _bridge = BridgeGuard {
+        tasks: vec![video_recv_task, video_send_task, control_task, metrics_task],
+    };
 
     while let Some(message) = source.next().await {
         match message? {
@@ -440,10 +471,6 @@ async fn handle_client(
         }
     }
 
-    video_recv_task.abort();
-    video_send_task.abort();
-    control_task.abort();
-    metrics_task.abort();
     Ok(())
 }
 

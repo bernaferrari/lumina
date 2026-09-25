@@ -31,7 +31,9 @@ class ConnectionServerSettingsTest {
                     Surface(Modifier.fillMaxSize()) {
                         Box(Modifier.padding(24.dp)) {
                             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
-                                ConnectionServerSettings(address, savedAddress, { address = it }, { saveRequests.add(address) }, { removals++ })
+                                ConnectionServerSettings(address, savedAddress, {
+                                    address = it
+                                }, { saveRequests.add(address) }, { removals++ })
                             }
                         }
                     }
@@ -44,9 +46,10 @@ class ConnectionServerSettingsTest {
             fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             fun field() = nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
             fun button(label: String) = nodes().first { node ->
-                node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
-                }
+                node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    descendants(node).any {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                    }
             }
             fun input(value: String) {
                 field().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value))
@@ -61,7 +64,15 @@ class ConnectionServerSettingsTest {
                 assertFalse(hasAction("Save"), "Nothing to save yet")
                 input("not an address")
                 assertFalse(hasAction("Save"), "An invalid address cannot be saved")
-                assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Enter an http:// or https:// address." } == true })
+                assertTrue(
+                    nodes().any {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { t ->
+                            t.text ==
+                                "Enter an http:// or https:// address."
+                        } ==
+                            true
+                    },
+                )
                 field().config[SemanticsActions.OnImeAction].action!!.invoke()
                 assertTrue(saveRequests.isEmpty())
                 input("https://relay.example.com")

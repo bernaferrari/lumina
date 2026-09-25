@@ -89,17 +89,20 @@ class InteractionLogger(
     }
 
     private fun record(kind: InteractionKind, surface: String, action: String? = null, attrs: Map<String, String> = emptyMap()) {
+        // Capture session context before launching: the launched coroutine runs after the
+        // (suspending) config read, racing with setSessionContext()/clearSessionContext().
+        val eventSessionId = sessionId
+        val eventHostId = hostId ?: attrs["host_id"]
         scope.launch {
             val config = configRepository.getConfig()
             if (!config.features.developerMode || !config.security.auditLogging) return@launch
-            val eventHostId = hostId ?: attrs["host_id"]
             writer.append(
                 InteractionEvent(
                     ts = nowIso(),
                     kind = kind,
                     surface = surface,
                     action = action,
-                    sessionId = sessionId,
+                    sessionId = eventSessionId,
                     hostId = eventHostId,
                     attrs = attrs,
                 ),

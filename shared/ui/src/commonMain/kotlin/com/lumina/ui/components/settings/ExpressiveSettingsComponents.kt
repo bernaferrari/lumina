@@ -32,8 +32,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,14 +70,13 @@ private val LocalInSettingsGroup = staticCompositionLocalOf { false }
 internal fun settingsGroupShape(index: Int, count: Int): Shape = SettingsShape
 
 @Composable
-internal fun Modifier.settingsContainer(): Modifier =
-    if (LocalInSettingsGroup.current) {
-        this
-    } else {
-        clip(SettingsShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), SettingsShape)
-    }
+internal fun Modifier.settingsContainer(): Modifier = if (LocalInSettingsGroup.current) {
+    this
+} else {
+    clip(SettingsShape)
+        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f))
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), SettingsShape)
+}
 
 /** A section's rows in one bordered container, with a hairline between each row. */
 @Composable
@@ -127,7 +126,12 @@ internal fun SettingsSectionHeader(title: String, subtitle: String?, modifier: M
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (subtitle != null) {
@@ -157,7 +161,12 @@ internal fun SettingsRowText(title: String, description: String?, modifier: Modi
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
         )
         if (!description.isNullOrBlank()) {
@@ -475,12 +484,21 @@ internal fun SettingsInputRow(
     }
     BoxWithConstraints(Modifier.fillMaxWidth().settingsContainer()) {
         val stacked = maxWidth < 520.dp
-        Column(Modifier.drawWithContent {
-            drawContent()
-            if (underline != Color.Transparent) drawLine(underline, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 2f)
-        }) {
+        Column(
+            Modifier.drawWithContent {
+                drawContent()
+                if (underline !=
+                    Color.Transparent
+                ) {
+                    drawLine(underline, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 2f)
+                }
+            },
+        ) {
             if (stacked) {
-                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     SettingsRowText(label, description)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         field(Modifier.weight(1f).padding(vertical = 4.dp))

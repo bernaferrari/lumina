@@ -190,7 +190,9 @@ fn channel_kind(label: &str) -> Option<ChanKind> {
 
 /// A str0m-based WebRTC connection (mirrors `webrtc::WebRtcConnection`).
 pub struct Str0mConnection {
-    video_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
+    /// Inbound video packets, handed to exactly one consumer via
+    /// [`Str0mConnection::take_video_receiver`] (single-consumer guard).
+    video_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
     cmd_tx: mpsc::Sender<DriverCmd>,
     rtt_ms: Arc<AtomicU64>,
@@ -270,14 +272,17 @@ impl Str0mConnection {
         Self::launch(rtc, socket, cand_addr, client, config).await
     }
 
-    /// Receive an encoded video packet from the `lumina-video` data channel.
-    pub async fn recv_video(&self) -> Result<Vec<u8>> {
-        self.video_rx
-            .lock()
-            .await
-            .recv()
-            .await
-            .ok_or_else(|| LuminaError::Transport("webrtc video channel closed".into()))
+    /// Take the connection's single inbound video receiver.
+    ///
+    /// Ownership enforces a single consumer: the first caller gets the
+    /// receiver, any second pump start gets a clear error instead of
+    /// interleaving two consumers on one encoded packet stream (which would
+    /// split each decoder's reference chain). Mirrors
+    /// `webrtc::WebRtcConnection::take_video_receiver`.
+    pub fn take_video_receiver(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
+        self.video_rx.lock().take().ok_or_else(|| {
+            LuminaError::Transport("webrtc video channel already has an active pump".into())
+        })
     }
 
     /// Receive a control message from the `lumina-control` data channel.
@@ -362,7 +367,7 @@ impl Str0mConnection {
             })?;
 
         Ok(Self {
-            video_rx: Mutex::new(video_rx),
+            video_rx: parking_lot::Mutex::new(Some(video_rx)),
             control_rx: Mutex::new(control_rx),
             cmd_tx,
             rtt_ms,

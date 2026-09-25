@@ -20,11 +20,8 @@ enum class SunshinePlaybackCapability {
 }
 
 /** Raised when a platform cannot safely provide a requested Sunshine capability. */
-class SunshineUnsupportedCapabilityException(
-    val capability: SunshinePlaybackCapability,
-    val platform: String,
-    operation: String,
-) : UnsupportedOperationException(
+class SunshineUnsupportedCapabilityException(val capability: SunshinePlaybackCapability, val platform: String, operation: String) :
+    UnsupportedOperationException(
         "Sunshine ${capability.name.lowercase()} playback is unavailable on $platform for $operation",
     )
 

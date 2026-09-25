@@ -127,6 +127,7 @@ pub(in crate::routes) async fn connect_support_code(
         e.session_transports
             .insert(session_id.clone(), "WEBRTC".into());
         e.session_activity.insert(session_id.clone(), now_epoch());
+        e.session_created.insert(session_id.clone(), now_epoch());
         e.session_e2ee_secrets
             .insert(session_id.clone(), session_secret.clone());
     }

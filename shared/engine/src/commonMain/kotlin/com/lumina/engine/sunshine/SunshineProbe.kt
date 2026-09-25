@@ -1,8 +1,8 @@
 package com.lumina.engine.sunshine
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -27,11 +27,15 @@ class SunshineProbe(client: HttpClient? = null) {
                     header("X-GS-Version", "7.1")
                 }.execute { response ->
                     if (response.status != HttpStatusCode.OK) {
-                        return@execute Result.failure(SunshineProbeError.HttpFailure("Sunshine returned ${response.status.value}").asException())
+                        return@execute Result.failure(
+                            SunshineProbeError.HttpFailure("Sunshine returned ${response.status.value}").asException(),
+                        )
                     }
                     response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { length ->
                         if (length > MAX_SERVERINFO_BYTES) {
-                            return@execute Result.failure(SunshineProbeError.InvalidResponse("serverinfo response is too large").asException())
+                            return@execute Result.failure(
+                                SunshineProbeError.InvalidResponse("serverinfo response is too large").asException(),
+                            )
                         }
                     }
                     val body = readBounded(response.bodyAsChannel())

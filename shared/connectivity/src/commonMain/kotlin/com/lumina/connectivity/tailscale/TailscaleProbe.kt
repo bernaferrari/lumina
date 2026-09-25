@@ -36,12 +36,11 @@ internal fun isTailscaleAddress(value: String): Boolean {
     return com.lumina.connectivity.util.isIpv6Literal(address)
 }
 
-internal fun chooseTailscaleAddress(addresses: Iterable<String>): String? =
-    addresses
-        .map { it.trim().removePrefix("[").removeSuffix("]").substringBefore('%') }
-        .filter(::isTailscaleAddress)
-        .sortedWith(compareByDescending<String> { it.contains('.') })
-        .firstOrNull()
+internal fun chooseTailscaleAddress(addresses: Iterable<String>): String? = addresses
+    .map { it.trim().removePrefix("[").removeSuffix("]").substringBefore('%') }
+    .filter(::isTailscaleAddress)
+    .sortedWith(compareByDescending<String> { it.contains('.') })
+    .firstOrNull()
 
 internal fun matchesTailscalePeer(peer: TailscalePeer, hostId: String): Boolean {
     val requested = hostId.trim().trimEnd('.').lowercase()
@@ -51,9 +50,8 @@ internal fun matchesTailscalePeer(peer: TailscalePeer, hostId: String): Boolean 
             .any { it == requested || (it.substringBefore('.') == requested && it.isNotEmpty()) }
 }
 
-internal fun isTailscaleDnsName(value: String): Boolean =
-    value.trim().trimEnd('.').lowercase().endsWith(".ts.net") &&
-        value.none { it.isWhitespace() || it == '/' || it == ':' }
+internal fun isTailscaleDnsName(value: String): Boolean = value.trim().trimEnd('.').lowercase().endsWith(".ts.net") &&
+    value.none { it.isWhitespace() || it == '/' || it == ':' }
 
 @Singleton
 expect class TailscaleProbe() {

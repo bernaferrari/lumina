@@ -1,13 +1,12 @@
 package com.lumina.ui.components.home
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -27,20 +26,22 @@ class HomeSearchShortcutTest {
         var searchVisible by mutableStateOf(false)
         val scene = ImageComposeScene(840, 800, Density(1f)) {
             LuminaTheme {
-                Column(Modifier.homeSearchShortcut {
-                    openings++
-                    searchVisible = true
-                }) {
-                LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
-                OmarchyHome(
-                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
-                    onAdd = {},
-                    onConnect = {},
-                    onSearch = {
+                Column(
+                    Modifier.homeSearchShortcut {
                         openings++
                         searchVisible = true
                     },
-                )
+                ) {
+                    LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
+                    OmarchyHome(
+                        hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
+                        onAdd = {},
+                        onConnect = {},
+                        onSearch = {
+                            openings++
+                            searchVisible = true
+                        },
+                    )
                 }
                 if (searchVisible) ComputerSearchDialog(emptyList(), { searchVisible = false }, {})
             }

@@ -39,7 +39,8 @@ class DesktopSharingPanelTest {
             Snapshot.sendApplyNotifications()
             scene.render(System.nanoTime())
             var nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            fun text(node: SemanticsNode) = descendants(node).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString { it.text }
+            fun text(node: SemanticsNode) =
+                descendants(node).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString { it.text }
             assertFalse(nodes.any { text(it).contains("Connection code") })
             assertFalse(nodes.any { text(it).contains("Relay address") })
             val start = nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && text(it) == "Start sharing" }
@@ -48,7 +49,10 @@ class DesktopSharingPanelTest {
             start.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, startCount)
             assertTrue(initialActionBounds.width > 0f)
-            val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val toggle = nodes.first {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
             assertTrue(toggle.boundsInRoot.width > 380f, "The whole visibility row must be clickable")
             toggle.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(false, nearbyValue)
@@ -80,12 +84,15 @@ class DesktopSharingPanelTest {
                     var nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                     val label = if (running) "Stop sharing" else "Start sharing"
                     val button = nodes.first { node ->
-                        node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                            it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
-                        }
+                        node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                            descendants(node).any {
+                                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                            }
                     }
-                    assertTrue(button.boundsInRoot.top >= 0 && button.boundsInRoot.bottom <= height,
-                        "Primary action must stay visible at $width x $height")
+                    assertTrue(
+                        button.boundsInRoot.top >= 0 && button.boundsInRoot.bottom <= height,
+                        "Primary action must stay visible at $width x $height",
+                    )
                     button.config[SemanticsActions.OnClick].action!!.invoke()
                     assertEquals(1, actionCount)
                     System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
@@ -103,7 +110,16 @@ class DesktopSharingPanelTest {
                     assertTrue(texts().none { it.length > 70 }, "No sentences to read: ${texts().filter { it.length > 70 }}")
                     if (running) {
                         assertFalse(texts().any { it.startsWith("9F2C 41AA") }, "The security code waits behind a link")
-                        nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Show security code" } == true } }
+                        nodes.first {
+                            it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                                descendants(it).any { d ->
+                                    d.config.getOrNull(SemanticsProperties.Text)?.any { t ->
+                                        t.text ==
+                                            "Show security code"
+                                    } ==
+                                        true
+                                }
+                        }
                             .config[SemanticsActions.OnClick].action!!.invoke()
                         scene.render(System.nanoTime())
                         assertTrue(texts().any { it.startsWith("9F2C 41AA") }, "Shown in the trust prompt's format")
@@ -112,7 +128,9 @@ class DesktopSharingPanelTest {
                         File(path, "gruvbox-sharing-options-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                     }
-                } finally { scene.close() }
+                } finally {
+                    scene.close()
+                }
             }
         }
     }

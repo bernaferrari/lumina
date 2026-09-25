@@ -91,10 +91,16 @@ internal fun NearbyComputerResults(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         OmarchyTextButton(onClick = onRetry, enabled = !discovering, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text(stringResource(Res.string.nearby_search_again), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+            Text(
+                stringResource(Res.string.nearby_search_again),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            )
         }
         OmarchyTextButton(onClick = onAddress, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text(stringResource(Res.string.nearby_use_address), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+            Text(
+                stringResource(Res.string.nearby_use_address),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            )
         }
     }
 }

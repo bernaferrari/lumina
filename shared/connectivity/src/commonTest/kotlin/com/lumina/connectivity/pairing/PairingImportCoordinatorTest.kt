@@ -3,13 +3,13 @@ package com.lumina.connectivity.pairing
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.DeviceTrustRecord
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.SessionRepository
-import com.lumina.domain.model.NegotiatedSession
-import com.lumina.domain.model.StreamMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -164,8 +164,7 @@ private class FakeDeviceTrustRepository : DeviceTrustRepository {
         .map { it.first }
         .filter { it.hostId == hostId }
 
-    override suspend fun get(hostId: String, deviceId: String): DeviceTrustRecord? =
-        values[hostId to deviceId]?.first
+    override suspend fun get(hostId: String, deviceId: String): DeviceTrustRecord? = values[hostId to deviceId]?.first
 
     override suspend fun enroll(record: DeviceTrustRecord, credential: String): DeviceTrustRecord {
         enrolls += 1
@@ -176,12 +175,7 @@ private class FakeDeviceTrustRepository : DeviceTrustRepository {
         return values.getValue(record.hostId to record.deviceId).first
     }
 
-    override suspend fun restore(
-        record: DeviceTrustRecord?,
-        credential: String?,
-        hostId: String,
-        deviceId: String,
-    ) {
+    override suspend fun restore(record: DeviceTrustRecord?, credential: String?, hostId: String, deviceId: String) {
         restores += 1
         values.remove(hostId to deviceId)
         if (record != null) values[hostId to deviceId] = record to requireNotNull(credential)
@@ -205,10 +199,9 @@ private class FakeDeviceTrustRepository : DeviceTrustRepository {
         .filter { it.first.hostId == hostId && it.first.status == com.lumina.domain.model.DeviceTrustStatus.ACTIVE }
         .singleOrNull()?.second
 
-    override suspend fun credentialForDevice(hostId: String, deviceId: String): String? =
-        values[hostId to deviceId]?.takeIf {
-            it.first.status == com.lumina.domain.model.DeviceTrustStatus.ACTIVE
-        }?.second
+    override suspend fun credentialForDevice(hostId: String, deviceId: String): String? = values[hostId to deviceId]?.takeIf {
+        it.first.status == com.lumina.domain.model.DeviceTrustStatus.ACTIVE
+    }?.second
 }
 
 private class FakeConfigRepository(initial: LuminaConfig) : ConfigRepository {

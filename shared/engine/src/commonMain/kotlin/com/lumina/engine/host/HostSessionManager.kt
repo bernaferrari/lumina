@@ -6,6 +6,7 @@ import com.lumina.engine.rust.RustEngineBridge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.koin.core.annotation.Singleton
 import kotlin.time.Clock
 
@@ -24,6 +25,9 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
          * handshake enforces it. Must be called before [bridge.startHost] binds. */
         e2eeCredential: String? = null,
     ) {
+        // A second start while a session is live would double-bind the native
+        // host and clobber the recorded state; it is a no-op instead.
+        if (_state.value.running) return
         // The credential is read at handshake time from Rust-side state, so it
         // must be installed BEFORE the bind below accepts any viewer.
         bridge.setHostCredential(e2eeCredential)
@@ -50,19 +54,23 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     }
 
     fun stop() {
+        if (!_state.value.running) return
         runCatching { PlatformRust.mdnsStopAdvertising() }
-        bridge.stopHost()
+            .onFailure { println("WARN [HostSessionManager] mDNS stop failed: ${it.message}") }
+        runCatching { bridge.stopHost() }
+            .onFailure { println("WARN [HostSessionManager] stopHost failed: ${it.message}") }
         _state.value = HostSessionState()
     }
 
     fun sendEncodedFrame(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         if (!_state.value.running) return
         bridge.hostSendEncodedPacket(width, height, timestampUs, keyframe, payload)
-        _state.value =
-            _state.value.copy(
+        _state.update { state ->
+            state.copy(
                 viewerConnected = bridge.hostIsViewerConnected(),
-                framesSent = _state.value.framesSent + 1,
+                framesSent = state.framesSent + 1,
             )
+        }
     }
 
     fun sendHostAudio(samples: ByteArray) {
@@ -72,7 +80,7 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
 
     fun refresh() {
         if (!_state.value.running) return
-        _state.value = _state.value.copy(viewerConnected = bridge.hostIsViewerConnected())
+        _state.update { it.copy(viewerConnected = bridge.hostIsViewerConnected()) }
     }
 
     fun isCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()

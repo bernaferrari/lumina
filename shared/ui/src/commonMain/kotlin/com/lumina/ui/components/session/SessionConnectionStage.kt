@@ -1,13 +1,13 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -33,7 +33,12 @@ internal fun SessionConnectionStage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(
+                com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
+                null,
+                Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 when {
                     awaitingAuthentication -> "Waiting for sign-in"
@@ -124,7 +129,11 @@ internal fun SessionConnectDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                if (failed) com.lumina.ui.components.home.OmarchyHomeIcons.Warning else com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+                if (failed) {
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Warning
+                } else {
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Computer
+                },
                 null,
                 Modifier.size(24.dp),
                 tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

@@ -28,10 +28,7 @@ enum class AddComputerJourneyStep {
 }
 
 /** A request contains the invitation only; it is never copied into observable state. */
-data class AddComputerJourneyRequest(
-    val pairingLink: String,
-    val enableOptionalVideo: Boolean = false,
-)
+data class AddComputerJourneyRequest(val pairingLink: String, val enableOptionalVideo: Boolean = false)
 
 /** The result of a local prerequisite check. */
 sealed interface AddComputerPrerequisiteResult {
@@ -154,9 +151,7 @@ enum class AddComputerDiagnosticCode(
     ),
 }
 
-data class AddComputerDiagnostic(
-    val code: AddComputerDiagnosticCode,
-) {
+data class AddComputerDiagnostic(val code: AddComputerDiagnosticCode) {
     val recoveryAction: AddComputerRecoveryAction get() = code.recoveryAction
     val resumeAt: AddComputerJourneyStep get() = code.resumeAt
     val safeMessage: String get() = code.safeMessage
@@ -183,10 +178,7 @@ sealed interface AddComputerJourneyState {
         }
     }
 
-    data class Success(
-        val host: RemoteHost,
-        val videoEnabled: Boolean,
-    ) : AddComputerJourneyState {
+    data class Success(val host: RemoteHost, val videoEnabled: Boolean) : AddComputerJourneyState {
         override val step: AddComputerJourneyStep = AddComputerJourneyStep.SUCCESS
     }
 
@@ -198,10 +190,7 @@ sealed interface AddComputerJourneyState {
         override val step: AddComputerJourneyStep = AddComputerJourneyStep.CANCELLATION
     }
 
-    data class Failed(
-        val failedStep: AddComputerJourneyStep,
-        val diagnostic: AddComputerDiagnostic,
-    ) : AddComputerJourneyState {
+    data class Failed(val failedStep: AddComputerJourneyStep, val diagnostic: AddComputerDiagnostic) : AddComputerJourneyState {
         init {
             require(failedStep in ADD_COMPUTER_PROGRESS_STEPS) { "Failure must identify an active step" }
             require(diagnostic.resumeAt == failedStep) {
@@ -211,7 +200,6 @@ sealed interface AddComputerJourneyState {
 
         override val step: AddComputerJourneyStep = AddComputerJourneyStep.ACTIONABLE_FAILURE
     }
-
 }
 
 /**
@@ -332,9 +320,7 @@ private fun throwIfCancellation(error: Throwable) {
 }
 
 /** Converts an existing safe Sunshine diagnostic at the current journey step. */
-fun addComputerDiagnosticFromSunshine(
-    diagnostic: SunshineSessionDiagnostic,
-): AddComputerDiagnostic = when (diagnostic.code) {
+fun addComputerDiagnosticFromSunshine(diagnostic: SunshineSessionDiagnostic): AddComputerDiagnostic = when (diagnostic.code) {
     SunshineSessionDiagnosticCode.ROUTE_UNREACHABLE,
     SunshineSessionDiagnosticCode.ROUTE_REFUSED,
     SunshineSessionDiagnosticCode.ROUTE_FAILURE,
@@ -382,28 +368,24 @@ private fun diagnosticFor(error: Throwable, step: AddComputerJourneyStep): AddCo
     }
 }
 
-private fun normalizeDiagnostic(
-    step: AddComputerJourneyStep,
-    diagnostic: AddComputerDiagnostic,
-): AddComputerDiagnostic = if (diagnostic.resumeAt == step) {
-    diagnostic
-} else {
-    AddComputerDiagnostic(
-        when (step) {
-            AddComputerJourneyStep.PREREQUISITE -> AddComputerDiagnosticCode.PREREQUISITE_UNAVAILABLE
-            AddComputerJourneyStep.IDENTITY -> AddComputerDiagnosticCode.IDENTITY_INVALID
-            AddComputerJourneyStep.SCOPE -> AddComputerDiagnosticCode.SCOPE_UNAVAILABLE
-            AddComputerJourneyStep.FIRST_ACTION -> AddComputerDiagnosticCode.FIRST_ACTION_FAILED
-            AddComputerJourneyStep.OPTIONAL_VIDEO -> AddComputerDiagnosticCode.VIDEO_PAIRING_FAILED
-            AddComputerJourneyStep.SUCCESS,
-            AddComputerJourneyStep.CANCELLATION,
-            AddComputerJourneyStep.ACTIONABLE_FAILURE,
-            -> AddComputerDiagnosticCode.UNKNOWN
-        },
-    )
-}
+private fun normalizeDiagnostic(step: AddComputerJourneyStep, diagnostic: AddComputerDiagnostic): AddComputerDiagnostic =
+    if (diagnostic.resumeAt == step) {
+        diagnostic
+    } else {
+        AddComputerDiagnostic(
+            when (step) {
+                AddComputerJourneyStep.PREREQUISITE -> AddComputerDiagnosticCode.PREREQUISITE_UNAVAILABLE
+                AddComputerJourneyStep.IDENTITY -> AddComputerDiagnosticCode.IDENTITY_INVALID
+                AddComputerJourneyStep.SCOPE -> AddComputerDiagnosticCode.SCOPE_UNAVAILABLE
+                AddComputerJourneyStep.FIRST_ACTION -> AddComputerDiagnosticCode.FIRST_ACTION_FAILED
+                AddComputerJourneyStep.OPTIONAL_VIDEO -> AddComputerDiagnosticCode.VIDEO_PAIRING_FAILED
+                AddComputerJourneyStep.SUCCESS,
+                AddComputerJourneyStep.CANCELLATION,
+                AddComputerJourneyStep.ACTIONABLE_FAILURE,
+                -> AddComputerDiagnosticCode.UNKNOWN
+            },
+        )
+    }
 
 /** A typed safe failure for an injected onboarding operation. */
-class AddComputerJourneyFailure(
-    val diagnostic: AddComputerDiagnostic,
-) : Exception()
+class AddComputerJourneyFailure(val diagnostic: AddComputerDiagnostic) : Exception()

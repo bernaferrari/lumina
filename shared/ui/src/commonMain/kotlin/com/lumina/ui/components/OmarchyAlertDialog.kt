@@ -23,7 +23,14 @@ fun OmarchyAlertDialog(
     // Same frame as every other dialog: a header bar, body copy, and actions in the footer.
     LuminaDialogFrame(
         title = {
-            ProvideTextStyle(MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)) {
+            ProvideTextStyle(
+                MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.sp,
+                ),
+            ) {
                 title?.invoke()
             }
         },

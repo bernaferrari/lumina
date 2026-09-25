@@ -1,6 +1,5 @@
 package com.lumina.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,19 +19,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -67,35 +62,26 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.RuntimeHealthRecorder
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.OmarchyDropdownMenu
-import com.lumina.ui.components.settings.ConnectionServerSettings
 import com.lumina.ui.components.OmarchyTextButton
-import com.lumina.ui.components.settings.ConnectedChoiceRow
+import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.components.settings.ConnectionServerSettings
 import com.lumina.ui.components.settings.SettingsActionRow
-import com.lumina.ui.components.settings.SettingsChoice
 import com.lumina.ui.components.settings.SettingsDisclosure
 import com.lumina.ui.components.settings.SettingsGroup
-import com.lumina.ui.components.settings.SettingsInputRow
 import com.lumina.ui.components.settings.SettingsGroupItem
+import com.lumina.ui.components.settings.SettingsInputRow
 import com.lumina.ui.components.settings.SettingsRowText
-import com.lumina.ui.components.settings.SettingsSegmentedRow
-import com.lumina.ui.components.settings.settingsContainer
-import com.lumina.ui.components.ConnectionFormField
-import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.settings.SettingsSectionHeader
+import com.lumina.ui.components.settings.SettingsSegmentedRow
 import com.lumina.ui.components.settings.SettingsToggle
+import com.lumina.ui.components.settings.settingsContainer
 import com.lumina.ui.components.settings.settingsGroupShape
-import com.lumina.ui.platform.HostModeButton
 import com.lumina.ui.platform.TrackInteractionSurface
-import com.lumina.ui.platform.desktopHostEntryHint
 import com.lumina.ui.platform.hideDockWhenBackgroundedDescription
-import com.lumina.ui.platform.homeShareLinkLabel
 import com.lumina.ui.platform.menuBarIconSettingDescription
 import com.lumina.ui.platform.menuBarIconSettingTitle
-import com.lumina.ui.platform.prefersHostInTray
-import com.lumina.ui.platform.showHostProminentOnHome
 import com.lumina.ui.platform.supportsHideDockWhenBackgrounded
 import com.lumina.ui.platform.supportsHostAccessPolicies
-import com.lumina.ui.platform.supportsHostMode
 import com.lumina.ui.platform.supportsHostNotificationSetting
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.supportsMenuBarIconSetting
@@ -526,7 +512,10 @@ internal fun SettingsBody(
                 shape = settingsGroupShape(index = 0, count = 1),
             )
             var showAdvancedTransport by remember { mutableStateOf(false) }
-            SettingsDisclosure(stringResource(Res.string.ux_advanced_transport), showAdvancedTransport) { showAdvancedTransport = !showAdvancedTransport }
+            SettingsDisclosure(stringResource(Res.string.ux_advanced_transport), showAdvancedTransport) {
+                showAdvancedTransport =
+                    !showAdvancedTransport
+            }
             if (showAdvancedTransport) {
                 SettingsSegmentedRow(
                     title = stringResource(Res.string.settings_transport),
@@ -1005,14 +994,22 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
             Text(
                 summary,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(OmarchyHomeIcons.Forward, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            OmarchyHomeIcons.Forward,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1067,7 +1064,13 @@ private fun PictureQualitySettingsGroup(
                 StreamQualityPreset.SHARP_4K to "4K",
                 StreamQualityPreset.RETINA_5K to "5K",
             ),
-            selected = if (settings.streamQualityPreset == StreamQualityPreset.WIDE_P3) StreamQualityPreset.SHARP_4K else settings.streamQualityPreset,
+            selected = if (settings.streamQualityPreset ==
+                StreamQualityPreset.WIDE_P3
+            ) {
+                StreamQualityPreset.SHARP_4K
+            } else {
+                settings.streamQualityPreset
+            },
             onSelected = onStreamQualityChanged,
         )
         if (expanded) {
@@ -1103,9 +1106,6 @@ private fun qualitySummary(preset: StreamQualityPreset): String = when (preset) 
     StreamQualityPreset.RETINA_5K -> "Maximum detail"
     StreamQualityPreset.WIDE_P3 -> "Sharper 4K · Wide color"
 }
-
-
-
 
 private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(
     CodecPreference.AUTO to "Auto (recommended)",
@@ -1157,14 +1157,27 @@ private fun <T> SettingsDropdown(
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, optionLabel) ->
                     DropdownMenuItem(
-                        text = { Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp)) },
+                        text = {
+                            Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                        },
                         trailingIcon = if (value == selected) {
-                            { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
+                            {
+                                Icon(
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Check,
+                                    null,
+                                    Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         } else {
                             null
                         },
@@ -1181,12 +1194,7 @@ private fun <T> SettingsDropdown(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemePicker(
-    selected: String,
-    selectedAccent: String,
-    onSelected: (String) -> Unit,
-    onAccentSelected: (String) -> Unit,
-) {
+private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (String) -> Unit, onAccentSelected: (String) -> Unit) {
     fun selectMode(mode: String) {
         // A named website palette owns its light/dark mode. Returning to an
         // explicit mode makes that choice clear and restores the base Omarchy accent.

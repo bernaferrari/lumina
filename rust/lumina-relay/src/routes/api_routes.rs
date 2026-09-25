@@ -114,6 +114,7 @@ pub(in crate::routes) async fn api_create_session(
         e.sessions.insert(session_id.clone(), device.id.clone());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now_epoch());
+        e.session_created.insert(session_id.clone(), now_epoch());
     }
     state
         .store

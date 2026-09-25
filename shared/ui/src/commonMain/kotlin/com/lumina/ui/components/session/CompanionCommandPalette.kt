@@ -63,17 +63,38 @@ internal data class PaletteEntry(
     val chord: List<com.lumina.engine.sunshine.SunshineInputEvent>? = null,
 )
 
-internal enum class PaletteKind(val label: String) { Window("Window"), Workspace("Workspace"), Action("Action"), Shortcut("Shortcut"), Keybind("Keys") }
+internal enum class PaletteKind(val label: String) {
+    Window(
+        "Window",
+    ),
+    Workspace("Workspace"),
+    Action("Action"),
+    Shortcut("Shortcut"),
+    Keybind("Keys"),
+}
 
 /** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts. */
 internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot, displayTarget: String? = null): List<PaletteEntry> = buildList {
     if (snapshot.virtualDisplay != null) {
-        add(PaletteEntry("screen:off", PaletteKind.Action, "Back to the computer’s screen", "Remove the screen made for this device", virtualDisplayOffAction(), "display monitor"))
+        add(
+            PaletteEntry(
+                "screen:off",
+                PaletteKind.Action,
+                "Back to the computer’s screen",
+                "Remove the screen made for this device",
+                virtualDisplayOffAction(),
+                "display monitor",
+            ),
+        )
     } else if (displayTarget != null) {
         add(
             PaletteEntry(
-                "screen:on", PaletteKind.Action, "Make a screen for this device",
-                "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer", virtualDisplayAction(displayTarget), "display monitor fit",
+                "screen:on",
+                PaletteKind.Action,
+                "Make a screen for this device",
+                "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer",
+                virtualDisplayAction(displayTarget),
+                "display monitor fit",
             ),
         )
     }
@@ -85,7 +106,10 @@ internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot, display
                 key = "window:${window.address}",
                 kind = PaletteKind.Window,
                 title = window.title.ifBlank { window.app },
-                detail = listOfNotNull(window.app.takeIf { it.isNotBlank() && it != window.title }, "Workspace ${window.workspaceId}" + (workspace?.let { " · $it" } ?: ""))
+                detail = listOfNotNull(
+                    window.app.takeIf { it.isNotBlank() && it != window.title },
+                    "Workspace ${window.workspaceId}" + (workspace?.let { " · $it" } ?: ""),
+                )
                     .joinToString(" · "),
                 action = DesktopCompanionAction("focus_window", window.address),
                 keywords = "${window.app} ${window.workspaceId}",
@@ -212,17 +236,32 @@ internal fun CompanionCommandPalette(
         entry.action?.let { onInvoke(it.scopedTo(snapshot)) } ?: entry.chord?.let { onChord?.invoke(it) }
     }
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
-        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             Surface(
                 Modifier.padding(top = 72.dp, start = 16.dp, end = 16.dp).widthIn(max = 620.dp).fillMaxWidth()
                     .clickable(interactionSource = null, indication = null) { }
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
-                            Key.DirectionDown -> { if (results.isNotEmpty()) selected = (selected + 1).coerceAtMost(results.lastIndex); true }
-                            Key.DirectionUp -> { selected = (selected - 1).coerceAtLeast(0); true }
-                            Key.Enter, Key.NumPadEnter -> { results.getOrNull(selected)?.let(::run); true }
-                            Key.Escape -> { onDismiss(); true }
+                            Key.DirectionDown -> {
+                                if (results.isNotEmpty()) selected = (selected + 1).coerceAtMost(results.lastIndex)
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                selected = (selected - 1).coerceAtLeast(0)
+                                true
+                            }
+                            Key.Enter, Key.NumPadEnter -> {
+                                results.getOrNull(selected)?.let(::run)
+                                true
+                            }
+                            Key.Escape -> {
+                                onDismiss()
+                                true
+                            }
                             else -> false
                         }
                     },
@@ -301,7 +340,13 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
                 overflow = TextOverflow.Ellipsis,
             )
             entry.detail?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Text(note ?: entry.kind.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.onSurfaceVariant)

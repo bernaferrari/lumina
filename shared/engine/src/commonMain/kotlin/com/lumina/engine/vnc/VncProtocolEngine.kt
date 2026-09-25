@@ -15,10 +15,10 @@ import com.lumina.engine.platform.toRemoteDisplay
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
-import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
@@ -30,15 +30,21 @@ import com.lumina.engine.protocol.requireConnected
 import com.lumina.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.time.Clock
 
@@ -59,6 +65,13 @@ class VncProtocolEngine(
 
     private var sessionJob: Job? = null
 
+    /**
+     * True between a successful [PlatformRust.vncConnectConfig] and the matching teardown in
+     * [disconnect]. Distinct from [isConnected] (which is set only after a full open) so a
+     * half-open session is still torn down while [disconnect] stays idempotent for callers.
+     */
+    private var nativeSessionOpen = false
+
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
@@ -78,7 +91,7 @@ class VncProtocolEngine(
     // Mid-session transport failures retry openSession like the RDP engine;
     // exhaustion is reported through connectionEvents instead of crashing into
     // the scope's CoroutineExceptionHandler (a println) and freezing the UI.
-    private val _connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
+    private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
     private var lastRemoteClipImageSize = 0
     private var clipImagePolls = 0
     private var curtainDisplaySleep = false
@@ -94,16 +107,22 @@ class VncProtocolEngine(
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
     /** Session lifecycle events (reconnect attempts, unrecoverable failures). */
-    override fun observeConnectionEvents(): Flow<ConnectionEvent> = _connectionEvents.asSharedFlow()
+    override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEventsChannel.receiveAsFlow()
 
-    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
-        disconnect().getOrThrow()
+    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+        // Any previous session is torn down first; a teardown failure must not
+        // block the fresh attempt.
+        disconnect()
         lastSession = session
         reconnectAttempts = 0
         openSession(session)
+    }.onFailure { error ->
+        // Closing the screen cancels its coroutine; never turn that cancellation
+        // into a connection failure that triggers automatic retry.
+        if (error is CancellationException) throw error
     }
 
-    private suspend fun openSession(session: NegotiatedSession) {
+    private suspend fun openSession(session: NegotiatedSession) = withContext(Dispatchers.IO) {
         val endpoint =
             parseVncEndpoint(session.hostAddress)
                 ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
@@ -127,36 +146,67 @@ class VncProtocolEngine(
                 useTls = session.useTls,
             ),
         )
-        isConnected = true
+        nativeSessionOpen = true
         refreshDisplays()
-        sessionJob = scope.launch { pumpFrames() }
         if (session.sshTunnel != null) {
             runCatching { openSftp(session.sshTunnel!!) }
                 .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
         } else {
-            runCatching { fileChannel.open(vncHostAddress, fileChannelCredential) }
+            runSuspendCatching { fileChannel.open(vncHostAddress, fileChannelCredential) }
                 .onFailure { println("WARN [VncProtocolEngine] File channel open failed: ${it.message}") }
         }
+        // Connected only once the native session, displays, and file transport
+        // are fully open, so the pump never observes a half-open session.
+        isConnected = true
+        // A previous pump from an earlier attempt must never race this session.
+        sessionJob?.cancel()
+        sessionJob = scope.launch { pumpFrames() }
     }
 
-    override suspend fun disconnect(): Result<Unit> = runCatching {
+    override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
+        if (!isConnected && !nativeSessionOpen) return@runSuspendCatching
         sessionJob?.cancel()
         sessionJob = null
-        if (isConnected) {
-            PlatformRust.vncDisconnect()
-        }
+        // Observable/session state is cleared FIRST so racing pumps observe a
+        // disconnected engine while the native teardown below runs.
         isConnected = false
         pointerX = 0
         pointerY = 0
         buttonMask = 0
         _displays.value = emptyList()
+        _metrics.value = StreamMetrics()
         vncHostAddress = null
         fileChannelCredential = null
         sshTunnel = null
         sshSidecarOnly = false
         useMacClipboardScripts = true
-        closeSftp()
-        fileChannel.close()
+        teardownNativeSession()
+        closeConnectionEvents()
+    }
+
+    /**
+     * Native half of teardown, isolated so [attemptReconnect] can reuse it before reopening.
+     * Runs non-cancellable so a cancelled caller still completes native cleanup; individual
+     * native failures are logged and never abort the remaining teardown steps.
+     */
+    private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
+        runCatching { PlatformRust.vncDisconnect() }
+            .onFailure { println("WARN [VncProtocolEngine] vncDisconnect failed: ${it.message}") }
+        runCatching { closeSftp() }
+            .onFailure { println("WARN [VncProtocolEngine] SFTP close failed: ${it.message}") }
+        runCatching { fileChannel.close() }
+            .onFailure { println("WARN [VncProtocolEngine] File channel close failed: ${it.message}") }
+        nativeSessionOpen = false
+    }
+
+    /**
+     * Completes the current connection-event stream (after draining buffered events) and arms
+     * a fresh channel, so a reused engine's next session stays observable for new collectors.
+     */
+    private fun closeConnectionEvents() {
+        val channel = connectionEventsChannel
+        connectionEventsChannel = Channel(Channel.UNLIMITED)
+        channel.close()
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
@@ -396,14 +446,11 @@ class VncProtocolEngine(
         }
     }
 
-    override suspend fun startAudio(): Result<Unit> =
-        unsupportedProtocolOperation("Audio is not available over VNC")
+    override suspend fun startAudio(): Result<Unit> = unsupportedProtocolOperation("Audio is not available over VNC")
 
-    override suspend fun stopAudio(): Result<Unit> =
-        unsupportedProtocolOperation("Audio is not available over VNC")
+    override suspend fun stopAudio(): Result<Unit> = unsupportedProtocolOperation("Audio is not available over VNC")
 
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
-        unsupportedProtocolOperation("Audio is not available over VNC")
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = unsupportedProtocolOperation("Audio is not available over VNC")
 
     private fun openSftp(tunnel: SshTunnelConfig) {
         PlatformRust.vncSftpOpen(tunnel.toRust())
@@ -559,17 +606,20 @@ class VncProtocolEngine(
      */
     private suspend fun attemptReconnect(cause: Throwable) {
         val session = lastSession ?: run {
-            _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+            connectionEventsChannel.trySend(ConnectionEvent.UnrecoverableError(cause))
             return
         }
         while (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++
-            _connectionEvents.tryEmit(ConnectionEvent.Reconnecting(reconnectAttempts))
+            connectionEventsChannel.trySend(ConnectionEvent.Reconnecting(reconnectAttempts))
             delay(min(30_000L, 1_000L shl (reconnectAttempts - 1)))
-            if (runCatching { openSession(session) }.isSuccess) return
+            // Retire the dead native session before retrying so the next
+            // attempt never stacks on a half-open one.
+            teardownNativeSession()
+            if (runSuspendCatching { openSession(session) }.isSuccess) return
         }
         reconnectAttempts = 0
-        _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+        connectionEventsChannel.trySend(ConnectionEvent.UnrecoverableError(cause))
     }
 
     companion object {
@@ -577,6 +627,15 @@ class VncProtocolEngine(
         private const val KEY_SUPER_L = 0xFFEB
         private const val KEY_V = 0x0076
     }
+}
+
+/** [runCatching] for suspend blocks: cancellation propagates instead of becoming a failure. */
+private suspend fun <R> runSuspendCatching(block: suspend () -> R): Result<R> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Throwable) {
+    Result.failure(error)
 }
 
 private fun buildRustVncEndpoint(endpoint: VncEndpoint): String {

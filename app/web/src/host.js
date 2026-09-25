@@ -11,6 +11,7 @@
 import { parseVideoPacket, VIDEO_CODEC_STRINGS } from "./protocol.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
+import { isApplicableIceEntry } from "./webrtc.js";
 
 const SIGNAL_POLL_MS = 200;
 const SESSION_POLL_MS = 1000;
@@ -124,6 +125,8 @@ export class WebHost {
     this.frameLoopActive = false;
     this.currentSessionId = null;
     this.currentSessionToken = null;
+    /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
+    this.iceCursor = 0;
     this.codecChoice = null;
     this.bitrate = DEFAULT_BITRATE;
     this.fps = DEFAULT_FPS;
@@ -295,6 +298,8 @@ export class WebHost {
     const sessionToken = session.sessionToken || session.session_token;
     if (!sessionToken) throw new Error("Relay did not provide a session credential");
     this.currentSessionToken = sessionToken;
+    // A fresh session starts a fresh ICE cursor.
+    this.iceCursor = 0;
     const iceServers = session.iceServers || session.ice_servers || [];
     const iceConfig = iceServers.length > 0
       ? iceServers.map((s) => ({ urls: s.urls || s }))
@@ -418,6 +423,7 @@ export class WebHost {
       url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "ice");
+      if (this.iceCursor > 0) url.searchParams.set("since", String(this.iceCursor));
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${this.currentSessionToken}` },
       });
@@ -431,6 +437,11 @@ export class WebHost {
       if (!Array.isArray(candidates)) return;
       for (const entry of candidates) {
         if (!entry?.candidate) continue;
+        // Track the newest server timestamp so later polls only fetch new rows.
+        const ts = Number(entry.ts);
+        if (Number.isFinite(ts) && ts > this.iceCursor) this.iceCursor = ts;
+        // Only apply the viewer's candidates — the room echoes ours back.
+        if (!isApplicableIceEntry(entry, "host")) continue;
         try {
           await this.pc.addIceCandidate({
             candidate: entry.candidate,

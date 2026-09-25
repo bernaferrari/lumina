@@ -15,15 +15,33 @@ import org.koin.core.annotation.Singleton
 import uniffi.lumina_ffi.EncodedPacketCallback
 
 @Singleton
-actual class RustEngineBridge actual constructor(
-    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
-) {
+actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
     private val serializer = RustBridgeSerializer()
+
+    /** Guards decoder creation/release against races with pump callbacks and disconnect. */
+    private val decoderLock = Any()
+
+    @Volatile
     private var decoder: PlatformVideoDecoder? = null
+
+    @Volatile
     private var videoCodec = VideoCodec.AV1
 
-    private fun videoDecoder(): PlatformVideoDecoder =
-        decoder ?: createPlatformVideoDecoder(videoCodec).also { decoder = it }
+    /**
+     * Set while no native session owns the decoder: pump packets observed after a release are
+     * dropped instead of recreating a decoder for a dead session. The lock is held only for
+     * get/release, never for decode itself.
+     */
+    @Volatile
+    private var decoderReleased = true
+
+    private fun videoDecoder(): PlatformVideoDecoder? = synchronized(decoderLock) {
+        if (decoderReleased) {
+            null
+        } else {
+            decoder ?: createPlatformVideoDecoder(videoCodec).also { decoder = it }
+        }
+    }
 
     init {
         System.setProperty("jna.nounpack", "true")
@@ -44,9 +62,15 @@ actual class RustEngineBridge actual constructor(
                 UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
             },
         )
-        decoder?.release()
-        decoder = null
-        videoCodec = parseVideoCodec(capabilitiesJson)
+        synchronized(decoderLock) {
+            decoder?.release()
+            decoder = null
+            // A fresh native session invalidates any decoder left over from the
+            // previous one (released above) and re-arms packet admission for the
+            // new session, whose packets only flow after connect + pump setup.
+            videoCodec = parseVideoCodec(capabilitiesJson)
+            decoderReleased = false
+        }
     }
 
     actual fun connect() {
@@ -54,8 +78,14 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun disconnect() {
-        decoder?.release()
-        decoder = null
+        // Deny new packet admission first, then release and drop the decoder,
+        // all under the lock so a racing onPacket can neither recreate nor use
+        // a released decoder.
+        synchronized(decoderLock) {
+            decoderReleased = true
+            decoder?.release()
+            decoder = null
+        }
         UniffiBridgeCore.disconnect()
     }
 
@@ -63,7 +93,8 @@ actual class RustEngineBridge actual constructor(
         uniffi.lumina_ffi.startEncodedFramePump(
             object : EncodedPacketCallback {
                 override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    videoDecoder().decode(packet.toEncodedVideoPacket())?.let(callback)
+                    val decoder = videoDecoder() ?: return
+                    decoder.decode(packet.toEncodedVideoPacket())?.let(callback)
                 }
             },
         )
@@ -143,8 +174,7 @@ actual class RustEngineBridge actual constructor(
         UniffiBridgeCore.sendInput(serialized)
     }
 
-    actual fun desktopCompanionRequest(actionJson: String): String =
-        UniffiBridgeCore.companionRequest(actionJson)
+    actual fun desktopCompanionRequest(actionJson: String): String = UniffiBridgeCore.companionRequest(actionJson)
 
     actual fun sendCurtain(enabled: Boolean) {
         UniffiBridgeCore.sendCurtain(enabled)
@@ -264,7 +294,8 @@ actual class RustEngineBridge actual constructor(
         uniffi.lumina_ffi.webrtcStartEncodedFramePump(
             object : EncodedPacketCallback {
                 override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    videoDecoder().decode(packet.toEncodedVideoPacket())?.let(frameCallback)
+                    val decoder = videoDecoder() ?: return
+                    decoder.decode(packet.toEncodedVideoPacket())?.let(frameCallback)
                 }
             },
             object : uniffi.lumina_ffi.MetricsCallback {

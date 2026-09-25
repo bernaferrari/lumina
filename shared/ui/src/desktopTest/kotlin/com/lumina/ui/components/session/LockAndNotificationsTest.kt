@@ -35,12 +35,18 @@ class LockAndNotificationsTest {
             val field = scene.nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
             field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("hunter2"))
             scene.render(100_000_000L)
-            scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Unlock" } == true } }
+            scene.nodes().first {
+                it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Unlock" } == true }
+            }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.render(200_000_000L)
             assertEquals(listOf("hunter2"), typed)
             assertTrue("Unlocking…" in scene.texts())
-            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { File(it).mkdirs(); File(it, "lock-screen.png").writeBytes(scene.render(300_000_000L).encodeToData()!!.bytes) }
+            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let {
+                File(it).mkdirs()
+                File(it, "lock-screen.png").writeBytes(scene.render(300_000_000L).encodeToData()!!.bytes)
+            }
         } finally {
             scene.close()
         }
@@ -68,7 +74,9 @@ class LockAndNotificationsTest {
             repeat(20) { scene.render(100_000_000L + it * 16_000_000L) }
             assertTrue("Ana" in scene.texts())
             assertFalse("Old message" in scene.texts())
-            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { File(it, "notification.png").writeBytes(scene.render(600_000_000L).encodeToData()!!.bytes) }
+            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let {
+                File(it, "notification.png").writeBytes(scene.render(600_000_000L).encodeToData()!!.bytes)
+            }
         } finally {
             scene.close()
         }

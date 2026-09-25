@@ -35,6 +35,7 @@ actual fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
     bitmap.recycle()
     val file = java.io.File(context.cacheDir, "lumina-screenshot-${System.nanoTime()}.png")
     file.writeBytes(bytes)
+    deleteSupersededClipboardCacheFiles(file, "lumina-screenshot-")
     val uri = androidx.core.content.FileProvider.getUriForFile(context, "com.lumina.app.FileKitFileProvider", file)
     manager.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "Screenshot", uri))
     return manager.primaryClip?.getItemAt(0)?.uri == uri

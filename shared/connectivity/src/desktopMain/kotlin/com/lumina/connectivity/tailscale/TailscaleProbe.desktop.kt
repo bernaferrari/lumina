@@ -1,6 +1,8 @@
 package com.lumina.connectivity.tailscale
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -9,16 +11,45 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.koin.core.annotation.Singleton
-import java.io.File
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @Singleton
 actual class TailscaleProbe actual constructor() {
-    actual suspend fun status(): TailscaleStatus = withContext(Dispatchers.IO) {
+    private val statusCacheMutex = Mutex()
+    private var cachedStatus: Pair<TimeSource.Monotonic.ValueTimeMark, TailscaleStatus>? = null
+
+    /** Status memo lifetime; the tailscale CLI is too slow to spawn per candidate. */
+    private val statusCacheTtl: Duration = 2.seconds
+
+    /**
+     * Serves a cached status for [statusCacheTtl]. Discovery and endpoint
+     * resolution both call this — a single resolve pass used to spawn the
+     * `tailscale status` CLI once per candidate, which the 2s memo collapses
+     * into one subprocess per refresh.
+     */
+    actual suspend fun status(): TailscaleStatus {
+        cachedStatus?.let { (checkedAt, status) ->
+            if (checkedAt.elapsedNow() < statusCacheTtl) return status
+        }
+        return statusCacheMutex.withLock {
+            cachedStatus?.let { (checkedAt, status) ->
+                if (checkedAt.elapsedNow() < statusCacheTtl) return@withLock status
+            }
+            val fresh = probeStatus()
+            cachedStatus = TimeSource.Monotonic.markNow() to fresh
+            fresh
+        }
+    }
+
+    private suspend fun probeStatus(): TailscaleStatus = withContext(Dispatchers.IO) {
         val cliStatus = readTailscaleJson()
         if (cliStatus != null) {
             return@withContext cliStatus
@@ -92,18 +123,20 @@ actual class TailscaleProbe actual constructor() {
     }
 
     private fun detectTailscaleInterface(): Boolean = NetworkInterface.getNetworkInterfaces().toList().any { iface ->
-        iface.isUp && (
-            iface.name.startsWith("tailscale") ||
-                iface.displayName?.contains("tailscale", true) == true ||
-                iface.inetAddresses.asSequence().mapNotNull { it.hostAddress }.any(::isTailscaleAddress)
-            )
+        iface.isUp &&
+            (
+                iface.name.startsWith("tailscale") ||
+                    iface.displayName?.contains("tailscale", true) == true ||
+                    iface.inetAddresses.asSequence().mapNotNull { it.hostAddress }.any(::isTailscaleAddress)
+                )
     }
 
-    private fun findTailscaleIpv4(): String? = chooseTailscaleAddress(NetworkInterface
-        .getNetworkInterfaces()
-        .toList()
-        .flatMap { it.inetAddresses.toList() }
-        .mapNotNull { it.hostAddress }
+    private fun findTailscaleIpv4(): String? = chooseTailscaleAddress(
+        NetworkInterface
+            .getNetworkInterfaces()
+            .toList()
+            .flatMap { it.inetAddresses.toList() }
+            .mapNotNull { it.hostAddress },
     )
 
     private fun tailscaleInstalled(): Boolean {

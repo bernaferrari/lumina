@@ -13,6 +13,13 @@ fun initClipboardContext(context: Context) {
     clipboardContext = context.applicationContext
 }
 
+/** Rotates one-shot clipboard cache files: superseded siblings sharing [prefix] are deleted once [current] exists. */
+internal fun deleteSupersededClipboardCacheFiles(current: File, prefix: String) {
+    current.parentFile
+        ?.listFiles { file -> file.isFile && file.name.startsWith(prefix) && file != current }
+        ?.forEach { file -> file.delete() }
+}
+
 actual fun readClipboardText(): String? {
     val context = clipboardContext ?: return null
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -35,6 +42,7 @@ actual fun writeClipboardContent(content: ClipboardContent) {
             val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val cacheFile = File(context.cacheDir, "lumina_clip_${System.currentTimeMillis()}_${content.fileName}")
             cacheFile.writeBytes(content.bytes)
+            deleteSupersededClipboardCacheFiles(cacheFile, "lumina_clip_")
             val uri =
                 FileProvider.getUriForFile(
                     context,

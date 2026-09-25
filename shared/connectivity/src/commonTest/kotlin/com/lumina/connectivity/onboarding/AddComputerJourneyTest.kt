@@ -163,9 +163,8 @@ class AddComputerJourneyTest {
         assertFalse(diagnostic.toString().contains("top-secret"))
     }
 
-    private class FakePairingGateway(
-        private val imported: suspend () -> Result<RemoteHost> = { Result.success(testHost) },
-    ) : AddComputerPairingGateway {
+    private class FakePairingGateway(private val imported: suspend () -> Result<RemoteHost> = { Result.success(testHost) }) :
+        AddComputerPairingGateway {
         override fun previewPairing(raw: String): Result<PairingPreview> = Result.success(
             PairingPreview(
                 name = "Test computer",

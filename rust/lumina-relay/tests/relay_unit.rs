@@ -1957,3 +1957,437 @@ async fn session_transfer_handoff_accept_and_decline() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// ── Session close (explicit teardown + queue promotion) ─────────────────────
+
+#[tokio::test]
+async fn session_close_tears_down_and_promotes_queue() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, device_token) = register_online(app.clone(), "close-host").await;
+
+    // First viewer opens the active session.
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/connect",
+        format!(r#"{{"deviceId":"{device_id}","password":"{password}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "connect failed: {json}");
+    let session_id = json["sessionId"].as_str().unwrap().to_string();
+    let session_token = json["token"].as_str().unwrap().to_string();
+
+    // Second viewer queues behind it.
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/connect",
+        format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#
+        ),
+    )
+    .await;
+    assert_eq!(json["status"].as_str(), Some("queued"));
+    let viewer_id = json["viewerId"].as_str().unwrap().to_string();
+    let viewer_token = json["token"].as_str().unwrap().to_string();
+
+    // Unknown session -> 404, wrong token -> 401.
+    let (status, _j) = post_json(
+        app.clone(),
+        "/v1/sessions/nonexistent/close",
+        format!(r#"{{"token":"{session_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/close"),
+        r#"{"token":"wrong"}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Viewer closes its own session -> ephemeral maps dropped, queue promoted.
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/close"),
+        format!(r#"{{"token":"{session_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "close failed: {json}");
+    assert_eq!(json["status"].as_str(), Some("closed"));
+    assert!(!state.ephemeral.read().sessions.contains_key(&session_id));
+    assert!(!state.ephemeral.read().session_tokens.contains_key(&session_id));
+    // Durable ledger stamped as ended.
+    assert!(state.store.get_session(&session_id).unwrap().ended_at.is_some());
+    // The host's pending poll no longer lists the closed session (it lists
+    // the promoted one instead, which the viewer picks up below).
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/devices/pending?deviceId={device_id}&all=true"),
+        &device_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let closed_listed = json["sessions"].as_array().is_some_and(|sessions| {
+        sessions
+            .iter()
+            .any(|s| s["sessionId"].as_str() == Some(session_id.as_str()))
+    });
+    assert!(!closed_listed, "closed session must not be pending: {json}");
+
+    // The queued viewer picks up its promoted credentials immediately.
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/devices/{device_id}/queue?viewerId={viewer_id}"),
+        &viewer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "pickup failed: {json}");
+    assert_eq!(json["status"].as_str(), Some("promoted"));
+    let promoted_session = json["sessionId"].as_str().unwrap().to_string();
+    let promoted_token = json["token"].as_str().unwrap().to_string();
+
+    // The device owner can close the promoted session with its bearer token,
+    // and closing an already-closed session stays idempotent (200).
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{promoted_session}/close"),
+        format!(r#"{{"token":"{device_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "device close failed: {json}");
+    assert!(!state
+        .ephemeral
+        .read()
+        .sessions
+        .contains_key(&promoted_session));
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{promoted_session}/close"),
+        format!(r#"{{"token":"{promoted_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "second close should be idempotent");
+}
+
+#[tokio::test]
+async fn close_with_device_token_only_works_for_owning_device() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _token) = register_online(app.clone(), "close-owner").await;
+    let (_other_id, _p, other_token) = register_online(app.clone(), "close-other").await;
+
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/connect",
+        format!(r#"{{"deviceId":"{device_id}","password":"{password}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let session_id = json["sessionId"].as_str().unwrap().to_string();
+
+    // A different device's token must not close someone else's session.
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/close"),
+        format!(r#"{{"token":"{other_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(state.ephemeral.read().sessions.contains_key(&session_id));
+}
+
+// ── Ghost sessions (unsignaled) ─────────────────────────────────────────────
+
+#[tokio::test]
+async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
+    use lumina_relay::util::now_epoch;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, device_token) = register_online(app.clone(), "ghost-host").await;
+
+    // Inject a ghost: opened 60s ago, never signaled.
+    let opened_at = now_epoch() - 60.0;
+    {
+        let mut e = state.ephemeral.write();
+        e.sessions.insert("ghost_sess".into(), device_id.clone());
+        e.session_tokens
+            .insert("ghost_sess".into(), "ghost_tok".into());
+        e.session_activity.insert("ghost_sess".into(), opened_at);
+        e.session_created.insert("ghost_sess".into(), opened_at);
+    }
+
+    // Host polls (all=true): the ghost is listed but NOT refreshed.
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/devices/pending?deviceId={device_id}&all=true"),
+        &device_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["sessions"].as_array().map(Vec::len), Some(1));
+    let activity = state
+        .ephemeral
+        .read()
+        .session_activity
+        .get("ghost_sess")
+        .copied()
+        .unwrap();
+    assert!(
+        (activity - opened_at).abs() < 1.0,
+        "ghost activity must stay at creation time, got {activity} vs {opened_at}"
+    );
+
+    // First SDP/ICE post flips the signaled flag…
+    let (status, _j) = post_json(
+        app.clone(),
+        "/v1/webrtc/signal",
+        r#"{"sessionId":"ghost_sess","token":"ghost_tok","role":"ice","candidate":"candidate:1 1 udp 1 1.2.3.4 1 typ host"}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(state.ephemeral.read().signaled_sessions.contains("ghost_sess"));
+
+    // …and the same poll now refreshes it.
+    let (_status, _j) = get_json(
+        app.clone(),
+        &format!("/v1/devices/pending?deviceId={device_id}&all=true"),
+        &device_token,
+    )
+    .await;
+    let activity = state
+        .ephemeral
+        .read()
+        .session_activity
+        .get("ghost_sess")
+        .copied()
+        .unwrap();
+    assert!(activity > opened_at + 30.0, "signaled session must be refreshed");
+}
+
+#[tokio::test]
+async fn eviction_reaps_unsignaled_ghost_sessions() {
+    use lumina_relay::util::{evict_state, now_epoch};
+
+    let state = test_state();
+    let now = now_epoch();
+    {
+        let mut e = state.ephemeral.write();
+        // Ghost older than the eviction horizon — but with FRESH activity, the
+        // exact combination a host's pending poll used to keep alive forever.
+        e.sessions.insert("ghost_old".into(), "devGhost".into());
+        e.session_tokens.insert("ghost_old".into(), "t".into());
+        e.session_activity.insert("ghost_old".into(), now);
+        e.session_created.insert("ghost_old".into(), now - 121.0);
+        // Old but signaled (a real exchange happened): survives.
+        e.sessions.insert("live_old".into(), "devLive".into());
+        e.session_tokens.insert("live_old".into(), "t".into());
+        e.session_activity.insert("live_old".into(), now);
+        e.session_created.insert("live_old".into(), now - 121.0);
+        e.signaled_sessions.insert("live_old".into());
+        // Young ghost: still inside the grace horizon, survives.
+        e.sessions.insert("ghost_young".into(), "devGhost".into());
+        e.session_tokens.insert("ghost_young".into(), "t".into());
+        e.session_activity.insert("ghost_young".into(), now);
+        e.session_created.insert("ghost_young".into(), now - 10.0);
+    }
+
+    evict_state(&state);
+
+    let e = state.ephemeral.read();
+    assert!(!e.sessions.contains_key("ghost_old"), "old ghost must be reaped");
+    assert!(!e.signaled_sessions.contains("ghost_old"));
+    assert!(e.sessions.contains_key("live_old"), "signaled session must survive");
+    assert!(e.sessions.contains_key("ghost_young"), "young ghost must survive");
+}
+
+// ── GET /v1/webrtc/ice (auth-gated TURN bootstrap) ──────────────────────────
+
+#[tokio::test]
+async fn webrtc_ice_endpoint_requires_auth_and_mints_turn_credentials() {
+    use lumina_relay::util::now_epoch;
+
+    std::env::set_var("TURN_SECRET", "relay-unit-turn-secret");
+    std::env::set_var("TURN_URLS", "turn:turn.example.test:3478");
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, device_token) = register_online(app.clone(), "ice-host").await;
+
+    // Anonymous callers get 401 — TURN credentials never leak.
+    let (status, json) = get_json(app.clone(), "/v1/webrtc/ice", "an-invalid-token").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "unexpected body: {json}");
+
+    // Device bearer token (Authorization: Bearer + ?deviceId=) gets the list.
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/webrtc/ice?deviceId={device_id}"),
+        &device_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "ice failed: {json}");
+    let servers = json["iceServers"].as_array().expect("iceServers array");
+    assert!(!servers.is_empty());
+    let turn = servers
+        .iter()
+        .find(|s| {
+            s["urls"].as_array().is_some_and(|urls| {
+                urls.first()
+                    .and_then(|u| u.as_str())
+                    .is_some_and(|u| u.starts_with("turn:"))
+            })
+        })
+        .expect("TURN entry present");
+    let username = turn["username"].as_str().expect("REST username");
+    let (expiry, _) = username.split_once(':').expect("expiry:id format");
+    let expiry: u64 = expiry.parse().expect("numeric expiry");
+    assert!(expiry > now_epoch() as u64, "credential must be future-dated");
+    assert!(!turn["credential"].as_str().unwrap_or("").is_empty());
+    assert_eq!(turn["credentialType"].as_str(), Some("password"));
+
+    // A session token also authorizes the endpoint (same gate as bootstrap).
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/connect",
+        format!(r#"{{"deviceId":"{device_id}","password":"{password}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let session_id = json["sessionId"].as_str().unwrap().to_string();
+    let session_token = json["token"].as_str().unwrap().to_string();
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/webrtc/ice?sessionId={session_id}"),
+        &session_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "session-token ice failed: {json}");
+    assert!(json["iceServers"].as_array().is_some());
+}
+
+// ── Cursor-based, role-tagged ICE trickle ──────────────────────────────────
+
+#[tokio::test]
+async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
+    let state = test_state();
+    state
+        .ephemeral
+        .write()
+        .session_tokens
+        .insert("sess_ice".into(), "tok_ice".into());
+    let app = build_router(state, false);
+
+    let post_ice = |candidate: &str, peer_role: Option<&str>| {
+        let peer = peer_role
+            .map(|r| format!(r#", "peerRole":"{r}""#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"sessionId":"sess_ice","token":"tok_ice","role":"ice","candidate":"{candidate}"{peer}}}"#
+        )
+    };
+
+    let (status, _j) = post_json(
+        app.clone(),
+        "/v1/webrtc/signal",
+        post_ice("candidate:1 1 udp 1 1.2.3.4 1 typ host", Some("host")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let (status, _j) = post_json(
+        app.clone(),
+        "/v1/webrtc/signal",
+        post_ice("candidate:2 1 udp 1 5.6.7.8 2 typ host", Some("viewer")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let (status, _j) = post_json(
+        app.clone(),
+        "/v1/webrtc/signal",
+        post_ice("candidate:3 1 udp 1 9.9.9.9 3 typ host", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Auth still required for reads.
+    let (status, _j) = get_json(
+        app.clone(),
+        "/v1/webrtc/signal?sessionId=sess_ice&role=ice",
+        "bad",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Full list (no cursor): every entry is role-tagged and ts-stamped.
+    let (status, json) = get_json(
+        app.clone(),
+        "/v1/webrtc/signal?sessionId=sess_ice&role=ice",
+        "tok_ice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = json["candidates"].as_array().expect("candidates");
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["role"].as_str(), Some("host"));
+    assert_eq!(entries[1]["role"].as_str(), Some("viewer"));
+    assert_eq!(entries[2]["role"].as_str(), Some("unknown"));
+    let ts1 = entries[0]["ts"].as_f64().expect("ts on first entry");
+    let ts2 = entries[1]["ts"].as_f64().expect("ts on second entry");
+    assert!(ts2 > ts1, "timestamps must be monotonic");
+    assert_eq!(json["latestTs"].as_f64(), Some(ts2.max(entries[2]["ts"].as_f64().unwrap())));
+    assert!(entries[0]["candidate"].as_str().is_some());
+
+    // Cursor: only strictly newer entries come back.
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/webrtc/signal?sessionId=sess_ice&role=ice&since={ts1}"),
+        "tok_ice",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = json["candidates"].as_array().expect("candidates");
+    assert_eq!(entries.len(), 2, "since must exclude the first entry");
+    assert!(entries[0]["ts"].as_f64().unwrap() > ts1);
+}
+
+// ── Security response headers ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn security_headers_cover_api_and_static_responses() {
+    let state = test_state();
+    let app = build_router(state, true); // serve_web = true, web_root = "."
+
+    // API route: hardening headers present, HSTS absent without TLS.
+    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let h = resp.headers();
+    assert_eq!(h.get("x-content-type-options").and_then(|v| v.to_str().ok()), Some("nosniff"));
+    assert_eq!(h.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("DENY"));
+    assert_eq!(
+        h.get("content-security-policy").and_then(|v| v.to_str().ok()),
+        Some("default-src 'self'; connect-src 'self' wss: https:")
+    );
+    assert!(h.get("strict-transport-security").is_none(), "no HSTS without TLS");
+
+    // Static fallback (ServeDir) is wrapped by the same layer.
+    let req = Request::builder().uri("/Cargo.toml").body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+
+    // With TLS configured, HSTS is added.
+    let mut tls_state = test_state();
+    tls_state.tls_enabled = true;
+    let tls_app = build_router(tls_state, false);
+    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let resp = tls_app.oneshot(req).await.unwrap();
+    assert_eq!(
+        resp.headers().get("strict-transport-security").and_then(|v| v.to_str().ok()),
+        Some("max-age=31536000; includeSubDomains")
+    );
+}

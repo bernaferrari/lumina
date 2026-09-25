@@ -21,7 +21,7 @@ import {
  *   getEls: () => object,
  *   getState: () => object,
  *   getSessionUi: () => object,
- *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
+ *   sendControlFrameDrained: (buffer: ArrayBuffer) => Promise<boolean>,
  *   setStatus: (text: string, tone?: string) => void,
  * }} deps Injected session dependencies.
  * @returns {{
@@ -38,7 +38,7 @@ export function createSessionFiles({
   getEls,
   getState,
   getSessionUi,
-  sendControlFrame,
+  sendControlFrameDrained,
   setStatus,
 }) {
   let nextTransferId = 1;
@@ -183,7 +183,9 @@ export function createSessionFiles({
   /**
    * Upload a selected `File` over the active session, chunked at
    * {@link FILE_CHUNK_SIZE}. No-op when there is no connected transport; sets
-   * an error status and aborts if any chunk cannot be sent.
+   * an error status and aborts if any chunk cannot be sent. On the WebRTC path
+   * each frame waits for SCTP backpressure to drain first so the control
+   * channel buffer stays bounded.
    *
    * @param {File} file The file to upload.
    * @returns {Promise<void>}
@@ -210,7 +212,7 @@ export function createSessionFiles({
       direction: "UPLOAD",
     };
 
-    if (!sendControlFrame(encodeControlFileStart(start))) {
+    if (!(await sendControlFrameDrained(encodeControlFileStart(start)))) {
       setStatus("Could not start file transfer", "error");
       return;
     }
@@ -221,7 +223,7 @@ export function createSessionFiles({
       const end = Math.min(offset + FILE_CHUNK_SIZE, bytes.length);
       const chunk = bytes.slice(offset, end);
       const eof = end >= bytes.length;
-      if (!sendControlFrame(encodeControlFileChunk(transferId, offset, chunk, eof))) {
+      if (!(await sendControlFrameDrained(encodeControlFileChunk(transferId, offset, chunk, eof)))) {
         setStatus("File transfer interrupted", "error");
         return;
       }

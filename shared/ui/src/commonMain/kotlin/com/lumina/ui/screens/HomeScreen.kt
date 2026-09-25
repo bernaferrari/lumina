@@ -21,29 +21,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
-import com.lumina.domain.model.VncMachine
 import com.lumina.ui.components.LuminaAddRdpMachineSheet
 import com.lumina.ui.components.LuminaAddVncMachineSheet
-import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.LuminaInvitationSheet
 import com.lumina.ui.components.LuminaLoadingIndicator
+import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
-import com.lumina.ui.components.home.homeSearchShortcut
 import com.lumina.ui.components.home.OmarchySetupSheet
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
 import com.lumina.ui.components.home.computerSearchDetail
+import com.lumina.ui.components.home.homeSearchShortcut
 import com.lumina.ui.components.session.RecordingsHomeEntry
 import com.lumina.ui.components.session.SessionRecordingPlayer
 import com.lumina.ui.components.session.SessionRecordingsSheet
@@ -88,25 +87,33 @@ fun HomeScreen(
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
     val hasSearchableComputers = homeComputers(state).isNotEmpty() ||
-        state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty()
+        state.vncMachines.isNotEmpty() ||
+        state.rdpMachines.isNotEmpty()
     val hostReachability by viewModel.hostReachability.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val scope = rememberCoroutineScope()
-    var renameHostId by remember { mutableStateOf<String?>(null) }
-    var renameHostName by remember { mutableStateOf("") }
-    var editingVnc by remember { mutableStateOf<VncMachine?>(null) }
-    var editingRdp by remember { mutableStateOf<RdpMachine?>(null) }
-    var pendingDeleteVnc by remember { mutableStateOf<VncMachine?>(null) }
-    var pendingDeleteRdp by remember { mutableStateOf<RdpMachine?>(null) }
-    var pendingDeleteHost by remember { mutableStateOf<RemoteHost?>(null) }
-    var showRecordings by remember { mutableStateOf(false) }
+    var renameHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameHostName by rememberSaveable { mutableStateOf("") }
+    var editingVncId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingRdpId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteVncId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteRdpId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showRecordings by rememberSaveable { mutableStateOf(false) }
     var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
-    var showAndroidShareOnboarding by remember { mutableStateOf(false) }
-    var showOmarchySetup by remember { mutableStateOf(false) }
-    var showComputerSearch by remember { mutableStateOf(false) }
-    var startWithNearby by remember { mutableStateOf(false) }
-    var startWithServices by remember { mutableStateOf(false) }
+    var showAndroidShareOnboarding by rememberSaveable { mutableStateOf(false) }
+    var showOmarchySetup by rememberSaveable { mutableStateOf(false) }
+    var showComputerSearch by rememberSaveable { mutableStateOf(false) }
+    var startWithNearby by rememberSaveable { mutableStateOf(false) }
+    var startWithServices by rememberSaveable { mutableStateOf(false) }
+    // Edited and pending entities are kept as ids and re-resolved from state, so the
+    // dialogs survive recomposition without saving the objects themselves.
+    val editingVnc = editingVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
+    val editingRdp = editingRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
+    val pendingDeleteVnc = pendingDeleteVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
+    val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
+    val pendingDeleteHost = pendingDeleteHostId?.let { id -> homeComputers(state).firstOrNull { it.id == id } }
 
     fun openAddComputer(nearby: Boolean = false, services: Boolean = false) {
         viewModel.completeOnboarding()
@@ -150,11 +157,11 @@ fun HomeScreen(
     LuminaAddVncMachineSheet(
         visible = state.addVncMachineSheetVisible || editingVnc != null,
         onDismiss = {
-            editingVnc = null
+            editingVncId = null
             viewModel.closeAddVncMachineSheet()
         },
         onSave = {
-            editingVnc = null
+            editingVncId = null
             viewModel.saveVncMachine(it)
         },
         existing = editingVnc,
@@ -171,11 +178,11 @@ fun HomeScreen(
     LuminaAddRdpMachineSheet(
         visible = state.addRdpMachineSheetVisible || editingRdp != null,
         onDismiss = {
-            editingRdp = null
+            editingRdpId = null
             viewModel.closeAddRdpMachineSheet()
         },
         onSave = { machine, password ->
-            editingRdp = null
+            editingRdpId = null
             viewModel.saveRdpMachine(machine, password)
         },
         existing = editingRdp,
@@ -192,13 +199,13 @@ fun HomeScreen(
     pendingDeleteVnc?.let { machine ->
         LuminaExpressiveDialog(
             visible = true,
-            onDismiss = { pendingDeleteVnc = null },
+            onDismiss = { pendingDeleteVncId = null },
             title = "Remove ${machine.name}?",
             confirmLabel = "Remove",
             destructive = true,
             onConfirm = {
                 viewModel.deleteVncMachine(machine)
-                pendingDeleteVnc = null
+                pendingDeleteVncId = null
             },
         ) {
             Text("This removes the saved VNC connection and its stored credentials.")
@@ -208,13 +215,13 @@ fun HomeScreen(
     pendingDeleteRdp?.let { machine ->
         LuminaExpressiveDialog(
             visible = true,
-            onDismiss = { pendingDeleteRdp = null },
+            onDismiss = { pendingDeleteRdpId = null },
             title = "Remove ${machine.name}?",
             confirmLabel = "Remove",
             destructive = true,
             onConfirm = {
                 viewModel.deleteRdpMachine(machine)
-                pendingDeleteRdp = null
+                pendingDeleteRdpId = null
             },
         ) {
             Text("This removes the saved RDP connection and its stored credentials.")
@@ -224,13 +231,13 @@ fun HomeScreen(
     pendingDeleteHost?.let { host ->
         LuminaExpressiveDialog(
             visible = true,
-            onDismiss = { pendingDeleteHost = null },
+            onDismiss = { pendingDeleteHostId = null },
             title = "Remove ${host.displayName}?",
             confirmLabel = "Remove",
             destructive = true,
             onConfirm = {
                 viewModel.removeSavedHost(host.id)
-                pendingDeleteHost = null
+                pendingDeleteHostId = null
             },
         ) {
             Text("This removes the computer and its stored credentials from this device.")
@@ -334,7 +341,6 @@ fun HomeScreen(
         ComputerSearchDialog(entries, onDismiss = { showComputerSearch = false }, onAdd = { openAddComputer() })
     }
 
-
     Box(Modifier.fillMaxSize().homeSearchShortcut(if (hasSearchableComputers) ({ showComputerSearch = true }) else null)) {
         LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -367,7 +373,7 @@ fun HomeScreen(
                                 renameHostId = host.id
                                 renameHostName = host.displayName
                             },
-                            onRemove = { pendingDeleteHost = it },
+                            onRemove = { pendingDeleteHostId = it.id },
                             otherComputers = { divider ->
                                 state.vncMachines.forEachIndexed { index, machine ->
                                     if (index > 0) divider()
@@ -375,8 +381,8 @@ fun HomeScreen(
                                         machine = machine,
                                         onConnect = { viewModel.connectToVncMachine(machine) },
                                         onWake = machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } },
-                                        onEdit = { editingVnc = machine },
-                                        onRemove = { pendingDeleteVnc = machine },
+                                        onEdit = { editingVncId = machine.id },
+                                        onRemove = { pendingDeleteVncId = machine.id },
                                         desktopLayout = desktopLayout,
                                     )
                                 }
@@ -387,8 +393,8 @@ fun HomeScreen(
                                         machine = machine,
                                         onConnect = { viewModel.connectToRdpMachine(machine) },
                                         onWake = machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } },
-                                        onEdit = { editingRdp = machine },
-                                        onRemove = { pendingDeleteRdp = machine },
+                                        onEdit = { editingRdpId = machine.id },
+                                        onRemove = { pendingDeleteRdpId = machine.id },
                                         desktopLayout = desktopLayout,
                                     )
                                 }
@@ -463,5 +469,8 @@ private fun homeComputers(state: com.lumina.ui.viewmodel.HomeState): List<com.lu
     // Sunshine-only and Lumina entries for the same address are one computer; keep the Lumina one,
     // which also uses Sunshine for its picture.
     val luminaAddresses = all.filterNot { it.id.startsWith("sunshine://") }.mapNotNull { it.address?.lowercase() }.toSet()
-    return all.filterNot { it.id.startsWith("sunshine://") && (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in luminaAddresses }
+    return all.filterNot {
+        it.id.startsWith("sunshine://") &&
+            (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in luminaAddresses
+    }
 }

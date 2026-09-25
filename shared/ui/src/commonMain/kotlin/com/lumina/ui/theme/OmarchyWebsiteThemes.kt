@@ -58,8 +58,7 @@ internal fun contrastRatio(first: Color, second: Color): Float {
     return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
 }
 
-private fun readableOn(color: Color, background: Color, fallback: Color): Color =
-    readableOn(color, listOf(background), fallback)
+private fun readableOn(color: Color, background: Color, fallback: Color): Color = readableOn(color, listOf(background), fallback)
 
 /** Preserve each palette's hue while giving control boundaries and text their own contrast roles. */
 private fun readableOn(color: Color, backgrounds: List<Color>, fallback: Color, minimumContrast: Float = 4.5f): Color {

@@ -247,8 +247,16 @@ internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier)
     } else {
         Icon(
             when {
-                window.app.contains("foot", true) || window.app.contains("terminal", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Terminal
-                window.app.contains("chrom", true) || window.app.contains("firefox", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Globe
+                window.app.contains(
+                    "foot",
+                    true,
+                ) ||
+                    window.app.contains("terminal", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Terminal
+                window.app.contains(
+                    "chrom",
+                    true,
+                ) ||
+                    window.app.contains("firefox", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Globe
                 window.app.contains("code", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Code
                 else -> com.lumina.ui.components.home.OmarchyHomeIcons.Apps
             },

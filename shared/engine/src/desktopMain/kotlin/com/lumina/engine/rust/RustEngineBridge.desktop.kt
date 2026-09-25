@@ -10,9 +10,7 @@ import com.lumina.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
 
 @Singleton
-actual class RustEngineBridge actual constructor(
-    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
-) {
+actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
     private val serializer = RustBridgeSerializer()
 
     /**
@@ -23,6 +21,9 @@ actual class RustEngineBridge actual constructor(
      */
     @Volatile
     private var viewerSession: NativeViewerSessionAdapter? = null
+
+    /** Serializes viewer-session swaps so commands never observe a half-swapped handle. */
+    private val sessionLock = Any()
 
     init {
         // Register the Rust credential AEAD as the domain's preferred cipher
@@ -38,21 +39,34 @@ actual class RustEngineBridge actual constructor(
             provider = expectedRuntimeIdentityProvider,
             nativeIdentity = { runtimeIdentity() },
             initializeNative = {
+                // Detach the stale handle BEFORE opening the replacement, so no
+                // command can route to the outgoing session while its successor
+                // is being constructed; the new handle is swapped in only once
+                // fully opened.
+                val previous = synchronized(sessionLock) {
+                    val old = viewerSession
+                    viewerSession = null
+                    old
+                }
                 val next = NativeViewerSessionAdapter.open(sessionId, relayEndpoint, capabilitiesJson)
-                val previous = viewerSession
-                viewerSession = next
+                synchronized(sessionLock) {
+                    viewerSession = next
+                }
                 previous?.close()
             },
         )
     }
 
     actual fun connect() {
-        requireViewerSession().connect()
+        synchronized(sessionLock) { requireViewerSession() }.connect()
     }
 
     actual fun disconnect() {
-        val session = viewerSession ?: return
-        viewerSession = null
+        val session = synchronized(sessionLock) {
+            val current = viewerSession ?: return
+            viewerSession = null
+            current
+        }
         try {
             session.disconnect()
         } finally {
@@ -213,17 +227,14 @@ actual class RustEngineBridge actual constructor(
         viewerSession?.startFileTransfer(path, direction, remotePath)
             ?: UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
 
-    actual fun fetchRemoteDirectory(path: String) =
-        viewerSession?.fetchRemoteDirectory(path) ?: UniffiBridgeCore.fetchRemoteDirectory(path)
+    actual fun fetchRemoteDirectory(path: String) = viewerSession?.fetchRemoteDirectory(path) ?: UniffiBridgeCore.fetchRemoteDirectory(path)
 
     actual fun requestRemoteFileDownload(path: String): String =
         viewerSession?.requestRemoteFileDownload(path) ?: UniffiBridgeCore.requestRemoteFileDownload(path)
 
-    actual fun getDisplays(): List<RemoteDisplay> =
-        viewerSession?.displays() ?: UniffiBridgeCore.getDisplays()
+    actual fun getDisplays(): List<RemoteDisplay> = viewerSession?.displays() ?: UniffiBridgeCore.getDisplays()
 
-    actual fun fetchDisplays(): List<RemoteDisplay> =
-        viewerSession?.displays() ?: UniffiBridgeCore.fetchDisplays()
+    actual fun fetchDisplays(): List<RemoteDisplay> = viewerSession?.displays() ?: UniffiBridgeCore.fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
         viewerSession?.selectDisplay(index) ?: UniffiBridgeCore.selectDisplay(index)

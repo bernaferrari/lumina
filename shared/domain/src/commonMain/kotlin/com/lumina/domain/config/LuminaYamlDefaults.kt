@@ -4,6 +4,13 @@ import com.lumina.domain.model.LuminaConfig
 
 /** Minimal YAML hints from `config/default.yaml` (no full parser). */
 object LuminaYamlDefaults {
+    /** Top-level keys understood by [mergeFromYamlText]; anything else is a packaging error worth a WARN. */
+    private val knownTopLevelKeys =
+        setOf("version", "app", "streaming", "connectivity", "security", "features", "plugins", "viewer")
+    private val topLevelKeyPattern = Regex("""(?m)^([A-Za-z][A-Za-z0-9_-]*):""")
+
+    /** The documented default from [com.lumina.domain.model.ConnectivitySettings]; swapping it for bundled values is not a user edit. */
+    private val defaultStunUrls: List<String> = LuminaConfig().connectivity.stunUrls
     private val relayUrlPattern =
         Regex(
             """(?m)^\s*relayUrl:\s*(?:null|["']?(https?://[^\s"'#]+)["']?)\s*$""",
@@ -13,11 +20,12 @@ object LuminaYamlDefaults {
             """(?m)^\s*turnUrl:\s*(?:null|["']?([^\s"'#]+)["']?)\s*$""",
         )
     private val turnUserPattern = Regex("""(?m)^\s*turnUsername:\s*(\S+)\s*$""")
-    private val turnCredPattern = Regex("""(?m)^\s*turnCredential:\s*(\S+)\s*$""")
+    private val turnCredPattern = Regex("""(?m)^\s*turnCredential:\s*(?:null|([^\s"'#]+))\s*$""")
     private val stunLinePattern = Regex("""^\s*-\s*["']?([^"'\n]+)["']?\s*$""")
 
     /** Apply bundled defaults without overwriting non-empty persisted fields. */
     fun mergeFromYamlText(base: LuminaConfig, yaml: String): LuminaConfig {
+        warnUnknownTopLevelKeys(yaml)
         var out = mergeRelayFromYamlText(base, yaml)
         out = mergeConnectivityIceFromYaml(out, yaml)
         return out
@@ -34,7 +42,7 @@ object LuminaYamlDefaults {
         val connectivityBlock = extractSection(yaml, "connectivity") ?: return config
         var conn = config.connectivity
 
-        if (conn.stunUrls == listOf("stun:stun.l.google.com:19302") || conn.stunUrls.isEmpty()) {
+        if (conn.stunUrls == defaultStunUrls || conn.stunUrls.isEmpty()) {
             parseStunUrls(connectivityBlock)?.let { conn = conn.copy(stunUrls = it) }
         }
         if (conn.turnUrl.isNullOrBlank()) {
@@ -48,7 +56,7 @@ object LuminaYamlDefaults {
             }
         }
         if (conn.turnCredential.isNullOrBlank()) {
-            turnCredPattern.find(connectivityBlock)?.groupValues?.getOrNull(1)?.let {
+            turnCredPattern.find(connectivityBlock)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let {
                 conn = conn.copy(turnCredential = it.trim())
             }
         }
@@ -66,7 +74,8 @@ object LuminaYamlDefaults {
         }
         config.connectivity.turnUrl?.let { appendLine("""  turnUrl: "$it"""") }
         config.connectivity.turnUsername?.let { appendLine("  turnUsername: $it") }
-        config.connectivity.turnCredential?.let { appendLine("  turnCredential: $it") }
+        // Sealed secret: never leaves the device in a plaintext export.
+        appendLine("  turnCredential: null")
         appendLine()
         appendLine("app:")
         appendLine("  autoReconnectSessions: ${config.app.autoReconnectSessions}")
@@ -101,5 +110,14 @@ object LuminaYamlDefaults {
                         ?.takeIf { it.isNotEmpty() }
                 }.toList()
         return urls.takeIf { it.isNotEmpty() }
+    }
+
+    private fun warnUnknownTopLevelKeys(yaml: String) {
+        topLevelKeyPattern.findAll(yaml).forEach { match ->
+            val key = match.groupValues.getOrNull(1) ?: return@forEach
+            if (key !in knownTopLevelKeys) {
+                println("WARN [LuminaYamlDefaults] Unrecognized top-level key '$key' in YAML config; ignoring it.")
+            }
+        }
     }
 }

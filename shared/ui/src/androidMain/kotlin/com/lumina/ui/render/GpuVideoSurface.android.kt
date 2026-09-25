@@ -49,6 +49,13 @@ actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewport
             view.scaleY = viewportZoom
             view.translationX = viewportPanX
             view.translationY = viewportPanY
+            // Resize the surface only when the decoder-visible video size
+            // actually changed (mirrors SunshineVideoSurface): a resize
+            // recreates the surface, and every recreation forces the decoder
+            // to release/reconfigure its codec.
+            if (view.holder.surfaceFrame.width() != width || view.holder.surfaceFrame.height() != height) {
+                view.holder.setFixedSize(width, height)
+            }
             if (view.holder.surface.isValid) {
                 VideoDecoderSurface.attach(
                     view.holder.surface,

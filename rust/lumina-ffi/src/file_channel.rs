@@ -23,7 +23,8 @@ use crate::{client_handshake, send_control_message, FileTransferCallback, Lumina
 
 struct FileChannelState {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
-    control: Option<Arc<Mutex<ControlSendHalf>>>,
+    /// Async-mutex seam shared with `engine::send_control_message`.
+    control: Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     next_transfer_id: u64,
     upload_totals: HashMap<String, u64>,
@@ -178,7 +179,8 @@ pub fn vnc_file_channel_open(
         .block_on(connection.accept_video_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let (control_sender, control_receiver) = control_stream.into_split();
-    let control = Arc::new(Mutex::new(control_sender));
+    // Async-mutex seam (see engine::send_control_message).
+    let control = Arc::new(tokio::sync::Mutex::new(control_sender));
 
     let file_callback = FILE_CHANNEL.lock().file_callback.clone();
     spawn_file_channel_control_loop(control_receiver, file_callback);
@@ -213,6 +215,21 @@ pub fn vnc_file_channel_set_incoming_directory(path: String) {
 pub fn vnc_file_channel_start_progress_pump(callback: Box<dyn FileTransferCallback>) {
     let mut state = FILE_CHANNEL.lock();
     state.file_callback = Some(Arc::from(callback));
+}
+
+/// Stop the file progress pump for one session.
+///
+/// Clears the registered progress callback so no further `on_progress`
+/// invocations reach the host app. The VNC file channel is process-global
+/// (one relayed VNC session at a time), so the `session_id` identifies the
+/// caller for logging only. Idempotent: stopping when no pump is running is
+/// not an error, and stopping twice has the same effect as stopping once.
+#[uniffi::export]
+pub fn vnc_stop_file_progress_pump(session_id: String) {
+    FILE_CHANNEL.lock().file_callback = None;
+    tracing::debug!(
+        "vnc file progress pump stopped (session {session_id}, idempotent)"
+    );
 }
 
 #[uniffi::export]
@@ -279,6 +296,7 @@ pub fn vnc_file_channel_start_transfer_to(
             runtime.block_on(async {
                 control
                     .lock()
+                    .await
                     .send_message(&ControlMessage::file_start(&start))
                     .await
                     .map_err(|_| LuminaFfiError::FileTransfer)?;
@@ -297,6 +315,7 @@ pub fn vnc_file_channel_start_transfer_to(
                     let eof = offset >= total_bytes;
                     control
                         .lock()
+                        .await
                         .send_message(&ControlMessage::file_chunk(
                             &chunk_transfer_id,
                             offset.saturating_sub(chunk_len),

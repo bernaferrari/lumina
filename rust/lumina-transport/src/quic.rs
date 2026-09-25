@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc;
+
 
 use crate::tls::{self, SelfSigned};
 
@@ -524,57 +524,6 @@ impl ControlRecvHalf {
             None => recv_control_message(&mut self.recv, &mut self.recv_buf, None).await,
         }
     }
-}
-
-pub struct FrameReceiver {
-    rx: mpsc::Receiver<VideoPacket>,
-}
-
-impl FrameReceiver {
-    pub async fn recv(&mut self) -> Option<VideoPacket> {
-        self.rx.recv().await
-    }
-}
-
-pub fn spawn_receiver(mut stream: VideoStream, _buffer: usize) -> FrameReceiver {
-    let (watch_tx, mut watch_rx) = tokio::sync::watch::channel(None::<VideoPacket>);
-    let (tx, rx) = mpsc::channel(2);
-
-    tokio::spawn(async move {
-        loop {
-            match stream.recv_packet().await {
-                Ok(packet) => {
-                    let _ = watch_tx.send(Some(packet));
-                }
-                Err(error) => {
-                    tracing::warn!("video stream recv error: {error}");
-                    break;
-                }
-            }
-        }
-    });
-
-    tokio::spawn(async move {
-        let mut last_timestamp = 0u64;
-        loop {
-            if watch_rx.changed().await.is_err() {
-                break;
-            }
-            let packet = watch_rx.borrow().clone();
-            let Some(packet) = packet else {
-                continue;
-            };
-            if packet.timestamp_us < last_timestamp {
-                continue;
-            }
-            last_timestamp = packet.timestamp_us;
-            if tx.send(packet).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    FrameReceiver { rx }
 }
 
 /// Host-side TCP tunnel acceptor. Repeatedly accepts QUIC bi-streams, reads a

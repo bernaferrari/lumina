@@ -32,6 +32,22 @@ export function createSessionControl({ getState }) {
     return false;
   }
 
+  /**
+   * Variant of {@link sendControlFrame} that first waits for SCTP backpressure
+   * to drain on the WebRTC path. Bulk uploads must use this so the data channel
+   * buffer stays bounded; the WebSocket path is unaffected.
+   *
+   * @param {ArrayBuffer} buffer
+   * @returns {Promise<boolean>}
+   */
+  function sendControlFrameDrained(buffer) {
+    const state = getState();
+    if (state.transport === "relay" && state.webrtc) {
+      return state.webrtc.sendControlWithBackpressure(buffer);
+    }
+    return Promise.resolve(sendControlFrame(buffer));
+  }
+
   function isWatchOnly() {
     return Boolean(getState().watchOnly);
   }
@@ -50,6 +66,7 @@ export function createSessionControl({ getState }) {
   return {
     sendInput,
     sendControlFrame,
+    sendControlFrameDrained,
     isWatchOnly,
     setWatchOnly,
     toggleWatchOnly,

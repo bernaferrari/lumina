@@ -152,4 +152,37 @@ class CredentialVaultTest {
         assertEquals("vnc-pass-2", vault.password("host-2"))
         assertEquals("vnc-pass-2", vault.vncPassword("host-2"))
     }
+
+    @Test
+    fun removeForHostClearsMainSshAndSunshineRows() = runBlocking {
+        val db = newDatabase()
+        val vault = CredentialVault(db)
+        vault.saveVncPassword("host-9", "Office Mac", "vnc-pass")
+        vault.saveSshPassword("host-9", "Office Mac", "ssh-pass")
+        vault.saveSunshineIdentity("host-9", "Omarchy", "{\"device_name\":\"phone\",\"key\":\"private\"}")
+
+        vault.removeForHost("host-9")
+
+        assertNull(vault.password("host-9"))
+        assertNull(vault.vncPassword("host-9"))
+        assertNull(vault.sshPassword("host-9"))
+        assertNull(vault.sunshineIdentity("host-9"))
+        assertNull(db.credentialsQueries.selectByHostId("host-9").executeAsOneOrNull())
+        assertNull(db.credentialsQueries.selectByHostId("host-9#ssh").executeAsOneOrNull())
+        assertNull(db.credentialsQueries.selectByHostId("host-9#sunshine").executeAsOneOrNull())
+    }
+
+    @Test
+    fun removeForHostLeavesOtherHostRowsIntact() = runBlocking {
+        val vault = CredentialVault(newDatabase())
+        vault.saveVncPassword("host-9", "Office Mac", "vnc-pass")
+        vault.saveSshPassword("host-2", "Laptop", "ssh-pass-2")
+        vault.saveSunshineIdentity("host-3", "Studio", "{\"key\":\"private\"}")
+
+        vault.removeForHost("host-9")
+
+        assertNull(vault.password("host-9"))
+        assertEquals("ssh-pass-2", vault.sshPassword("host-2"))
+        assertEquals("{\"key\":\"private\"}", vault.sunshineIdentity("host-3"))
+    }
 }

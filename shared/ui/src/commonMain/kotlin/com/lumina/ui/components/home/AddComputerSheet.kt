@@ -1,6 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.components.FormFieldHint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.ConnectionFormField
+import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.LuminaChoiceDivider
 import com.lumina.ui.components.LuminaChoiceGroup
 import com.lumina.ui.components.LuminaChoiceRow
@@ -36,6 +36,7 @@ import com.lumina.ui.components.LuminaSupportCodeConnectCard
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
 import com.lumina.ui.platform.supportsMdnsDiscovery
@@ -82,7 +83,15 @@ internal fun OmarchySetupSheet(
     var page by rememberSaveable { mutableStateOf(startPage) }
     // A page opened straight from home still has the choices behind it, so Back never
     // jumps out of the dialog from a page the person didn't start on.
-    val history = remember { mutableStateListOf<AddComputerPage>().apply { if (startPage != AddComputerPage.Choices) add(AddComputerPage.Choices) } }
+    val history = remember {
+        mutableStateListOf<AddComputerPage>().apply {
+            if (startPage !=
+                AddComputerPage.Choices
+            ) {
+                add(AddComputerPage.Choices)
+            }
+        }
+    }
     fun go(to: AddComputerPage) {
         history.add(page)
         page = to
@@ -119,52 +128,58 @@ internal fun OmarchySetupSheet(
         maxPanelWidth = 460.dp,
         scrollKey = page to (preview != null),
         footer = when {
-            preview != null -> ({
-                OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
-                }
-            })
-            page == AddComputerPage.Connect -> ({
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OmarchyOutlinedButton(
-                        onClick = {
-                            val text = readClipboardText()
-                            clipboardEmpty = text.isNullOrBlank()
-                            if (!text.isNullOrBlank()) {
-                                address = text.trim()
-                                pairingErrorDismissed = true
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(stringResource(Res.string.add_paste)) }
-                    OmarchyButton(
-                        onClick = ::submitAddress,
-                        enabled = address.isNotBlank() && !busy,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            stringResource(
-                                when {
-                                    busy -> Res.string.ux_adding
-                                    isPairingInvitation(address) -> Res.string.ux_review_computer
-                                    else -> Res.string.connect
-                                },
-                            ),
-                        )
+            preview != null -> (
+                {
+                    OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
                     }
                 }
-            })
+                )
+            page == AddComputerPage.Connect -> (
+                {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OmarchyOutlinedButton(
+                            onClick = {
+                                val text = readClipboardText()
+                                clipboardEmpty = text.isNullOrBlank()
+                                if (!text.isNullOrBlank()) {
+                                    address = text.trim()
+                                    pairingErrorDismissed = true
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(stringResource(Res.string.add_paste)) }
+                        OmarchyButton(
+                            onClick = ::submitAddress,
+                            enabled = address.isNotBlank() && !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    when {
+                                        busy -> Res.string.ux_adding
+                                        isPairingInvitation(address) -> Res.string.ux_review_computer
+                                        else -> Res.string.connect
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+                )
             // The guide ends by returning to the ways to add it, instead of repeating them.
-            page == AddComputerPage.Setup -> ({
-                OmarchyButton(
-                    onClick = {
-                        history.clear()
-                        page = AddComputerPage.Choices
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(stringResource(Res.string.add_setup_ready)) }
-            })
+            page == AddComputerPage.Setup -> (
+                {
+                    OmarchyButton(
+                        onClick = {
+                            history.clear()
+                            page = AddComputerPage.Choices
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(stringResource(Res.string.add_setup_ready)) }
+                }
+                )
             else -> null
         },
         // Back retraces the pages visited; a page opened directly from home closes the sheet.
@@ -175,6 +190,11 @@ internal fun OmarchySetupSheet(
             else -> null
         },
     ) {
+        // System back retraces the visited pages; the dialog's own back dismissal
+        // stays as the fallback that closes the sheet.
+        LuminaBackHandler(enabled = preview == null && history.isNotEmpty() && !busy) {
+            page = history.removeAt(history.lastIndex)
+        }
         if (preview != null) {
             ConfirmComputer(preview)
         } else {
@@ -205,7 +225,10 @@ internal fun OmarchySetupSheet(
                         )
                     }
                     OmarchyTextButton(onClick = { go(AddComputerPage.Other) }, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(stringResource(Res.string.add_other), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                        Text(
+                            stringResource(Res.string.add_other),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                        )
                     }
                 }
                 AddComputerPage.Nearby -> NearbyComputerResults(
@@ -285,7 +308,11 @@ internal fun OmarchySetupSheet(
         if (visibleError != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                 Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
-                Text(visibleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                Text(
+                    visibleError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                )
             }
         }
     }
@@ -373,13 +400,7 @@ private fun SetupOtherComputer() {
  * to the next step, and every step has the same rhythm. Plain text; never styled like a button.
  */
 @Composable
-private fun SetupStep(
-    number: Int,
-    title: String,
-    body: String,
-    last: Boolean = false,
-    action: (@Composable () -> Unit)? = null,
-) {
+private fun SetupStep(number: Int, title: String, body: String, last: Boolean = false, action: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(Modifier.width(20.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -406,7 +427,12 @@ private fun SetupStep(
             // 20sp line height matches the number box, so both share one center line.
             Text(
                 title,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.sp,
+                ),
             )
             Text(
                 body,
@@ -433,17 +459,26 @@ private fun ConfirmComputer(preview: PairingPreview) {
             Icon(OmarchyHomeIcons.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(preview.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+            Text(
+                preview.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
             Text(
                 preview.address,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 12.sp),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                    fontSize = 12.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
     LuminaDialogText(stringResource(Res.string.add_confirm_body))
     OmarchyTextButton(onClick = { showIdentity = !showIdentity }, modifier = Modifier.heightIn(min = 40.dp)) {
-        Text(stringResource(Res.string.ux_identity_details), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+        Text(
+            stringResource(Res.string.ux_identity_details),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+        )
     }
     if (showIdentity) {
         LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
@@ -468,7 +503,11 @@ internal fun MonoBlock(text: String, modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
             .padding(12.dp),
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 12.sp, lineHeight = 18.sp),
+        style = MaterialTheme.typography.bodySmall.copy(
+            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        ),
         color = MaterialTheme.colorScheme.onSurface,
     )
 }

@@ -155,6 +155,8 @@ internal fun CompanionLiveRemote(
     onMenu: () -> Unit = {},
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
+    /** Enters the PIN on Sunshine's page with the Sunshine account the person types. */
+    onSubmitPin: ((username: String, password: String) -> Unit)? = null,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -285,6 +287,26 @@ internal fun CompanionLiveRemote(
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                     Text("Waiting for pairing…")
                                 }
+                                // Not paired yet is a step to take, not a failure; any pairing error shows in its dialog.
+                                !paired -> {
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
+                                    Text(
+                                        if (videoOnly) "Pair with Sunshine" else stringResource(Res.string.ux_screen_setup),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        if (videoOnly) {
+                                            "Once, so this device can see and control the screen."
+                                        } else {
+                                            stringResource(
+                                                Res.string.ux_screen_setup_body,
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
+                                }
                                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
                                     Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -302,19 +324,6 @@ internal fun CompanionLiveRemote(
                                             pairingDialog = true
                                         }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                     }
-                                }
-                                !paired -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
-                                    Text(
-                                        if (videoOnly) "Pair with Sunshine" else stringResource(Res.string.ux_screen_setup),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        if (videoOnly) "Once, so this device can see and control the screen." else stringResource(Res.string.ux_screen_setup_body),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                 }
                                 else -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -334,7 +343,11 @@ internal fun CompanionLiveRemote(
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
-                    ) { Box(contentAlignment = Alignment.Center) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(22.dp))
+                        }
+                    }
                     Surface(
                         onClick = {
                             controlsExpanded = true
@@ -347,7 +360,11 @@ internal fun CompanionLiveRemote(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                if (immersive) com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit else com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
+                                if (immersive) {
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit
+                                } else {
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp
+                                },
                                 if (immersive) "Exit full screen" else "Show window controls",
                                 Modifier.size(22.dp),
                             )
@@ -367,54 +384,60 @@ internal fun CompanionLiveRemote(
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
                 }
-                Row(
-                    Modifier.widthIn(max = 550.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp)).background(colors.surface).heightIn(min = 48.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FineControlDockButton(
-                        "Windows",
-                        com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
-                        onOverview,
-                        Modifier.weight(1f).semantics { contentDescription = "Windows" },
-                        compact = compactDock,
-                    )
-                    FineControlDockButton(
-                        "Keyboard",
-                        com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
-                        { keyboard = true },
-                        Modifier.weight(1f).semantics {
-                            if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
-                        },
-                        compact = compactDock,
-                        enabled = keyboardGate.enabled,
-                    )
-                    Box(Modifier.weight(1f)) {
+                if (!videoOnly || live) {
+                    Row(
+                        Modifier.widthIn(max = 550.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                            .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp)).background(colors.surface).heightIn(min = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!videoOnly) {
+                            FineControlDockButton(
+                                "Windows",
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
+                                onOverview,
+                                Modifier.weight(1f).semantics { contentDescription = "Windows" },
+                                compact = compactDock,
+                            )
+                        }
                         FineControlDockButton(
-                            "Tools",
-                            com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
-                            { toolsMenu = true },
-                            Modifier.fillMaxWidth(),
+                            "Keyboard",
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
+                            { keyboard = true },
+                            Modifier.weight(1f).semantics {
+                                if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
+                            },
                             compact = compactDock,
+                            enabled = keyboardGate.enabled,
                         )
-                        OmarchyDropdownMenu(toolsMenu, { toolsMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Apps & commands") },
-                                leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Apps, null) },
-                                onClick = {
-                                    toolsMenu = false
-                                    onMenu()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Computer controls") },
-                                leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null) },
-                                onClick = {
-                                    toolsMenu = false
-                                    onTools()
-                                },
-                            )
+                        if (!videoOnly) {
+                            Box(Modifier.weight(1f)) {
+                                FineControlDockButton(
+                                    "Tools",
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
+                                    { toolsMenu = true },
+                                    Modifier.fillMaxWidth(),
+                                    compact = compactDock,
+                                )
+                                OmarchyDropdownMenu(toolsMenu, { toolsMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Apps & commands") },
+                                        leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Apps, null) },
+                                        onClick = {
+                                            toolsMenu = false
+                                            onMenu()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Computer controls") },
+                                        leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null) },
+                                        onClick = {
+                                            toolsMenu = false
+                                            onTools()
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -492,6 +515,7 @@ internal fun CompanionLiveRemote(
                         Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
                         com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
                         Text("Lumina continues by itself once the PIN is accepted.", style = MaterialTheme.typography.bodySmall)
+                        if (onSubmitPin != null) SunshinePinForMe(onSubmitPin, error, pairingPin)
                     }
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -539,5 +563,45 @@ private fun FineControlDockButton(
             Spacer(Modifier.width(7.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
+    }
+}
+
+/** Instead of walking to the other computer: sign in to Sunshine here and Lumina enters the PIN. */
+@Composable
+private fun SunshinePinForMe(onSubmit: (String, String) -> Unit, error: String?, pairingPin: String?) {
+    var open by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var sent by remember { mutableStateOf(false) }
+    // A rejected sign-in arrives as Sunshine error text, and a fresh PIN is a new attempt;
+    // either one lets the person try again instead of sticking on "Entering PIN…".
+    LaunchedEffect(error) { if (error != null) sent = false }
+    LaunchedEffect(pairingPin) { sent = false }
+    if (!open) {
+        OmarchyTextButton(onClick = { open = true }) { Text("Or let Lumina enter it") }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        com.lumina.ui.components.FormFieldHint("Your Sunshine username and password. Used once, not saved.")
+        com.lumina.ui.components.ConnectionFormField(username, { username = it }, "Sunshine username", autoFocus = true)
+        com.lumina.ui.components.ConnectionFormField(
+            password,
+            { password = it },
+            "Sunshine password",
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            onSubmit = {
+                if (username.isNotBlank() && password.isNotEmpty()) {
+                    onSubmit(username, password)
+                    sent = true
+                }
+            },
+        )
+        com.lumina.ui.components.OmarchyButton(
+            onClick = {
+                onSubmit(username, password)
+                sent = true
+            },
+            enabled = username.isNotBlank() && password.isNotEmpty(),
+        ) { Text(if (sent) "Entering PIN…" else "Enter PIN for me") }
     }
 }

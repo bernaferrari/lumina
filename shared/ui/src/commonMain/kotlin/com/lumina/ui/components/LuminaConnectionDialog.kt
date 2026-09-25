@@ -12,24 +12,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.input.key.*
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.lumina.ui.res.*
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
 /** A bounded connection form with its dismiss and primary action always reachable. */
@@ -83,11 +83,17 @@ internal fun LuminaDialogFrame(
             properties = remember { DialogProperties(usePlatformDefaultWidth = false) },
         ) {
             Surface(
-                modifier.imePadding().width(panelWidth).heightIn(min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp, max = fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight).onPreviewKeyEvent { event ->
+                modifier.imePadding().width(panelWidth).heightIn(
+                    min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp,
+                    max =
+                    fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight,
+                ).onPreviewKeyEvent { event ->
                     if (!busy && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                         onDismiss()
                         true
-                    } else false
+                    } else {
+                        false
+                    }
                 },
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -238,8 +244,15 @@ fun LuminaSearchField(
         keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
         focusRequester = focus,
         leadingIcon = { Icon(OmarchyHomeIcons.Search, null, Modifier.size(18.dp)) },
-        trailingIcon = if (query.isEmpty()) null else {
-            { IconButton(onClick = { onQueryChange(""); focus.requestFocus() }) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear), Modifier.size(18.dp)) } }
+        trailingIcon = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                IconButton(onClick = {
+                    onQueryChange("")
+                    focus.requestFocus()
+                }) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear), Modifier.size(18.dp)) }
+            }
         },
         showLabel = false,
         fieldModifier = fieldModifier,
@@ -347,7 +360,14 @@ fun LuminaToolSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
-        LuminaConnectionDialog(title = title, onDismiss = onDismiss, maxPanelWidth = maxPanelWidth, footer = footer, modifier = modifier, content = content)
+        LuminaConnectionDialog(
+            title = title,
+            onDismiss = onDismiss,
+            maxPanelWidth = maxPanelWidth,
+            footer = footer,
+            modifier = modifier,
+            content = content,
+        )
         return
     }
     ModalBottomSheet(

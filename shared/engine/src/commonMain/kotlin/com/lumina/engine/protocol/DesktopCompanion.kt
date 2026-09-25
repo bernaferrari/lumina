@@ -38,10 +38,7 @@ data class DesktopCompanionAction(
  * `revision` fields for compatibility. This model prevents callers from
  * constructing or forwarding only half of the token.
  */
-data class DesktopCompanionRevision(
-    val generation: Long,
-    val revision: Long,
-) {
+data class DesktopCompanionRevision(val generation: Long, val revision: Long) {
     init {
         require(generation > 0L && revision > 0L) {
             "Desktop companion revisions must be positive"
@@ -93,8 +90,7 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     ;
 
     companion object {
-        fun fromWire(value: String): DesktopCompanionActionKind =
-            entries.firstOrNull { it.wireName == value } ?: UNKNOWN
+        fun fromWire(value: String): DesktopCompanionActionKind = entries.firstOrNull { it.wireName == value } ?: UNKNOWN
     }
 }
 
@@ -113,11 +109,20 @@ enum class DesktopCompanionPermission {
 
 @Serializable
 enum class DesktopCompanionActionOutcome {
-    @SerialName("accepted") ACCEPTED,
-    @SerialName("running") RUNNING,
-    @SerialName("applied") APPLIED,
-    @SerialName("rejected") REJECTED,
-    @SerialName("failed") FAILED,
+    @SerialName("accepted")
+    ACCEPTED,
+
+    @SerialName("running")
+    RUNNING,
+
+    @SerialName("applied")
+    APPLIED,
+
+    @SerialName("rejected")
+    REJECTED,
+
+    @SerialName("failed")
+    FAILED,
 }
 
 @Serializable
@@ -181,12 +186,7 @@ data class DesktopCompanionSnapshot(
 }
 
 @Serializable
-data class DesktopCompanionViewport(
-    val x: Int,
-    val y: Int,
-    val width: Int,
-    val height: Int,
-)
+data class DesktopCompanionViewport(val x: Int, val y: Int, val width: Int, val height: Int)
 
 @Serializable
 data class DesktopCompanionPreview(

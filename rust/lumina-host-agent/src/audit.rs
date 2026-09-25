@@ -8,6 +8,18 @@
 //! to call — they emit the tracing event and skip persistence, so audit call
 //! sites never need to gate on whether auditing is enabled.
 //!
+//! Persistence never runs on the caller's thread: [`record`] pushes onto an
+//! mpsc channel drained by a dedicated blocking writer thread that batches
+//! INSERTs (flush every [`FLUSH_INTERVAL`] or [`BATCH_MAX_ROWS`] rows) on a
+//! WAL-mode connection with `synchronous=NORMAL`. The control loop and other
+//! latency-sensitive callers therefore never touch SQLite.
+//!
+//! Input-injection rows are coalesced to at most one persisted row per session
+//! per [`INPUT_COOALESCE_WINDOW`]: the first row of each window is kept and the
+//! suppressed count is attached to the next persisted row, so a fast-moving
+//! mouse cannot flood the database while the per-event tracing stream stays
+//! complete.
+//!
 //! # Recorded events
 //! - viewer connected (session id, hashed viewer IP)
 //! - viewer disconnected (session id, reason, duration)
@@ -17,17 +29,19 @@
 //! - input injection (session id, input kind: mouse/keyboard/touch)
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tracing::info;
+use tracing::{info, warn};
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -65,16 +79,59 @@ CREATE TABLE IF NOT EXISTS audit_events ( \
 ); \
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_events(timestamp);";
 
-/// Global audit database handle. `None` until [`init`] configures a path.
-static DB: Mutex<Option<Arc<Mutex<Connection>>>> = Mutex::new(None);
+/// Flush a partial batch after this much time without a full batch.
+const FLUSH_INTERVAL: Duration = Duration::from_millis(200);
+
+/// Flush immediately once this many rows are pending.
+const BATCH_MAX_ROWS: usize = 500;
+
+/// One persisted input-injection row per session per this window.
+const INPUT_COOALESCE_WINDOW: Duration = Duration::from_secs(1);
+
+/// Upper bound for answering a [`get_audit_events`] query.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// One record queued for the writer thread.
+struct PendingRecord {
+    timestamp: DateTime<Utc>,
+    event_type: String,
+    details: Value,
+}
+
+/// Messages serviced by the dedicated writer thread.
+enum WriterMessage {
+    Record(PendingRecord),
+    Query {
+        since: DateTime<Utc>,
+        reply: Sender<Vec<AuditEvent>>,
+    },
+}
+
+/// Handle to the writer thread. `None` until [`init`] configures a path.
+struct WriterHandle {
+    tx: Sender<WriterMessage>,
+}
+
+static DB: Mutex<Option<Arc<WriterHandle>>> = Mutex::new(None);
 
 /// Open (or create) the audit database at `path` and create its schema.
 ///
-/// Safe to call once at startup. Subsequent calls replace the active handle.
+/// Safe to call once at startup. Subsequent calls replace the active handle;
+/// the previous writer thread exits once its channel senders are all dropped.
 pub fn init(path: &Path) -> Result<()> {
     let conn = Connection::open(path).map_err(rusqlite_to_lumina)?;
+    // WAL keeps readers (get_audit_events) off the writer's rollback journal
+    // and lets batches commit without an fsync per transaction.
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+        .map_err(rusqlite_to_lumina)?;
     conn.execute_batch(SCHEMA).map_err(rusqlite_to_lumina)?;
-    *DB.lock() = Some(Arc::new(Mutex::new(conn)));
+
+    let (tx, rx) = std::sync::mpsc::channel::<WriterMessage>();
+    std::thread::Builder::new()
+        .name("lumina-audit-writer".to_owned())
+        .spawn(move || run_writer(conn, rx))
+        .map_err(|error| LuminaError::Other(format!("audit writer spawn: {error}")))?;
+    *DB.lock() = Some(Arc::new(WriterHandle { tx }));
     Ok(())
 }
 
@@ -205,12 +262,210 @@ pub fn record_session_timeout(session_id: &str, reason: &str) {
 
 /// Return every audit event at or after `since`, oldest first.
 ///
-/// Returns an empty vec when no audit database is configured.
+/// Returns an empty vec when no audit database is configured (or the writer
+/// cannot answer within [`QUERY_TIMEOUT`]). The query runs on the writer
+/// thread after flushing every pending batched row, so a caller that records
+/// and immediately queries observes its own events.
 pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
-    let Some(db) = DB.lock().clone() else {
+    let Some(writer) = DB.lock().as_ref().map(|handle| Arc::clone(handle)) else {
         return Vec::new();
     };
-    let conn = db.lock();
+    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    if writer
+        .tx
+        .send(WriterMessage::Query {
+            since,
+            reply: reply_tx,
+        })
+        .is_err()
+    {
+        return Vec::new();
+    }
+    reply_rx.recv_timeout(QUERY_TIMEOUT).unwrap_or_default()
+}
+
+/// Emit the tracing event and hand the record to the writer thread if one is
+/// configured. Never blocks on SQLite: the channel send is non-blocking and a
+/// dead writer just drops the row (already reported by its own exit path).
+fn record(event_type: &str, details: Value) {
+    let timestamp = Utc::now();
+    info!(
+        target: "lumina_audit",
+        event = event_type,
+        ts = %timestamp,
+        details = %details,
+        "audit event"
+    );
+
+    let Some(writer) = DB.lock().as_ref().map(|handle| Arc::clone(handle)) else {
+        return;
+    };
+    let _ = writer.tx.send(WriterMessage::Record(PendingRecord {
+        timestamp,
+        event_type: event_type.to_owned(),
+        details,
+    }));
+}
+
+/// Coalescing state for one session's input-injection stream.
+struct InputWindow {
+    persisted_at: Instant,
+    suppressed: u64,
+}
+
+/// Dedicated writer thread: owns the connection, batches INSERTs, coalesces
+/// input-injection rows, and serves read queries.
+fn run_writer(mut conn: Connection, rx: Receiver<WriterMessage>) {
+    let mut batch: VecDeque<PendingRecord> = VecDeque::new();
+    let mut input_windows: HashMap<String, InputWindow> = HashMap::new();
+
+    loop {
+        match rx.recv() {
+            Ok(message) => {
+                handle_message(&mut conn, message, &mut batch, &mut input_windows)
+            }
+            Err(_) => {
+                flush(&mut conn, &mut batch);
+                break;
+            }
+        }
+        // Collect a batch bounded by both row count and wall time.
+        let deadline = Instant::now() + FLUSH_INTERVAL;
+        loop {
+            let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            match rx.recv_timeout(timeout) {
+                Ok(message) => {
+                    handle_message(&mut conn, message, &mut batch, &mut input_windows)
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    flush(&mut conn, &mut batch);
+                    return;
+                }
+            }
+            if batch.len() >= BATCH_MAX_ROWS {
+                break;
+            }
+        }
+        flush(&mut conn, &mut batch);
+    }
+}
+
+fn handle_message(
+    conn: &mut Connection,
+    message: WriterMessage,
+    batch: &mut VecDeque<PendingRecord>,
+    input_windows: &mut HashMap<String, InputWindow>,
+) {
+    match message {
+        WriterMessage::Record(mut record) => {
+            if coalesce_input(&mut record, input_windows) {
+                return;
+            }
+            batch.push_back(record);
+        }
+        // Queries flush first so `record(); get_audit_events()` sees its own
+        // rows regardless of the batch timer.
+        WriterMessage::Query { since, reply } => {
+            flush(conn, batch);
+            let _ = reply.send(query_events(conn, since));
+        }
+    }
+}
+
+/// Coalesce input-injection records to at most one per session per
+/// [`INPUT_COOALESCE_WINDOW`].
+///
+/// Returns `true` when the record is suppressed (it only bumps the counter);
+/// returns `false` after either opening a fresh window for the session or
+/// attaching the previously suppressed count to this record as `coalesced`,
+/// so every input event is either persisted or accounted for.
+fn coalesce_input(
+    record: &mut PendingRecord,
+    input_windows: &mut HashMap<String, InputWindow>,
+) -> bool {
+    if record.event_type != event::INPUT_INJECTION {
+        return false;
+    }
+    let Some(session_id) = record
+        .details
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    let within_window = input_windows
+        .get(&session_id)
+        .is_some_and(|window| window.persisted_at.elapsed() < INPUT_COOALESCE_WINDOW);
+    if within_window {
+        input_windows
+            .get_mut(&session_id)
+            .expect("window presence checked above")
+            .suppressed += 1;
+        return true;
+    }
+    // First row of a new window: it persists, carrying how many events the
+    // previous window swallowed.
+    let carried = input_windows
+        .remove(&session_id)
+        .map(|window| window.suppressed)
+        .unwrap_or(0);
+    if carried > 0 {
+        if let Some(details) = record.details.as_object_mut() {
+            details.insert("coalesced".to_owned(), Value::from(carried));
+        }
+    }
+    input_windows.insert(
+        session_id,
+        InputWindow {
+            persisted_at: Instant::now(),
+            suppressed: 0,
+        },
+    );
+    false
+}
+
+/// Persist and clear the current batch in one transaction.
+fn flush(conn: &mut Connection, batch: &mut VecDeque<PendingRecord>) {
+    if batch.is_empty() {
+        return;
+    }
+    let Ok(transaction) = conn.transaction() else {
+        warn!(target: "lumina_audit", "failed to begin audit batch transaction");
+        return;
+    };
+    let mut result = Ok(());
+    for record in batch.drain(..) {
+        if let Err(error) = transaction.execute(
+            "INSERT INTO audit_events (timestamp, event_type, details) VALUES (?1, ?2, ?3)",
+            params![
+                record.timestamp.to_rfc3339(),
+                record.event_type,
+                record.details.to_string()
+            ],
+        ) {
+            result = Err(error);
+            break;
+        }
+    }
+    match result {
+        Ok(()) => {
+            if let Err(error) = transaction.commit() {
+                warn!(target: "lumina_audit", "failed to commit audit batch: {error}");
+            }
+        }
+        // Dropping the un-committed transaction rolls the batch back.
+        Err(error) => {
+            warn!(target: "lumina_audit", "failed to persist audit batch: {error}")
+        }
+    }
+}
+
+/// Read every event at or after `since`, oldest first.
+fn query_events(conn: &Connection, since: DateTime<Utc>) -> Vec<AuditEvent> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT timestamp, event_type, details \
          FROM audit_events \
@@ -226,7 +481,9 @@ pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
             row.get::<_, String>(2)?,
         ))
     });
-    let Ok(rows) = rows else { return Vec::new() };
+    let Ok(rows) = rows else {
+        return Vec::new();
+    };
 
     rows.flatten()
         .filter_map(|(ts, event_type, details)| {
@@ -239,29 +496,6 @@ pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
             })
         })
         .collect()
-}
-
-/// Emit the tracing event and persist to the audit database if configured.
-fn record(event_type: &str, details: Value) {
-    let timestamp = Utc::now();
-    info!(
-        target: "lumina_audit",
-        event = event_type,
-        ts = %timestamp,
-        details = %details,
-        "audit event"
-    );
-
-    let Some(db) = DB.lock().clone() else {
-        return;
-    };
-    let conn = db.lock();
-    if let Err(error) = conn.execute(
-        "INSERT INTO audit_events (timestamp, event_type, details) VALUES (?1, ?2, ?3)",
-        params![timestamp.to_rfc3339(), event_type, details.to_string()],
-    ) {
-        tracing::warn!(target: "lumina_audit", "failed to persist audit event: {error}");
-    }
 }
 
 /// Hash a socket address for correlation without retaining the raw IP/hostname.
@@ -281,8 +515,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// The audit module owns a process-global SQLite handle. Tests that touch it
-    /// must run serialized and reset the global to `None` first, otherwise
+    /// The audit module owns a process-global writer handle. Tests that touch
+    /// it must run serialized and reset the global to `None` first, otherwise
     /// parallel execution would clobber each other's handle.
     static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -391,5 +625,45 @@ mod tests {
         assert!(!is_enabled());
         record_auth_attempt("sess-uninit", false);
         assert!(get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc)).is_empty());
+    }
+
+    #[test]
+    fn input_injection_is_coalesced_per_session_per_second() {
+        let _g = isolate();
+        let path = fresh_db();
+        init(Path::new(&path)).expect("init");
+
+        // A burst inside one coalescing window: only the first row persists.
+        record_input_injection("sess-burst", "mouse");
+        for _ in 0..9 {
+            record_input_injection("sess-burst", "mouse");
+        }
+        // Another session coalesces independently.
+        record_input_injection("sess-other", "keyboard");
+
+        let events = get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc));
+        let burst: Vec<_> = events
+            .iter()
+            .filter(|e| e.details["session_id"] == "sess-burst")
+            .collect();
+        assert_eq!(burst.len(), 1, "burst coalesced to one row: {events:?}");
+        assert_eq!(burst[0].details["input_type"], "mouse");
+        // The nine suppressed events are accounted for on the next window's
+        // row, not lost silently.
+        assert_eq!(events.iter().filter(|e| e.details["session_id"] == "sess-other").count(), 1);
+
+        // After the window rolls over a new row persists and carries the
+        // suppressed count for the audited burst.
+        std::thread::sleep(INPUT_COOALESCE_WINDOW + Duration::from_millis(50));
+        record_input_injection("sess-burst", "key");
+        let events = get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc));
+        let burst: Vec<_> = events
+            .iter()
+            .filter(|e| e.details["session_id"] == "sess-burst")
+            .collect();
+        assert_eq!(burst.len(), 2, "second window persists a new row: {events:?}");
+        assert_eq!(burst[1].details["coalesced"], 9, "suppressed count carried");
+
+        let _ = std::fs::remove_file(&path);
     }
 }

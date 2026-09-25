@@ -1,8 +1,24 @@
 package com.lumina.engine.sunshine
 
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.TimeSource
 
 /** Platform code owns packet decoding and presentation, never session policy. */
@@ -45,20 +61,31 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     init {
         scope.launch {
             for (input in inputs) {
-                if (active.value !== input.active || intent.value !== input.active.intent || state.value.phase != SunshineStreamPhase.STREAMING) continue
+                if (active.value !== input.active ||
+                    intent.value !== input.active.intent ||
+                    state.value.phase != SunshineStreamPhase.STREAMING
+                ) {
+                    continue
+                }
                 try {
                     for (event in input.events) {
-                        if (active.value !== input.active || intent.value !== input.active.intent ||
+                        if (active.value !== input.active ||
+                            intent.value !== input.active.intent ||
                             state.value.phase != SunshineStreamPhase.STREAMING
-                        ) break
+                        ) {
+                            break
+                        }
                         input.active.connection.sendInput(event)
                     }
-                }
-                catch (timeout: TimeoutCancellationException) {
+                } catch (timeout: TimeoutCancellationException) {
                     fail(input.active.intent, timeout, SunshineFailureContext.INPUT)
+                } catch (
+                    cancelled: CancellationException,
+                ) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    fail(input.active.intent, error, SunshineFailureContext.INPUT)
                 }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { fail(input.active.intent, error, SunshineFailureContext.INPUT) }
             }
         }
         scope.launch {
@@ -94,7 +121,9 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                     var frames = 0L
                     var lastFrame = TimeSource.Monotonic.markNow()
                     while (currentCoroutineContext().isActive && intent.value === current && failedRequest.value !== request) {
-                        check(lastFrame.elapsedNow().inWholeMilliseconds < 15_000) { "No video frames arrived. Check the connection and retry." }
+                        check(lastFrame.elapsedNow().inWholeMilliseconds < 15_000) {
+                            "No video frames arrived. Check the connection and retry."
+                        }
                         val frame = connection.poll()
                         ensureActive()
                         if (intent.value !== current || failedRequest.value === request) break
@@ -119,13 +148,19 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
                                 },
                             )
-                        } else delay(8)
+                        } else {
+                            delay(8)
+                        }
                     }
                 } catch (timeout: TimeoutCancellationException) {
                     fail(current, timeout, SunshineFailureContext.STREAM)
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { fail(current, error, SunshineFailureContext.STREAM) }
-                finally {
+                } catch (
+                    cancelled: CancellationException,
+                ) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    fail(current, error, SunshineFailureContext.STREAM)
+                } finally {
                     active.value?.takeIf { it.intent === current }?.let { active.compareAndSet(it, null) }
                     withContext(NonCancellable) { runCatching { connection?.close() } }
                 }
@@ -140,11 +175,20 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         require(request.fps in 1..120 && request.bitrateKbps in 1..100_000)
         // A new identity makes retrying identical settings an explicit new attempt.
         val newRequest = Request(request)
-        intent.update { check(!it.closed) { "Sunshine controller is closed" }; it.copy(request = newRequest) }
+        intent.update {
+            check(!it.closed) { "Sunshine controller is closed" }
+            it.copy(request = newRequest)
+        }
     }
-    fun attachSurface(surface: S) { intent.update { if (it.closed || it.surface === surface) it else it.copy(surface = surface) } }
-    fun detachSurface(surface: S) { intent.update { if (it.surface === surface) it.copy(surface = null) else it } }
-    fun stop() { intent.update { it.copy(request = null) } }
+    fun attachSurface(surface: S) {
+        intent.update { if (it.closed || it.surface === surface) it else it.copy(surface = surface) }
+    }
+    fun detachSurface(surface: S) {
+        intent.update { if (it.surface === surface) it.copy(surface = null) else it }
+    }
+    fun stop() {
+        intent.update { it.copy(request = null) }
+    }
     fun sendInput(event: SunshineInputEvent) = sendInputs(listOf(event))
 
     /** A chord is admitted as a unit and cannot interleave with pointer or other key input. */
@@ -157,11 +201,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
             fail(owner.intent, SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.INPUT_FAILURE))
         }
     }
-    private fun fail(
-        owner: Intent<S>,
-        error: Throwable,
-        context: SunshineFailureContext,
-    ) = fail(owner, sunshineSessionDiagnostic(error, context))
+    private fun fail(owner: Intent<S>, error: Throwable, context: SunshineFailureContext) =
+        fail(owner, sunshineSessionDiagnostic(error, context))
 
     private fun fail(owner: Intent<S>, diagnostic: SunshineSessionDiagnostic) {
         if (intent.value !== owner) return

@@ -1,5 +1,7 @@
 package com.lumina.connectivity.resolver
 
+import com.lumina.connectivity.rdp.isRdpSession
+import com.lumina.connectivity.rdp.resolveRdpPort
 import com.lumina.connectivity.registry.EndpointAvailability
 import com.lumina.connectivity.registry.HostRegistry
 import com.lumina.connectivity.registry.HostRouteState
@@ -12,8 +14,6 @@ import com.lumina.connectivity.relay.isRelayDeviceId
 import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.util.PreconnectEntry
 import com.lumina.connectivity.util.formatHostPort
-import com.lumina.connectivity.rdp.isRdpSession
-import com.lumina.connectivity.rdp.resolveRdpPort
 import com.lumina.connectivity.util.parseHostPort
 import com.lumina.connectivity.util.parsePreconnectEntry
 import com.lumina.connectivity.vnc.VNC_DEFAULT_PORT
@@ -114,24 +114,31 @@ class DefaultHostEndpointResolver(
         // A confirmed pairing is authoritative. Discovery refreshes asynchronously and
         // can still contain the old address immediately after reimporting a link.
         // Read the paired endpoint from the same config snapshot as its pinned DER.
+        // Preconnect entries are written by display name (the human-visible host
+        // name), so a match is by entry id or via the registry's display name.
+        val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
+        val preconnectMatchesHost: (PreconnectEntry) -> Boolean = { entry ->
+            entry.id == hostId ||
+                entry.displayName.equals(hostId, ignoreCase = true) ||
+                (registered != null && entry.displayName.equals(registered.displayName, ignoreCase = true))
+        }
         if (pairingCertificate != null) {
             connectivity.preconnectHosts
                 .mapNotNull { parsePreconnectEntry(it, defaultPort) }
-                .firstOrNull { it.id == hostId }
+                .firstOrNull(preconnectMatchesHost)
                 ?.let { entry ->
                     return ResolvedEndpoint(
                         hostAddress = formatHostPort(entry.host, entry.port),
                         hostCertB64 = pairingCertificate,
                         path = ConnectivityPath.PRECONNECT,
                     )
-            }
+                }
         }
 
         val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
-        val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
         val cachedPreconnect = connectivity.preconnectHosts
             .mapNotNull { parsePreconnectEntry(it, defaultPort) }
-            .firstOrNull { it.id == hostId || it.displayName.equals(hostId, ignoreCase = true) }
+            .firstOrNull(preconnectMatchesHost)
         val cachedEndpointAvailable = registered?.address?.isNotBlank() == true || cachedPreconnect != null
         if (!connectivity.directP2P && !profile.tailscaleEnabled) {
             return relayFallbackOrThrow(
@@ -202,26 +209,37 @@ class DefaultHostEndpointResolver(
             }
         }
 
-        registered?.takeIf { !it.address.isNullOrBlank() }?.let { registered ->
-            return ResolvedEndpoint(
-                hostAddress = formatHostPort(registered.address, registered.port),
-                hostCertB64 = pairingCertificate,
-                path = registered.path,
-            )
-        }
-
-        cachedPreconnect?.let { entry ->
-            val address =
+        // Pinned/manual endpoints outrank the discovery cache: a paired host or a
+        // manually addressed one keeps working after its registry entry goes stale,
+        // so try the cached preconnect first and keep the registry address as the
+        // fallback. Unpinned hosts keep the historical registry-first order.
+        val preferPinnedEndpoint = pairingCertificate != null ||
+            (hostId in LOCAL_HOST_IDS && !config.viewer.hostAddress.isNullOrBlank())
+        val cachedPreconnectEndpoint = cachedPreconnect?.let { entry ->
+            ResolvedEndpoint(
+                hostAddress =
                 if (entry.port in VNC_DEFAULT_PORT..5999) {
                     formatVncHostAddress(entry.host, entry.port)
                 } else {
                     formatHostPort(entry.host, entry.port)
-                }
-            return ResolvedEndpoint(
-                hostAddress = address,
+                },
                 hostCertB64 = pairingCertificate,
                 path = ConnectivityPath.PRECONNECT,
             )
+        }
+        val registeredEndpoint = registered?.takeIf { !it.address.isNullOrBlank() }?.let { known ->
+            ResolvedEndpoint(
+                hostAddress = formatHostPort(known.address, known.port),
+                hostCertB64 = pairingCertificate,
+                path = known.path,
+            )
+        }
+        if (preferPinnedEndpoint) {
+            cachedPreconnectEndpoint?.let { return it }
+            registeredEndpoint?.let { return it }
+        } else {
+            registeredEndpoint?.let { return it }
+            cachedPreconnectEndpoint?.let { return it }
         }
 
         if (tailscaleWanted) {

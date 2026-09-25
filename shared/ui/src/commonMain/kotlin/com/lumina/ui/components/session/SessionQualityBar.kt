@@ -2,7 +2,6 @@
 
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.LuminaChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
+import com.lumina.ui.components.LuminaChip
 import com.lumina.ui.theme.LuminaExpressiveMotion
 
 /**

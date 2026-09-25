@@ -2,8 +2,9 @@
 //!
 //! Handlers are grouped by domain in this module's submodules; this file owns
 //! the router wiring plus the small set of cross-cutting helpers shared across
-//! handlers: the [`PeerAddr`] extractor, the CORS allowlist, the session-history
-//! appender, and the in-memory [`test_state`] used by the test suite.
+//! handlers: the [`PeerAddr`] extractor, the CORS allowlist, the
+//! security-headers middleware, the session-history appender, and the
+//! in-memory [`test_state`] used by the test suite.
 
 mod api_routes;
 mod device_routes;
@@ -17,9 +18,11 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{ConnectInfo, FromRequestParts};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method};
+use axum::middleware::{from_fn_with_state, Next};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use axum::Router;
 use parking_lot::RwLock;
@@ -54,6 +57,7 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/sessions/{id}", get(session_routes::get_session))
         .route("/v1/sessions/{id}/notes", put(session_routes::update_session_notes))
         .route("/v1/sessions/{id}/transfer", post(session_routes::transfer_session))
+        .route("/v1/sessions/{id}/close", post(session_routes::close_session))
         // Session handoff: the target polls for incoming transfers, then
         // accepts/declines. Static paths are registered before the {id} route.
         .route("/v1/sessions/transfer/incoming", get(session_routes::transfer_incoming))
@@ -63,6 +67,7 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
             "/v1/webrtc/signal",
             get(webrtc_routes::webrtc_signal_get).post(webrtc_routes::webrtc_signal_post),
         )
+        .route("/v1/webrtc/ice", get(webrtc_routes::webrtc_ice))
         .route("/v1/auth/magic-link/request", post(security_routes::magic_link_request))
         // SSO / OpenID Connect (env-gated; handlers no-op when SSO disabled).
         .route("/v1/auth/sso/authorize", get(sso_routes::sso_authorize))
@@ -75,12 +80,44 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/api/sessions/{id}/status", get(api_routes::api_session_status))
         .layer(cors_layer())
         .with_state(state.clone());
-    if serve_web {
+    let router = if serve_web {
         router
-            .fallback_service(ServeDir::new(state.web_root).append_index_html_on_directories(true))
+            .fallback_service(ServeDir::new(state.web_root.clone()).append_index_html_on_directories(true))
     } else {
         router
+    };
+    // Security headers sit OUTERMOST so they wrap API responses and the
+    // static-file fallback alike.
+    router.layer(from_fn_with_state(state.clone(), security_headers))
+}
+
+/// Append the standard browser-hardening headers to every response:
+/// `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and a
+/// lock-down CSP for the served web app. `Strict-Transport-Security` is added
+/// only when the relay itself terminates TLS — behind a TLS-terminating proxy
+/// the header would pin clients to a scheme this process does not own.
+async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; connect-src 'self' wss: https:"),
+    );
+    if state.tls_enabled {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
     }
+    response
 }
 
 /// Extractor yielding the immediate TCP peer address when available.
@@ -208,6 +245,7 @@ pub fn test_state() -> AppState {
         ephemeral: Arc::new(RwLock::new(RelayEphemeralState::default())),
         web_root: ".".into(),
         public_scheme: "http".into(),
+        tls_enabled: false,
         max_queue_size: MAX_QUEUE_SIZE_DEFAULT,
         // SSO disabled in tests (no RELAY_OIDC_* env); in-memory ownership store.
         oidc: None,

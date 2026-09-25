@@ -8,6 +8,7 @@ import com.lumina.engine.host.HostStatusChecker
 import com.lumina.ui.platform.interactionLogPlatformId
 import com.lumina.ui.platform.readHostCertBase64
 import com.lumina.ui.platform.supportsHostMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,8 +40,16 @@ class RelayDevicePresence(
     private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private val registrationMutex = Mutex()
     private var heartbeatJob: Job? = null
+    private var heartbeatCreds: Triple<String, String, String>? = null
     private var statusJob: Job? = null
     private var statusCreds: StatusCreds? = null
+
+    /**
+     * The identity last successfully registered with the relay. The config
+     * collector calls [ensureRegistered] on every emission; when nothing changed
+     * since the last successful register, the re-register POST is skipped.
+     */
+    private var registeredCreds: RegistrationCreds? = null
 
     /** Host ids shown on the home screen, refreshed by [refreshStatusPollHostIds]. */
     @Volatile
@@ -90,8 +99,12 @@ class RelayDevicePresence(
         val hostCertB64 = readHostCertBase64(config.viewer.hostCertPath)
 
         if (!existingId.isNullOrBlank() && !existingToken.isNullOrBlank()) {
-            if (hostCertB64 != null) {
-                runCatching {
+            val creds = RegistrationCreds(relayUrl, existingId, existingToken, hostCertB64)
+            // Re-registering an unchanged (url, id, token, cert) is a no-op on the
+            // relay; only POST when something actually changed since the last
+            // successful register (first use in this process, re-pairing, new relay).
+            if (hostCertB64 != null && registeredCreds != creds) {
+                try {
                     relayDeviceRegistry.registerDevice(
                         relayUrl = relayUrl,
                         name = config.connectivity.relayDeviceName ?: "Lumina device",
@@ -99,6 +112,11 @@ class RelayDevicePresence(
                         deviceId = existingId,
                         hostCertB64 = hostCertB64,
                     )
+                    registeredCreds = creds
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort refresh; the heartbeat keeps the identity alive.
                 }
             }
             startHeartbeat(relayUrl, existingId, existingToken)
@@ -128,21 +146,35 @@ class RelayDevicePresence(
                 )
             }
             if (config.connectivity.pinMyComputerOnRelay) {
-                runCatching {
+                try {
                     relayDeviceRegistry.setDevicePinned(
                         relayUrl,
                         registration.deviceId,
                         registration.token,
                         pinned = true,
                     )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Pinning is best-effort; the device still registers and heartbeats.
                 }
             }
+            registeredCreds = RegistrationCreds(relayUrl, registration.deviceId, registration.token, hostCertB64)
             startHeartbeat(relayUrl, registration.deviceId, registration.token)
             Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+
+    /**
+     * Runs [block] under the same mutex as [ensureRegistered], so a credential
+     * mutation (password rotation) can never interleave with a register/refresh
+     * that is still reading the previous credential.
+     */
+    suspend fun <T> withRegistration(block: suspend () -> T): T = registrationMutex.withLock { block() }
 
     /**
      * Starts (or restarts) a background poll that refreshes [hostStatuses] from
@@ -225,11 +257,17 @@ class RelayDevicePresence(
     private fun stopHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = null
+        heartbeatCreds = null
         relayHostSessionWatcher.stop()
     }
 
     private fun startHeartbeat(relayUrl: String, deviceId: String, token: String) {
         if (token.isBlank()) return
+        // Mirrors the statusCreds equality guard: an identical heartbeat is
+        // already running, so restarting it would only churn the watcher.
+        val creds = Triple(relayUrl, deviceId, token)
+        if (heartbeatJob?.isActive == true && creds == heartbeatCreds) return
+        heartbeatCreds = creds
         heartbeatJob?.cancel()
         relayHostSessionWatcher.start(scope)
         heartbeatJob =
@@ -246,6 +284,9 @@ class RelayDevicePresence(
 
 /** Credentials used to authenticate the relay status poll; a change restarts the poll. */
 private data class StatusCreds(val relayUrl: String, val deviceId: String, val token: String)
+
+/** Identity last successfully registered with the relay. */
+private data class RegistrationCreds(val relayUrl: String, val deviceId: String, val token: String, val hostCertB64: String?)
 
 /** How often [RelayDevicePresence.hostStatuses] is refreshed from the relay. */
 private const val HOST_STATUS_POLL_MS: Long = 15_000L

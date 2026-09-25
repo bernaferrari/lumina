@@ -87,7 +87,13 @@ private fun WorkspaceCell(id: Int, active: Boolean, occupied: Boolean, enabled: 
             .selectable(selected = active, enabled = enabled && !active, role = Role.Tab, onClick = onClick)
             .semantics {
                 contentDescription = label
-                stateDescription = if (active) "Current" else if (occupied) "Has windows" else "Empty"
+                stateDescription = if (active) {
+                    "Current"
+                } else if (occupied) {
+                    "Has windows"
+                } else {
+                    "Empty"
+                }
             }
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,

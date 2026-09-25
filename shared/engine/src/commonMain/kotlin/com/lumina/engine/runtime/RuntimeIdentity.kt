@@ -13,11 +13,7 @@ import kotlinx.serialization.json.Json
  * from a Git revision or a generated native ABI hash) belongs to the platform
  * build, not to this common contract.
  */
-data class RuntimeIdentity(
-    val sourceRevision: String,
-    val buildId: String,
-    val abiId: String,
-)
+data class RuntimeIdentity(val sourceRevision: String, val buildId: String, val abiId: String)
 
 /** Stable identity envelope shared by the Kotlin and native runtime probes. */
 @Serializable
@@ -54,19 +50,13 @@ fun interface RuntimeIdentityProvider {
 sealed interface RuntimeIdentityParseResult {
     data class Valid(val identity: RuntimeIdentity) : RuntimeIdentityParseResult
 
-    data class Invalid(
-        val reason: RuntimeIdentityMismatchReason,
-        val message: String,
-    ) : RuntimeIdentityParseResult
+    data class Invalid(val reason: RuntimeIdentityMismatchReason, val message: String) : RuntimeIdentityParseResult
 }
 
 sealed interface RuntimeCompatibilityResult {
     data class Compatible(val identity: RuntimeIdentity) : RuntimeCompatibilityResult
 
-    data class Incompatible(
-        val reason: RuntimeIdentityMismatchReason,
-        val message: String,
-    ) : RuntimeCompatibilityResult
+    data class Incompatible(val reason: RuntimeIdentityMismatchReason, val message: String) : RuntimeCompatibilityResult
 }
 
 /**
@@ -168,12 +158,11 @@ object RuntimeIdentityContract {
     }
 
     /** Parse and compare an observed wire identity in one bounded operation. */
-    fun evaluate(expected: RuntimeIdentity, serializedActual: String): RuntimeCompatibilityResult {
-        return when (val parsed = parse(serializedActual)) {
+    fun evaluate(expected: RuntimeIdentity, serializedActual: String): RuntimeCompatibilityResult =
+        when (val parsed = parse(serializedActual)) {
             is RuntimeIdentityParseResult.Valid -> evaluate(expected, parsed.identity)
             is RuntimeIdentityParseResult.Invalid -> incompatible(parsed.reason, parsed.message)
         }
-    }
 
     fun unavailable(): RuntimeCompatibilityResult.Incompatible = incompatible(
         reason = RuntimeIdentityMismatchReason.EXPECTED_IDENTITY_UNAVAILABLE,
@@ -191,49 +180,40 @@ object RuntimeIdentityContract {
         message = "The native runtime identity could not be read. Reinstall or update the app, then retry.",
     )
 
-    private fun invalid(reason: RuntimeIdentityMismatchReason): RuntimeIdentityParseResult.Invalid =
-        RuntimeIdentityParseResult.Invalid(
-            reason = reason,
-            message = "The native runtime identity is invalid. Reinstall or update the app, then retry.",
+    private fun invalid(reason: RuntimeIdentityMismatchReason): RuntimeIdentityParseResult.Invalid = RuntimeIdentityParseResult.Invalid(
+        reason = reason,
+        message = "The native runtime identity is invalid. Reinstall or update the app, then retry.",
+    )
+
+    private fun incompatible(reason: RuntimeIdentityMismatchReason, message: String): RuntimeCompatibilityResult.Incompatible =
+        RuntimeCompatibilityResult.Incompatible(reason, message)
+
+    private fun validationError(identity: RuntimeIdentity): ValidationError? = when {
+        !isIdentityToken(identity.sourceRevision, MAX_SOURCE_REVISION_LENGTH) -> ValidationError(
+            RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
+            "The native runtime identity is invalid. Reinstall or update the app, then retry.",
         )
-
-    private fun incompatible(
-        reason: RuntimeIdentityMismatchReason,
-        message: String,
-    ): RuntimeCompatibilityResult.Incompatible = RuntimeCompatibilityResult.Incompatible(reason, message)
-
-    private fun validationError(identity: RuntimeIdentity): ValidationError? {
-        return when {
-            !isIdentityToken(identity.sourceRevision, MAX_SOURCE_REVISION_LENGTH) -> ValidationError(
-                RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
-                "The native runtime identity is invalid. Reinstall or update the app, then retry.",
-            )
-            !isIdentityToken(identity.buildId, MAX_BUILD_ID_LENGTH) -> ValidationError(
-                RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
-                "The native runtime identity is invalid. Reinstall or update the app, then retry.",
-            )
-            !isIdentityToken(identity.abiId, MAX_ABI_ID_LENGTH) -> ValidationError(
-                RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
-                "The native runtime identity is invalid. Reinstall or update the app, then retry.",
-            )
-            else -> null
-        }
+        !isIdentityToken(identity.buildId, MAX_BUILD_ID_LENGTH) -> ValidationError(
+            RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
+            "The native runtime identity is invalid. Reinstall or update the app, then retry.",
+        )
+        !isIdentityToken(identity.abiId, MAX_ABI_ID_LENGTH) -> ValidationError(
+            RuntimeIdentityMismatchReason.MALFORMED_IDENTITY,
+            "The native runtime identity is invalid. Reinstall or update the app, then retry.",
+        )
+        else -> null
     }
 
-    private fun isIdentityToken(value: String, maxLength: Int): Boolean =
-        value.isNotEmpty() &&
-            value.length <= maxLength &&
-            value.all { character ->
-                character in 'a'..'z' ||
-                    character in 'A'..'Z' ||
-                    character in '0'..'9' ||
-                    character == '.' ||
-                    character == '_' ||
-                    character == '-'
-            }
+    private fun isIdentityToken(value: String, maxLength: Int): Boolean = value.isNotEmpty() &&
+        value.length <= maxLength &&
+        value.all { character ->
+            character in 'a'..'z' ||
+                character in 'A'..'Z' ||
+                character in '0'..'9' ||
+                character == '.' ||
+                character == '_' ||
+                character == '-'
+        }
 
-    private data class ValidationError(
-        val reason: RuntimeIdentityMismatchReason,
-        val message: String,
-    )
+    private data class ValidationError(val reason: RuntimeIdentityMismatchReason, val message: String)
 }

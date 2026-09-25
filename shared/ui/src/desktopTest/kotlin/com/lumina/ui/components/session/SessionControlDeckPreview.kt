@@ -49,6 +49,7 @@ fun SessionControlDeckPreview() {
         watchOnly = false,
         onRefresh = {},
         onDismiss = {},
+        onDisconnect = {},
         onInvokeAction = {},
     )
 }

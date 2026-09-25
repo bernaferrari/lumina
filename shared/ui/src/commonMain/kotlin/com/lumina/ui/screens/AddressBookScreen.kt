@@ -1,8 +1,6 @@
 package com.lumina.ui.screens
 
-import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,22 +37,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.selection.selectableGroup
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.SavedHost
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaExpressiveDialog
+import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
@@ -83,10 +82,13 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
     val state by viewModel.container.stateFlow.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    var query by remember { mutableStateOf("") }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<SavedHost?>(null) }
-    var pendingDelete by remember { mutableStateOf<SavedHost?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The dialogs re-resolve their host from the book, so only the id is saved.
+    val editing = editingHostId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -95,7 +97,10 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 title = { Text(stringResource(Res.string.ux_manage_computers)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, contentDescription = stringResource(Res.string.ab_back_cd))
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                            contentDescription = stringResource(Res.string.ab_back_cd),
+                        )
                     }
                 },
                 actions = {
@@ -171,8 +176,8 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                         SavedHostRow(
                             host = host,
                             onConnect = { viewModel.connectToSavedHost(host) },
-                            onEdit = { editing = host },
-                            onDelete = { pendingDelete = host },
+                            onEdit = { editingHostId = host.id },
+                            onDelete = { pendingDeleteId = host.id },
                         )
                     }
                 }
@@ -206,12 +211,12 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
             initialNotes = host.notes,
             initialColorHex = host.colorHex,
             hostIdEditable = false,
-            onDismiss = { editing = null },
+            onDismiss = { editingHostId = null },
             onConfirm = { _, name, platform, notes, color ->
                 viewModel.updateSavedHost(
                     host.copy(displayName = name, platform = platform, notes = notes, colorHex = color),
                 )
-                editing = null
+                editingHostId = null
             },
         )
     }
@@ -219,13 +224,13 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
     pendingDelete?.let { host ->
         LuminaExpressiveDialog(
             visible = true,
-            onDismiss = { pendingDelete = null },
+            onDismiss = { pendingDeleteId = null },
             title = stringResource(Res.string.ab_remove_title, host.displayName),
             confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
                 viewModel.removeFromAddressBook(host.id)
-                pendingDelete = null
+                pendingDeleteId = null
             },
         ) {
             Text(
@@ -273,7 +278,9 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
                 }
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
+                IconButton(onClick = {
+                    menuOpen = true
+                }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Edit computer") }, onClick = {
                         menuOpen = false
@@ -289,6 +296,12 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
     }
 }
 
+/** [Platform] saved through its enum name, so a choice outlives recomposition. */
+private val platformSaver = Saver<Platform, String>(
+    save = { it.name },
+    restore = { runCatching { Platform.valueOf(it) }.getOrDefault(Platform.WEB) },
+)
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AddressBookEntryDialog(
@@ -302,11 +315,11 @@ internal fun AddressBookEntryDialog(
     onDismiss: () -> Unit,
     onConfirm: (hostId: String, displayName: String, platform: Platform, notes: String, colorHex: String?) -> Unit,
 ) {
-    var hostId by remember(title) { mutableStateOf(initialHostId) }
-    var name by remember(title) { mutableStateOf(initialDisplayName) }
-    var notes by remember(title) { mutableStateOf(initialNotes) }
-    var platform by remember(title) { mutableStateOf(initialPlatform) }
-    var selectedColor by remember(title) {
+    var hostId by rememberSaveable(title) { mutableStateOf(initialHostId) }
+    var name by rememberSaveable(title) { mutableStateOf(initialDisplayName) }
+    var notes by rememberSaveable(title) { mutableStateOf(initialNotes) }
+    var platform by rememberSaveable(title, stateSaver = platformSaver) { mutableStateOf(initialPlatform) }
+    var selectedColor by rememberSaveable(title) {
         mutableStateOf(if (ADDRESS_BOOK_COLORS.any { it.hex == initialColorHex }) initialColorHex else null)
     }
 
@@ -363,7 +376,13 @@ internal fun AddressBookEntryDialog(
                             onClick = { platform = p },
                             modifier = Modifier.border(
                                 1.dp,
-                                if (p == platform) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                                if (p ==
+                                    platform
+                                ) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
                                 RoundedCornerShape(4.dp),
                             ),
                         ) {
@@ -375,7 +394,6 @@ internal fun AddressBookEntryDialog(
         }
     }
 }
-
 
 /** Parses a `#RRGGBB` / `#AARRGGBB` hex string to a Compose [Color]; null on malformed input. */
 private fun parseHexColor(hex: String): Color? {

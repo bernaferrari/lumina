@@ -1,5 +1,6 @@
 package com.lumina.engine.lifecycle
 
+import com.lumina.engine.quality.QualityLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,20 +47,14 @@ enum class CompanionVideoFailureCode {
 }
 
 /** A safe, typed failure summary. Do not put credentials or endpoints here. */
-data class CompanionVideoFailure(
-    val code: CompanionVideoFailureCode,
-    val recoverable: Boolean,
-)
+data class CompanionVideoFailure(val code: CompanionVideoFailureCode, val recoverable: Boolean)
 
 /**
  * A lease identifies both the connection attempt and the authorization epoch
  * that permitted it. Native callbacks and input must carry this lease back to
  * the coordinator before they are admitted.
  */
-data class CompanionVideoLease(
-    val connectionId: Long,
-    val authorizationEpoch: Long,
-)
+data class CompanionVideoLease(val connectionId: Long, val authorizationEpoch: Long)
 
 data class CompanionLifecycleStatus(
     val phase: CompanionLifecyclePhase = CompanionLifecyclePhase.STOPPED,
@@ -105,10 +100,7 @@ sealed interface CompanionVideoLifecycleEvent {
     data object StartCompanion : CompanionVideoLifecycleEvent
     data object StopCompanion : CompanionVideoLifecycleEvent
     data class CompanionConnected(val lease: CompanionVideoLease) : CompanionVideoLifecycleEvent
-    data class CompanionFailed(
-        val lease: CompanionVideoLease,
-        val failure: CompanionVideoFailure,
-    ) : CompanionVideoLifecycleEvent
+    data class CompanionFailed(val lease: CompanionVideoLease, val failure: CompanionVideoFailure) : CompanionVideoLifecycleEvent
     data class CompanionDenied(
         val lease: CompanionVideoLease,
         val failure: CompanionVideoFailure = CompanionVideoFailure(
@@ -122,10 +114,7 @@ sealed interface CompanionVideoLifecycleEvent {
     data object SurfaceAttached : CompanionVideoLifecycleEvent
     data object SurfaceDetached : CompanionVideoLifecycleEvent
     data class VideoConnected(val lease: CompanionVideoLease) : CompanionVideoLifecycleEvent
-    data class VideoFailed(
-        val lease: CompanionVideoLease,
-        val failure: CompanionVideoFailure,
-    ) : CompanionVideoLifecycleEvent
+    data class VideoFailed(val lease: CompanionVideoLease, val failure: CompanionVideoFailure) : CompanionVideoLifecycleEvent
     data class VideoDenied(
         val lease: CompanionVideoLease,
         val failure: CompanionVideoFailure = CompanionVideoFailure(
@@ -138,27 +127,18 @@ sealed interface CompanionVideoLifecycleEvent {
     data object AppForegrounded : CompanionVideoLifecycleEvent
 
     /** Changing the epoch invalidates all leases from the previous identity. */
-    data class AuthorizationChanged(
-        val epoch: Long,
-        val granted: Boolean,
-    ) : CompanionVideoLifecycleEvent
+    data class AuthorizationChanged(val epoch: Long, val granted: Boolean) : CompanionVideoLifecycleEvent
 
     data object Close : CompanionVideoLifecycleEvent
 }
 
 /** Effects are ordered. Execute them serially, off the UI thread. */
 sealed interface CompanionVideoLifecycleEffect {
-    data class ConnectCompanion(
-        val lease: CompanionVideoLease,
-        val attempt: Int,
-    ) : CompanionVideoLifecycleEffect
+    data class ConnectCompanion(val lease: CompanionVideoLease, val attempt: Int) : CompanionVideoLifecycleEffect
 
     data class DisconnectCompanion(val lease: CompanionVideoLease) : CompanionVideoLifecycleEffect
 
-    data class ConnectVideo(
-        val lease: CompanionVideoLease,
-        val attempt: Int,
-    ) : CompanionVideoLifecycleEffect
+    data class ConnectVideo(val lease: CompanionVideoLease, val attempt: Int) : CompanionVideoLifecycleEffect
 
     data class DisconnectVideo(val lease: CompanionVideoLease) : CompanionVideoLifecycleEffect
 }
@@ -177,44 +157,43 @@ data class CompanionVideoLifecycleTransition(
  * This keeps cleanup-before-replacement explicit without making the UI thread
  * responsible for native teardown.
  */
-class CompanionVideoLifecycleCoordinator(
-    initialState: CompanionVideoLifecycleState = CompanionVideoLifecycleState(),
-) {
+class CompanionVideoLifecycleCoordinator(initialState: CompanionVideoLifecycleState = CompanionVideoLifecycleState()) {
     private val mutableState = MutableStateFlow(initialState)
+    private val dispatchLock = QualityLock()
     private var nextConnectionId = initialState.maxLeaseId() + 1L
 
     val state: StateFlow<CompanionVideoLifecycleState> = mutableState.asStateFlow()
 
     /** Dispatches one event and returns the resulting state plus ordered effects. */
-    fun dispatch(event: CompanionVideoLifecycleEvent): CompanionVideoLifecycleTransition {
+    fun dispatch(event: CompanionVideoLifecycleEvent): CompanionVideoLifecycleTransition = dispatchLock.withLock {
         val current = state.value
         if (current.closed && event !is CompanionVideoLifecycleEvent.Close) {
-            return CompanionVideoLifecycleTransition(current)
+            CompanionVideoLifecycleTransition(current)
+        } else {
+            val effects = mutableListOf<CompanionVideoLifecycleEffect>()
+            val next = when (event) {
+                CompanionVideoLifecycleEvent.StartCompanion -> startCompanion(current, effects)
+                CompanionVideoLifecycleEvent.StopCompanion -> stopCompanion(current, effects)
+                is CompanionVideoLifecycleEvent.CompanionConnected -> companionConnected(current, event.lease, effects)
+                is CompanionVideoLifecycleEvent.CompanionFailed -> companionFailed(current, event.lease, event.failure, effects)
+                is CompanionVideoLifecycleEvent.CompanionDenied -> companionDenied(current, event.lease, event.failure, effects)
+
+                CompanionVideoLifecycleEvent.StartVideo -> startVideo(current, effects)
+                CompanionVideoLifecycleEvent.StopVideo -> stopVideo(current, effects)
+                CompanionVideoLifecycleEvent.SurfaceAttached -> surfaceAttached(current, effects)
+                CompanionVideoLifecycleEvent.SurfaceDetached -> surfaceDetached(current, effects)
+                is CompanionVideoLifecycleEvent.VideoConnected -> videoConnected(current, event.lease, effects)
+                is CompanionVideoLifecycleEvent.VideoFailed -> videoFailed(current, event.lease, event.failure, effects)
+                is CompanionVideoLifecycleEvent.VideoDenied -> videoDenied(current, event.lease, event.failure, effects)
+
+                CompanionVideoLifecycleEvent.AppBackgrounded -> background(current, effects)
+                CompanionVideoLifecycleEvent.AppForegrounded -> foreground(current, effects)
+                is CompanionVideoLifecycleEvent.AuthorizationChanged -> authorizationChanged(current, event, effects)
+                CompanionVideoLifecycleEvent.Close -> close(current, effects)
+            }
+            mutableState.value = next
+            CompanionVideoLifecycleTransition(next, effects.toList())
         }
-
-        val effects = mutableListOf<CompanionVideoLifecycleEffect>()
-        val next = when (event) {
-            CompanionVideoLifecycleEvent.StartCompanion -> startCompanion(current, effects)
-            CompanionVideoLifecycleEvent.StopCompanion -> stopCompanion(current, effects)
-            is CompanionVideoLifecycleEvent.CompanionConnected -> companionConnected(current, event.lease, effects)
-            is CompanionVideoLifecycleEvent.CompanionFailed -> companionFailed(current, event.lease, event.failure, effects)
-            is CompanionVideoLifecycleEvent.CompanionDenied -> companionDenied(current, event.lease, event.failure, effects)
-
-            CompanionVideoLifecycleEvent.StartVideo -> startVideo(current, effects)
-            CompanionVideoLifecycleEvent.StopVideo -> stopVideo(current, effects)
-            CompanionVideoLifecycleEvent.SurfaceAttached -> surfaceAttached(current, effects)
-            CompanionVideoLifecycleEvent.SurfaceDetached -> surfaceDetached(current, effects)
-            is CompanionVideoLifecycleEvent.VideoConnected -> videoConnected(current, event.lease, effects)
-            is CompanionVideoLifecycleEvent.VideoFailed -> videoFailed(current, event.lease, event.failure, effects)
-            is CompanionVideoLifecycleEvent.VideoDenied -> videoDenied(current, event.lease, event.failure, effects)
-
-            CompanionVideoLifecycleEvent.AppBackgrounded -> background(current, effects)
-            CompanionVideoLifecycleEvent.AppForegrounded -> foreground(current, effects)
-            is CompanionVideoLifecycleEvent.AuthorizationChanged -> authorizationChanged(current, event, effects)
-            CompanionVideoLifecycleEvent.Close -> close(current, effects)
-        }
-        mutableState.value = next
-        return CompanionVideoLifecycleTransition(next, effects.toList())
     }
 
     /** True only for the currently connected, authorized companion lease. */
@@ -380,7 +359,8 @@ class CompanionVideoLifecycleCoordinator(
         effects: MutableList<CompanionVideoLifecycleEffect>,
     ): CompanionVideoLifecycleState {
         val next = current.copy(surfaceAttached = true)
-        return if (next.videoRequested && next.video.phase == VideoLifecyclePhase.WAITING_FOR_SURFACE &&
+        return if (next.videoRequested &&
+            next.video.phase == VideoLifecyclePhase.WAITING_FOR_SURFACE &&
             next.visibility == CompanionVideoAppVisibility.FOREGROUND
         ) {
             beginVideoConnection(next, effects)
@@ -394,13 +374,17 @@ class CompanionVideoLifecycleCoordinator(
         effects: MutableList<CompanionVideoLifecycleEffect>,
     ): CompanionVideoLifecycleState {
         val next = current.copy(surfaceAttached = false)
-        return if (next.video.phase in setOf(VideoLifecyclePhase.CONNECTING, VideoLifecyclePhase.STREAMING, VideoLifecyclePhase.RECOVERING)) {
+        return if (next.video.phase in
+            setOf(VideoLifecyclePhase.CONNECTING, VideoLifecyclePhase.STREAMING, VideoLifecyclePhase.RECOVERING)
+        ) {
             next.video.lease?.let { effects += CompanionVideoLifecycleEffect.DisconnectVideo(it) }
-            next.copy(video = if (next.videoRequested) {
-                VideoLifecycleStatus(phase = VideoLifecyclePhase.WAITING_FOR_SURFACE)
-            } else {
-                VideoLifecycleStatus()
-            })
+            next.copy(
+                video = if (next.videoRequested) {
+                    VideoLifecycleStatus(phase = VideoLifecyclePhase.WAITING_FOR_SURFACE)
+                } else {
+                    VideoLifecycleStatus()
+                },
+            )
         } else {
             next
         }
@@ -583,13 +567,11 @@ class CompanionVideoLifecycleCoordinator(
     private fun newLease(current: CompanionVideoLifecycleState): CompanionVideoLease =
         CompanionVideoLease(nextConnectionId++, current.authorizationEpoch)
 
-    private fun authorizationFailure() =
-        CompanionVideoFailure(CompanionVideoFailureCode.AUTHORIZATION, recoverable = false)
+    private fun authorizationFailure() = CompanionVideoFailure(CompanionVideoFailureCode.AUTHORIZATION, recoverable = false)
 }
 
 private fun CompanionLifecycleStatus.owns(lease: CompanionVideoLease): Boolean = this.lease == lease
 
 private fun VideoLifecycleStatus.owns(lease: CompanionVideoLease): Boolean = this.lease == lease
 
-private fun CompanionVideoLifecycleState.maxLeaseId(): Long =
-    maxOf(companion.lease?.connectionId ?: 0L, video.lease?.connectionId ?: 0L)
+private fun CompanionVideoLifecycleState.maxLeaseId(): Long = maxOf(companion.lease?.connectionId ?: 0L, video.lease?.connectionId ?: 0L)

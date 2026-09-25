@@ -1,27 +1,23 @@
 package com.lumina.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,16 +27,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemotePointerMode
 
 private enum class SessionToolGroup(val title: String) {
@@ -136,40 +131,173 @@ fun LuminaSessionFloatingToolbar(
     val overflowActions =
         buildList {
             // Input
-            add(SessionOverflowAction(if (watchOnlyMode) "Enable control" else "View only", icons.Eye, watchOnlyMode, onToggleWatchOnly, group = SessionToolGroup.Input))
+            add(
+                SessionOverflowAction(
+                    if (watchOnlyMode) "Enable control" else "View only",
+                    icons.Eye,
+                    watchOnlyMode,
+                    onToggleWatchOnly,
+                    group = SessionToolGroup.Input,
+                ),
+            )
             // Pointer mode only changes how touch drives the cursor.
             if (com.lumina.ui.platform.prefersOnScreenKeyboard) {
-                add(SessionOverflowAction("Trackpad pointer", icons.Pointer, pointerMode == RemotePointerMode.TRACKPAD, onTogglePointerMode, group = SessionToolGroup.Input))
+                add(
+                    SessionOverflowAction(
+                        "Trackpad pointer",
+                        icons.Pointer,
+                        pointerMode == RemotePointerMode.TRACKPAD,
+                        onTogglePointerMode,
+                        group = SessionToolGroup.Input,
+                    ),
+                )
             }
             if (keyboardSupported) {
-                add(SessionOverflowAction("Keyboard", icons.Keyboard, keyboardVisible, onToggleKeyboard ?: {}, keyboardEnabled, keyboardDisabledReason, SessionToolGroup.Input))
+                add(
+                    SessionOverflowAction(
+                        "Keyboard",
+                        icons.Keyboard,
+                        keyboardVisible,
+                        onToggleKeyboard ?: {
+                        },
+                        keyboardEnabled,
+                        keyboardDisabledReason,
+                        SessionToolGroup.Input,
+                    ),
+                )
             }
             if (touchBarSupported) {
-                add(SessionOverflowAction("Touch Bar", icons.Command, touchBarVisible, onToggleTouchBar ?: {}, touchBarEnabled, touchBarDisabledReason, SessionToolGroup.Input))
+                add(
+                    SessionOverflowAction(
+                        "Touch Bar",
+                        icons.Command,
+                        touchBarVisible,
+                        onToggleTouchBar ?: {
+                        },
+                        touchBarEnabled,
+                        touchBarDisabledReason,
+                        SessionToolGroup.Input,
+                    ),
+                )
             }
-            add(SessionOverflowAction("Natural scrolling", icons.Scroll, reverseScroll, onToggleReverseScroll, group = SessionToolGroup.Input))
+            add(
+                SessionOverflowAction(
+                    "Natural scrolling",
+                    icons.Scroll,
+                    reverseScroll,
+                    onToggleReverseScroll,
+                    group = SessionToolGroup.Input,
+                ),
+            )
             // Screen
             // Only offer a display switch when there is another display to switch to.
-            if (displayCount > 1) add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
+            if (displayCount >
+                1
+            ) {
+                add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
+            }
             add(SessionOverflowAction("Screen size", icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
-            if (curtainSupported) add(SessionOverflowAction("Privacy curtain", icons.Curtain, curtainEnabled, onToggleCurtain, group = SessionToolGroup.Screen))
-            add(SessionOverflowAction("Screenshot", icons.Camera, onClick = onScreenshot, enabled = screenshotEnabled, disabledReason = screenshotDisabledReason, group = SessionToolGroup.Screen))
+            if (curtainSupported) {
+                add(
+                    SessionOverflowAction(
+                        "Privacy curtain",
+                        icons.Curtain,
+                        curtainEnabled,
+                        onToggleCurtain,
+                        group = SessionToolGroup.Screen,
+                    ),
+                )
+            }
+            add(
+                SessionOverflowAction(
+                    "Screenshot",
+                    icons.Camera,
+                    onClick = onScreenshot,
+                    enabled = screenshotEnabled,
+                    disabledReason = screenshotDisabledReason,
+                    group = SessionToolGroup.Screen,
+                ),
+            )
             if (recordingSupported && onToggleRecording != null) {
-                add(SessionOverflowAction("Record session", icons.Record, recordingEnabled, onToggleRecording, group = SessionToolGroup.Screen))
+                add(
+                    SessionOverflowAction(
+                        "Record session",
+                        icons.Record,
+                        recordingEnabled,
+                        onToggleRecording,
+                        group = SessionToolGroup.Screen,
+                    ),
+                )
             }
             if (audioSupported) {
-                add(SessionOverflowAction("Sound", if (audioEnabled) icons.Volume else icons.Mute, audioEnabled, onToggleAudio, group = SessionToolGroup.Screen))
+                add(
+                    SessionOverflowAction(
+                        "Sound",
+                        if (audioEnabled) icons.Volume else icons.Mute,
+                        audioEnabled,
+                        onToggleAudio,
+                        group = SessionToolGroup.Screen,
+                    ),
+                )
             }
             add(SessionOverflowAction("Whiteboard", icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
             // Files and sharing
-            add(SessionOverflowAction(fileTransferLabel, icons.Upload, onClick = onFileTransfer, enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason, group = SessionToolGroup.Files))
-            add(SessionOverflowAction("Remote files", icons.Folder, onClick = onRemoteFinder, enabled = remoteFinderEnabled, disabledReason = remoteFinderDisabledReason, group = SessionToolGroup.Files))
-            add(SessionOverflowAction(clipboardLabel, icons.Paste, onClick = onClipboard, enabled = clipboardEnabled, disabledReason = clipboardDisabledReason, group = SessionToolGroup.Files))
+            add(
+                SessionOverflowAction(
+                    fileTransferLabel,
+                    icons.Upload,
+                    onClick = onFileTransfer,
+                    enabled = fileTransferEnabled,
+                    disabledReason = fileTransferDisabledReason,
+                    group = SessionToolGroup.Files,
+                ),
+            )
+            add(
+                SessionOverflowAction(
+                    "Remote files",
+                    icons.Folder,
+                    onClick = onRemoteFinder,
+                    enabled = remoteFinderEnabled,
+                    disabledReason = remoteFinderDisabledReason,
+                    group = SessionToolGroup.Files,
+                ),
+            )
+            add(
+                SessionOverflowAction(
+                    clipboardLabel,
+                    icons.Paste,
+                    onClick = onClipboard,
+                    enabled = clipboardEnabled,
+                    disabledReason = clipboardDisabledReason,
+                    group = SessionToolGroup.Files,
+                ),
+            )
             add(SessionOverflowAction("Chat", icons.Chat, chatVisible, onChat, group = SessionToolGroup.Files))
-            if (collaborationSupported) add(SessionOverflowAction("Share control", icons.Users, collaborationEnabled, onToggleCollab, group = SessionToolGroup.Files))
+            if (collaborationSupported) {
+                add(
+                    SessionOverflowAction(
+                        "Share control",
+                        icons.Users,
+                        collaborationEnabled,
+                        onToggleCollab,
+                        group = SessionToolGroup.Files,
+                    ),
+                )
+            }
             // Advanced
             add(SessionOverflowAction("Switch sides", icons.Swap, onClick = onSwitchSides, group = SessionToolGroup.Advanced))
-            if (onTransferSession != null) add(SessionOverflowAction("Transfer session", icons.Send, onClick = onTransferSession, group = SessionToolGroup.Advanced))
+            if (onTransferSession !=
+                null
+            ) {
+                add(
+                    SessionOverflowAction(
+                        "Transfer session",
+                        icons.Send,
+                        onClick = onTransferSession,
+                        group = SessionToolGroup.Advanced,
+                    ),
+                )
+            }
             if (developerMode) {
                 add(SessionOverflowAction("Tunnels", icons.Key, onClick = onTunnels, group = SessionToolGroup.Advanced))
                 add(SessionOverflowAction("VPN tunnel", icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
@@ -182,78 +310,97 @@ fun LuminaSessionFloatingToolbar(
     if (placement == SessionToolbarPlacement.Header) {
         // Desktop: tools sit in the title bar so the remote screen keeps the whole window.
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            SessionHeaderTool(clipboardLabel, icons.Paste, onClipboard, enabled = clipboardEnabled, disabledReason = clipboardDisabledReason)
-            SessionHeaderTool(fileTransferLabel, icons.Upload, onFileTransfer, enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason)
-            SessionHeaderTool("Screenshot", icons.Camera, onScreenshot, enabled = screenshotEnabled, disabledReason = screenshotDisabledReason, showLabel = false)
+            SessionHeaderTool(
+                clipboardLabel,
+                icons.Paste,
+                onClipboard,
+                enabled = clipboardEnabled,
+                disabledReason = clipboardDisabledReason,
+            )
+            SessionHeaderTool(
+                fileTransferLabel,
+                icons.Upload,
+                onFileTransfer,
+                enabled = fileTransferEnabled,
+                disabledReason = fileTransferDisabledReason,
+            )
+            SessionHeaderTool(
+                "Screenshot",
+                icons.Camera,
+                onScreenshot,
+                enabled = screenshotEnabled,
+                disabledReason = screenshotDisabledReason,
+                showLabel = false,
+            )
             SessionHeaderTool("More", icons.More, { overflowOpen = true }, selected = overflowOpen)
         }
         if (overflowOpen) SessionToolsPanel(overflowActions, onDismiss = { overflowOpen = false })
         return
     }
     BoxWithConstraints(modifier.widthIn(max = 520.dp).fillMaxWidth()) {
-    // Wide docks put icon and label side by side; narrow ones stack them.
-    val inline = maxWidth >= 440.dp
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val divider: @Composable () -> Unit = {
-            Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
-        }
-        SessionDockAction(
-            label = pointerMode.label,
-            icon = icons.Pointer,
-            selected = pointerMode == RemotePointerMode.TRACKPAD,
-            onClick = onTogglePointerMode,
-            modifier = Modifier.weight(1f),
-            inline = inline,
-        )
-        divider()
-        if (keyboardSupported) {
+        // Wide docks put icon and label side by side; narrow ones stack them.
+        val inline = maxWidth >= 440.dp
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val divider: @Composable () -> Unit = {
+                Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
+            }
             SessionDockAction(
-                label = "Keyboard",
-                icon = icons.Keyboard,
-                selected = keyboardVisible,
-                onClick = onToggleKeyboard ?: {},
-                enabled = keyboardEnabled,
-                disabledReason = keyboardDisabledReason,
+                label = pointerMode.label,
+                icon = icons.Pointer,
+                selected = pointerMode == RemotePointerMode.TRACKPAD,
+                onClick = onTogglePointerMode,
                 modifier = Modifier.weight(1f),
                 inline = inline,
             )
-        } else {
+            divider()
+            if (keyboardSupported) {
+                SessionDockAction(
+                    label = "Keyboard",
+                    icon = icons.Keyboard,
+                    selected = keyboardVisible,
+                    onClick = onToggleKeyboard ?: {},
+                    enabled = keyboardEnabled,
+                    disabledReason = keyboardDisabledReason,
+                    modifier = Modifier.weight(1f),
+                    inline = inline,
+                )
+            } else {
+                SessionDockAction(
+                    label = "Files",
+                    icon = icons.Upload,
+                    onClick = onFileTransfer,
+                    enabled = fileTransferEnabled,
+                    disabledReason = fileTransferDisabledReason,
+                    modifier = Modifier.weight(1f),
+                    inline = inline,
+                )
+            }
+            divider()
             SessionDockAction(
-                label = "Files",
-                icon = icons.Upload,
-                onClick = onFileTransfer,
-                enabled = fileTransferEnabled,
-                disabledReason = fileTransferDisabledReason,
+                label = clipboardLabel,
+                icon = icons.Paste,
+                onClick = onClipboard,
+                enabled = clipboardEnabled,
+                disabledReason = clipboardDisabledReason,
+                modifier = Modifier.weight(1f),
+                inline = inline,
+            )
+            divider()
+            SessionDockAction(
+                label = "More",
+                icon = icons.More,
+                selected = overflowOpen,
+                onClick = { overflowOpen = true },
                 modifier = Modifier.weight(1f),
                 inline = inline,
             )
         }
-        divider()
-        SessionDockAction(
-            label = clipboardLabel,
-            icon = icons.Paste,
-            onClick = onClipboard,
-            enabled = clipboardEnabled,
-            disabledReason = clipboardDisabledReason,
-            modifier = Modifier.weight(1f),
-            inline = inline,
-        )
-        divider()
-        SessionDockAction(
-            label = "More",
-            icon = icons.More,
-            selected = overflowOpen,
-            onClick = { overflowOpen = true },
-            modifier = Modifier.weight(1f),
-            inline = inline,
-        )
-    }
     }
     if (overflowOpen) {
         SessionToolsPanel(overflowActions, onDismiss = { overflowOpen = false })
@@ -284,14 +431,20 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { left.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) } }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { right.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) } }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        left.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        right.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
+                    }
                 }
             } else {
                 groups.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
             }
             if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
-                LuminaDialogText("Ctrl+Alt+Enter toggles full screen. Ctrl+Alt+End sends Ctrl+Alt+Delete. Every other key goes to the remote computer.")
+                LuminaDialogText(
+                    "Ctrl+Alt+Enter toggles full screen. Ctrl+Alt+End sends Ctrl+Alt+Delete. Every other key goes to the remote computer.",
+                )
             }
         }
     }
@@ -337,11 +490,19 @@ private fun SessionToolGroupSection(group: SessionToolGroup, items: List<Session
                             },
                         )
                         if (!action.enabled && action.disabledReason != null) {
-                            Text(action.disabledReason, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                action.disabledReason,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     if (action.selected) {
-                        Text("On", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "On",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
@@ -377,7 +538,12 @@ private fun SessionDockAction(
         contentAlignment = Alignment.Center,
     ) {
         val text: @Composable () -> Unit = {
-            Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal), color = tint, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                color = tint,
+                maxLines = 1,
+            )
         }
         if (inline) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -385,7 +551,11 @@ private fun SessionDockAction(
                 text()
             }
         } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(vertical = 8.dp),
+            ) {
                 Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
                 text()
             }
@@ -439,6 +609,13 @@ private fun SessionHeaderToolBody(
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Icon(icon, null, Modifier.size(16.dp), tint = tint)
-        if (showLabel) Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal), color = tint, maxLines = 1)
+        if (showLabel) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
+                color = tint,
+                maxLines = 1,
+            )
+        }
     }
 }

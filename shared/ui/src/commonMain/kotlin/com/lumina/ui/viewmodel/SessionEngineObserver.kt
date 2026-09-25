@@ -15,6 +15,7 @@ import com.lumina.ui.platform.observeLocalClipboardChanges
 import com.lumina.ui.platform.writeClipboardContent
 import com.lumina.ui.platform.writeClipboardText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
@@ -48,7 +49,9 @@ internal class SessionEngineObserver(
         stopObserving()
         val parent = SupervisorJob(scope.coroutineContext[Job])
         observationJob = parent
-        val observationScope = CoroutineScope(scope.coroutineContext + parent)
+        // The observer owns its collectors on Default: the handed-in VM scope is
+        // Main-confined, and frame/metrics collection must not contend with UI work.
+        val observationScope = CoroutineScope(parent + Dispatchers.Default)
         observationScope.launch {
             protocolEngine.observeMetrics().collectLatest { metrics ->
                 onMetrics(metrics)
@@ -114,6 +117,23 @@ internal class SessionEngineObserver(
                 onChat(message)
             }
         }
+        observationScope.launch {
+            protocolEngine.observeConnectionEvents().collectLatest { event ->
+                onConnectionEvent(event)
+            }
+        }
+    }
+
+    /**
+     * Companion sessions subscribe to connection lifecycle events only — enough
+     * for Reconnecting/UnrecoverableError to reach the UI — while the video,
+     * clipboard and file-transfer flows stay unsubscribed.
+     */
+    fun observeConnectionEvents(protocolEngine: ProtocolEngine) {
+        stopObserving()
+        val parent = SupervisorJob(scope.coroutineContext[Job])
+        observationJob = parent
+        val observationScope = CoroutineScope(parent + Dispatchers.Default)
         observationScope.launch {
             protocolEngine.observeConnectionEvents().collectLatest { event ->
                 onConnectionEvent(event)

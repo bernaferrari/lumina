@@ -207,7 +207,11 @@ fun LuminaAddRdpMachineSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = portText.isNotEmpty() && port == null,
                 supportingText = {
-                    if (portText.isNotEmpty() && port == null) FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
+                    if (portText.isNotEmpty() &&
+                        port == null
+                    ) {
+                        FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -260,7 +264,11 @@ fun LuminaAddRdpMachineSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = sshPortText.isNotEmpty() && sshPort == null,
                     supportingText = {
-                        if (sshPortText.isNotEmpty() && sshPort == null) FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
+                        if (sshPortText.isNotEmpty() &&
+                            sshPort == null
+                        ) {
+                            FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -26,7 +26,8 @@ class UnifiedHomeLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.hasText(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
-    private fun SemanticsNode.hasLabel(value: String) = hasText(value) || config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+    private fun SemanticsNode.hasLabel(value: String) =
+        hasText(value) || config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
     private fun ImageComposeScene.click(label: String) =
         nodes().first { it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
             .config[SemanticsActions.OnClick].action!!.invoke()
@@ -75,14 +76,22 @@ class UnifiedHomeLayoutTest {
                     onAdd = { calls.add("add") },
                     onConnect = { calls.add(it.id) },
                     onSearch = { calls.add("search") },
-                    reachability = mapOf("field" to HostOnlineStatus("field", online = false, lastSeenEpochMs = System.currentTimeMillis() - 26 * 3_600_000L)),
+                    reachability = mapOf(
+                        "field" to HostOnlineStatus(
+                            "field",
+                            online = false,
+                            lastSeenEpochMs = System.currentTimeMillis() - 26 * 3_600_000L,
+                        ),
+                    ),
                     hasOtherComputers = true,
                     otherComputers = { divider ->
                         divider()
                         VncMachineRow(
                             VncMachine(id = "mini", name = "Mac mini", host = "192.168.1.20"),
                             onConnect = { calls.add("mini") },
-                            onWake = null, onEdit = {}, onRemove = {},
+                            onWake = null,
+                            onEdit = {},
+                            onRemove = {},
                             desktopLayout = desktopLayout,
                         )
                     },
@@ -124,7 +133,8 @@ class UnifiedHomeLayoutTest {
             val scene = scene(width, height, theme = "omarchy:gruvbox", scale = if (height == 700) 1.6f else 1f) { desktopLayout ->
                 OmarchyHome(
                     hosts = emptyList(),
-                    onAdd = { added++ }, onConnect = {},
+                    onAdd = { added++ },
+                    onConnect = {},
                     desktopLayout = desktopLayout,
                 )
             }
@@ -145,5 +155,4 @@ class UnifiedHomeLayoutTest {
             }
         }
     }
-
 }

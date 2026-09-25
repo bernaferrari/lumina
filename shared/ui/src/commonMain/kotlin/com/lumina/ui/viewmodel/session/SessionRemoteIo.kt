@@ -46,8 +46,10 @@ class SessionRemoteIo {
         entry: RemoteFileEntry,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle>? {
-        if (entry.isDirectory || !permissions.allowsFileTransfer()) return null
-        return engine?.downloadRemoteFile(entry.path)
+        if (entry.isDirectory) return Result.failure(IllegalArgumentException("Remote entry is a directory"))
+        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
+        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
+        return protocolEngine.downloadRemoteFile(entry.path)
     }
 
     suspend fun uploadToFinder(
@@ -56,11 +58,13 @@ class SessionRemoteIo {
         remoteDir: String?,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle>? {
-        if (localPath.isBlank() || !permissions.allowsFileTransfer()) return null
+        if (localPath.isBlank()) return Result.failure(IllegalArgumentException("No file selected"))
+        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
+        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
         return if (remoteDir != null) {
-            engine?.uploadFileToRemote(localPath, remoteDir)
+            protocolEngine.uploadFileToRemote(localPath, remoteDir)
         } else {
-            engine?.requestFileTransfer(
+            protocolEngine.requestFileTransfer(
                 FileTransferRequest(path = localPath, direction = TransferDirection.UPLOAD),
             )
         }

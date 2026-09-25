@@ -210,7 +210,15 @@ internal fun CompanionPreviewViewport(
                     enabled = if (live) true else !loading && sunshineState.phase != SunshineStreamPhase.CONNECTING,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Icon(if (live) com.lumina.ui.components.home.OmarchyHomeIcons.Stop else com.lumina.ui.components.home.OmarchyHomeIcons.Play, null, Modifier.size(18.dp))
+                    Icon(
+                        if (live) {
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Stop
+                        } else {
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Play
+                        },
+                        null,
+                        Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(4.dp))
                     Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
                 }

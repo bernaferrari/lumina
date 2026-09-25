@@ -37,8 +37,11 @@ internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (Tr
             },
             contentPadding = PaddingValues(start = 46.dp, end = 12.dp),
             trailingIcon = {
-                if (isSelected) Icon(OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                else Spacer(Modifier.size(16.dp))
+                if (isSelected) {
+                    Icon(OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Spacer(Modifier.size(16.dp))
+                }
             },
             onClick = { onSelect(preference) },
         )

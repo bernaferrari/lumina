@@ -7,9 +7,10 @@ use lumina_core::error::{LuminaError, Result};
 use crate::auth::encrypt_challenge;
 use crate::auth_ard::{authenticate_ard, SECURITY_ARD};
 use crate::encodings::{
-    decode_hextile, decode_rre, decode_tight_basic, decode_zrle, Framebuffer, CLIENT_ENCODINGS,
-    ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE, ENCODING_TIGHT,
-    ENCODING_ZRLE, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE, PSEUDO_EXTENDED_DESKTOP_SIZE,
+    decode_hextile, decode_rre, decode_tight, decode_zrle, read_pixel, Framebuffer,
+    CLIENT_ENCODINGS, ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE,
+    ENCODING_TIGHT, ENCODING_ZRLE, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE,
+    PSEUDO_EXTENDED_DESKTOP_SIZE,
 };
 use crate::extended_clipboard::{
     self, encode_image_provide, encode_text_provide, ExtendedClipboardData,
@@ -37,6 +38,16 @@ pub struct VncDisplay {
     pub name: String,
     pub primary: bool,
 }
+
+/// Upper bound for server-provided text (desktop name, clipboard, reason
+/// strings) checked before any allocation.
+const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+/// Upper bound for a single ZRLE compressed payload.
+const MAX_ZRLE_BYTES: usize = 512 * 1024 * 1024;
+/// Upper bound for cursor pixel data (pixels plus bitmask).
+const MAX_CURSOR_BYTES: usize = 64 * 1024 * 1024;
+/// Upper bound for RRE subrectangles in one rectangle.
+const MAX_RRE_SUBRECTS: usize = 1 << 20;
 
 #[derive(Debug, Clone)]
 pub struct CursorState {
@@ -132,7 +143,7 @@ impl VncClient {
                 pixel_format: PixelFormat::RGBA_32,
                 name: String::new(),
             },
-            framebuffer: Framebuffer::new(0, 0, PixelFormat::RGBA_32),
+            framebuffer: Framebuffer::new(0, 0, PixelFormat::RGBA_32)?,
             displays: Vec::new(),
             selected_display: 0,
             viewport_x: 0,
@@ -290,9 +301,15 @@ impl VncClient {
             for x in 0..width {
                 let src_y = self.viewport_y as usize + y;
                 let src_x = self.viewport_x as usize + x;
+                let out = (y * width + x) * 4;
+                if src_x >= self.framebuffer.width as usize
+                    || src_y >= self.framebuffer.height as usize
+                {
+                    // Viewport outside the framebuffer: leave the pixel black.
+                    continue;
+                }
                 let offset = src_y * stride + src_x * bpp;
                 let pixel = read_pixel(&self.framebuffer.data, offset, format);
-                let out = (y * width + x) * 4;
                 rgba[out] = pixel[0];
                 rgba[out + 1] = pixel[1];
                 rgba[out + 2] = pixel[2];
@@ -321,6 +338,11 @@ impl VncClient {
         let mut init = [0u8; 24];
         self.read_fully(&mut init)?;
         let name_length = crate::protocol::read_u32_be(&init, 20) as usize;
+        if name_length > MAX_TEXT_BYTES {
+            return Err(LuminaError::Other(format!(
+                "server name length {name_length} exceeds limit"
+            )));
+        }
         let mut name_bytes = vec![0u8; name_length];
         self.read_fully(&mut name_bytes)?;
         let mut payload = init.to_vec();
@@ -330,7 +352,7 @@ impl VncClient {
             self.server.width,
             self.server.height,
             self.server.pixel_format.clone(),
-        );
+        )?;
         self.viewport_w = self.server.width;
         self.viewport_h = self.server.height;
         self.displays = vec![VncDisplay {
@@ -468,6 +490,11 @@ impl VncClient {
         if length == 0 {
             return Ok("unknown".to_string());
         }
+        if length > MAX_TEXT_BYTES {
+            return Err(LuminaError::Other(format!(
+                "security reason length {length} exceeds limit"
+            )));
+        }
         let mut bytes = vec![0u8; length];
         self.read_fully(&mut bytes)?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
@@ -480,7 +507,7 @@ impl VncClient {
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        self.framebuffer.pixel_format = format;
+        self.framebuffer.set_pixel_format(format)?;
         Ok(())
     }
 
@@ -519,6 +546,15 @@ impl VncClient {
 
     fn decode_rectangle(&mut self, x: u16, y: u16, w: u16, h: u16, encoding: i32) -> Result<()> {
         match encoding {
+            ENCODING_RAW
+            | ENCODING_COPY_RECT
+            | ENCODING_RRE
+            | ENCODING_HEXTILE
+            | ENCODING_ZRLE
+            | ENCODING_TIGHT => self.validate_rect(x, y, w, h)?,
+            _ => {}
+        }
+        match encoding {
             ENCODING_RAW => {
                 let bytes = w as usize * h as usize * self.framebuffer.bpp();
                 let mut raw = vec![0u8; bytes];
@@ -537,6 +573,11 @@ impl VncClient {
                 let mut header = vec![0u8; 4 + bpp];
                 self.read_fully(&mut header)?;
                 let subrect_count = crate::protocol::read_u32_be(&header, 0) as usize;
+                if subrect_count > MAX_RRE_SUBRECTS {
+                    return Err(LuminaError::Other(format!(
+                        "RRE subrect count {subrect_count} exceeds limit"
+                    )));
+                }
                 let mut data = header;
                 data.reserve(subrect_count * (bpp + 8));
                 for _ in 0..subrect_count {
@@ -556,21 +597,23 @@ impl VncClient {
                 let mut len_buf = [0u8; 4];
                 self.read_fully(&mut len_buf)?;
                 let length = crate::protocol::read_u32_be(&len_buf, 0) as usize;
+                if length > MAX_ZRLE_BYTES {
+                    return Err(LuminaError::Other(format!(
+                        "ZRLE payload length {length} exceeds limit"
+                    )));
+                }
                 let mut data = vec![0u8; 4 + length];
                 data[..4].copy_from_slice(&len_buf);
                 self.read_fully(&mut data[4..])?;
                 decode_zrle(&mut self.framebuffer, x, y, w, h, &data)?;
             }
             ENCODING_TIGHT => {
-                let max = w as usize * h as usize * self.framebuffer.bpp() + 1024;
-                let mut data = vec![0u8; max];
-                self.read_fully(&mut data)?;
-                decode_tight_basic(&mut self.framebuffer, x, y, w, h, &data, 0)?;
+                decode_tight(&mut self.framebuffer, x, y, w, h, &mut self.stream)?;
             }
             PSEUDO_DESKTOP_SIZE => {
                 self.server.width = w;
                 self.server.height = h;
-                self.framebuffer.resize(w, h);
+                self.framebuffer.resize(w, h)?;
                 if self.displays.len() == 1 {
                     self.displays[0].width = w;
                     self.displays[0].height = h;
@@ -593,6 +636,20 @@ impl VncClient {
         Ok(())
     }
 
+    /// Rejects rectangles that do not fit inside the framebuffer before any
+    /// payload is read, so allocation sizes stay bounded by the framebuffer.
+    fn validate_rect(&self, x: u16, y: u16, w: u16, h: u16) -> Result<()> {
+        if x as u32 + w as u32 > self.framebuffer.width as u32
+            || y as u32 + h as u32 > self.framebuffer.height as u32
+        {
+            return Err(LuminaError::Other(format!(
+                "rectangle {x},{y} {w}x{h} exceeds framebuffer {}x{}",
+                self.framebuffer.width, self.framebuffer.height
+            )));
+        }
+        Ok(())
+    }
+
     fn decode_extended_desktop_size(&mut self, _w: u16, _h: u16) -> Result<()> {
         let mut header = [0u8; 4];
         self.read_fully(&mut header)?;
@@ -610,6 +667,11 @@ impl VncClient {
             let mut name_len_buf = [0u8; 4];
             self.read_fully(&mut name_len_buf)?;
             let name_len = crate::protocol::read_u32_be(&name_len_buf, 0) as usize;
+            if name_len > MAX_TEXT_BYTES {
+                return Err(LuminaError::Other(format!(
+                    "screen name length {name_len} exceeds limit"
+                )));
+            }
             let mut name_bytes = vec![0u8; name_len];
             if name_len > 0 {
                 self.read_fully(&mut name_bytes)?;
@@ -640,6 +702,28 @@ impl VncClient {
                 primary: true,
             });
         }
+
+        // Grow the framebuffer to the union of all screens so rectangles on
+        // any display stay in bounds (spec-friendlier than rejecting).
+        let union_w = self
+            .displays
+            .iter()
+            .map(|display| display.x as u32 + display.width as u32)
+            .max()
+            .unwrap_or(0);
+        let union_h = self
+            .displays
+            .iter()
+            .map(|display| display.y as u32 + display.height as u32)
+            .max()
+            .unwrap_or(0);
+        if union_w > 0 && union_h > 0 {
+            self.server.width = union_w.min(u16::MAX as u32) as u16;
+            self.server.height = union_h.min(u16::MAX as u32) as u16;
+            self.framebuffer.resize(self.server.width, self.server.height)?;
+            self.viewport_w = self.viewport_w.min(self.server.width);
+            self.viewport_h = self.viewport_h.min(self.server.height);
+        }
         if let Some(primary) = self.displays.iter().position(|display| display.primary) {
             self.select_display(primary)?;
         }
@@ -663,6 +747,11 @@ impl VncClient {
             return Ok(None);
         }
         if length > 0 {
+            if length as usize > MAX_TEXT_BYTES {
+                return Err(LuminaError::Other(format!(
+                    "cut text length {length} exceeds limit"
+                )));
+            }
             let mut bytes = vec![0u8; length as usize];
             self.read_fully(&mut bytes)?;
             return Ok(Some(ExtendedClipboardData {
@@ -671,6 +760,11 @@ impl VncClient {
             }));
         }
         let size = length.unsigned_abs() as usize;
+        if size > MAX_TEXT_BYTES {
+            return Err(LuminaError::Other(format!(
+                "cut text length {size} exceeds limit"
+            )));
+        }
         let mut bytes = vec![0u8; size];
         self.read_fully(&mut bytes)?;
         extended_clipboard::parse_server_cut_text(length, &bytes)
@@ -748,6 +842,11 @@ impl VncClient {
         let pixel_bytes = w as usize * h as usize * bpp;
         let mask_stride = (w as usize).div_ceil(8);
         let mask_bytes = mask_stride * h as usize;
+        if pixel_bytes + mask_bytes > MAX_CURSOR_BYTES {
+            return Err(LuminaError::Other(format!(
+                "cursor {w}x{h} exceeds limit"
+            )));
+        }
         let mut pixels = vec![0u8; pixel_bytes];
         self.read_fully(&mut pixels)?;
         let mut mask = vec![0u8; mask_bytes];
@@ -908,43 +1007,127 @@ fn write_pixel_format(out: &mut [u8], format: &PixelFormat) {
     out[12] = format.blue_shift;
 }
 
-fn read_pixel(data: &[u8], offset: usize, format: &PixelFormat) -> [u8; 3] {
-    let value = match format.bits_per_pixel {
-        32 => {
-            if format.big_endian {
-                crate::protocol::read_u32_be(data, offset)
-            } else {
-                u32::from_le_bytes([
-                    data[offset],
-                    data[offset + 1],
-                    data[offset + 2],
-                    data[offset + 3],
-                ])
-            }
-        }
-        16 => crate::protocol::read_u16_be(data, offset) as u32,
-        8 => data[offset] as u32,
-        _ => 0,
-    };
-    let r = scale_channel(
-        (value >> format.red_shift) & format.red_max as u32,
-        format.red_max,
-    );
-    let g = scale_channel(
-        (value >> format.green_shift) & format.green_max as u32,
-        format.green_max,
-    );
-    let b = scale_channel(
-        (value >> format.blue_shift) & format.blue_max as u32,
-        format.blue_max,
-    );
-    [r, g, b]
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
 
-fn scale_channel(value: u32, max: u16) -> u8 {
-    if max == 0 {
-        0
-    } else {
-        ((value * 255) / max as u32).min(255) as u8
+    /// Builds a client around a loopback socket pair so rect decoding can be
+    /// exercised against crafted server bytes without a real server.
+    fn loopback_client(width: u16, height: u16) -> (VncClient, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_end = TcpStream::connect(addr).unwrap();
+        let client_end = listener.accept().unwrap().0;
+        let client = VncClient {
+            stream: VncTransport::Tcp(client_end),
+            tls_host: "test".to_string(),
+            server: ServerInfo {
+                width,
+                height,
+                pixel_format: PixelFormat::RGBA_32,
+                name: "test".to_string(),
+            },
+            framebuffer: Framebuffer::new(width, height, PixelFormat::RGBA_32).unwrap(),
+            displays: Vec::new(),
+            selected_display: 0,
+            viewport_x: 0,
+            viewport_y: 0,
+            viewport_w: width,
+            viewport_h: height,
+            cursor: None,
+            extended_clipboard_enabled: false,
+            peer_fingerprint: None,
+        };
+        (client, server_end)
+    }
+
+    fn send(server_end: &mut TcpStream, bytes: &[u8]) {
+        server_end.write_all(bytes).unwrap();
+        server_end.flush().unwrap();
+    }
+
+    #[test]
+    fn raw_rect_oversized_rejected() {
+        let (mut client, _server_end) = loopback_client(100, 100);
+        let error = client
+            .decode_rectangle(0, 0, 200, 200, ENCODING_RAW)
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds framebuffer"));
+    }
+
+    #[test]
+    fn zrle_length_bomb_rejected() {
+        let (mut client, mut server_end) = loopback_client(64, 64);
+        send(&mut server_end, &0x2000_0001u32.to_be_bytes());
+        let error = client
+            .decode_rectangle(0, 0, 64, 64, ENCODING_ZRLE)
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds limit"));
+    }
+
+    #[test]
+    fn rre_subrect_bomb_rejected() {
+        let (mut client, mut server_end) = loopback_client(64, 64);
+        let header = (MAX_RRE_SUBRECTS + 1) as u32;
+        let mut bytes = header.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        send(&mut server_end, &bytes);
+        let error = client
+            .decode_rectangle(0, 0, 64, 64, ENCODING_RRE)
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds limit"));
+    }
+
+    #[test]
+    fn cut_text_oversize_rejected() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        let mut header = [0u8; 7];
+        header[3..7].copy_from_slice(&0x0500_0000u32.to_be_bytes());
+        send(&mut server_end, &header);
+        let error = client.read_server_cut_text().unwrap_err();
+        assert!(error.to_string().contains("exceeds limit"));
+    }
+
+    #[test]
+    fn cursor_oversize_rejected() {
+        let (mut client, _server_end) = loopback_client(4, 4);
+        let error = client
+            .decode_rectangle(0, 0, 65535, 65535, PSEUDO_CURSOR)
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds limit"));
+    }
+
+    #[test]
+    fn set_pixel_format_reallocates_framebuffer() {
+        let (mut client, _server_end) = loopback_client(3, 2);
+        let rgba16 = PixelFormat {
+            bits_per_pixel: 16,
+            ..PixelFormat::RGBA_32
+        };
+        client.set_pixel_format(rgba16).unwrap();
+        assert_eq!(client.framebuffer.data.len(), 3 * 2 * 2);
+        client.set_pixel_format(PixelFormat::RGBA_32).unwrap();
+        assert_eq!(client.framebuffer.data.len(), 3 * 2 * 4);
+    }
+
+    #[test]
+    fn tight_minimal_rect_roundtrip() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        let mut tpixes = Vec::new();
+        for index in 0..4u8 * 4 {
+            tpixes.extend_from_slice(&[index, 0x40, 0x80]);
+        }
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(&tpixes).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut message = vec![0x00u8];
+        message.push(compressed.len() as u8); // compact length, single byte
+        message.extend_from_slice(&compressed);
+        send(&mut server_end, &message);
+        client.decode_rectangle(0, 0, 4, 4, ENCODING_TIGHT).unwrap();
+        assert_eq!(&client.framebuffer.data[0..4], &[0x80, 0x40, 0, 0xFF]);
+        assert_eq!(&client.framebuffer.data[4..8], &[0x80, 0x40, 1, 0xFF]);
     }
 }

@@ -3,20 +3,9 @@ package com.lumina.engine.audio
 import com.lumina.engine.quality.QualityLock
 
 /** A decoded Sunshine Opus packet ready for timestamp-aware playback. */
-data class SunshineAudioPacket(
-    val sequence: Int,
-    val rtpTimestamp: Long,
-    val sampleRate: Int,
-    val channels: Int,
-    val pcmS16le: ByteArray,
-)
+data class SunshineAudioPacket(val sequence: Int, val rtpTimestamp: Long, val sampleRate: Int, val channels: Int, val pcmS16le: ByteArray)
 
-data class SunshineAudioBufferStats(
-    val queuedPackets: Int,
-    val queuedBytes: Int,
-    val droppedPackets: Long,
-    val deliveredPackets: Long,
-)
+data class SunshineAudioBufferStats(val queuedPackets: Int, val queuedBytes: Int, val droppedPackets: Long, val deliveredPackets: Long)
 
 /**
  * Small timestamp-paced queue for Sunshine audio.
@@ -33,11 +22,7 @@ class SunshineAudioJitterBuffer(
     private val maxPacketBytes: Int = 48 * 1024,
     private val startupLatencyUs: Long = 20_000,
 ) {
-    private data class Entry(
-        val extendedTimestamp: Long,
-        val packet: SunshineAudioPacket,
-        val bytes: Int,
-    )
+    private data class Entry(val extendedTimestamp: Long, val packet: SunshineAudioPacket, val bytes: Int)
 
     private val queue = mutableListOf<Entry>()
     private var queuedBytes = 0
@@ -82,7 +67,8 @@ class SunshineAudioJitterBuffer(
         // RTP timestamps are the media identity here. Reject duplicate or
         // already-consumed packets; sequence numbers can legitimately wrap.
         if (queue.any { it.extendedTimestamp == extendedTimestamp } ||
-            lastDeliveredTimestamp?.let { extendedTimestamp <= it } == true) {
+            lastDeliveredTimestamp?.let { extendedTimestamp <= it } == true
+        ) {
             droppedPackets++
             return@withLock false
         }

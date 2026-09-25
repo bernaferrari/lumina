@@ -56,7 +56,12 @@ class HyprlandSessionTest {
     @Test fun paletteFindsWindowsWorkspacesActionsAndShortcuts() {
         val entries = companionPaletteEntries(snapshot)
         assertEquals(DesktopCompanionAction("focus_window", "0x3"), filterPalette(entries, "signal").first().action)
-        assertEquals(DesktopCompanionAction("workspace", "2"), filterPalette(entries, "code").first { it.kind == PaletteKind.Workspace }.action)
+        assertEquals(
+            DesktopCompanionAction("workspace", "2"),
+            filterPalette(entries, "code").first {
+                it.kind == PaletteKind.Workspace
+            }.action,
+        )
         val nord = filterPalette(entries, "nord").single()
         assertEquals("Style › Theme", nord.detail)
         assertEquals(DesktopCompanionAction("shortcut", "semantic:fullscreen"), filterPalette(entries, "full").single().action)
@@ -74,7 +79,11 @@ class HyprlandSessionTest {
         assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x5B, true), chord.first())
         assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x0D, true), chord[1])
         assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x5B, false), chord.last())
-        assertEquals(null, filterPalette(companionPaletteEntries(snapshot), "odd key").single().chord, "Unknown keys are shown, not pressed")
+        assertEquals(
+            null,
+            filterPalette(companionPaletteEntries(snapshot), "odd key").single().chord,
+            "Unknown keys are shown, not pressed",
+        )
         assertEquals(0x70, hyprlandKeyCode("F1"))
         assertEquals(0x42, hyprlandKeyCode("b"))
         assertEquals(0xAF, hyprlandKeyCode("XF86AudioRaiseVolume"))
@@ -83,20 +92,46 @@ class HyprlandSessionTest {
     @Test fun workspaceStepsWrapAroundTheExistingOnes() {
         assertEquals(4, adjacentWorkspace(snapshot, 1))
         assertEquals(1, adjacentWorkspace(snapshot, -1))
-        assertEquals(1, adjacentWorkspace(snapshot.copy(workspaces = snapshot.workspaces.map { if (it.id == 4) it.copy(active = true) else it.copy(active = false) }), 1))
+        assertEquals(
+            1,
+            adjacentWorkspace(
+                snapshot.copy(
+                    workspaces = snapshot.workspaces.map {
+                        if (it.id ==
+                            4
+                        ) {
+                            it.copy(active = true)
+                        } else {
+                            it.copy(active = false)
+                        }
+                    },
+                ),
+                1,
+            ),
+        )
         assertEquals(null, adjacentWorkspace(null, 1))
     }
 
     private fun swipe(dx: Float, dy: Float = 0f): List<SunshineGestureEvent> {
         val events = mutableListOf<SunshineGestureEvent>()
         val scene = ImageComposeScene(400, 400, Density(1f)) {
-            Box(Modifier.fillMaxSize().sunshineGestures(SunshinePointerMode.Trackpad, Size(400f, 400f), Size(800f, 400f), SunshineViewportTransform(), onInput = events::add))
+            Box(
+                Modifier.fillMaxSize().sunshineGestures(
+                    SunshinePointerMode.Trackpad,
+                    Size(400f, 400f),
+                    Size(800f, 400f),
+                    SunshineViewportTransform(),
+                    onInput = events::add,
+                ),
+            )
         }
         try {
             Snapshot.sendApplyNotifications()
             scene.render()
             fun fingers(type: PointerEventType, shift: Offset, pressed: Boolean, count: Int, time: Long) {
-                val points = (0 until count).map { ComposeScenePointer(PointerId(it.toLong()), Offset(150f + it * 40f, 200f) + shift, pressed, PointerType.Touch) }
+                val points = (0 until count).map {
+                    ComposeScenePointer(PointerId(it.toLong()), Offset(150f + it * 40f, 200f) + shift, pressed, PointerType.Touch)
+                }
                 scene.sendPointerEvent(eventType = type, pointers = points, timeMillis = time)
                 scene.render(time * 1_000_000)
             }
@@ -113,7 +148,10 @@ class HyprlandSessionTest {
 
     @Test fun threeFingerSwipeChangesWorkspaceAndNeverClicks() {
         val left = swipe(-120f)
-        assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.WorkspaceSwipe(1)), left.filterIsInstance<SunshineGestureEvent.WorkspaceSwipe>())
+        assertEquals(
+            listOf<SunshineGestureEvent>(SunshineGestureEvent.WorkspaceSwipe(1)),
+            left.filterIsInstance<SunshineGestureEvent.WorkspaceSwipe>(),
+        )
         assertTrue(left.none { it is SunshineGestureEvent.Button || it is SunshineGestureEvent.Scroll })
         assertEquals(SunshineGestureEvent.WorkspaceSwipe(-1), swipe(120f).filterIsInstance<SunshineGestureEvent.WorkspaceSwipe>().single())
         assertTrue(swipe(20f, 120f).none { it is SunshineGestureEvent.WorkspaceSwipe }, "A vertical swipe is not a workspace change")

@@ -121,8 +121,11 @@ experimental and not native-handshake parity.
 - HTTP signaling on `:8080` (axum + rustls TLS); device registry backed by **rusqlite**.
 - On register, issues a **9-digit device ID** + one-time password; stores only the
   **scrypt hash** of the password — never plaintext.
-- Brokers WebRTC SDP/ICE (`/v1/webrtc/signal`), serves STUN/TURN bootstrap
-  (`GET /v1/bootstrap`), rate-limits, and serves the static web app + PWA manifest.
+- Brokers WebRTC SDP/ICE (`/v1/webrtc/signal`, cursor-based role-tagged ICE trickle),
+  serves STUN/TURN bootstrap (`GET /v1/bootstrap` and the auth-gated
+  `GET /v1/webrtc/ice` for mid-session credential refresh), rate-limits, and
+  serves the static web app + PWA manifest behind standard hardening headers
+  (nosniff/DENY/CSP; HSTS when the relay terminates TLS).
 - **Cannot decrypt media**: it never holds the session credential.
 
 ### Credential storage (`:shared:domain`)

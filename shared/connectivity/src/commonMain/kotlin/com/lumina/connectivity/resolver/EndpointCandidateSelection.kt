@@ -21,10 +21,7 @@ enum class EndpointAddressFamily {
 }
 
 /** The host identity remains independent from whichever address wins selection. */
-data class PinnedEndpointIdentity(
-    val hostId: String,
-    val certificateB64: String?,
-) {
+data class PinnedEndpointIdentity(val hostId: String, val certificateB64: String?) {
     init {
         require(hostId.isNotBlank()) { "hostId must not be blank" }
         require(certificateB64 == null || certificateB64.isNotBlank()) {
@@ -90,9 +87,7 @@ fun endpointCandidates(
     }
 
 /** A bounded attempt budget. The connector owns each individual socket/DNS timeout. */
-data class EndpointConnectionBudget(
-    val maxAttempts: Int,
-) {
+data class EndpointConnectionBudget(val maxAttempts: Int) {
     init {
         require(maxAttempts > 0) { "maxAttempts must be greater than zero" }
     }
@@ -108,17 +103,11 @@ enum class EndpointAttemptFailureKind {
     IDENTITY_MISMATCH,
 }
 
-data class EndpointAttemptFailure(
-    val kind: EndpointAttemptFailureKind,
-    val detail: String? = null,
-)
+data class EndpointAttemptFailure(val kind: EndpointAttemptFailureKind, val detail: String? = null)
 
 /** The network boundary is deliberately injectable; this helper never opens a socket itself. */
 fun interface EndpointCandidateConnector {
-    suspend fun attempt(
-        candidate: EndpointCandidate,
-        pinnedIdentity: PinnedEndpointIdentity?,
-    ): EndpointAttemptResult
+    suspend fun attempt(candidate: EndpointCandidate, pinnedIdentity: PinnedEndpointIdentity?): EndpointAttemptResult
 }
 
 sealed interface EndpointAttemptResult {
@@ -128,10 +117,7 @@ sealed interface EndpointAttemptResult {
     data class Failed(val failure: EndpointAttemptFailure) : EndpointAttemptResult
 }
 
-data class EndpointAttempt(
-    val candidate: EndpointCandidate,
-    val result: EndpointAttemptResult,
-)
+data class EndpointAttempt(val candidate: EndpointCandidate, val result: EndpointAttemptResult)
 
 enum class EndpointSelectionFailureKind {
     NO_ELIGIBLE_CANDIDATES,
@@ -170,10 +156,7 @@ sealed interface EndpointSelectionOutcome {
         )
     }
 
-    data class Rejected(
-        val failure: EndpointSelectionFailure,
-        val attempts: List<EndpointAttempt>,
-    ) : EndpointSelectionOutcome
+    data class Rejected(val failure: EndpointSelectionFailure, val attempts: List<EndpointAttempt>) : EndpointSelectionOutcome
 }
 
 /**
@@ -181,9 +164,7 @@ sealed interface EndpointSelectionOutcome {
  * address, but a pinned-identity failure is terminal: no address is accepted by downgrading to
  * an unverified connection.
  */
-class EndpointCandidateSelector(
-    private val connector: EndpointCandidateConnector,
-) {
+class EndpointCandidateSelector(private val connector: EndpointCandidateConnector) {
     suspend fun select(
         candidates: List<EndpointCandidate>,
         pinnedIdentity: PinnedEndpointIdentity?,
@@ -254,10 +235,9 @@ class EndpointCandidateSelector(
     }
 }
 
-private fun List<EndpointAttempt>.lastFailure(): EndpointAttemptFailure? =
-    lastOrNull()?.result.let { result ->
-        (result as? EndpointAttemptResult.Failed)?.failure
-    }
+private fun List<EndpointAttempt>.lastFailure(): EndpointAttemptFailure? = lastOrNull()?.result.let { result ->
+    (result as? EndpointAttemptResult.Failed)?.failure
+}
 
 private fun List<EndpointAttempt>.toFailure(): EndpointSelectionFailure {
     val failures = mapNotNull { attempt ->
@@ -293,7 +273,8 @@ private fun String.toAddressFamily(): EndpointAddressFamily = when {
 
 private fun isIpv4Literal(value: String): Boolean {
     val octets = value.split('.')
-    return octets.size == 4 && octets.all { octet ->
-        octet.isNotEmpty() && octet.all { it in '0'..'9' } && octet.toIntOrNull() in 0..255
-    }
+    return octets.size == 4 &&
+        octets.all { octet ->
+            octet.isNotEmpty() && octet.all { it in '0'..'9' } && octet.toIntOrNull() in 0..255
+        }
 }

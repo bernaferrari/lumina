@@ -21,7 +21,12 @@ internal class SunshineSurfaceDecoder(codec: VideoCodec, private val surface: Su
             release()
             val created = AndroidMediaCodecSupport.openDecoder(mime, packet.width, packet.height)
             try {
-                created.configure(AndroidMediaCodecSupport.createLowLatencyDecodeFormat(mime, packet.width, packet.height), surface, null, 0)
+                created.configure(
+                    AndroidMediaCodecSupport.createLowLatencyDecodeFormat(mime, packet.width, packet.height),
+                    surface,
+                    null,
+                    0,
+                )
                 created.start()
                 decoder = created
                 width = packet.width
@@ -45,7 +50,13 @@ internal class SunshineSurfaceDecoder(codec: VideoCodec, private val surface: Su
         check(packet.payload.size <= buffer.capacity()) { "Encoded frame exceeds decoder capacity" }
         buffer.clear()
         buffer.put(packet.payload)
-        active.queueInputBuffer(input, 0, packet.payload.size, packet.timestampUs, if (packet.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        active.queueInputBuffer(
+            input,
+            0,
+            packet.payload.size,
+            packet.timestampUs,
+            if (packet.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0,
+        )
         return frames + drain(active)
     }
 
@@ -64,7 +75,8 @@ internal class SunshineSurfaceDecoder(codec: VideoCodec, private val surface: Su
                 else -> {
                     // Surface decoders may report a zero-sized buffer; the output
                     // index still identifies a displayable frame, unlike codec config.
-                    val render = surface.isValid && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 &&
+                    val render = surface.isValid &&
+                        info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 &&
                         !(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0 && info.size == 0)
                     active.releaseOutputBuffer(index, render)
                     if (render) frames += 1

@@ -168,7 +168,8 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
         .map(to_lumina_display)
         .collect::<Vec<_>>();
     let (control_sender, control_receiver) = control_stream.into_split();
-    let control = Arc::new(Mutex::new(control_sender));
+    // Async-mutex seam (see engine::send_control_message).
+    let control = Arc::new(tokio::sync::Mutex::new(control_sender));
 
     let mut state = ENGINE.lock();
     // A disconnect that raced the handshake must win: never publish into a

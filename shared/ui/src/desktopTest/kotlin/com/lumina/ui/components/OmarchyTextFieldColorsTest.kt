@@ -24,10 +24,16 @@ class OmarchyTextFieldColorsTest {
             try {
                 scene.render(System.nanoTime())
                 val colors = assertNotNull(actual)
-                assertTrue(contrastRatio(colors.unfocusedIndicatorColor, colors.unfocusedContainerColor) >= 3f, "${theme.id}: idle boundary")
+                assertTrue(
+                    contrastRatio(colors.unfocusedIndicatorColor, colors.unfocusedContainerColor) >= 3f,
+                    "${theme.id}: idle boundary",
+                )
                 assertTrue(contrastRatio(colors.focusedIndicatorColor, colors.focusedContainerColor) >= 3f, "${theme.id}: focus boundary")
                 assertTrue(contrastRatio(colors.unfocusedTextColor, colors.unfocusedContainerColor) >= 4.5f, "${theme.id}: text")
-                assertTrue(contrastRatio(colors.unfocusedPlaceholderColor, colors.unfocusedContainerColor) >= 4.5f, "${theme.id}: placeholder")
+                assertTrue(
+                    contrastRatio(colors.unfocusedPlaceholderColor, colors.unfocusedContainerColor) >= 4.5f,
+                    "${theme.id}: placeholder",
+                )
                 assertTrue(colors.unfocusedIndicatorColor.alpha == 1f, "${theme.id}: control border must not fade into the container")
             } finally {
                 scene.close()

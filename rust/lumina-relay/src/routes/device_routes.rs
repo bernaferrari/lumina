@@ -22,7 +22,7 @@ use crate::store::ReregisterResult;
 use crate::util::{
     bearer_token, client_ip, device_online, device_token_matches, hash_viewer_ip,
     ice_servers_for_user, now_epoch, rate_limited, relay_endpoint, resolve_authed_device,
-    touch_session,
+    touch_session_unless_ghost,
 };
 
 use super::{record_session_log, PeerAddr};
@@ -269,18 +269,37 @@ pub(in crate::routes) async fn connect_device(
     // active session and the viewer asked to queue, hold it in the FIFO queue
     // instead of opening a second session. The host reads the queue through
     // GET /v1/devices/{id}/queue; the head is promoted when a session ends.
-    if body.queue && state.max_queue_size > 0 {
-        let has_active = state
-            .ephemeral
-            .read()
-            .sessions
-            .values()
-            .any(|dev| dev == &device.id);
-        if has_active {
+    // The has_active check, the queue-push, and the session-open below share
+    // ONE ephemeral write lock, so two racing connects can never both observe
+    // "no active session" and dodge the queue. Password rotation awaits an
+    // off-thread hasher, so it runs after admission and rolls the freshly
+    // opened session back on failure — the queue decision and the ephemeral
+    // maps stay atomic either way.
+    let wants_queue = body.queue && state.max_queue_size > 0;
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    let agreed = body
+        .transport
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "WEBRTC".into());
+    enum Admission {
+        Opened,
+        Queued {
+            viewer_id: String,
+            token: String,
+            position: usize,
+            estimated: u64,
+        },
+    }
+    let admission = {
+        let mut e = state.ephemeral.write();
+        let has_active = e.sessions.values().any(|dev| dev == &device.id);
+        if wants_queue && has_active {
             let cap = state.max_queue_size;
-            let mut e = state.ephemeral.write();
             let queue = e.viewer_queues.entry(device.id.clone()).or_default();
             if queue.len() >= cap {
+                drop(e);
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(json!({ "status": "full", "error": "connection queue is full" })),
@@ -291,44 +310,74 @@ pub(in crate::routes) async fn connect_device(
             let vtoken = uuid::Uuid::new_v4().to_string();
             let position = queue.len() + 1;
             let estimated = position as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC;
-            let agreed = body
-                .transport
-                .clone()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "WEBRTC".into());
             queue.push(QueuedViewer {
                 viewer_id: viewer_id.clone(),
                 token: vtoken.clone(),
                 queued_at: now_epoch(),
-                transport: agreed,
+                transport: agreed.clone(),
                 viewer_ip_hash: hash_viewer_ip(&client_ip(&headers, peer.0)),
             });
             drop(e);
-            tracing::info!(
-                "viewer queued for device {} at position {position} (queue {}/{cap})",
-                device.id,
-                position
-            );
-            return (
-                StatusCode::OK,
-                Json(json!({
-                    "status": "queued",
-                    "viewerId": viewer_id,
-                    "token": vtoken,
-                    "position": position,
-                    "estimatedWaitSeconds": estimated,
-                })),
-            )
-                .into_response();
+            Admission::Queued {
+                viewer_id,
+                token: vtoken,
+                position,
+                estimated,
+            }
+        } else {
+            let now = now_epoch();
+            // Open the session across every ephemeral map in one transactional write.
+            e.session_transports
+                .insert(session_id.clone(), agreed.clone());
+            e.sessions.insert(session_id.clone(), device.id.clone());
+            e.session_tokens.insert(session_id.clone(), token.clone());
+            e.session_activity.insert(session_id.clone(), now);
+            e.session_created.insert(session_id.clone(), now);
+            Admission::Opened
         }
+    };
+    if let Admission::Queued {
+        viewer_id,
+        token: vtoken,
+        position,
+        estimated,
+    } = admission
+    {
+        let cap = state.max_queue_size;
+        tracing::info!(
+            "viewer queued for device {} at position {position} (queue {}/{cap})",
+            device.id,
+            position
+        );
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "status": "queued",
+                "viewerId": viewer_id,
+                "token": vtoken,
+                "position": position,
+                "estimatedWaitSeconds": estimated,
+            })),
+        )
+            .into_response();
     }
     // Optional per-session password rotation (?rotate_password=true): mint a
     // fresh random password, invalidate the old hash immediately, and surface
-    // the new plaintext once. Run after every auth gate so only a holder of the
-    // current credential can rotate it.
+    // the new plaintext once. Runs after every auth gate so only a holder of
+    // the current credential can rotate it. Only a viewer that was actually
+    // admitted to a session reaches this point — a queued viewer never
+    // rotates (and never loses) the password.
     let rotated_password = if query.rotate_password.unwrap_or(false) {
         let fresh = generate_password();
         let Some(fresh_hash) = hash_password_off_thread(fresh.clone()).await else {
+            // Roll the just-opened ephemeral session back so the failed
+            // request leaves no phantom session behind.
+            let mut e = state.ephemeral.write();
+            e.sessions.remove(&session_id);
+            e.session_tokens.remove(&session_id);
+            e.session_transports.remove(&session_id);
+            e.session_activity.remove(&session_id);
+            e.session_created.remove(&session_id);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": "password hashing worker failed" })),
@@ -347,21 +396,6 @@ pub(in crate::routes) async fn connect_device(
     } else {
         None
     };
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
-    let agreed = body
-        .transport
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "WEBRTC".into());
-    {
-        // Open the session across every ephemeral map in one transactional write.
-        let mut e = state.ephemeral.write();
-        e.session_transports
-            .insert(session_id.clone(), agreed.clone());
-        e.sessions.insert(session_id.clone(), device.id.clone());
-        e.session_tokens.insert(session_id.clone(), token.clone());
-        e.session_activity.insert(session_id.clone(), now_epoch());
-    }
     state
         .store
         .insert_session(&session_id, &device.id, &token, &agreed, now_epoch());
@@ -526,7 +560,7 @@ pub(in crate::routes) async fn pending_session(
         let sessions: Vec<Value> = entries
             .iter()
             .map(|(sid, tok)| {
-                touch_session(&state, sid);
+                touch_session_unless_ghost(&state, sid);
                 pending_session_payload(&state, &headers, sid, tok, &device)
             })
             .collect();
@@ -562,7 +596,7 @@ pub(in crate::routes) async fn pending_session(
         )
             .into_response();
     };
-    touch_session(&state, &session_id);
+    touch_session_unless_ghost(&state, &session_id);
     let payload = pending_session_payload(&state, &headers, &session_id, &session_token, &device);
     (StatusCode::OK, Json(payload)).into_response()
 }

@@ -52,7 +52,8 @@ fun main() = application {
                         )
                     } else {
                         SessionControlDeck(
-                            true, snapshot, false, null, false, {}, {}, {}, { action ->
+                            true, snapshot, false, null, false, onRefresh = {
+                            }, onDismiss = {}, onDisconnect = {}, onInvokeAction = { action ->
                                 status = "Requested ${action.type}: ${action.target} (simulated acknowledgement)"
                                 when (action.type) {
                                     "focus_window" -> {

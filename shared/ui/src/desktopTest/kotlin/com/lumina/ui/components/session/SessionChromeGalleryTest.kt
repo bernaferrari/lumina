@@ -3,8 +3,8 @@ package com.lumina.ui.components.session
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -20,10 +20,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.components.LuminaSessionFloatingToolbar
 import com.lumina.ui.components.SessionToolbarPlacement
-import androidx.compose.runtime.Composable
-import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
@@ -46,7 +45,14 @@ class SessionChromeGalleryTest {
                             drawRect(Color(0xFF16161E), Offset(0f, 0f), Size(size.width, 26f))
                             drawRect(Color(0xFF24283B), Offset(40f, 80f), Size(size.width * 0.55f, size.height * 0.7f))
                             drawRect(Color(0xFF24283B), Offset(size.width * 0.6f, 80f), Size(size.width * 0.36f, size.height * 0.34f))
-                            drawRect(Color(0xFF24283B), Offset(size.width * 0.6f, size.height * 0.48f), Size(size.width * 0.36f, size.height * 0.3f))
+                            drawRect(
+                                Color(0xFF24283B),
+                                Offset(size.width * 0.6f, size.height * 0.48f),
+                                Size(
+                                    size.width * 0.36f,
+                                    size.height * 0.3f,
+                                ),
+                            )
                         }
                         val desktop = width >= 840
                         val tools: @Composable (SessionToolbarPlacement, Modifier) -> Unit = { placement, modifier ->

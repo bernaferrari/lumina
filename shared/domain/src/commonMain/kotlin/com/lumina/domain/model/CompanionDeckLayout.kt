@@ -5,11 +5,7 @@ package com.lumina.domain.model
  * deck. The persisted value is the stable [id], not the enum name, so labels
  * can change without invalidating saved host preferences.
  */
-enum class CompanionDeckLayout(
-    val id: String,
-    val label: String,
-    val requestedColumns: Int?,
-) {
+enum class CompanionDeckLayout(val id: String, val label: String, val requestedColumns: Int?) {
     AUTO("auto", "Automatic", null),
     ONE_COLUMN("one_column", "1 column", 1),
     TWO_COLUMNS("two_columns", "2 columns", 2),
@@ -20,8 +16,7 @@ enum class CompanionDeckLayout(
         val choices: List<CompanionDeckLayout> = entries.toList()
 
         /** Unknown, malformed, or future values fail closed to the safe default. */
-        fun fromId(id: String?): CompanionDeckLayout =
-            entries.firstOrNull { it.id == id?.trim() } ?: AUTO
+        fun fromId(id: String?): CompanionDeckLayout = entries.firstOrNull { it.id == id?.trim() } ?: AUTO
     }
 }
 

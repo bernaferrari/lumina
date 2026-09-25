@@ -58,10 +58,12 @@ internal object IosPlatformRustBridge {
 
     fun vncConnectConfig(options: VncConnectOptions) {
         IosFfiInterop.runBool("vncConnectConfig") { errorPtr ->
-            bridge.vncConnectWithConfigWithEndpoint(options.endpoint, options.password, options.username, options.authMode,
+            bridge.vncConnectWithConfigWithEndpoint(
+                options.endpoint, options.password, options.username, options.authMode,
                 options.sshTunnel?.host, options.sshTunnel?.port?.toUInt() ?: 0u, options.sshTunnel?.username,
                 options.sshTunnel?.password, options.sshTunnel?.privateKeyPath, options.sshTunnel?.remoteHost,
-                options.sshTunnel?.remotePort?.toUInt() ?: 0u, options.useTls, options.pinnedFingerprint, errorPtr)
+                options.sshTunnel?.remotePort?.toUInt() ?: 0u, options.useTls, options.pinnedFingerprint, errorPtr,
+            )
         }
     }
 
@@ -243,9 +245,11 @@ internal object IosPlatformRustBridge {
 
     fun rdpConnectConfig(options: RdpConnectOptions) {
         IosFfiInterop.runBool("rdpConnectConfig") { errorPtr ->
-            bridge.rdpConnectWithConfigWithHost(options.host, options.port.toUShort(), options.username,
+            bridge.rdpConnectWithConfigWithHost(
+                options.host, options.port.toUShort(), options.username,
                 options.password, options.domain, options.width.toUShort(), options.height.toUShort(),
-                options.pinnedFingerprint, errorPtr)
+                options.pinnedFingerprint, errorPtr,
+            )
         }
     }
 

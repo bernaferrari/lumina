@@ -13,14 +13,15 @@ import com.lumina.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Lumina native engine — QUIC or MoQT video via Rust (`connect()` dispatches on agreed transport).
@@ -34,12 +35,22 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
-    private val _fileProgress = MutableSharedFlow<FileTransferProgress>(extraBufferCapacity = 4)
+    private val _fileProgress = MutableSharedFlow<FileTransferProgress>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private val _collabCursors = MutableSharedFlow<CollaboratorCursor>(extraBufferCapacity = 16)
-    private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 8)
+    private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 64)
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
-    private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
+    private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
+
+    /**
+     * True between a successful [bridge.connect] and the matching teardown in [disconnect].
+     * Distinct from [isConnected] so a half-open session (connected natively, pump registration
+     * failed) is still torn down while [disconnect] stays idempotent for callers.
+     */
+    private var nativeSessionOpen = false
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
@@ -87,7 +98,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                     certPath = hostCertPath?.let(::resolveHostCertPath),
                 ).let { serialized ->
                     val fields = kotlinx.serialization.json.Json.parseToJsonElement(serialized) as kotlinx.serialization.json.JsonObject
-                    kotlinx.serialization.json.JsonObject(fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode))).toString()
+                    kotlinx.serialization.json.JsonObject(
+                        fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode)),
+                    ).toString()
                 },
             )
             // Prove knowledge of the shared E2EE credential during the Rust-side
@@ -96,6 +109,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             bridge.setSessionCredential(session.e2eeCredential)
             bridge.connect()
         }
+        nativeSessionOpen = true
         try {
             bridge.startControlPump(
                 clipboardTextCallback = { text ->
@@ -110,7 +124,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
                 fileProgressCallback = { id, transferred, total ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _fileProgress.tryEmit(
+                        emitFileProgress(
                             FileTransferProgress(
                                 transferId = id,
                                 bytesTransferred = transferred,
@@ -134,7 +148,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
                 collabParticipantCallback = { id, name, joined ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _collabParticipants.tryEmit(
+                        emitCollabParticipant(
                             CollaboratorParticipant(
                                 participantId = id,
                                 name = name,
@@ -157,7 +171,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
                 chatCallback = { text, fromHost, timestampUs ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _chat.tryEmit(
+                        emitChat(
                             ChatMessage(
                                 text = text,
                                 fromHost = fromHost,
@@ -168,17 +182,19 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
             )
 
-            if (!companionMode) bridge.startFramePump { frame ->
-                connectionGeneration.publishIfCurrent(generation) {
-                    _videoFrames.tryEmit(
-                        VideoFrame(
-                            width = frame.width,
-                            height = frame.height,
-                            timestampUs = frame.timestampUs,
-                            data = frame.data,
-                            stride = frame.stride,
-                        ),
-                    )
+            if (!companionMode) {
+                bridge.startFramePump { frame ->
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _videoFrames.tryEmit(
+                            VideoFrame(
+                                width = frame.width,
+                                height = frame.height,
+                                timestampUs = frame.timestampUs,
+                                data = frame.data,
+                                stride = frame.stride,
+                            ),
+                        )
+                    }
                 }
             }
             bridge.startMetricsPump { metrics ->
@@ -225,14 +241,39 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        if (!isConnected && !nativeSessionOpen) return@runCatching
         // Retire the token before touching the native bridge. Native callbacks
         // may race with teardown, and must not publish into the next session.
         connectionGeneration.retire()
-        bridge.stopAudio()
-        bridge.disconnect()
+        // Observable state is cleared FIRST so racing callbacks observe a
+        // disconnected engine while the native teardown below runs.
         isConnected = false
         _displays.value = emptyList()
+        _metrics.value = StreamMetrics()
         latestDesktopSnapshot = null
+        runCatching { bridge.stopAudio() }
+            .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
+        runCatching { bridge.disconnect() }
+            .onFailure { println("WARN [LuminaProtocolEngine] disconnect failed during disconnect: ${it.message}") }
+        nativeSessionOpen = false
+    }
+
+    private fun emitFileProgress(progress: FileTransferProgress) {
+        if (!_fileProgress.tryEmit(progress)) {
+            println("WARN [LuminaProtocolEngine] Dropped file progress event for ${progress.transferId}")
+        }
+    }
+
+    private fun emitCollabParticipant(participant: CollaboratorParticipant) {
+        if (!_collabParticipants.tryEmit(participant)) {
+            println("WARN [LuminaProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
+        }
+    }
+
+    private fun emitChat(message: ChatMessage) {
+        if (!_chat.tryEmit(message)) {
+            println("WARN [LuminaProtocolEngine] Dropped chat message event")
+        }
     }
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
@@ -397,10 +438,9 @@ internal class ConnectionGenerationGuard {
 }
 
 /** Never fall back to another identity when a supplied pairing certificate is invalid. */
-internal fun connectionCertificatePath(
-    certificate: String?,
-    configuredPath: String?,
-    stage: (String) -> String?,
-): String? = if (certificate != null) {
-    requireNotNull(stage(certificate)) { "Could not stage paired host certificate" }
-} else configuredPath
+internal fun connectionCertificatePath(certificate: String?, configuredPath: String?, stage: (String) -> String?): String? =
+    if (certificate != null) {
+        requireNotNull(stage(certificate)) { "Could not stage paired host certificate" }
+    } else {
+        configuredPath
+    }

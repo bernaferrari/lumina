@@ -4,6 +4,7 @@ import { performNativeClientHandshake } from "./native-handshake.js";
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
 const CONTROL_OPEN_TIMEOUT_MS = 15_000;
+const CONTROL_BUFFER_LOW_THRESHOLD = 1_048_576; // 1 MiB SCTP backpressure threshold
 
 function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
@@ -38,16 +39,66 @@ async function postSignal(signalingUrl, envelope) {
   }
 }
 
-async function pollSignal(signalingUrl, sessionId, token, role) {
+async function pollSignal(signalingUrl, sessionId, token, role, since = 0) {
   const url = new URL(`${signalingUrl}/v1/webrtc/signal`);
   url.searchParams.set("sessionId", sessionId);
   url.searchParams.set("role", role);
+  if (since > 0) url.searchParams.set("since", String(since));
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (response.status === 204 || response.status === 404) return null;
   if (!response.ok) return null;
   return response.json();
+}
+
+/**
+ * Fetch fresh ICE servers from the relay (`GET {relayBase}/v1/webrtc/ice`)
+ * using the same bearer auth header as every other authenticated relay call.
+ * Response shape: `{ iceServers: [...] }`.
+ *
+ * @param {string} relayEndpoint Relay base URL.
+ * @param {string} token Relay session token.
+ * @returns {Promise<unknown[] | null>} The refreshed ICE server list, or `null`.
+ */
+export async function fetchIceServers(relayEndpoint, token) {
+  const base = signalingRoot(relayEndpoint);
+  const response = await fetch(`${base}/v1/webrtc/ice`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`ICE server refresh failed (${response.status})`);
+  }
+  const data = await response.json();
+  return Array.isArray(data.iceServers) ? data.iceServers : null;
+}
+
+/**
+ * Map a signaling role string to a peer side: `"viewer"` (offerer) or
+ * `"host"` (answerer). Returns `null` for unknown/absent roles.
+ *
+ * @param {unknown} role
+ * @returns {"viewer" | "host" | null}
+ */
+export function iceRoleSide(role) {
+  const value = String(role ?? "").toLowerCase();
+  if (["host", "answerer", "answer", "device"].includes(value)) return "host";
+  if (["viewer", "offerer", "offer", "client"].includes(value)) return "viewer";
+  return null;
+}
+
+/**
+ * Should a polled ICE entry be applied locally? Entries that name a side must
+ * be the OPPOSITE of ours (the relay room echoes our own candidates back);
+ * legacy entries without a role are always applied.
+ *
+ * @param {{ role?: unknown }} entry Polled signaling entry.
+ * @param {"viewer" | "host"} localSide Our side of the session.
+ * @returns {boolean}
+ */
+export function isApplicableIceEntry(entry, localSide) {
+  const side = iceRoleSide(entry?.role);
+  return side == null || side !== localSide;
 }
 
 export class LuminaWebRtcViewer {
@@ -111,6 +162,8 @@ export class LuminaWebRtcViewer {
     this._handshakeActive = false;
     /** @type {ReturnType<typeof setTimeout> | null} */
     this._iceRefreshTimer = null;
+    /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
+    this._iceCursor = 0;
   }
 
   async connect() {
@@ -298,11 +351,16 @@ export class LuminaWebRtcViewer {
       }
     }
 
-    const ice = await pollSignal(this.signalingUrl, this.sessionId, this.token, "ice");
+    const ice = await pollSignal(this.signalingUrl, this.sessionId, this.token, "ice", this._iceCursor);
     const candidates = ice?.candidates;
     if (Array.isArray(candidates)) {
       for (const entry of candidates) {
         if (!entry?.candidate) continue;
+        // Track the newest server timestamp so later polls only fetch new rows.
+        const ts = Number(entry.ts);
+        if (Number.isFinite(ts) && ts > this._iceCursor) this._iceCursor = ts;
+        // Only apply the peer's candidates — the room echoes ours back.
+        if (!isApplicableIceEntry(entry, "viewer")) continue;
         try {
           await this.pc.addIceCandidate({
             candidate: entry.candidate,
@@ -356,6 +414,45 @@ export class LuminaWebRtcViewer {
   sendControl(buffer) {
     if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
     this.controlChannel.send(buffer);
+    return true;
+  }
+
+  /**
+   * Send a control frame, waiting first for SCTP backpressure to drain so
+   * bulk transfers (file chunks) cannot balloon `bufferedAmount` without bound.
+   * Resolves early (with `false`) when the channel closed mid-transfer.
+   *
+   * @param {ArrayBuffer} buffer
+   * @returns {Promise<boolean>}
+   */
+  async sendControlWithBackpressure(buffer) {
+    const channel = this.controlChannel;
+    if (!channel || channel.readyState !== "open") return false;
+    if (channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
+      if (typeof channel.bufferedAmountLowThreshold === "number" && typeof channel.addEventListener === "function") {
+        channel.bufferedAmountLowThreshold = CONTROL_BUFFER_LOW_THRESHOLD;
+        await new Promise((resolve) => {
+          const finish = () => {
+            channel.removeEventListener("bufferedamountlow", onLow);
+            channel.removeEventListener("close", onStateChange);
+            resolve();
+          };
+          const onLow = () => finish();
+          const onStateChange = () => {
+            if (channel.readyState !== "open") finish();
+          };
+          channel.addEventListener("bufferedamountlow", onLow);
+          channel.addEventListener("close", onStateChange);
+        });
+      } else {
+        // No bufferedamountlow support — poll with a small await delay.
+        while (channel.readyState === "open" && channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+    }
+    if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
+    channel.send(buffer);
     return true;
   }
 
@@ -418,8 +515,15 @@ export class LuminaWebRtcViewer {
   disconnect() {
     this.closed = true;
     this._handshakeActive = false;
+    // Resolve (not merely drop) any pending handshake/control-open waiters —
+    // otherwise connect() awaits a promise that can never settle after the
+    // waiter fields were nulled, hanging the caller forever.
+    const handshakeWaiter = this._handshakeWaiter;
     this._handshakeWaiter = null;
+    handshakeWaiter?.(null);
+    const controlOpenResolve = this._controlOpenResolve;
     this._controlOpenResolve = null;
+    controlOpenResolve?.(null);
     if (this._iceRefreshTimer != null) {
       clearTimeout(this._iceRefreshTimer);
       this._iceRefreshTimer = null;

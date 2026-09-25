@@ -40,6 +40,10 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
 
     fun attachOutputSurface(surface: Surface) {
         runOnCodecThread {
+            // Re-attaching the same surface must not recreate the codec: the
+            // presentation layer re-attaches on recomposition, and every
+            // release/recreate drops in-flight frames.
+            if (outputSurface === surface) return@runOnCodecThread
             outputSurface = surface
             releaseCodecLocked()
         }
@@ -230,7 +234,9 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
     private fun Image.toRgbaFrame(width: Int, height: Int, timestampUs: Long): RustVideoFrame? {
         if (format != ImageFormat.YUV_420_888) return null
         val needed = width * height * 4
-        val rgba = rgbaScratch?.takeIf { it.size == needed } ?: ByteArray(needed).also { rgbaScratch = it }
+        // Grow-only scratch: a resolution drop must not force a realloc when
+        // the stream flips back up again.
+        val rgba = rgbaScratch?.takeIf { it.size >= needed } ?: ByteArray(needed).also { rgbaScratch = it }
         val planes = planes
         val yBuffer = planes[0].buffer
         val uBuffer = planes[1].buffer
@@ -239,14 +245,18 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
         val uvRowStride = planes[1].rowStride
         val uvPixelStride = planes[1].pixelStride
 
+        // Row-wise conversion: hoisted row bases and a per-pair chroma
+        // advance instead of per-pixel division/multiplication.
         var rgbaOffset = 0
+        var yRowBase = 0
+        var uvRowBase = 0
         for (row in 0 until height) {
+            var chroma = uvRowBase
+            var half = 0
             for (col in 0 until width) {
-                val yIndex = row * yRowStride + col
-                val uvIndex = (row / 2) * uvRowStride + (col / 2) * uvPixelStride
-                val y = (yBuffer.get(yIndex).toInt() and 0xFF) - 16
-                val u = (uBuffer.get(uvIndex).toInt() and 0xFF) - 128
-                val v = (vBuffer.get(uvIndex).toInt() and 0xFF) - 128
+                val y = (yBuffer.get(yRowBase + col).toInt() and 0xFF) - 16
+                val u = (uBuffer.get(chroma).toInt() and 0xFF) - 128
+                val v = (vBuffer.get(chroma).toInt() and 0xFF) - 128
                 val r = clamp((298 * y + 409 * v + 128) shr 8)
                 val g = clamp((298 * y - 100 * u - 208 * v + 128) shr 8)
                 val b = clamp((298 * y + 516 * u + 128) shr 8)
@@ -254,13 +264,22 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
                 rgba[rgbaOffset++] = g.toByte()
                 rgba[rgbaOffset++] = b.toByte()
                 rgba[rgbaOffset++] = 0xFF.toByte()
+                if (++half == 2) {
+                    half = 0
+                    chroma += uvPixelStride
+                }
             }
+            yRowBase += yRowStride
+            if (row and 1 == 1) uvRowBase += uvRowStride
         }
+        // Downstream holds frames past the next decode (SharedFlow emission
+        // plus async compose rendering), so the handed-off buffer must be
+        // owned: exactly one copy here, never an alias of the scratch.
         return RustVideoFrame(
             width = width,
             height = height,
             timestampUs = timestampUs,
-            data = rgba.copyOf(),
+            data = rgba.copyOf(needed),
             stride = width * 4,
         )
     }

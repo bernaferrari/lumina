@@ -45,6 +45,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -53,6 +54,7 @@ import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.syntax.Syntax
 import kotlin.time.Clock
 
 @Factory
@@ -122,7 +124,7 @@ class HomeViewModel(
             }
         }
         scope.launch {
-            configRepository.observeConfig().collectLatest { config ->
+            configRepository.observeConfig().collect { config ->
                 intent {
                     reduce {
                         state.copy(
@@ -174,11 +176,9 @@ class HomeViewModel(
             val lastHostId = config.viewer.lastConnectedHostId
             if (config.app.autoConnectEnabled && !lastHostId.isNullOrBlank() && !autoConnectAttempted) {
                 autoConnectAttempted = true
-                try {
-                    connectivity.discoverHosts()
-                } catch (_: Exception) {
-                    // Registry may still resolve via Tailscale or saved endpoints.
-                }
+                // Discovery failures are reported into state, not thrown; the registry
+                // may still resolve the host via Tailscale or saved endpoints.
+                intent { refreshDiscovery(showErrors = false, force = true) }.join()
                 attemptAutoConnect(lastHostId, config.viewer.lastConnectedHostName)
                 return@launch
             }
@@ -189,8 +189,20 @@ class HomeViewModel(
         }
     }
 
-    fun discoverHosts(showErrors: Boolean = true, localOnly: Boolean = false) = intent {
-        if (state.isDiscovering) return@intent
+    /**
+     * Single guarded entry for discovery scans. Background refreshes
+     * ([force] = false) respect an in-flight scan; user-initiated refreshes force
+     * a new scan, which supersedes any stale one inside the connectivity layer
+     * instead of waiting for it. Host lists themselves are owned by the
+     * observeHosts collector — this only flips isDiscovering and the status
+     * messages around the scan.
+     */
+    private suspend fun Syntax<HomeState, HomeSideEffect>.refreshDiscovery(
+        showErrors: Boolean,
+        localOnly: Boolean = false,
+        force: Boolean = false,
+    ) {
+        if (!force && state.isDiscovering) return
         interactionLogger.action("screen.home", "hosts.discover")
         reduce { state.copy(isDiscovering = true, discoveryError = null, statusMessage = "Looking for your computers…") }
         try {
@@ -204,12 +216,7 @@ class HomeViewModel(
                     hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
                     else -> ""
                 }
-            reduce {
-                state.withDiscoveredHosts(hosts).copy(
-                    isDiscovering = false,
-                    statusMessage = message,
-                )
-            }
+            reduce { state.copy(isDiscovering = false, statusMessage = message) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -226,15 +233,19 @@ class HomeViewModel(
         }
     }
 
+    fun discoverHosts(showErrors: Boolean = true, localOnly: Boolean = false) = intent {
+        // A user-visible scan forces a fresh generation; background scans yield to one.
+        refreshDiscovery(showErrors = showErrors, localOnly = localOnly, force = showErrors)
+    }
+
     fun enableTailscale() = intent {
         connectivity
             .enableTailscale()
             .onSuccess {
                 homeSettings.setTailscaleEnabled(true)
-                val hosts = connectivity.discoverHosts()
-                hostPreviewStore.warmCache(hosts.map { it.id })
+                refreshDiscovery(showErrors = false, force = true)
                 reduce {
-                    state.withDiscoveredHosts(hosts).copy(
+                    state.copy(
                         tailscaleActive = true,
                         settings = state.settings.copy(tailscaleEnabled = true),
                         statusMessage = "Tailscale is on — you can connect from anywhere.",
@@ -252,7 +263,6 @@ class HomeViewModel(
                 postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn't available on this device."))
             }
     }
-
 
     fun onReturnedFromSession() = intent {
         interactionLogger.lifecycle("returned_from_session")
@@ -324,10 +334,12 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.ShowMessage("Set a relay URL in Settings first."))
             return@intent
         }
+        reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTING) }
         try {
             val conn = homeConnect.connectWithSupportCode(relayUrl, trimmed)
             postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
         } catch (e: Exception) {
+            reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
             postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Invalid or expired code"))
         }
     }
@@ -406,7 +418,11 @@ class HomeViewModel(
 
     /**
      * Rotates this device's relay password via `?rotate_password=true`, persists
-     * the new credential, and surfaces it once. Returns the new plaintext
+     * the new credential, and surfaces it once. The rotation runs under
+     * [RelayDevicePresence]'s registration mutex so a concurrent register/refresh
+     * cannot race the invalidated credential, and the new password is persisted
+     * (with retries) before this returns — the server already invalidated the old
+     * one, so losing the new one means re-registering. Returns the new plaintext
      * password, or null on failure (an error side effect is posted in that case).
      */
     suspend fun rotateHostPassword(): String? {
@@ -419,18 +435,59 @@ class HomeViewModel(
             return null
         }
         return try {
-            val newPassword = relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
-            configRepository.updateConfig { current ->
-                current.copy(
-                    connectivity = current.connectivity.copy(relayDevicePassword = newPassword),
-                )
+            val newPassword = relayPresence.withRegistration {
+                relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
             }
-            intent { reduce { state.copy(relayDevicePassword = newPassword) } }
-            newPassword
+            if (!persistRotatedPassword(newPassword)) {
+                intent {
+                    reduce {
+                        state.copy(
+                            relayError = "password rotated but not saved — re-register required",
+                        )
+                    }
+                    postSideEffect(
+                        HomeSideEffect.ShowMessage(
+                            "Password rotated but not saved — open Settings and re-register this device with the relay.",
+                        ),
+                    )
+                }
+                null
+            } else {
+                intent { reduce { state.copy(relayDevicePassword = newPassword) } }
+                newPassword
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn't rotate password.")) }
             null
         }
+    }
+
+    /**
+     * The relay invalidated the old password the moment it answered the rotate, so
+     * the new one must be durable before [rotateHostPassword] returns. Retries the
+     * persist a bounded number of times; false means the credential is lost and the
+     * device must re-register.
+     */
+    private suspend fun persistRotatedPassword(newPassword: String): Boolean {
+        repeat(ROTATION_PERSIST_ATTEMPTS) { attempt ->
+            try {
+                configRepository.updateConfig { current ->
+                    current.copy(
+                        connectivity = current.connectivity.copy(relayDevicePassword = newPassword),
+                    )
+                }
+                return true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (attempt + 1 < ROTATION_PERSIST_ATTEMPTS) {
+                    delay(ROTATION_PERSIST_RETRY_DELAY_MS)
+                }
+            }
+        }
+        return false
     }
 
     /** Opens the share-invitation dialog and generates a fresh deep link from this device's relay registration. */
@@ -1130,3 +1187,7 @@ class HomeViewModel(
             .toList()
     }
 }
+
+private const val ROTATION_PERSIST_ATTEMPTS = 3
+
+private const val ROTATION_PERSIST_RETRY_DELAY_MS = 250L

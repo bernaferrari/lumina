@@ -3,9 +3,10 @@ use lumina_core::control::{
     MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_START,
 };
-use lumina_core::file_browser::{resolve_download_file, DirListPayload};
+use lumina_core::file_browser::{open_download_file, DirListPayload};
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
+    FileChunker,
 };
 use lumina_crypto::{password_video_key, Decryptor, Encryptor, LABEL_VIDEO_S2C};
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
@@ -22,8 +23,6 @@ const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::sync::Arc;
 use std::thread;
 use tokio::runtime::Runtime;
@@ -76,6 +75,12 @@ struct WebRtcEngineState {
     audio_callback: Option<Arc<dyn AudioCallback>>,
     chat_callback: Option<Arc<dyn ChatCallback>>,
     transport: Option<TransportLease>,
+    /// Cancellation flag for the running encoded-frame pump, if any.
+    /// `webrtc_stop_encoded_frame_pump` sets it; starting a pump again
+    /// replaces it (retiring any straggler loop).
+    encoded_pump_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Cancellation flag for the running control pump, if any.
+    control_pump_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl WebRtcEngineState {
@@ -98,6 +103,8 @@ impl WebRtcEngineState {
             audio_callback: None,
             chat_callback: None,
             transport: None,
+            encoded_pump_stop: None,
+            control_pump_stop: None,
         }
     }
 
@@ -116,6 +123,8 @@ impl WebRtcEngineState {
         self.collab_callback = None;
         self.audio_callback = None;
         self.chat_callback = None;
+        self.encoded_pump_stop = None;
+        self.control_pump_stop = None;
         self.connecting = false;
         self.transport.take()
     }
@@ -783,8 +792,8 @@ async fn webrtc_send_file_download(
     requested_path: &str,
     transfer_id: &str,
 ) {
-    let (path, file_name, total_bytes) = match resolve_download_file(requested_path) {
-        Ok(resolved) => resolved,
+    let (mut file, file_name, total_bytes) = match open_download_file(requested_path) {
+        Ok(opened) => opened,
         Err(error) => {
             tracing::warn!("webrtc host download rejected {requested_path}: {error}");
             return;
@@ -803,53 +812,26 @@ async fn webrtc_send_file_download(
         )
         .await;
 
-    let mut file = match File::open(&path) {
-        Ok(file) => file,
-        Err(error) => {
-            tracing::warn!(
-                "webrtc host download open failed {}: {error}",
-                path.display()
-            );
-            return;
-        }
-    };
-    let mut offset = 0u64;
-    // A FILE_CHUNK message is 9 (frame) + ~14 id/offset/eof + data bytes; the
-    // encoded message must stay under the SCTP max (webrtc-rs rejects larger
-    // sends), so the raw chunk budget is smaller than the QUIC-path constant.
-    let chunk_budget = 63 * 1024;
-    let mut buffer = vec![0u8; chunk_budget];
+    // eof is read-driven (one chunk of lookahead inside FileChunker), never
+    // derived from `total_bytes`, so a file that grew or shrank after open
+    // can neither truncate a "complete" transfer nor end without an eof
+    // chunk. A FILE_CHUNK message is 9 (frame) + ~14 id/offset/eof + data
+    // bytes; the encoded message must stay under the SCTP max (webrtc-rs
+    // rejects larger sends), so the raw chunk budget is smaller than the
+    // QUIC-path constant.
+    let mut chunker = FileChunker::new(63 * 1024);
     loop {
-        match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read_len) => {
-                let chunk = &buffer[..read_len];
-                let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
-                offset = offset.saturating_add(chunk_len);
-                let eof = offset >= total_bytes;
-                let _ = connection
-                    .send_control(
-                        &ControlMessage::file_chunk(
-                            transfer_id,
-                            offset.saturating_sub(chunk_len),
-                            chunk,
-                            eof,
-                        )
-                        .encode(),
-                    )
-                    .await;
-                if eof {
-                    break;
-                }
-            }
+        let (offset, eof, chunk) = match chunker.next_chunk(&mut file) {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
             Err(error) => {
-                tracing::warn!(
-                    "webrtc host download read failed {}: {error}",
-                    path.display()
-                );
+                tracing::warn!("webrtc host download read failed: {error}");
                 break;
             }
-        }
+        };
+        let _ = connection
+            .send_control(&ControlMessage::file_chunk(transfer_id, offset, chunk, eof).encode())
+            .await;
     }
 }
 
@@ -931,19 +913,35 @@ pub fn webrtc_start_encoded_frame_pump(
     let Ok(session) = active_session() else {
         return;
     };
-    let (connection, runtime, decryptor, transport) = {
-        let registry = WEBRTC.lock();
-        let Some(state) = registry.state_for(&session) else {
+    let (connection, runtime, decryptor, transport, stop, video_rx) = {
+        let mut registry = WEBRTC.lock();
+        let Some(state) = registry.state_for_mut(&session) else {
             return;
         };
+        let Some(connection) = state.connection.clone() else {
+            return;
+        };
+        // Single active consumer: claim the connection's video receiver
+        // before installing a new stop flag, so a rejected second start
+        // cannot orphan the running pump's cancellation flag.
+        let video_rx = match connection.take_video_receiver() {
+            Ok(receiver) => receiver,
+            Err(error) => {
+                tracing::warn!("webrtc encoded-frame pump not started: {error}");
+                return;
+            }
+        };
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        state.encoded_pump_stop = Some(Arc::clone(&stop));
         (
-            state.connection.clone(),
+            connection,
             state.runtime.clone(),
             state.decryptor.clone(),
             state.transport.clone(),
+            stop,
+            video_rx,
         )
     };
-    let Some(connection) = connection else { return };
     let Some(runtime) = runtime else { return };
     let Some(transport) = transport else { return };
     let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
@@ -953,20 +951,24 @@ pub fn webrtc_start_encoded_frame_pump(
     // decoder's reference chain, so use bounded backpressure instead.
     let (packet_tx, mut packet_rx) =
         mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
-    let video_connection = connection.clone();
     let metrics_connection = connection;
     let receive_transport = transport.clone();
 
     thread::spawn(move || {
+        let mut video_rx = video_rx;
         runtime.block_on(async move {
             let mut needs_keyframe = true;
             loop {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    tracing::info!("webrtc encoded-frame pump stopped by request");
+                    break;
+                }
                 if !crate::engine::transport_is_current(&receive_transport) {
                     break;
                 }
-                let encoded = match video_connection.recv_video().await {
-                    Ok(bytes) => bytes,
-                    Err(_) => break,
+                let encoded = match video_rx.recv().await {
+                    Some(bytes) => bytes,
+                    None => break,
                 };
                 if !crate::engine::transport_is_current(&receive_transport) {
                     break;
@@ -1041,19 +1043,35 @@ pub fn webrtc_start_frame_pump(
     let Ok(session) = active_session() else {
         return;
     };
-    let (connection, runtime, decryptor, transport) = {
-        let registry = WEBRTC.lock();
-        let Some(state) = registry.state_for(&session) else {
+    let (connection, runtime, decryptor, transport, stop, video_rx) = {
+        let mut registry = WEBRTC.lock();
+        let Some(state) = registry.state_for_mut(&session) else {
             return;
         };
+        let Some(connection) = state.connection.clone() else {
+            return;
+        };
+        // Single active consumer (see webrtc_start_encoded_frame_pump): the
+        // receiver is claimed before anything is published so a rejected
+        // second start leaves the running pump untouched.
+        let video_rx = match connection.take_video_receiver() {
+            Ok(receiver) => receiver,
+            Err(error) => {
+                tracing::warn!("webrtc frame pump not started: {error}");
+                return;
+            }
+        };
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        state.encoded_pump_stop = Some(Arc::clone(&stop));
         (
-            state.connection.clone(),
+            connection,
             state.runtime.clone(),
             state.decryptor.clone(),
             state.transport.clone(),
+            stop,
+            video_rx,
         )
     };
-    let Some(connection) = connection else { return };
     let Some(runtime) = runtime else { return };
     let Some(transport) = transport else { return };
     let frame_callback: Arc<dyn FrameCallback> = Arc::from(frame_callback);
@@ -1068,6 +1086,8 @@ pub fn webrtc_start_frame_pump(
             transport,
             frame_callback,
             metrics_callback,
+            video_rx,
+            stop,
         );
         tracing::warn!("webrtc_start_frame_pump requires software-decode feature");
         return;
@@ -1089,14 +1109,19 @@ pub fn webrtc_start_frame_pump(
             return;
         };
         let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
+        let mut video_rx = video_rx;
         runtime.block_on(async move {
             loop {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    tracing::info!("webrtc frame pump stopped by request");
+                    break;
+                }
                 if !crate::engine::transport_is_current(&transport) {
                     break;
                 }
-                let encoded = match connection.recv_video().await {
-                    Ok(bytes) => bytes,
-                    Err(_) => break,
+                let encoded = match video_rx.recv().await {
+                    Some(bytes) => bytes,
+                    None => break,
                 };
                 if !crate::engine::transport_is_current(&transport) {
                     break;
@@ -1135,7 +1160,7 @@ pub fn webrtc_start_control_pump(
     let collab_callback: Arc<dyn CollabCallback> = Arc::from(collab_callback);
     let audio_callback: Arc<dyn AudioCallback> = Arc::from(audio_callback);
     let chat_callback: Arc<dyn ChatCallback> = Arc::from(chat_callback);
-    let (connection, runtime, transport) = {
+    let (connection, runtime, transport, stop) = {
         let mut registry = WEBRTC.lock();
         let Some(state) = registry.state_for_mut(&session) else {
             return;
@@ -1145,10 +1170,13 @@ pub fn webrtc_start_control_pump(
         state.collab_callback = Some(collab_callback);
         state.audio_callback = Some(audio_callback);
         state.chat_callback = Some(chat_callback);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        state.control_pump_stop = Some(Arc::clone(&stop));
         (
             state.connection.clone(),
             state.runtime.clone(),
             state.transport.clone(),
+            stop,
         )
     };
     let Some(connection) = connection else { return };
@@ -1161,6 +1189,10 @@ pub fn webrtc_start_control_pump(
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
 
             loop {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    tracing::info!("webrtc control pump stopped by request");
+                    break;
+                }
                 if !crate::engine::transport_is_current(&transport) {
                     break;
                 }
@@ -1338,6 +1370,38 @@ pub fn webrtc_start_control_pump(
             }
         });
     });
+}
+
+/// Set one session's pump stop flag. Idempotent and no-op-safe: an unknown
+/// session id or an absent flag (no pump running) is silently ignored, so
+/// stopping an already-stopped pump is never an error. The running pump
+/// observes the flag at its next loop check and exits; callbacks stop firing
+/// afterwards.
+fn stop_webrtc_pump(
+    session_id: &str,
+    select: fn(&WebRtcEngineState) -> Option<Arc<std::sync::atomic::AtomicBool>>,
+) {
+    let Some(session) = crate::engine::session_lease_for_id(session_id) else {
+        return;
+    };
+    let Some(flag) = WEBRTC.lock().state_for(&session).and_then(select) else {
+        return;
+    };
+    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Stop the encoded-frame pump started by [`webrtc_start_encoded_frame_pump`]
+/// for the session identified by `session_id`.
+#[uniffi::export]
+pub fn webrtc_stop_encoded_frame_pump(session_id: String) {
+    stop_webrtc_pump(&session_id, |state| state.encoded_pump_stop.clone());
+}
+
+/// Stop the control pump started by [`webrtc_start_control_pump`] for the
+/// session identified by `session_id`.
+#[uniffi::export]
+pub fn webrtc_stop_control_pump(session_id: String) {
+    stop_webrtc_pump(&session_id, |state| state.control_pump_stop.clone());
 }
 
 #[cfg(test)]

@@ -4,6 +4,9 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
+import platform.Foundation.NSNumber
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveHostCertPath(configPath: String): String {
@@ -46,12 +49,58 @@ actual fun resolveIncomingDirectory(): String {
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveUploadStagingDirectory(): String {
-    val path = "${NSHomeDirectory()}/Documents/upload-staging"
-    NSFileManager.defaultManager.createDirectoryAtPath(
+    migrateLegacyUploadStaging()
+    val fileManager = NSFileManager.defaultManager
+    val path = "${NSHomeDirectory()}/Library/Caches/Lumina/upload-staging"
+    fileManager.createDirectoryAtPath(
         path,
         withIntermediateDirectories = true,
         attributes = null,
         error = null,
     )
+    NSURL.fileURLWithPath(path).setResourceValue(
+        NSNumber(bool = true),
+        forKey = NSURLIsExcludedFromBackupKey,
+        error = null,
+    )
     return path
+}
+
+private const val LEGACY_RECORDINGS_ENTRY_NAME = "recordings"
+
+/**
+ * One-time move of the pre-Caches staging root (`Documents/upload-staging`)
+ * into the Caches-backed location. Recordings are user-visible exports, so the
+ * `recordings` entry — and with it the legacy directory — is left in place;
+ * only transfer-staging leftovers move.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun migrateLegacyUploadStaging() {
+    val fileManager = NSFileManager.defaultManager
+    val legacyPath = "${NSHomeDirectory()}/Documents/upload-staging"
+    if (!fileManager.fileExistsAtPath(legacyPath)) return
+    val entries = fileManager
+        .contentsOfDirectoryAtPath(legacyPath, error = null)
+        ?.filterIsInstance<String>()
+        .orEmpty()
+    val keepsRecordings = entries.contains(LEGACY_RECORDINGS_ENTRY_NAME)
+    val movableEntries = entries.filterNot { it == LEGACY_RECORDINGS_ENTRY_NAME }
+    if (movableEntries.isNotEmpty()) {
+        val targetPath = "${NSHomeDirectory()}/Library/Caches/Lumina/upload-staging"
+        fileManager.createDirectoryAtPath(
+            targetPath,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+        movableEntries.forEach { entry ->
+            val source = "$legacyPath/$entry"
+            if (!fileManager.moveItemAtPath(source, "$targetPath/$entry", error = null)) {
+                fileManager.removeItemAtPath(source, error = null)
+            }
+        }
+    }
+    if (!keepsRecordings) {
+        fileManager.removeItemAtPath(legacyPath, error = null)
+    }
 }

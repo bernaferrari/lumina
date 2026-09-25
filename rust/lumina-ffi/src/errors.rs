@@ -14,6 +14,10 @@ pub enum LuminaFfiError {
     /// Caller-supplied input was invalid (e.g. malformed VPN config JSON, or a
     /// privileged operation failed because the process lacks permissions).
     InvalidInput(String),
+    /// A bounded wait expired (e.g. a control send stalled behind a blocked
+    /// transport for longer than the FFI timeout). The message explains what
+    /// timed out.
+    Timeout(String),
 }
 
 impl std::fmt::Display for LuminaFfiError {
@@ -24,9 +28,10 @@ impl std::fmt::Display for LuminaFfiError {
             Self::ConnectionFailed => write!(f, "connection failed"),
             Self::Transport => write!(f, "transport error"),
             Self::FileTransfer => write!(f, "file transfer failed"),
-            Self::AuthFailed => write!(f, "end-to-end authentication failed"),
-            Self::Crypto => write!(f, "credential cryptography failed"),
+            Self::AuthFailed => write!(f, "authentication failed"),
+            Self::Crypto => write!(f, "cryptography error"),
             Self::InvalidInput(msg) => write!(f, "invalid input: {msg}"),
+            Self::Timeout(msg) => write!(f, "timed out: {msg}"),
         }
     }
 }

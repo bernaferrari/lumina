@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -119,12 +119,21 @@ pub async fn run_control_loop(
     // process. Reconnects receive a new session id and a fresh cache.
     let mut companion_replay = crate::companion_replay::CompanionReplayCache::new(&session_id);
 
-    loop {
-        tokio::select! {
-            audio_result = audio_rx.recv() => {
-                match audio_result {
+    // Audio is latency-tolerant bulk traffic. Drain it on a dedicated task
+    // holding a split sender so a stalled audio write can never block the
+    // control loop, which stays reserved for latency-sensitive messages.
+    // The task ends with the broadcast channel or on the first send error
+    // (a dead control stream also fails the loop's own recv shortly after).
+    {
+        let audio_sender = stream.split_sender();
+        let audio_media = companion_media.as_ref().map(|(media, _)| media.clone());
+        tokio::spawn(async move {
+            loop {
+                match audio_rx.recv().await {
                     Ok(frame) => {
-                        if companion_media.as_ref().is_some_and(|(media, _)| !*media.borrow()) { continue; }
+                        if audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
+                            continue;
+                        }
                         let message = ControlMessage::audio_frame(
                             &lumina_core::control::AudioFramePayload {
                                 timestamp_us: frame.timestamp_us,
@@ -133,7 +142,7 @@ pub async fn run_control_loop(
                                 samples: frame.data,
                             },
                         );
-                        if let Err(error) = stream.send_message(&message).await {
+                        if let Err(error) = audio_sender.send_message(&message).await {
                             warn!("failed to send host audio frame: {error}");
                             break;
                         }
@@ -142,6 +151,15 @@ pub async fn run_control_loop(
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
+        });
+    }
+
+    // At most one clipboard-image payload may be writing at a time; while one
+    // is in flight a newer poll result is skipped (superseded), never queued.
+    let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
+
+    loop {
+        tokio::select! {
             message_result = stream.recv_message() => {
                 let message = match message_result {
                     Ok(message) => message,
@@ -282,20 +300,41 @@ pub async fn run_control_loop(
                     if !already_synced {
                         let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
                         clipboard.last_host_image_hash = image_hash;
-                        if let Err(error) = stream
-                            .send_message(&ControlMessage::clipboard_payload(&image_payload))
-                            .await
+                        // Clipboard images can be megabytes. Forward them on a
+                        // spawned task and allow at most one payload in
+                        // flight: while one is still writing, a newer poll
+                        // result supersedes it and is skipped instead of
+                        // queueing behind the control loop.
+                        if clipboard_image_in_flight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
                         {
-                            warn!("failed to push host clipboard image to viewer: {error}");
+                            let sender = stream.split_sender();
+                            let in_flight = clipboard_image_in_flight.clone();
+                            let audit_session = session_id.clone();
+                            tokio::spawn(async move {
+                                let result = sender
+                                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
+                                    .await;
+                                in_flight.store(false, Ordering::Release);
+                                match result {
+                                    Ok(()) => {
+                                        info!("clipboard image synced to viewer ({byte_count} bytes)");
+                                        audit::record_clipboard_sync(&audit_session, "to_viewer");
+                                    }
+                                    Err(error) => {
+                                        warn!("failed to push host clipboard image to viewer: {error}")
+                                    }
+                                }
+                            });
                         } else {
-                            info!("clipboard image synced to viewer ({byte_count} bytes)");
-                            audit::record_clipboard_sync(&session_id, "to_viewer");
+                            info!("clipboard image update skipped: previous payload still in flight");
                         }
-                    }
                     }
                 }
             }
         }
+    }
     }
 
     Ok(())

@@ -19,7 +19,8 @@ class ManualProtocolResolutionTest {
     fun directProtocolAddressesResolveWithoutPreviouslySavedHost() = runBlocking {
         val initial = LuminaConfig()
         val config = ProtocolConfig(initial.copy(connectivity = initial.connectivity.copy(tailscaleEnabled = false)))
-        val resolver = DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
+        val resolver =
+            DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
         for ((address, expected) in listOf(
             "vnc://studio:15900" to "studio:15900",
             "rdp://work:13389" to "work:13389",
@@ -37,7 +38,8 @@ class ManualProtocolResolutionTest {
         val config = ProtocolConfig(
             initial.copy(connectivity = initial.connectivity.copy(tailscaleEnabled = false, defaultVncPort = 15900)),
         )
-        val resolver = DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
+        val resolver =
+            DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
         val profile = ConnectionProfile(id = "vnc", name = "Studio", hostId = "studio", preferredTransport = TransportType.VNC)
         assertEquals("studio:15900", resolver.resolve("studio", profile).getOrThrow().hostAddress)
         assertEquals("studio:15901", resolver.resolve("studio", profile.copy(vncPort = 15901)).getOrThrow().hostAddress)
@@ -48,7 +50,8 @@ class ManualProtocolResolutionTest {
     fun rdpProfileUsesConfiguredPortWhenHostHasNoPort() = runBlocking {
         val initial = LuminaConfig()
         val config = ProtocolConfig(initial.copy(connectivity = initial.connectivity.copy(tailscaleEnabled = false)))
-        val resolver = DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
+        val resolver =
+            DefaultHostEndpointResolver(config, HostRegistry(), KtorRelayDeviceRegistry(config), TailscaleProbe(), WireGuardProbe())
         val endpoint = resolver.resolve(
             "work",
             ConnectionProfile(id = "rdp", name = "Work", hostId = "work", preferredTransport = TransportType.RDP, rdpPort = 13389),

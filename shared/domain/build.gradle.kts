@@ -75,6 +75,13 @@ sqldelight {
     databases {
         create("LuminaDatabase") {
             packageName.set("com.lumina.domain.db")
+            // Migration workflow: verified .db schema baselines are committed under
+            // src/commonMain/sqldelight/com/lumina/domain/db/schemas (generate with
+            // :shared:domain:generateCommonMainLuminaDatabaseSchema) and .sqm files go into
+            // .../db/migrations. verifyMigrations fails the check task when the migrations do
+            // not reproduce the current schema, so the next schema change must ship its .sqm.
+            schemaOutputDirectory.set(file("src/commonMain/sqldelight/com/lumina/domain/db/schemas"))
+            verifyMigrations.set(true)
         }
     }
 }

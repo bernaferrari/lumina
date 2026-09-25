@@ -915,7 +915,10 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let displays = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
     let (control_sender, control_receiver) = control_stream.into_split();
-    let control = Arc::new(Mutex::new(control_sender));
+    // The async-mutex seam: legacy dispatch sends through
+    // engine::send_control_message, which queues on this mutex as a runtime
+    // task under a bounded timeout instead of blocking FFI threads.
+    let control = Arc::new(tokio::sync::Mutex::new(control_sender));
 
     // Publish the complete connected state atomically into the captured
     // registry-owned session, then release the registry lock before starting

@@ -32,9 +32,7 @@ import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class)
 @Singleton
-actual class RustEngineBridge actual constructor(
-    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
-) {
+actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
     private val serializer = RustBridgeSerializer()
     private val bridge = LuminaFfiBridge.shared()
 
@@ -263,10 +261,9 @@ actual class RustEngineBridge actual constructor(
         }
     }
 
-    actual fun desktopCompanionRequest(actionJson: String): String =
-        IosFfiInterop.runResult("desktopCompanionRequest") { errorPtr ->
-            bridge.companionRequestWithActionJson(actionJson, errorPtr)
-        }
+    actual fun desktopCompanionRequest(actionJson: String): String = IosFfiInterop.runResult("desktopCompanionRequest") { errorPtr ->
+        bridge.companionRequestWithActionJson(actionJson, errorPtr)
+    }
 
     actual fun sendCurtain(enabled: Boolean) {
         IosFfiInterop.runBool("sendCurtain") { errorPtr ->

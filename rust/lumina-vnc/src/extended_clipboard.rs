@@ -4,9 +4,7 @@
 //! without an SSH side channel. Servers that only implement legacy cut-text
 //! continue to work via the positive-length code path.
 
-use std::io::{Read, Write};
-
-use flate2::read::ZlibDecoder;
+use std::io::Write;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use image::{DynamicImage, ImageFormat};
@@ -19,7 +17,7 @@ const FLAG_DIB: u32 = 1 << 3;
 const FLAG_CAPS: u32 = 1 << 24;
 const FLAG_PROVIDE: u32 = 1 << 28;
 
-const MAX_CLIPBOARD_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_CLIPBOARD_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Debug, Default, Clone)]
 pub struct ExtendedClipboardData {
@@ -67,11 +65,11 @@ pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<Extende
     }
 
     let zlib_payload = &bytes[4..];
-    let mut decoder = ZlibDecoder::new(zlib_payload);
-    let mut inflated = Vec::new();
-    decoder.read_to_end(&mut inflated).map_err(|error| {
-        LuminaError::Other(format!("extended clipboard inflate failed: {error}"))
-    })?;
+    let inflated = crate::encodings::capped_inflate(
+        zlib_payload,
+        MAX_CLIPBOARD_BYTES,
+        "extended clipboard",
+    )?;
 
     let mut data = ExtendedClipboardData::default();
     let mut offset = 0usize;
@@ -239,5 +237,21 @@ mod tests {
         assert!(length < 0);
         let parsed = parse_server_cut_text(length, &msg[8..]).unwrap().unwrap();
         assert_eq!(parsed.text.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn receive_enforces_advertised_clipboard_cap() {
+        let flags = FLAG_TEXT | FLAG_PROVIDE;
+        let text = vec![0u8; MAX_CLIPBOARD_BYTES + 1024];
+        let mut zlib_input = (text.len() as u32).to_be_bytes().to_vec();
+        zlib_input.extend_from_slice(&text);
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&zlib_input).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut payload = flags.to_be_bytes().to_vec();
+        payload.extend_from_slice(&compressed);
+        let length = -(payload.len() as i32);
+        let error = parse_server_cut_text(length, &payload).unwrap_err();
+        assert!(error.to_string().contains("exceeded"));
     }
 }

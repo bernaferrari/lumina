@@ -11,12 +11,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import androidx.compose.ui.unit.dp
 import kotlin.math.sqrt
 
 /** Input vocabulary deliberately independent of the Sunshine transport module. */

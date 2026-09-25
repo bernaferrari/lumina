@@ -3,8 +3,8 @@ package com.lumina.connectivity.enrollment
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -29,11 +29,7 @@ class EnrollmentLifecycleTest {
         permissions = setOf(EnrollmentPermission.VIEW),
     )
 
-    private fun invitation(
-        id: String = "invite-1",
-        scopeId: String = "scope-view",
-        expiresAt: Long = now + 10_000L,
-    ) = EnrollmentInvitation(
+    private fun invitation(id: String = "invite-1", scopeId: String = "scope-view", expiresAt: Long = now + 10_000L) = EnrollmentInvitation(
         invitationId = id,
         hostId = "host-1",
         scopeId = scopeId,

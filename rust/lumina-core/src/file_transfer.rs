@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -192,6 +192,80 @@ pub fn finish_transfer(transfer_id: &str) -> Option<PathBuf> {
     Some(transfer.path)
 }
 
+/// Read-driven chunk plan for one outbound file transfer.
+///
+/// `eof` is decided by the *next* read returning no bytes (one chunk of
+/// lookahead), never by comparing the sent offset against a size observed
+/// before the transfer started. A file that grows after open therefore never
+/// reports a truncated stream as complete, and a file that shrinks still
+/// produces an eof chunk instead of leaving the receiver waiting forever.
+/// The advertised total from the open handle stays unchanged for progress
+/// reporting; completeness on the receiving side is enforced by
+/// [`finish_transfer`].
+pub struct FileChunker {
+    /// Chunk waiting to be sent (valid bytes: `..pending_len`).
+    pending: Vec<u8>,
+    pending_len: usize,
+    /// Scratch buffer for the lookahead read; swaps with `pending` so the two
+    /// allocations live for the whole transfer.
+    lookahead: Vec<u8>,
+    offset: u64,
+    primed: bool,
+    finished: bool,
+}
+
+impl FileChunker {
+    pub fn new(chunk_size: usize) -> Self {
+        Self {
+            pending: vec![0u8; chunk_size],
+            pending_len: 0,
+            lookahead: vec![0u8; chunk_size],
+            offset: 0,
+            primed: false,
+            finished: false,
+        }
+    }
+
+    /// Advance to the next chunk, reading from `file`.
+    ///
+    /// Returns `Some((offset, eof, bytes))` where `bytes` borrows the internal
+    /// buffer and stays valid until the next call. Every transfer ends with
+    /// exactly one `eof == true` item — empty when the file had no bytes —
+    /// after which `None` is returned.
+    pub fn next_chunk<'a, R: Read>(
+        &'a mut self,
+        file: &mut R,
+    ) -> std::io::Result<Option<(u64, bool, &'a [u8])>> {
+        if self.finished {
+            return Ok(None);
+        }
+        if !self.primed {
+            self.pending_len = file.read(&mut self.pending)?;
+            self.primed = true;
+        }
+        let offset = self.offset;
+        let len = self.pending_len;
+        if len == 0 {
+            // Empty file (or every byte already sent): close the transfer
+            // with a single empty eof chunk so the receiver can finish.
+            self.finished = true;
+            return Ok(Some((offset, true, &self.pending[..0])));
+        }
+        let lookahead_len = file.read(&mut self.lookahead)?;
+        let eof = lookahead_len == 0;
+        self.offset = offset.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
+        // Rotate the buffers: the lookahead becomes the next pending chunk and
+        // the just-consumed buffer (now holding the bytes to send) is handed
+        // back through the returned borrow.
+        std::mem::swap(&mut self.pending, &mut self.lookahead);
+        self.pending_len = lookahead_len;
+        if eof {
+            self.finished = true;
+        }
+        Ok(Some((offset, eof, &self.lookahead[..len])))
+    }
+}
+
 fn sanitize_file_name(name: &str) -> String {
     Path::new(name)
         .file_name()
@@ -319,5 +393,70 @@ mod tests {
         let _ = finish_transfer("abc");
         let _ = set_incoming_directory(&previous);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Drive one chunker to exhaustion, returning `(offset, len, eof)` per
+    /// emitted chunk. `advertised_total` models a size observed before the
+    /// stream is read; the reader may yield more (grow) or fewer (shrink)
+    /// bytes than that stale figure.
+    fn drain_chunker<R: Read>(reader: &mut R, chunk_size: usize) -> Vec<(u64, usize, bool)> {
+        let mut chunker = FileChunker::new(chunk_size);
+        let mut chunks = Vec::new();
+        while let Some((offset, eof, bytes)) = chunker.next_chunk(reader).expect("read chunk") {
+            chunks.push((offset, bytes.len(), eof));
+        }
+        chunks
+    }
+
+    #[test]
+    fn empty_file_emits_exactly_one_empty_eof_chunk() {
+        let mut empty = std::io::Cursor::new(Vec::new());
+        assert_eq!(
+            drain_chunker(&mut empty, 8),
+            vec![(0, 0, true)],
+            "an empty file must close the transfer with one empty eof chunk"
+        );
+    }
+
+    #[test]
+    fn grown_file_never_marks_eof_at_the_stale_total() {
+        // The advertised total (10) goes stale: the stream actually yields 25
+        // bytes (file grew after the size was observed). eof must follow the
+        // read stream, not the stale total, or the receiver would accept a
+        // truncated download as complete.
+        let mut grown = std::io::Cursor::new(vec![7u8; 25]);
+        let chunks = drain_chunker(&mut grown, 8);
+        let eof_count = chunks.iter().filter(|(_, _, eof)| *eof).count();
+        assert_eq!(eof_count, 1, "exactly one eof chunk: {chunks:?}");
+        assert_eq!(
+            chunks.last(),
+            Some(&(24, 1, true)),
+            "eof lands at the end of the actual byte stream, not the stale total"
+        );
+        // No chunk before the final one carries eof.
+        assert!(chunks[..chunks.len() - 1].iter().all(|(_, _, eof)| !eof));
+    }
+
+    #[test]
+    fn shrunk_file_still_emits_exactly_one_eof_chunk() {
+        // Advertised total 25 but the stream yields only 10 bytes (file
+        // shrank after the size was observed). eof must still be emitted at
+        // the real end instead of the sender silently stopping.
+        let mut shrunk = std::io::Cursor::new(vec![7u8; 10]);
+        let chunks = drain_chunker(&mut shrunk, 8);
+        assert_eq!(
+            chunks,
+            vec![(0, 8, false), (8, 2, true)],
+            "shrunken file must end with exactly one eof=true chunk"
+        );
+    }
+
+    #[test]
+    fn exact_multiple_of_chunk_size_ends_with_full_eof_chunk() {
+        let mut aligned = std::io::Cursor::new(vec![7u8; 16]);
+        assert_eq!(
+            drain_chunker(&mut aligned, 8),
+            vec![(0, 8, false), (8, 8, true)]
+        );
     }
 }

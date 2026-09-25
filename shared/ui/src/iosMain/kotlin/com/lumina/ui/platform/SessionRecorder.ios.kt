@@ -1,11 +1,13 @@
 package com.lumina.ui.platform
 
-import com.lumina.engine.platform.resolveUploadStagingDirectory
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.VideoFrame
+import platform.Foundation.NSHomeDirectory
 
 actual class SessionRecorder actual constructor() {
-    private val storage = SessionRecorderStorage("${resolveUploadStagingDirectory()}/recordings")
+    // Recordings are user-visible exports: they stay under Documents even
+    // though upload staging itself moved to Library/Caches.
+    private val storage = SessionRecorderStorage("${NSHomeDirectory()}/Documents/upload-staging/recordings")
 
     actual fun start(sessionId: String) = storage.start(sessionId)
 

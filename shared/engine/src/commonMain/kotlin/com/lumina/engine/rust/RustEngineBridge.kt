@@ -18,9 +18,7 @@ import org.koin.core.annotation.Singleton
  * Platform actuals load the native .so/.dylib/.dll.
  */
 @Singleton
-expect class RustEngineBridge(
-    expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider,
-) {
+expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider) {
     /** Serialized native identity; validate it before any ABI-dependent call. */
     fun runtimeIdentity(): String
 
