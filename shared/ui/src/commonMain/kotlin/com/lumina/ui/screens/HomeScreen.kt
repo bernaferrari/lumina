@@ -361,14 +361,12 @@ fun HomeScreen(
                             reachability = hostReachability,
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
-                            error = state.error,
                             onAdd = { openAddComputer() },
                             onSetup = { openAddComputer(setup = true) },
                             onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                             onConnect = { host -> viewModel.connectToHost(host.id) },
                             onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
                             onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
-                            onDismissError = { viewModel.clearError() },
                             onRename = { host ->
                                 renameHostId = host.id
                                 renameHostName = host.displayName

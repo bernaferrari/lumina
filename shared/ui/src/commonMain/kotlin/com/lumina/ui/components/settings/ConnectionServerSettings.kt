@@ -11,6 +11,7 @@ internal fun ConnectionServerSettings(
     onAddressChanged: (String) -> Unit,
     onSave: () -> Unit,
     onRemove: () -> Unit,
+    relayError: String? = null,
 ) {
     val hasSavedRelay = savedAddress.isNotBlank()
     val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(address)
@@ -21,7 +22,11 @@ internal fun ConnectionServerSettings(
         value = address,
         onValueChange = onAddressChanged,
         placeholder = "https://relay.example.com",
-        error = if (address.isNotBlank() && normalizedRelay == null) "Enter an http:// or https:// address." else null,
+        error = when {
+            address.isNotBlank() && normalizedRelay == null -> "Enter an http:// or https:// address."
+            hasSavedRelay && !relayChanged && relayError != null -> "Couldn’t reach this server: $relayError"
+            else -> null
+        },
         onSubmit = { if (relayChanged) onSave() },
         trailing = when {
             relayChanged -> ({ SettingsRowAction("Save", onSave) })

@@ -380,14 +380,14 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
             Text(
                 text = relayDeviceId,
                 style = MaterialTheme.typography.headlineSmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                 color = MaterialTheme.colorScheme.primary,
             )
             if (!relayDevicePassword.isNullOrBlank()) {
                 Text(
                     text = "Password: $relayDevicePassword",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

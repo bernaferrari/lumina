@@ -9,15 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 
-enum class OmarchyWallpaper { Miasma, Nord, Hackerman }
-
-val LocalOmarchyWallpaper = staticCompositionLocalOf { OmarchyWallpaper.Miasma }
-
-internal fun omarchyWallpaperForAccent(accent: String): OmarchyWallpaper = when (accent.removePrefix("omarchy:")) {
-    "nord" -> OmarchyWallpaper.Nord
-    "hackerman" -> OmarchyWallpaper.Hackerman
-    else -> OmarchyWallpaper.Miasma
-}
 
 data class LuminaExpressiveTokens(
     val gradientPrimary: androidx.compose.ui.graphics.Color,

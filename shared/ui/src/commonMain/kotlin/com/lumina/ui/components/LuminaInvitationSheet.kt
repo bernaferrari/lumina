@@ -104,7 +104,7 @@ private fun InvitationLinkRow(label: String, value: String, onCopy: (String) -> 
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
             color = MaterialTheme.colorScheme.onSurface,
             modifier =
             Modifier

@@ -55,14 +55,14 @@ fun LuminaRelayConnectCard(
                     Text(
                         text = myDeviceId,
                         style = MaterialTheme.typography.headlineSmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     if (!myDevicePassword.isNullOrBlank()) {
                         Text(
                             text = "Password: $myDevicePassword",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {

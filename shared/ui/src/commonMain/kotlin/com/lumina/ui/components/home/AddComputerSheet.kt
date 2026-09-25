@@ -392,7 +392,7 @@ private fun SetupStep(
                 Text(
                     number.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                         fontSize = 11.sp,
                         lineHeight = 11.sp,
                     ),
@@ -437,7 +437,7 @@ private fun ConfirmComputer(preview: PairingPreview, busy: Boolean, onConfirm: (
             Text(preview.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
             Text(
                 preview.address,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -469,7 +469,7 @@ internal fun MonoBlock(text: String, modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
             .padding(12.dp),
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 12.sp, lineHeight = 18.sp),
         color = MaterialTheme.colorScheme.onSurface,
     )
 }

@@ -40,9 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
-import com.lumina.ui.theme.LocalOmarchyWallpaper
-import com.lumina.ui.theme.OmarchyWallpaper
-import org.jetbrains.compose.resources.painterResource
 
 @Composable
 fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -51,47 +48,14 @@ fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable 
     }
 }
 
-/** Theme-matched wallpaper and tint used by the Omarchy-inspired computer home. */
+/** The Omarchy background: the theme color with its pixel field. */
 @Composable
 fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val wallpaper = LocalOmarchyWallpaper.current
-        val compact = maxWidth < 600.dp
-        val painter = when (wallpaper) {
-            OmarchyWallpaper.Miasma -> painterResource(Res.drawable.omarchy_wallpaper_miasma)
-            OmarchyWallpaper.Nord -> painterResource(Res.drawable.omarchy_wallpaper_nord)
-            OmarchyWallpaper.Hackerman -> painterResource(Res.drawable.omarchy_wallpaper_hackerman)
-        }
-        Image(
-            painter = painter,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(Modifier.fillMaxSize().background(omarchyWallpaperTint(wallpaper, compact)))
+    // Flat theme background with the Omarchy pixel field, like omarchy.org.
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        OmarchyPixelField(Modifier.fillMaxSize())
         content()
     }
-}
-
-private fun omarchyWallpaperTint(wallpaper: OmarchyWallpaper, compact: Boolean): Brush {
-    val stops = when (wallpaper) {
-        OmarchyWallpaper.Miasma -> if (compact) {
-            listOf(0f to Color(0xC512180B), 0.45f to Color(0xC211190B), 1f to Color(0xE30B110A))
-        } else {
-            listOf(0.02f to Color(0xEC101509), 0.55f to Color(0xCF111809), 1f to Color(0x9211170A))
-        }
-        OmarchyWallpaper.Nord -> if (compact) {
-            listOf(0f to Color(0xCC1B2A38), 0.4f to Color(0xAC192B37), 1f to Color(0xD9111D2A))
-        } else {
-            listOf(0f to Color(0xED192331), 0.6f to Color(0xC9192835), 1f to Color(0x91132132))
-        }
-        OmarchyWallpaper.Hackerman -> if (compact) {
-            listOf(0f to Color(0xCC081710), 0.4f to Color(0xAC071B16), 1f to Color(0xD9051911))
-        } else {
-            listOf(0f to Color(0xED081710), 0.6f to Color(0xC40A2018), 1f to Color(0x90061B15))
-        }
-    }.toTypedArray()
-    return if (compact) Brush.verticalGradient(colorStops = stops) else Brush.horizontalGradient(colorStops = stops)
 }
 
 @Composable

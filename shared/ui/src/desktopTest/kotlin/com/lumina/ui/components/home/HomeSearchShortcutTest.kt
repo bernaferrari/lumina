@@ -34,10 +34,8 @@ class HomeSearchShortcutTest {
                 LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
                 OmarchyHome(
                     hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
-                    error = null,
                     onAdd = {},
                     onConnect = {},
-                    onDismissError = {},
                     onSearch = {
                         openings++
                         searchVisible = true

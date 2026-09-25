@@ -437,7 +437,7 @@ internal fun SettingsInputRow(
                 fontSize = 13.sp,
                 letterSpacing = 0.sp,
                 color = colors.onSurface,
-                fontFamily = if (monospace) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
             ),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
@@ -458,7 +458,7 @@ internal fun SettingsInputRow(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.sp,
                                 letterSpacing = 0.sp,
-                                fontFamily = if (monospace) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+                                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                             ),
                             color = colors.onSurfaceVariant.copy(alpha = 0.6f),
                             maxLines = 1,

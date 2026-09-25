@@ -250,6 +250,7 @@ fun SettingsScreen(
             ) {
                 SettingsBody(
                     page = page,
+                    relayError = state.relayError,
                     onOpenSavedComputers = onOpenSavedComputers,
                     onPageChanged = { destination ->
                         if (destination == SettingsPage.Overview) onBack() else onOpenSection(destination.route)
@@ -320,6 +321,7 @@ fun SettingsScreen(
 @Composable
 internal fun SettingsBody(
     page: SettingsPage,
+    relayError: String? = null,
     onOpenSavedComputers: (() -> Unit)? = null,
     onPageChanged: (SettingsPage) -> Unit,
     settings: HomeSettingsState,
@@ -515,6 +517,7 @@ internal fun SettingsBody(
                     onAddressChanged = onRelayUrlChanged,
                     onSave = onRelayUrlApplied,
                     onRemove = onRelayUrlRemoved,
+                    relayError = relayError,
                 )
                 SettingsToggle(
                     title = stringResource(Res.string.settings_tailscale),
