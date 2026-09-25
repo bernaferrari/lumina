@@ -12,8 +12,9 @@
 //! over ~4 KiB of pixel data provides cheaply.
 //!
 //! Packed RGBA/BGRA frames hash every channel byte; NV12 frames hash the luma
-//! plane (motion is most visible there). Partial edge tiles are handled
-//! correctly by clamping to the frame dimensions.
+//! plane plus a coarse interleaved-chroma term (a luma-only hash would miss
+//! color-only changes). Partial edge tiles are handled correctly by clamping
+//! to the frame dimensions.
 
 use crate::frame::{CapturedFrame, PixelFormat};
 use lumina_core::error::{LuminaError, Result};
@@ -47,7 +48,13 @@ impl TileGrid {
         let (bytes_per_pixel, plane_height) = frame_layout(frame);
         let stride = frame.stride as usize;
         let width_bytes = frame.width as usize * bytes_per_pixel;
-        if frame.data.len() < stride.saturating_mul(plane_height) {
+        // NV12 packs the interleaved chroma plane after `plane_height` luma
+        // rows (same stride, half the rows); it must be present too.
+        let chroma_rows = chroma_plane_rows(frame);
+        let required = stride
+            .saturating_mul(plane_height)
+            .saturating_add(stride.saturating_mul(chroma_rows));
+        if frame.data.len() < required {
             return Err(LuminaError::Capture(
                 "frame buffer shorter than stride × plane height".into(),
             ));
@@ -63,7 +70,7 @@ impl TileGrid {
         let mut hashes = Vec::with_capacity(usize::try_from(cols * rows).unwrap_or(0));
         for ty in 0..rows {
             for tx in 0..cols {
-                hashes.push(tile_checksum(
+                let mut hash = tile_checksum(
                     &frame.data,
                     stride,
                     tx,
@@ -71,7 +78,25 @@ impl TileGrid {
                     bytes_per_pixel,
                     frame.width,
                     frame.height,
-                ));
+                );
+                if chroma_rows > 0 {
+                    // Fold a coarse chroma term into the tile hash: without
+                    // it, a color-only change (identical luma, different
+                    // chroma) hashes to the same tile and the static-desktop
+                    // skip would freeze the on-screen colors.
+                    hash = mix_chroma_term(
+                        hash,
+                        nv12_tile_chroma_checksum(
+                            &frame.data,
+                            stride,
+                            tx,
+                            ty,
+                            frame.width,
+                            frame.height,
+                        ),
+                    );
+                }
+                hashes.push(hash);
             }
         }
         Ok(Self {
@@ -168,14 +193,67 @@ impl FrameDiffer {
     }
 }
 
-/// Bytes-per-pixel and the height of the plane worth hashing for a format.
+/// Bytes-per-pixel and the height of the luma plane for a format.
 fn frame_layout(frame: &CapturedFrame) -> (usize, usize) {
     match frame.format {
         PixelFormat::Rgba | PixelFormat::Bgra => (4, frame.height as usize),
-        // NV12 is planar; the luma plane alone is a strong motion signal and
-        // avoids touching the subsampled chroma layout.
+        // NV12 is planar; the luma plane is the strongest motion signal, and
+        // the interleaved chroma plane is folded in separately (see
+        // [`nv12_tile_chroma_checksum`]) so color-only changes still register.
         PixelFormat::Nv12 => (1, frame.height as usize),
     }
+}
+
+/// Rows of interleaved chroma that follow the luma plane (NV12 only).
+#[inline]
+fn chroma_plane_rows(frame: &CapturedFrame) -> usize {
+    match frame.format {
+        PixelFormat::Nv12 => frame.height as usize / 2,
+        PixelFormat::Rgba | PixelFormat::Bgra => 0,
+    }
+}
+
+/// Fold a coarse chroma term into a tile's luma checksum. The odd multiplier
+/// decorrelates the two sums so an equal-and-opposite luma delta cannot
+/// silently cancel a chroma change.
+#[inline]
+fn mix_chroma_term(luma: u64, chroma: u64) -> u64 {
+    luma.wrapping_add(chroma.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
+/// Sum of the interleaved UV bytes covering one luma tile. The chroma plane
+/// starts at `stride × height`, shares the luma stride, and subsamples 2× in
+/// each axis, so a 32×32 luma tile maps to a 32-byte × 16-row UV block
+/// (half the luma bytes — cheap enough for the hot capture path).
+#[inline]
+fn nv12_tile_chroma_checksum(
+    data: &[u8],
+    stride: usize,
+    tile_x: u32,
+    tile_y: u32,
+    width: u32,
+    height: u32,
+) -> u64 {
+    let uv_offset = stride.saturating_mul(height as usize);
+    let uv_rows = height as usize / 2;
+    // Chroma columns subsample 2× (two interleaved bytes per 2-px luma run);
+    // clamp the byte range to whole UV sample pairs at the right edge.
+    let start_x = (tile_x * TILE_SIZE) as usize;
+    let end_x = (((tile_x + 1) * TILE_SIZE).min(width) & !1) as usize;
+    let start_y = (tile_y * TILE_SIZE / 2) as usize;
+    let end_y = (((tile_y + 1) * TILE_SIZE / 2).min(uv_rows as u32)) as usize;
+
+    let mut sum: u64 = 0;
+    for row in start_y..end_y {
+        let row_start = uv_offset + row * stride + start_x;
+        let row_end = uv_offset + row * stride + end_x;
+        sum = sum.wrapping_add(
+            data.get(row_start..row_end)
+                .map(|slice| slice.iter().map(|&b| b as u64).sum::<u64>())
+                .unwrap_or(0),
+        );
+    }
+    sum
 }
 
 /// Sum of the raw bytes inside one (possibly edge-clamped) tile.
@@ -239,6 +317,25 @@ mod tests {
             timestamp_us: 0,
             data,
             format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+
+    fn nv12_frame(width: u32, height: u32, y_fill: u8, uv_fill: u8) -> CapturedFrame {
+        let stride = width;
+        let y_size = (stride * height) as usize;
+        let uv_rows = (height / 2) as usize;
+        let mut data = vec![0u8; y_size + stride as usize * uv_rows];
+        data[..y_size].fill(y_fill);
+        data[y_size..].fill(uv_fill);
+        CapturedFrame {
+            width,
+            height,
+            stride,
+            timestamp_us: 0,
+            data,
+            format: PixelFormat::Nv12,
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
         }
@@ -380,5 +477,92 @@ mod tests {
         let b = rgba_frame(64, 64, 0x00);
         let dirty = differ.diff(&b).expect("grid build");
         assert!(dirty.is_empty(), "{dirty:?}");
+    }
+
+    #[test]
+    fn nv12_static_frame_still_skips() {
+        let a = nv12_frame(64, 64, 0x40, 0x80);
+        let b = nv12_frame(64, 64, 0x40, 0x80);
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert!(dirty.is_empty(), "expected zero dirty rects, got {dirty:?}");
+    }
+
+    #[test]
+    fn nv12_color_only_change_is_detected() {
+        let a = nv12_frame(64, 64, 0x40, 0x80);
+        let mut b = nv12_frame(64, 64, 0x40, 0x80);
+        // Identical luma bytes; shift chroma inside the top-left tile only
+        // (UV rows 0..16, interleaved bytes 0..32 of each row).
+        let uv_offset = (64 * 64) as usize;
+        for row in 0..16 {
+            let start = uv_offset + row * 64;
+            b.data[start..start + 32].fill(0xC0);
+        }
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32
+            }],
+            "{dirty:?}"
+        );
+    }
+
+    #[test]
+    fn nv12_small_colored_region_is_detected() {
+        let a = nv12_frame(64, 64, 0x60, 0x80);
+        let mut b = nv12_frame(64, 64, 0x60, 0x80);
+        // A 4×4 luma block at the origin is a 2-byte × 2-row chroma patch.
+        let uv_offset = (64 * 64) as usize;
+        for row in 0..2 {
+            let start = uv_offset + row * 64;
+            b.data[start..start + 2].fill(0x10);
+        }
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32
+            }],
+            "{dirty:?}"
+        );
+    }
+
+    #[test]
+    fn nv12_luma_only_change_is_still_detected() {
+        let a = nv12_frame(64, 64, 0x40, 0x80);
+        let mut b = nv12_frame(64, 64, 0x40, 0x80);
+        // Luma change confined to the second tile column, chroma untouched.
+        for row in 0..16 {
+            let start = row * 64 + 32;
+            b.data[start..start + 32].fill(0x70);
+        }
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 32,
+                y: 0,
+                width: 32,
+                height: 32
+            }],
+            "{dirty:?}"
+        );
+    }
+
+    #[test]
+    fn nv12_truncated_chroma_plane_is_rejected() {
+        let mut frame = nv12_frame(64, 64, 0x40, 0x80);
+        // Drop the chroma plane: from_frame must refuse instead of hashing
+        // out-of-bounds bytes.
+        frame.data.truncate((64 * 64) as usize + 64);
+        let error = TileGrid::from_frame(&frame).unwrap_err();
+        assert!(error.to_string().contains("plane height"));
     }
 }

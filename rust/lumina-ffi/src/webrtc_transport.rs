@@ -15,10 +15,11 @@ use lumina_transport::server_handshake_webrtc;
 use lumina_transport::str0m_webrtc::{
     Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection,
 };
-// Both WebRTC backends reject data-channel sends above 64 KiB (SCTP
-// max message size); video frames and file chunks must respect it.
-#[cfg(any(feature = "webrtc", feature = "str0m-webrtc"))]
-const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
+// Both WebRTC backends reject data-channel sends above 64 KiB (SCTP max
+// message size); file chunks must respect it. Video frames are fragmented by
+// the transport itself (lumina_transport::video_fragment) and reassembled in
+// the receive pumps below.
+use lumina_transport::video_fragment::FrameReassembler;
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
@@ -694,11 +695,29 @@ async fn run_webrtc_host_control_loop(
             MSG_SWITCH_SIDES => {
                 crate::host::host_apply_switch_sides();
             }
-            MSG_SELECT_DISPLAY => {
-                if let Ok(index) = message.parse_select_display_index() {
-                    tracing::info!("webrtc host display selected {index}");
+            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
+                Ok(index) => {
+                    // Same shared app-host capture state as the QUIC host
+                    // path: the app-side capture loop polls
+                    // host_selected_display() and retargets its screen.
+                    // Without a published display list (the usual app-host
+                    // case) the app validates the index against its real
+                    // displays when it applies the selection.
+                    let display_count = WEBRTC
+                        .lock()
+                        .state_for_transport(&transport)
+                        .map(|state| state.displays.len())
+                        .unwrap_or(0);
+                    if crate::host::display_selection_is_valid(index, display_count) {
+                        crate::host::host_apply_selected_display(index);
+                    } else {
+                        tracing::warn!(
+                            "rejecting out-of-range display selection {index} (have {display_count})"
+                        );
+                    }
                 }
-            }
+                Err(_) => tracing::warn!("invalid display selection on webrtc host"),
+            },
             MSG_STREAM_CONFIG => {
                 if let Ok(config) = message.parse_stream_config() {
                     crate::host::host_apply_stream_config(
@@ -836,16 +855,8 @@ async fn webrtc_send_file_download(
 }
 
 pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
-    // An oversized frame (typically a large keyframe) cannot traverse the data
-    // channel's SCTP max message size. Skip it: the stream recovers at the next
-    // keyframe, whereas surfacing an error would tear down the whole session.
-    if encoded.len() > MAX_SCTP_MESSAGE_SIZE {
-        tracing::warn!(
-            "dropping {} byte video frame over WebRTC SCTP max",
-            encoded.len()
-        );
-        return Ok(());
-    }
+    // Oversized frames (large keyframes) are fragmented inside
+    // WebRtcConnection::send_video, so no frame is dropped for size anymore.
     let session = active_session()?;
     let (connection, runtime, transport) = {
         let registry = WEBRTC.lock();
@@ -956,6 +967,9 @@ pub fn webrtc_start_encoded_frame_pump(
 
     thread::spawn(move || {
         let mut video_rx = video_rx;
+        // Oversized frames arrive as SCTP-sized chunks; stitch them back
+        // together before decoding so the decoder sees whole packets.
+        let mut reassembler = FrameReassembler::default();
         runtime.block_on(async move {
             let mut needs_keyframe = true;
             loop {
@@ -973,6 +987,10 @@ pub fn webrtc_start_encoded_frame_pump(
                 if !crate::engine::transport_is_current(&receive_transport) {
                     break;
                 }
+                let encoded = match reassembler.push(encoded) {
+                    Some(frame) => frame,
+                    None => continue,
+                };
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => {
@@ -1110,6 +1128,9 @@ pub fn webrtc_start_frame_pump(
         };
         let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
         let mut video_rx = video_rx;
+        // Reassemble SCTP-sized chunks back into whole frames before decode
+        // (mirrors the encoded-frame pump above).
+        let mut reassembler = FrameReassembler::default();
         runtime.block_on(async move {
             loop {
                 if stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1126,6 +1147,10 @@ pub fn webrtc_start_frame_pump(
                 if !crate::engine::transport_is_current(&transport) {
                     break;
                 }
+                let encoded = match reassembler.push(encoded) {
+                    Some(frame) => frame,
+                    None => continue,
+                };
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => continue,

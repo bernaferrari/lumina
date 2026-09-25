@@ -134,6 +134,20 @@ impl WebRtcConnection {
             .video_tx
             .as_ref()
             .ok_or_else(|| LuminaError::Transport("webrtc video channel not ready".into()))?;
+        // An encoded frame can exceed the SCTP max message size (large
+        // keyframes); unlike control messages that is not a protocol error —
+        // split it into chunks the viewer reassembles before decoding. Frames
+        // that fit one message are sent verbatim, so the common path pays no
+        // extra copy.
+        if crate::video_fragment::needs_fragmentation(payload.len()) {
+            for chunk in crate::video_fragment::fragment_frame(payload) {
+                channel
+                    .send(BytesMut::from(chunk.as_slice()))
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+            return Ok(());
+        }
         channel
             .send(BytesMut::from(payload))
             .await

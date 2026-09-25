@@ -99,6 +99,7 @@ struct VideoServiceStatus {
 }
 
 impl VideoServiceStatus {
+    #[cfg(test)]
     fn is_ready(&self) -> bool {
         matches!(self.state, VideoServiceState::Ready)
     }
@@ -166,6 +167,7 @@ impl SharingState {
     }
 
     /// True once the capture/encode worker has proven readiness (test-facing).
+    #[cfg(test)]
     fn video_ready(&self) -> bool {
         self.inner.video.lock().is_ready()
     }

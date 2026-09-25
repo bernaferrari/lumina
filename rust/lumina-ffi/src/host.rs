@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::Arc;
 use std::thread;
@@ -162,6 +162,11 @@ struct HostEngineState {
     /// (control loop, packet sender) capture the value they were started with
     /// so stale teardown cannot clobber a newer session.
     session_generation: AtomicU64,
+    /// Display index the viewer selected. The app-side capture loop polls
+    /// [`host_selected_display`] (same convention as the stream-config
+    /// getters) so MSG_SELECT_DISPLAY actually retargets capture on both the
+    /// QUIC and WebRTC app-host paths.
+    selected_display: AtomicUsize,
 }
 
 impl Default for HostEngineState {
@@ -178,6 +183,7 @@ impl Default for HostEngineState {
             host_credential: None,
             switched_sides: AtomicBool::new(false),
             session_generation: AtomicU64::new(0),
+            selected_display: AtomicUsize::new(0),
         }
     }
 }
@@ -281,6 +287,27 @@ pub(crate) fn host_apply_stream_config(
     );
 }
 
+/// Validate a viewer display selection against the advertised display list.
+/// An unknown count (0 — no list published, the usual app-host case) accepts:
+/// the app-side capture applies the selection against its real displays.
+pub(crate) fn display_selection_is_valid(index: usize, display_count: usize) -> bool {
+    display_count == 0 || index < display_count
+}
+
+/// Apply a viewer's display selection to the shared host capture state.
+pub(crate) fn host_apply_selected_display(index: usize) {
+    HOST.lock().selected_display.store(index, Ordering::SeqCst);
+    tracing::info!("host capture display set to {index}");
+}
+
+/// Index of the display the viewer selected for capture. The app-side capture
+/// loop polls this (same convention as [`host_stream_config`]) so
+/// MSG_SELECT_DISPLAY retargets the captured screen.
+#[uniffi::export]
+pub fn host_selected_display() -> u32 {
+    u32::try_from(HOST.lock().selected_display.load(Ordering::SeqCst)).unwrap_or(u32::MAX)
+}
+
 async fn run_host_control_loop(
     mut stream: ControlStream,
     displays: Vec<DisplayInfo>,
@@ -337,11 +364,21 @@ async fn run_host_control_loop_inner(
                     }
                 }
             }
-            MSG_SELECT_DISPLAY => {
-                if let Ok(index) = message.parse_select_display_index() {
-                    tracing::info!("viewer selected display {index}");
+            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
+                Ok(index) => {
+                    if display_selection_is_valid(index, displays.len()) {
+                        host_apply_selected_display(index);
+                    } else {
+                        tracing::warn!(
+                            "rejecting out-of-range display selection {index} (have {})",
+                            displays.len()
+                        );
+                    }
                 }
-            }
+                Err(error) => {
+                    tracing::warn!("invalid display selection on mobile host: {error}")
+                }
+            },
             MSG_STREAM_CONFIG => match message.parse_stream_config() {
                 Ok(config) => host_apply_stream_config(
                     config.max_width,
@@ -711,4 +748,26 @@ pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
 
     #[cfg(not(feature = "webrtc"))]
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_selection_validation_matches_advertised_list() {
+        assert!(display_selection_is_valid(0, 1));
+        assert!(display_selection_is_valid(2, 3));
+        assert!(!display_selection_is_valid(3, 3));
+        // No published list (webrtc app-host): the app validates on apply.
+        assert!(display_selection_is_valid(0, 0));
+    }
+
+    #[test]
+    fn select_display_updates_shared_capture_state() {
+        host_apply_selected_display(1);
+        assert_eq!(host_selected_display(), 1);
+        host_apply_selected_display(0);
+        assert_eq!(host_selected_display(), 0);
+    }
 }
