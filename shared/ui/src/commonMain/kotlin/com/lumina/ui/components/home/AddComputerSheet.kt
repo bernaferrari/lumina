@@ -153,6 +153,16 @@ internal fun OmarchySetupSheet(
                     }
                 }
             })
+            // The guide ends by returning to the ways to add it, instead of repeating them.
+            page == AddComputerPage.Setup -> ({
+                OmarchyButton(
+                    onClick = {
+                        history.clear()
+                        page = AddComputerPage.Choices
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(Res.string.add_setup_ready)) }
+            })
             else -> null
         },
         // Back retraces the pages visited; a page opened directly from home closes the sheet.
@@ -215,10 +225,7 @@ internal fun OmarchySetupSheet(
                     clipboardEmpty = clipboardEmpty,
                     onSubmit = ::submitAddress,
                 )
-                AddComputerPage.Setup -> SetupOtherComputer(
-                    onFind = ::openNearby,
-                    onLink = { go(AddComputerPage.Connect) },
-                )
+                AddComputerPage.Setup -> SetupOtherComputer()
                 AddComputerPage.Other -> {
                     LuminaDialogText(stringResource(Res.string.ux_existing_service_help))
                     LuminaChoiceGroup {
@@ -319,7 +326,7 @@ private fun AddressOrInvitation(
 }
 
 @Composable
-private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
+private fun SetupOtherComputer() {
     var technicalSetup by rememberSaveable { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
@@ -344,23 +351,6 @@ private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
         }
         SetupStep(2, stringResource(Res.string.add_setup_step2_title), stringResource(Res.string.add_setup_step2_body))
         SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body), last = true)
-    }
-    LuminaChoiceGroup {
-        if (supportsMdnsDiscovery) {
-            LuminaChoiceRow(
-                stringResource(Res.string.add_setup_find),
-                onFind,
-                icon = OmarchyHomeIcons.Nearby,
-                detail = stringResource(Res.string.add_setup_find_detail),
-            )
-            LuminaChoiceDivider()
-        }
-        LuminaChoiceRow(
-            stringResource(Res.string.add_setup_link),
-            onLink,
-            icon = OmarchyHomeIcons.Link,
-            detail = stringResource(Res.string.add_setup_link_detail),
-        )
     }
     com.lumina.ui.components.settings.SettingsDisclosure(
         stringResource(if (technicalSetup) Res.string.add_setup_terminal_hide else Res.string.add_setup_terminal),

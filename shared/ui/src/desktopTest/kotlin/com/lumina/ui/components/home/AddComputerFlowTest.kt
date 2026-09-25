@@ -174,7 +174,7 @@ class AddComputerFlowTest {
         assertTrue(sheet.calls.isEmpty())
     }
 
-    @Test fun setupHelpKeepsTechnicalStepsOptionalAndBackRetracesThePath() = Sheet().use { sheet ->
+    @Test fun setupGuideKeepsTechnicalStepsOptionalAndReturnsToTheChoices() = Sheet().use { sheet ->
         fun hasSetupCommand() = sheet.nodes().any { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("./scripts/setup-omarchy.sh") } == true
         }
@@ -192,7 +192,10 @@ class AddComputerFlowTest {
         sheet.click("Hide terminal setup")
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
 
-        sheet.click("Use its pairing link")
+        assertFalse(sheet.hasText("Use its pairing link"), "The guide doesn't repeat the ways to add a computer")
+        sheet.click("It’s ready")
+        assertTrue(sheet.hasText("It isn’t set up yet"), "Ready returns to the ways to add it")
+        sheet.click("Address or invitation")
         assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
         assertTrue(sheet.button("Connect").config.contains(SemanticsProperties.Disabled))
         sheet.input("lumina://host?data=abc")
@@ -200,9 +203,8 @@ class AddComputerFlowTest {
         assertTrue(sheet.calls.isEmpty(), "Getting help must not enroll or connect a computer")
 
         sheet.back()
-        assertTrue(sheet.hasText("Turn on sharing"), "Back returns to the page that opened the form")
-        sheet.back()
-        assertTrue(sheet.hasText("Add computer"))
+        assertTrue(sheet.hasText("It isn’t set up yet"), "After the guide, Back goes to the choices, not through the guide again")
+        sheet.click("Address or invitation")
         sheet.click("Address or invitation")
         sheet.input(" studio.local ")
         sheet.click("Connect")
