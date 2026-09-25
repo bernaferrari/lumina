@@ -304,13 +304,18 @@ fun SessionScreen(
         // Until the first frame arrives, the computer list stays visible underneath. Password and
         // identity prompts come from SessionAuthDialogs above; this covers progress and failure.
         val prompting = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null
-        if (!prompting) {
+        // Once cancelled, the dialog goes at once; it never shows a finished session as "Connecting…".
+        var leaving by remember { mutableStateOf(false) }
+        if (!prompting && !leaving && state.connectionStatus != ConnectionStatus.DISCONNECTED) {
             SessionConnectDialog(
                 title = sessionTitle,
                 pathLabel = pathLabel,
                 status = state.connectionStatus,
                 errorMessage = state.errorMessage,
-                onCancel = { viewModel.disconnect() },
+                onCancel = {
+                    leaving = true
+                    viewModel.disconnect()
+                },
                 onRetry = { viewModel.retryConnect() },
             )
         }

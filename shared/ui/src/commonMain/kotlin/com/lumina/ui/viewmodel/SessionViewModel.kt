@@ -530,7 +530,8 @@ class SessionViewModel(
                         ?: resolveHostCertPath(config.viewer.hostCertPath)
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
-                    val message = "Couldn't verify host certificate."
+                    // No pinned certificate: Lumina on that computer hasn't been paired with this device.
+                    val message = "This computer isn’t paired with Lumina yet. Pair it from Add computer, or connect to its Sunshine."
                     reduce {
                         state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
                     }
@@ -2327,7 +2328,8 @@ internal fun plainSunshineCandidate(hostId: String): String? {
     if (value.startsWith('[')) return value.takeIf { it.endsWith(']') }
     return when (value.count { it == ':' }) {
         0 -> value
-        1 -> value.substringBefore(':').takeIf { value.substringAfter(':') == "47989" }
+        // Sunshine's ports, including its web page (47990) that people often copy.
+        1 -> value.substringBefore(':').takeIf { value.substringAfter(':') in setOf("47984", "47989", "47990", "48010") }
         else -> null
     }
 }
