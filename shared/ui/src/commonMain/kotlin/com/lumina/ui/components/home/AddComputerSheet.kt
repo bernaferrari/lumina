@@ -459,9 +459,16 @@ private fun ConfirmComputer(preview: PairingPreview) {
     }
     if (showIdentity) {
         LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
-        SelectionContainer { MonoBlock(preview.certificateFingerprint.chunked(4).joinToString(" ")) }
+        SelectionContainer { MonoBlock(formatFingerprint(preview.certificateFingerprint)) }
     }
 }
+
+/**
+ * A certificate fingerprint as every screen shows it: uppercase, groups of four, eight
+ * groups a line. The sharing panel and the trust prompt must match character for character.
+ */
+internal fun formatFingerprint(hex: String): String =
+    hex.filter { it.isLetterOrDigit() }.uppercase().chunked(4).chunked(8).joinToString("\n") { it.joinToString(" ") }
 
 /** Monospace text in a recessed box: commands, fingerprints, and other exact strings. */
 @Composable

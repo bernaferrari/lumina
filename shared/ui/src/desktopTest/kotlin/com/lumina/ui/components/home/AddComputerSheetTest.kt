@@ -106,7 +106,7 @@ class AddComputerSheetTest {
         assertTrue(scene.nodes().any { it.hasText("192.168.0.169") })
         assertTrue(calls.isEmpty(), "Displaying an identity preview must not grant trust")
         scene.click("Verify computer identity")
-        assertTrue(scene.nodes().any { it.hasText("1234 5678 90ab cdef") })
+        assertTrue(scene.nodes().any { it.hasText("1234 5678 90AB CDEF") })
         assertTrue(calls.isEmpty())
         scene.click("Add and open")
         assertEquals(listOf("confirm"), calls)

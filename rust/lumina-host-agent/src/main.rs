@@ -723,6 +723,7 @@ async fn main() -> anyhow::Result<()> {
     )?;
     tls::write_certificate(&args.cert_out, quic_server.identity())?;
     let _host_cert = quic_server.identity().cert().as_ref().to_vec();
+    let fingerprint = lumina_crypto::cert_fingerprint_hex(&_host_cert);
     info!(
         "QUIC listening on {} (cert written to {})",
         quic_server.local_addr()?,
@@ -732,8 +733,6 @@ async fn main() -> anyhow::Result<()> {
     // Nearby discovery announces the listening endpoint, never pairing secrets.
     // Keep the registry alive with this server; mDNS failure must not stop QUIC.
     let _nearby = if !args.no_nearby && !args.bind.ip().is_loopback() {
-        let fingerprint =
-            lumina_crypto::cert_fingerprint_hex(quic_server.identity().cert().as_ref());
         match lumina_discovery::MdnsRegistry::new().and_then(|registry| {
             registry.advertise_on_address(
                 &format!("cert_{fingerprint}"),
@@ -762,7 +761,7 @@ async fn main() -> anyhow::Result<()> {
         std::fs::write(
             path,
             serde_json::to_vec(
-                &serde_json::json!({"nearbyReady": _nearby.is_some(), "pid": std::process::id(), "port": quic_server.local_addr()?.port()}),
+                &serde_json::json!({"nearbyReady": _nearby.is_some(), "pid": std::process::id(), "port": quic_server.local_addr()?.port(), "fingerprint": fingerprint}),
             )?,
         )?;
     }

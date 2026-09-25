@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +34,9 @@ import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.home.MonoBlock
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.components.settings.LuminaSwitch
 
 /**
@@ -55,6 +58,7 @@ internal fun DesktopSharingPanel(
     permissionNote: String?,
     accessNote: String,
     continuesInBackground: Boolean = false,
+    fingerprint: String? = null,
     onPairDevice: (() -> Unit)? = null,
     onSetupTailscale: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -140,6 +144,13 @@ internal fun DesktopSharingPanel(
                     detail = if (running) "Create a private invitation for another device" else "Turns on sharing, then creates an invitation",
                     enabled = !busy,
                 )
+            }
+        }
+        if (running && fingerprint != null) {
+            SectionLabel("This computer’s fingerprint")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
+                Note("A device connecting for the first time shows this code. If it doesn’t match, don’t trust that connection.")
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
