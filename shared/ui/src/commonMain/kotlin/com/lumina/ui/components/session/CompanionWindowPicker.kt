@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -123,32 +124,16 @@ internal fun CompanionWindowPicker(
             Text(snapshot.windows.distinctBy { it.address }.size.toString(), style = MaterialTheme.typography.labelMedium)
             IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
         }
-        OutlinedTextField(
-            query,
-            {
+        LuminaSearchField(
+            query = query,
+            onQueryChange = {
                 query = it
                 highlighted = null
             },
-            placeholder = { Text(fineFindWindow, style = MaterialTheme.typography.bodySmall) },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            shape = RoundedCornerShape(3.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-            leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Search, null, Modifier.size(18.dp)) },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = {
-                        query = ""
-                        highlighted = null
-                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Clear search", Modifier.size(18.dp)) }
-                }
-            } else {
-                null
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp).onPreviewKeyEvent { event ->
+            label = fineFindWindow,
+            modifier = Modifier.padding(horizontal = 12.dp),
+            onSubmit = { highlighted?.let(::select) },
+            fieldModifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionDown, Key.DirectionUp -> {

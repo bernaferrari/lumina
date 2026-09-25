@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -378,33 +377,3 @@ internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier
     }
 }
 
-/**
- * Editor for the notes/tags attached to a session-history entry. Used in the
- * session-history detail view to annotate a session after it ends — the relay
- * persists both via `PUT /v1/sessions/{id}/notes`.
- */
-@Composable
-internal fun SessionHistoryNotesEditor(
-    notes: String,
-    tags: List<String>,
-    onNotesChange: (String) -> Unit,
-    onTagsChange: (List<String>) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(
-            value = notes,
-            onValueChange = onNotesChange,
-            label = { Text("Notes") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = tags.joinToString(", "),
-            onValueChange = { raw ->
-                onTagsChange(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() })
-            },
-            label = { Text("Tags (comma separated)") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}

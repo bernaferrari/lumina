@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -442,11 +443,7 @@ internal fun DeckEditorContent(
             }
         }
         item(key = "search") {
-            OutlinedTextField(query, {
-                query = it
-            }, label = {
-                Text(stringResource(Res.string.companion_deck_find_action))
-            }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            LuminaSearchField(query, { query = it }, stringResource(Res.string.companion_deck_find_action))
         }
         if (choices.isEmpty()) {
             item(key = "empty") {

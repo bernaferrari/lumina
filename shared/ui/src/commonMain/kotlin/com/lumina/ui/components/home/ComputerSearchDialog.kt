@@ -3,11 +3,6 @@ package com.lumina.ui.components.home
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,16 +13,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportType
 import com.lumina.ui.components.LuminaConnectionDialog
+import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.omarchyTextFieldColors
 import com.lumina.ui.res.*
@@ -64,15 +58,17 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
         onDismiss = onDismiss,
         scrollKey = query,
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = {
+        LuminaSearchField(
+            query = query,
+            onQueryChange = {
                 query = it
                 selectedId = null
             },
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics {
-                contentDescription = searchLabel
-            }.onPreviewKeyEvent { event ->
+            label = searchLabel,
+            placeholder = stringResource(Res.string.home_search_placeholder),
+            focusRequester = focus,
+            onSubmit = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) },
+            fieldModifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionDown, Key.DirectionUp -> {
@@ -98,26 +94,6 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                     else -> false
                 }
             },
-            singleLine = true,
-            placeholder = { Text(stringResource(Res.string.home_search_placeholder)) },
-            leadingIcon = { Icon(OmarchyHomeIcons.Search, null) },
-            trailingIcon = if (query.isEmpty()) {
-                null
-            } else {
-                {
-                    IconButton(onClick = {
-                        query = ""
-                        selectedId = null
-                        focus.requestFocus()
-                    }) {
-                        Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear))
-                    }
-                }
-            },
-            shape = RoundedCornerShape(4.dp),
-            colors = omarchyTextFieldColors(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) }),
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
         if (results.isEmpty()) {

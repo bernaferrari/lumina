@@ -1,17 +1,16 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.FormFieldHint
+import com.lumina.ui.components.ConnectionFormField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
@@ -39,19 +38,18 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     stringResource(Res.string.ux_transfer_body),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedTextField(
+                ConnectionFormField(
                     value = targetDeviceId,
                     onValueChange = { targetDeviceId = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(Res.string.ux_transfer_device)) },
-                    supportingText = { Text(stringResource(Res.string.ux_transfer_helper)) },
+                    label = stringResource(Res.string.ux_transfer_device),
+                    supportingText = { FormFieldHint(stringResource(Res.string.ux_transfer_helper)) },
                 )
-                OutlinedTextField(
+                ConnectionFormField(
                     value = message,
                     onValueChange = { message = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Message (optional)") },
+                    label = "Message (optional)",
+                    singleLine = false,
+                    maxLines = 3,
                 )
             }
         },

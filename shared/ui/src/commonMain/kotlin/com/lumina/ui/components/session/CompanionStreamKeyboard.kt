@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.ConnectionFormField
+import com.lumina.ui.components.FormFieldHint
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -175,7 +177,7 @@ internal fun CompanionStreamKeyboard(
                 RemoteKeyAccessory(targetKey, true, onChord)
             }
             if (composing) {
-                OutlinedTextField(
+                ConnectionFormField(
                     value = draft,
                     onValueChange = {
                         if (it.encodeToByteArray().size <= 16 * 1024) {
@@ -183,10 +185,11 @@ internal fun CompanionStreamKeyboard(
                             feedback = null
                         }
                     },
-                    label = { Text(fineTextToSend) },
-                    supportingText = { Text(fineTextHint) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).focusRequester(focus),
-                    minLines = 1, maxLines = 3,
+                    label = fineTextToSend,
+                    supportingText = { FormFieldHint(fineTextHint) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    focusRequester = focus,
+                    singleLine = false, maxLines = 3,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
                 )

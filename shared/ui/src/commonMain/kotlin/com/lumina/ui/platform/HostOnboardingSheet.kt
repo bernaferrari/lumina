@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.components.FormFieldHint
+import com.lumina.ui.components.ConnectionFormField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -21,8 +22,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -170,52 +168,22 @@ fun HostOnboardingSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-                            TextField(
+                            val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
+                            ConnectionFormField(
                                 value = relayUrlDraft,
                                 onValueChange = onRelayUrlDraftChange,
-                                modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(64.dp),
-                                label = { Text("Relay address") },
+                                label = "Relay address",
                                 placeholder = { Text("https://relay.example.com") },
-                                singleLine = true,
-                                isError = relayIsInvalid,
-                                keyboardOptions =
-                                KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Done,
-                                ),
-                                keyboardActions =
-                                KeyboardActions(
-                                    onDone = {
-                                        if (normalizedRelay != null) {
-                                            focusManager.clearFocus()
-                                            submitRelay(normalizedRelay)
-                                        }
-                                    },
-                                ),
-                                shape = MaterialTheme.shapes.large,
-                                colors =
-                                TextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                                ),
+                                isError = fieldError != null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                                onSubmit = {
+                                    if (normalizedRelay != null) {
+                                        focusManager.clearFocus()
+                                        submitRelay(normalizedRelay)
+                                    }
+                                },
+                                supportingText = fieldError?.let { { FormFieldHint(it, isError = true) } },
                             )
-                            Box(modifier = Modifier.height(20.dp)) {
-                                val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
-                                if (fieldError != null) {
-                                    Text(
-                                        text = fieldError,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
                         }
                     }
                     HostOnboardingStep.PinSetup -> {

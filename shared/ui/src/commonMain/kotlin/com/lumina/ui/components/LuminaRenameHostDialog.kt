@@ -1,20 +1,12 @@
 package com.lumina.ui.components
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -38,18 +30,14 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
         confirmEnabled = name.text.isNotBlank() && !submitted,
         onConfirm = ::save,
     ) {
-        OutlinedTextField(
+        ConnectionFormField(
             value = name,
             onValueChange = { name = it },
-            singleLine = true,
+            label = "Computer name",
             enabled = !submitted,
-            shape = RoundedCornerShape(4.dp),
-            colors = omarchyTextFieldColors(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { save() }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus)
-                .semantics { contentDescription = "Computer name" }
-                .onPreviewKeyEvent { event ->
+            onSubmit = ::save,
+            focusRequester = focus,
+            fieldModifier = Modifier.onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) false else when (event.key) {
                         Key.Enter, Key.NumPadEnter -> { save(); true }
                         Key.Escape -> { if (!submitted) onDismiss(); true }
