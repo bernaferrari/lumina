@@ -76,6 +76,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import com.lumina.ui.components.session.SessionFloatingToolbar
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 
 /**
  * Session screen — composition root. Assembles the video region, top status
@@ -442,6 +444,20 @@ fun SessionScreen(
                             diagnosticReport = diagnosticReport,
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
+                            // Desktop: session tools live in the header; touch devices use the bottom dock.
+                            headerTools = if (!prefersOnScreenKeyboard) {
+                                {
+                                    SessionFloatingToolbar(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        pickFile = pickFile,
+                                        developerMode = config.features.developerMode,
+                                        placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             modifier =
                             Modifier
                                 .align(Alignment.TopCenter)
@@ -466,6 +482,7 @@ fun SessionScreen(
                             viewModel = viewModel,
                             pickFile = pickFile,
                             developerMode = config.features.developerMode,
+                            showDock = prefersOnScreenKeyboard,
                             modifier =
                             Modifier
                                 .align(Alignment.BottomCenter)

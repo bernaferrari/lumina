@@ -95,6 +95,7 @@ internal fun SessionHeaderBar(
     onConnectionDetails: () -> Unit = {},
     awaitingAuthentication: Boolean = false,
     companionAvailable: Boolean = true,
+    tools: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -136,6 +137,10 @@ internal fun SessionHeaderBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (connected && tools != null) {
+            tools()
+            Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 20.dp).background(colors.outlineVariant))
         }
         SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, "Connection details", onConnectionDetails)
         if (connected) {
@@ -225,6 +230,7 @@ internal fun SessionFloatingToolbar(
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
     developerMode: Boolean = false,
+    placement: com.lumina.ui.components.SessionToolbarPlacement = com.lumina.ui.components.SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
@@ -348,6 +354,7 @@ internal fun SessionFloatingToolbar(
             onToggleVpn = { viewModel.toggleVpn() },
             vpnActive = state.vpnTunnelActive,
             developerMode = developerMode,
+            placement = placement,
         )
     }
 
@@ -392,6 +399,7 @@ internal fun SessionBottomBar(
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
     developerMode: Boolean = false,
+    showDock: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val qualityPreset by viewModel.qualityPreset.collectAsState()
@@ -432,12 +440,14 @@ internal fun SessionBottomBar(
             )
         }
 
-        SessionFloatingToolbar(
-            state = state,
-            viewModel = viewModel,
-            pickFile = pickFile,
-            developerMode = developerMode,
-        )
+        if (showDock) {
+            SessionFloatingToolbar(
+                state = state,
+                viewModel = viewModel,
+                pickFile = pickFile,
+                developerMode = developerMode,
+            )
+        }
     }
 }
 
