@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -59,7 +57,7 @@ fun LuminaTouchBarSheet(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(
-                    imageVector = Icons.Rounded.Keyboard,
+                    imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
                     contentDescription = "Touch Bar",
                     tint = MaterialTheme.colorScheme.primary,
                 )

@@ -2,9 +2,6 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,7 +32,7 @@ internal fun FavoriteToggle(favorite: CompanionFavorite, favorites: List<Compani
     val selected = favorites.any { it.key == favorite.key }
     IconToggleButton(checked = selected, onCheckedChange = { onToggle(favorite) }, modifier = Modifier.size(48.dp)) {
         Icon(
-            if (selected) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            if (selected) com.lumina.ui.components.home.OmarchyHomeIcons.Star else com.lumina.ui.components.home.OmarchyHomeIcons.Star,
             contentDescription = stringResource(
                 if (selected) Res.string.companion_favorite_remove_cd else Res.string.companion_favorite_add_cd,
                 favorite.label,

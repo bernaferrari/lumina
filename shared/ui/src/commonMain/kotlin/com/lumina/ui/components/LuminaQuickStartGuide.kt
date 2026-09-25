@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,7 +66,7 @@ fun LuminaQuickStartGuide(onFindDevices: () -> Unit, modifier: Modifier = Modifi
                 shape = MaterialTheme.shapes.large,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Radar,
+                    imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Nearby,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                 )

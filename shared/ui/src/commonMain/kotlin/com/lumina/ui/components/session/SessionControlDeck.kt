@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -142,7 +141,7 @@ internal fun SessionControlDeck(
         sunshineState.phase != com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live video is not streaming."
         else -> null
     }
-    MaterialTheme(colorScheme = scheme, typography = FineControlTypography) {
+    MaterialTheme(colorScheme = scheme, typography = fineControlTypography()) {
         Surface(
             modifier.onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -198,14 +197,14 @@ internal fun SessionControlDeck(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        Icon(Icons.Rounded.ExpandMore, "Choose workspace", Modifier.size(18.dp))
+                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, "Choose workspace", Modifier.size(18.dp))
                                     }
                                     OmarchyDropdownMenu(workspaceMenu, { workspaceMenu = false }) {
                                         snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
                                             DropdownMenuItem(
                                                 text = { Text(workspace.name.ifBlank { "Workspace ${workspace.id}" }) },
                                                 enabled = enabled,
-                                                trailingIcon = { if (workspace.active) Icon(Icons.Rounded.Check, null) },
+                                                trailingIcon = { if (workspace.active) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null) },
                                                 onClick = {
                                                     workspaceMenu = false
                                                     onInvokeAction(
@@ -232,13 +231,13 @@ internal fun SessionControlDeck(
                                     OmarchyTextButton(onClick = onDismiss) { Text("Cancel") }
                                 } else {
                                     IconButton(onClick = { immersive = true }) {
-                                        Icon(Icons.Rounded.Fullscreen, "Full screen", Modifier.size(20.dp), tint = fg)
+                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen, "Full screen", Modifier.size(20.dp), tint = fg)
                                     }
                                     var connectionMenu by remember { mutableStateOf(false) }
                                     Box {
                                         IconButton(onClick = { connectionMenu = true }) {
                                             Icon(
-                                                Icons.Rounded.MoreHoriz,
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.More,
                                                 stringResource(Res.string.ux_more),
                                                 Modifier.size(20.dp),
                                                 tint = fg,
@@ -273,7 +272,7 @@ internal fun SessionControlDeck(
                                             SunshinePointerMode.entries.forEach { mode ->
                                                 DropdownMenuItem(
                                                     text = { Text("${mode.name} mode") },
-                                                    trailingIcon = { if (pointerMode == mode) Icon(Icons.Rounded.Check, "Selected") },
+                                                    trailingIcon = { if (pointerMode == mode) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Selected") },
                                                     onClick = {
                                                         pointerMode = mode
                                                         connectionMenu = false

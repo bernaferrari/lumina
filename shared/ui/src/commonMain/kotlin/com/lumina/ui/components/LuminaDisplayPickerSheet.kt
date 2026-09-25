@@ -11,9 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +69,7 @@ fun LuminaDisplayPickerSheet(
                 ) {
                     RadioButton(selected = selected, onClick = null)
                     Icon(
-                        imageVector = if (display.primary) Icons.Rounded.Star else Icons.Rounded.DesktopWindows,
+                        imageVector = if (display.primary) com.lumina.ui.components.home.OmarchyHomeIcons.Star else com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
                         contentDescription = null,
                         tint =
                         if (selected) {

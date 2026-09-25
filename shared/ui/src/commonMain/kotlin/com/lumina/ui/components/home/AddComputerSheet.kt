@@ -8,10 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ScreenShare
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -232,21 +228,21 @@ internal fun OmarchySetupSheet(
                         LuminaChoiceRow(
                             stringResource(Res.string.ux_windows_remote_desktop),
                             onRdp,
-                            icon = Icons.Rounded.DesktopWindows,
+                            icon = OmarchyHomeIcons.Monitor,
                             detail = stringResource(Res.string.ux_windows_remote_desktop_body),
                         )
                         LuminaChoiceDivider()
                         LuminaChoiceRow(
                             stringResource(Res.string.ux_vnc),
                             onVnc,
-                            icon = Icons.AutoMirrored.Rounded.ScreenShare,
+                            icon = OmarchyHomeIcons.ScreenShare,
                             detail = stringResource(Res.string.ux_vnc_body),
                         )
                         LuminaChoiceDivider()
                         LuminaChoiceRow(
                             stringResource(Res.string.ux_connection_code_title),
                             { go(AddComputerPage.Code) },
-                            icon = Icons.Rounded.Pin,
+                            icon = OmarchyHomeIcons.Key,
                             detail = stringResource(Res.string.ux_connection_code_body),
                         )
                         if (relayEnabled) {
@@ -254,7 +250,7 @@ internal fun OmarchySetupSheet(
                             LuminaChoiceRow(
                                 stringResource(Res.string.ux_support_code_title),
                                 { go(AddComputerPage.Support) },
-                                icon = Icons.Rounded.SupportAgent,
+                                icon = OmarchyHomeIcons.Help,
                                 detail = stringResource(Res.string.ux_support_code_body),
                             )
                         }

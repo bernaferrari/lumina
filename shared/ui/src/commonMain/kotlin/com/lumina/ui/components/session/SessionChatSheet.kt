@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,7 +60,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
                 )
                 OmarchyButton(onClick = ::send, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 56.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = stringResource(Res.string.session_send_cd))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Send, contentDescription = stringResource(Res.string.session_send_cd))
                 }
             }
         },

@@ -17,12 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -214,7 +208,7 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
                     Text(stringResource(Res.string.session_go_back))
                 }
                 OmarchyButton(onClick = onRetry) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(Res.string.session_try_again))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = stringResource(Res.string.session_try_again))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(Res.string.session_try_again))
                 }

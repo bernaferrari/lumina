@@ -5,9 +5,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -132,7 +129,7 @@ internal fun CompanionWindowCarousel(
             onClick = { adjacentWindowAction(latestSnapshot, latestOrder, -1, latestEnabled)?.let(latestInvoke) },
             enabled = adjacentWindowAction(snapshot, currentOrder, -1, enabled) != null,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous window in this workspace")
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, "Previous window in this workspace")
         }
         Surface(
             onClick = onOverview,
@@ -203,7 +200,7 @@ internal fun CompanionWindowCarousel(
             onClick = { adjacentWindowAction(latestSnapshot, latestOrder, 1, latestEnabled)?.let(latestInvoke) },
             enabled = adjacentWindowAction(snapshot, currentOrder, 1, enabled) != null,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next window in this workspace")
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, "Next window in this workspace")
         }
     }
 }

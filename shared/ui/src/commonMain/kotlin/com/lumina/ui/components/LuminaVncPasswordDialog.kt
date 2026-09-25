@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -118,7 +115,7 @@ internal fun ConnectionPasswordField(value: String, onValueChange: (String) -> U
                 focus.requestFocus()
             }) {
                 Icon(
-                    if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    if (revealed) com.lumina.ui.components.home.OmarchyHomeIcons.EyeOff else com.lumina.ui.components.home.OmarchyHomeIcons.Eye,
                     stringResource(if (revealed) Res.string.auth_hide_password else Res.string.auth_show_password),
                 )
             }

@@ -127,13 +127,13 @@ internal fun CompanionActionDeck(
                 )
             }
             OmarchyTextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(Res.string.edit))
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, stringResource(Res.string.companion_deck_close_cd))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, stringResource(Res.string.companion_deck_close_cd))
                 }
             }
         }
@@ -328,18 +328,18 @@ private fun DeckPad(
 }
 
 private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.id.removePrefix("semantic:")) {
-    "workspace_previous" -> Icons.Rounded.ChevronLeft
-    "workspace_next" -> Icons.Rounded.ChevronRight
-    "fullscreen" -> Icons.Rounded.Fullscreen
-    "floating" -> Icons.Rounded.PictureInPictureAlt
+    "workspace_previous" -> com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft
+    "workspace_next" -> com.lumina.ui.components.home.OmarchyHomeIcons.Forward
+    "fullscreen" -> com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen
+    "floating" -> com.lumina.ui.components.home.OmarchyHomeIcons.PictureInPicture
     "scratchpad" -> Icons.Rounded.Inventory2
-    "menu" -> Icons.Rounded.Apps
-    "theme_menu" -> Icons.Rounded.Palette
-    "focus_left" -> Icons.Rounded.ArrowBack
-    "focus_right" -> Icons.Rounded.ArrowForward
-    "focus_up" -> Icons.Rounded.ArrowUpward
-    "focus_down" -> Icons.Rounded.ArrowDownward
-    else -> if (favorite.source == CompanionFavoriteSource.MENU) Icons.Rounded.Widgets else Icons.Rounded.Keyboard
+    "menu" -> com.lumina.ui.components.home.OmarchyHomeIcons.Apps
+    "theme_menu" -> com.lumina.ui.components.home.OmarchyHomeIcons.Theme
+    "focus_left" -> com.lumina.ui.components.home.OmarchyHomeIcons.Back
+    "focus_right" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowRight
+    "focus_up" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowUp
+    "focus_down" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowDown
+    else -> if (favorite.source == CompanionFavoriteSource.MENU) com.lumina.ui.components.home.OmarchyHomeIcons.Apps else com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -495,14 +495,14 @@ internal fun DeckEditorContent(
                                 modifier = Modifier.size(48.dp).semantics {
                                     contentDescription = moveEarlierDescription
                                 },
-                            ) { Icon(Icons.Rounded.ArrowUpward, null) }
+                            ) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ArrowUp, null) }
                             IconButton(
                                 onClick = { onMove(favorite.key, 1) },
                                 enabled = savedIndex < favorites.lastIndex,
                                 modifier = Modifier.size(48.dp).semantics {
                                     contentDescription = moveLaterDescription
                                 },
-                            ) { Icon(Icons.Rounded.ArrowDownward, null) }
+                            ) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ArrowDown, null) }
                         }
                     }
                     Checkbox(checked = favorite.key in selected, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})

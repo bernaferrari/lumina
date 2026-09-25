@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -122,7 +121,7 @@ internal fun CompanionWindowPicker(
                 style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
             )
             Text(snapshot.windows.distinctBy { it.address }.size.toString(), style = MaterialTheme.typography.labelMedium)
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, fineCloseWindows) }
+            IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
         }
         OutlinedTextField(
             query,
@@ -137,13 +136,13 @@ internal fun CompanionWindowPicker(
                 unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             ),
-            leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+            leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Search, null, Modifier.size(18.dp)) },
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     IconButton(onClick = {
                         query = ""
                         highlighted = null
-                    }) { Icon(Icons.Rounded.Close, "Clear search", Modifier.size(18.dp)) }
+                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Clear search", Modifier.size(18.dp)) }
                 }
             } else {
                 null
@@ -311,10 +310,10 @@ private fun PickerWindowRow(
                     } else {
                         Icon(
                             when (window.app.lowercase()) {
-                                "ghostty", "terminal", "kitty", "foot" -> Icons.Rounded.Terminal
-                                "neovim", "code" -> Icons.Rounded.Code
-                                "notes", "obsidian" -> Icons.Rounded.Description
-                                else -> Icons.Rounded.CropSquare
+                                "ghostty", "terminal", "kitty", "foot" -> com.lumina.ui.components.home.OmarchyHomeIcons.Terminal
+                                "neovim", "code" -> com.lumina.ui.components.home.OmarchyHomeIcons.Code
+                                "notes", "obsidian" -> com.lumina.ui.components.home.OmarchyHomeIcons.File
+                                else -> com.lumina.ui.components.home.OmarchyHomeIcons.Square
                             },
                             null,
                             Modifier.size(18.dp),
@@ -341,11 +340,11 @@ private fun PickerWindowRow(
             if (pending) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             } else if (window.focused && !compact) {
-                Icon(Icons.Rounded.Check, "Current window", Modifier.size(16.dp), tint = colors.primary)
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Current window", Modifier.size(16.dp), tint = colors.primary)
             }
         }
         Box {
-            IconButton(onClick = { options = true }, enabled = enabled) { Icon(Icons.Rounded.MoreHoriz, "Options for $title") }
+            IconButton(onClick = { options = true }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
             OmarchyDropdownMenu(options, { options = false }) {
                 DropdownMenuItem(text = { Text("Open window") }, onClick = {
                     options = false

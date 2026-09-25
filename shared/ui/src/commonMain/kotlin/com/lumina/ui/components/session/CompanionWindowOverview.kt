@@ -10,11 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -403,7 +398,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         draggingAddress = null
                         draggingMode = null
                     }) {
-                        Icon(Icons.Rounded.Close, "Done arranging")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Done arranging")
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -669,7 +664,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { focusStep(-1) }, enabled = enabled && windows.size > 1) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Focus previous window")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, "Focus previous window")
                     }
                     Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                         Text(focused.app.ifBlank { "Application" }, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
@@ -688,7 +683,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         )
                     }
                     IconButton(onClick = { focusStep(1) }, enabled = enabled && windows.size > 1) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Focus next window")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, "Focus next window")
                     }
                 }
                 if (arranging && "move_window_to_workspace" in snapshot.capabilities) {
@@ -741,7 +736,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.DragIndicator, null, Modifier.size(18.dp), tint = scheme.primary)
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(18.dp), tint = scheme.primary)
                             Text(
                                 if (draggingAddress !=
                                     null

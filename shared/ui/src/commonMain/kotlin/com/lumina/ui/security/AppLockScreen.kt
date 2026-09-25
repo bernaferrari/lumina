@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -140,7 +136,7 @@ fun AppLockScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Lock,
+                imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Lock,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
                 tint = MaterialTheme.colorScheme.primary,
@@ -193,7 +189,7 @@ fun AppLockScreen(
                     onClick = { requestBiometrics(showFailure = true) },
                     enabled = !biometricInProgress,
                 ) {
-                    Icon(Icons.Rounded.Fingerprint, contentDescription = null)
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint, contentDescription = null)
                     Text("Use biometrics", modifier = Modifier.padding(start = 8.dp))
                 }
             }
@@ -232,7 +228,7 @@ private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
                         "" -> Spacer(modifier = Modifier.size(72.dp))
                         "⌫" ->
                             IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
+                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Backspace, contentDescription = "Backspace")
                             }
                         else ->
                             OmarchyOutlinedButton(

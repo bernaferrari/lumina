@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -178,31 +173,31 @@ private fun feedbackColors(tone: LuminaFeedbackTone): Triple<Color, Color, Image
             Triple(
                 scheme.tertiaryContainer,
                 scheme.onTertiaryContainer,
-                Icons.Rounded.CheckCircle,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Check,
             )
         LuminaFeedbackTone.Warning ->
             Triple(
                 scheme.secondaryContainer,
                 scheme.onSecondaryContainer,
-                Icons.Rounded.WifiOff,
+                com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff,
             )
         LuminaFeedbackTone.Error ->
             Triple(
                 scheme.errorContainer,
                 scheme.onErrorContainer,
-                Icons.Rounded.ErrorOutline,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Warning,
             )
         LuminaFeedbackTone.Connecting ->
             Triple(
                 scheme.primaryContainer,
                 scheme.onPrimaryContainer,
-                Icons.Rounded.Info,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Info,
             )
         LuminaFeedbackTone.Neutral ->
             Triple(
                 scheme.inverseSurface,
                 scheme.inverseOnSurface,
-                Icons.Rounded.Info,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Info,
             )
     }
 }

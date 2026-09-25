@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +53,7 @@ fun LuminaErrorCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
+                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Warning,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(22.dp),
@@ -86,7 +83,7 @@ fun LuminaErrorCard(
                         Text("Dismiss")
                     }
                     OmarchyButton(onClick = onRetry, shape = RoundedCornerShape(4.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null)
                         Text("Try again", modifier = Modifier.padding(start = 6.dp))
                     }
                 }

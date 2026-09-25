@@ -14,10 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -85,7 +81,7 @@ fun LuminaRemoteKeyboardSheet(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(
-                    imageVector = Icons.Rounded.Keyboard,
+                    imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
                     contentDescription = "Remote keyboard",
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -157,7 +153,7 @@ fun LuminaRemoteKeyboardSheet(
                     },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Rounded.ContentPaste, contentDescription = null)
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, contentDescription = null)
                     Text("Clipboard", modifier = Modifier.padding(start = 6.dp))
                 }
                 OmarchyButton(
@@ -171,7 +167,7 @@ fun LuminaRemoteKeyboardSheet(
                     enabled = draft.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Send, contentDescription = null)
                     Text(
                         when (deliveryMode) {
                             RemoteTextDeliveryMode.PASTE -> "Paste text"

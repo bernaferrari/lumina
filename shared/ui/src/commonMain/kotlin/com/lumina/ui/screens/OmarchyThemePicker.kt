@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -65,7 +63,7 @@ private fun ThemePreview(theme: OmarchyWebsiteTheme, selected: Boolean, modifier
                 Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                     if (selected) {
                         Icon(
-                            Icons.Rounded.Check,
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                             contentDescription = "Selected",
                             tint = theme.accent,
                             modifier = Modifier.size(18.dp),

@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,7 +63,7 @@ fun SessionControlsHint(hotCornersEnabled: Boolean, onDismiss: () -> Unit, modif
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lightbulb,
+                    imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Bulb,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -78,7 +75,7 @@ fun SessionControlsHint(hotCornersEnabled: Boolean, onDismiss: () -> Unit, modif
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Close,
                         contentDescription = "Dismiss tip",
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     )

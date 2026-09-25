@@ -18,12 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -111,7 +105,7 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
                     title = { Text(title, maxLines = 1) },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close")
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Close")
                         }
                     },
                 )
@@ -288,9 +282,9 @@ private fun Controls(
                 IconButton(onClick = onTogglePlay, modifier = Modifier.fillMaxSize()) {
                     val icon =
                         when {
-                            isPlaying -> Icons.Rounded.Pause
-                            currentIndex >= lastIndex -> Icons.Rounded.Replay
-                            else -> Icons.Rounded.PlayArrow
+                            isPlaying -> com.lumina.ui.components.home.OmarchyHomeIcons.Pause
+                            currentIndex >= lastIndex -> com.lumina.ui.components.home.OmarchyHomeIcons.Replay
+                            else -> com.lumina.ui.components.home.OmarchyHomeIcons.Play
                         }
                     Icon(
                         imageVector = icon,
@@ -328,7 +322,7 @@ private fun Controls(
 fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val count = recordings.size
     com.lumina.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 44.dp)) {
-        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             text = if (count == 1) "1 recording" else "$count recordings",
@@ -428,7 +422,7 @@ private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.VideoLibrary,
+                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Record,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -440,7 +434,7 @@ private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                imageVector = Icons.Rounded.PlayArrow,
+                imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Play,
                 contentDescription = "Play",
                 tint = MaterialTheme.colorScheme.primary,
             )

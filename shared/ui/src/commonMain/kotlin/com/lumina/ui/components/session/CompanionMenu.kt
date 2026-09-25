@@ -16,13 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +89,7 @@ internal fun CompanionMenu(
         ) {
             IconButton(onClick = navigateBack) {
                 Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Back,
                     contentDescription = when {
                         query.isNotEmpty() -> "Clear menu search"
                         folder ==
@@ -127,7 +121,7 @@ internal fun CompanionMenu(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
                 trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear menu search") } }
+                    { IconButton(onClick = { query = "" }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Clear menu search") } }
                 } else {
                     null
                 },
@@ -205,7 +199,7 @@ internal fun CompanionMenu(
                                 )
                             } else {
                                 Icon(
-                                    if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Apps,
+                                    if (isFolder) com.lumina.ui.components.home.OmarchyHomeIcons.Folder else com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
                                     contentDescription = null,
                                     tint = accent,
                                     modifier = Modifier.size(18.dp),
@@ -226,7 +220,7 @@ internal fun CompanionMenu(
                         }
                         if (isFolder) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Forward,
                                 contentDescription = "Open ${item.label}",
                                 tint = accent,
                             )
