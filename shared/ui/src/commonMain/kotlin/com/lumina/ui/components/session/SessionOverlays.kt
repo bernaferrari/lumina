@@ -237,6 +237,7 @@ internal fun SessionTopOverlay(
 ) {
     var detailsVisible by remember { mutableStateOf(false) }
     var accessVisible by remember { mutableStateOf(false) }
+    val windowHost = com.lumina.ui.platform.rememberSessionWindowHost()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SessionHeaderBar(
             title = sessionTitle,
@@ -252,6 +253,8 @@ internal fun SessionTopOverlay(
             companionDeckVisible = state.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
             tools = headerTools,
+            fullscreen = windowHost.isFullscreen,
+            onToggleFullscreen = if (windowHost.supportsFullscreen) windowHost::toggleFullscreen else null,
         )
 
         if ((state.watchOnlyMode || state.curtainMode) &&

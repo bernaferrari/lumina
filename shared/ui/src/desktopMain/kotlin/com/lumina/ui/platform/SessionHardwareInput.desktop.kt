@@ -1,11 +1,13 @@
 package com.lumina.ui.platform
 
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -40,9 +42,27 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
         onDispose { viewModel.flushRemoteModifiers() }
     }
     val imeCommittedKeys = remember { mutableSetOf<Int>() }
+    val windowHost = rememberSessionWindowHost()
     if (!enabled) return this
     return this
         .onPreviewKeyEvent { event ->
+            // Local shortcuts, as in VMware and Remote Desktop, never reach the remote computer.
+            if (event.isCtrlPressed && event.isAltPressed && !event.isShiftPressed) {
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter -> {
+                        if (event.type == KeyEventType.KeyDown && windowHost.supportsFullscreen) windowHost.toggleFullscreen()
+                        return@onPreviewKeyEvent windowHost.supportsFullscreen
+                    }
+                    // Ctrl+Alt+End stands in for Ctrl+Alt+Delete, which the local OS keeps for itself.
+                    Key.MoveEnd -> {
+                        when (event.type) {
+                            KeyEventType.KeyDown -> viewModel.sendRemoteKeyDown(AwtKeyEvent.VK_DELETE)
+                            KeyEventType.KeyUp -> viewModel.sendRemoteKeyUp(AwtKeyEvent.VK_DELETE)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                }
+            }
             val keyCode = composeKeyCode(event.key.nativeKeyCode)
             when (event.type) {
                 KeyEventType.KeyDown -> {

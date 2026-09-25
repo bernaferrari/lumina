@@ -90,6 +90,8 @@ internal fun SessionHeaderBar(
     awaitingAuthentication: Boolean = false,
     companionAvailable: Boolean = true,
     tools: (@Composable () -> Unit)? = null,
+    fullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -146,12 +148,21 @@ internal fun SessionHeaderBar(
                     selected = companionDeckVisible,
                 )
             }
-            SessionHeaderIcon(
-                com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
-                if (toolbarVisible) stringResource(Res.string.session_hide_controls_cd) else stringResource(Res.string.session_show_controls_cd),
-                onToggleToolbar,
-                selected = !toolbarVisible,
-            )
+            if (onToggleFullscreen != null) {
+                // Desktop: the window can take the whole screen; Ctrl+Alt+Enter does the same from the keyboard.
+                SessionHeaderIcon(
+                    if (fullscreen) com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit else com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
+                    if (fullscreen) "Exit full screen · Ctrl+Alt+Enter" else "Full screen · Ctrl+Alt+Enter",
+                    onToggleFullscreen,
+                )
+            } else {
+                SessionHeaderIcon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
+                    if (toolbarVisible) stringResource(Res.string.session_hide_controls_cd) else stringResource(Res.string.session_show_controls_cd),
+                    onToggleToolbar,
+                    selected = !toolbarVisible,
+                )
+            }
         }
     }
 }
