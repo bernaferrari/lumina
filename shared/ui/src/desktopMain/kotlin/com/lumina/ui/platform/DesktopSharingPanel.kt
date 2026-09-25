@@ -70,12 +70,12 @@ internal fun DesktopSharingPanel(
         maxPanelWidth = 480.dp,
         footer = {
             if (running) {
-                OmarchyOutlinedButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 44.dp)) {
+                OmarchyOutlinedButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(OmarchyHomeIcons.Power, null, Modifier.size(16.dp))
                     Text(if (busy) "Stopping…" else "Stop sharing", Modifier.padding(start = 8.dp))
                 }
             } else {
-                OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 44.dp)) {
+                OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
                     Text(if (busy) "Starting…" else "Start sharing", Modifier.padding(start = 8.dp))
                 }

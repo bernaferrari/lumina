@@ -44,7 +44,7 @@ fun LuminaRdpPasswordDialog(
                 onClick = ::submit,
                 enabled = canSubmit,
                 shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(stringResource(Res.string.connect))
             }

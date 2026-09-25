@@ -93,6 +93,14 @@ internal fun OmarchySetupSheet(
         page = to
     }
     var pairingErrorDismissed by remember(error) { mutableStateOf(false) }
+    var address by rememberSaveable { mutableStateOf("") }
+    var clipboardEmpty by remember { mutableStateOf(false) }
+    fun submitAddress() {
+        val value = address.trim()
+        if (busy || value.isEmpty()) return
+        pairingErrorDismissed = false
+        if (isPairingInvitation(value)) onPreview(value) else onAddress(value)
+    }
     val visibleError = error.takeUnless {
         pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
     }
@@ -115,6 +123,45 @@ internal fun OmarchySetupSheet(
         busy = busy,
         maxPanelWidth = 460.dp,
         scrollKey = page to (preview != null),
+        footer = when {
+            preview != null -> ({
+                OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
+                }
+            })
+            page == AddComputerPage.Connect -> ({
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OmarchyOutlinedButton(
+                        onClick = {
+                            val text = readClipboardText()
+                            clipboardEmpty = text.isNullOrBlank()
+                            if (!text.isNullOrBlank()) {
+                                address = text.trim()
+                                pairingErrorDismissed = true
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(stringResource(Res.string.add_paste)) }
+                    OmarchyButton(
+                        onClick = ::submitAddress,
+                        enabled = address.isNotBlank() && !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                when {
+                                    busy -> Res.string.ux_adding
+                                    isPairingInvitation(address) -> Res.string.ux_review_computer
+                                    else -> Res.string.connect
+                                },
+                            ),
+                        )
+                    }
+                }
+            })
+            else -> null
+        },
         // Back retraces the pages visited; a page opened directly from home closes the sheet.
         onBack = when {
             preview != null -> null
@@ -124,7 +171,7 @@ internal fun OmarchySetupSheet(
         },
     ) {
         if (preview != null) {
-            ConfirmComputer(preview, busy, onConfirm)
+            ConfirmComputer(preview)
         } else {
             when (page) {
                 AddComputerPage.Choices -> {
@@ -165,12 +212,15 @@ internal fun OmarchySetupSheet(
                     onAddress = { go(AddComputerPage.Connect) },
                 )
                 AddComputerPage.Connect -> AddressOrInvitation(
-                    busy = busy,
-                    onChanged = { pairingErrorDismissed = true },
-                    onSubmit = { value ->
-                        pairingErrorDismissed = false
-                        if (isPairingInvitation(value)) onPreview(value) else onAddress(value)
+                    value = address,
+                    onValueChange = {
+                        address = it
+                        clipboardEmpty = false
+                        pairingErrorDismissed = true
                     },
+                    busy = busy,
+                    clipboardEmpty = clipboardEmpty,
+                    onSubmit = ::submitAddress,
                 )
                 AddComputerPage.Setup -> SetupOtherComputer(
                     onFind = ::openNearby,
@@ -239,37 +289,33 @@ internal fun OmarchySetupSheet(
     }
 }
 
-/** One field for both a plain address and a `lumina://` invitation; the button says which it will do. */
+/** One field for both a plain address and a `lumina://` invitation; the footer button says which it will do. */
 @Composable
-private fun AddressOrInvitation(busy: Boolean, onChanged: () -> Unit, onSubmit: (String) -> Unit) {
-    var value by rememberSaveable { mutableStateOf("") }
-    var clipboardEmpty by remember { mutableStateOf(false) }
+private fun AddressOrInvitation(
+    value: String,
+    onValueChange: (String) -> Unit,
+    busy: Boolean,
+    clipboardEmpty: Boolean,
+    onSubmit: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     LaunchedEffect(Unit) {
         if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) focus.requestFocus()
     }
-    val invitation = isPairingInvitation(value)
-    fun submit() {
-        if (!busy) value.trim().takeIf { it.isNotEmpty() }?.let(onSubmit)
-    }
     LuminaDialogText(stringResource(Res.string.add_address_help))
     ConnectionFormField(
         value = value,
-        onValueChange = {
-            value = it
-            clipboardEmpty = false
-            onChanged()
-        },
+        onValueChange = onValueChange,
         label = stringResource(Res.string.add_address_or_invite),
         placeholder = { Text(stringResource(Res.string.add_address_placeholder)) },
         modifier = Modifier.fillMaxWidth(),
         focusRequester = focus,
-        singleLine = !invitation,
+        singleLine = !isPairingInvitation(value),
         maxLines = 4,
         enabled = !busy,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
-        onSubmit = ::submit,
+        onSubmit = onSubmit,
         supportingText = {
             Text(
                 stringResource(if (clipboardEmpty) Res.string.ux_clipboard_empty else Res.string.add_address_hint),
@@ -278,37 +324,6 @@ private fun AddressOrInvitation(busy: Boolean, onChanged: () -> Unit, onSubmit: 
             )
         },
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OmarchyOutlinedButton(
-            onClick = {
-                val text = readClipboardText()
-                clipboardEmpty = text.isNullOrBlank()
-                if (!text.isNullOrBlank()) {
-                    value = text.trim()
-                    onChanged()
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier.heightIn(min = 44.dp),
-        ) {
-            Text(stringResource(Res.string.add_paste))
-        }
-        OmarchyButton(
-            onClick = ::submit,
-            enabled = value.isNotBlank() && !busy,
-            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-        ) {
-            Text(
-                stringResource(
-                    when {
-                        busy -> Res.string.ux_adding
-                        invitation -> Res.string.ux_review_computer
-                        else -> Res.string.connect
-                    },
-                ),
-            )
-        }
-    }
 }
 
 @Composable
@@ -421,7 +436,7 @@ private fun SetupStep(
 }
 
 @Composable
-private fun ConfirmComputer(preview: PairingPreview, busy: Boolean, onConfirm: () -> Unit) {
+private fun ConfirmComputer(preview: PairingPreview) {
     var showIdentity by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -449,13 +464,6 @@ private fun ConfirmComputer(preview: PairingPreview, busy: Boolean, onConfirm: (
     if (showIdentity) {
         LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
         SelectionContainer { MonoBlock(preview.certificateFingerprint.chunked(4).joinToString(" ")) }
-    }
-    OmarchyButton(
-        onClick = onConfirm,
-        enabled = !busy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-    ) {
-        Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
     }
 }
 

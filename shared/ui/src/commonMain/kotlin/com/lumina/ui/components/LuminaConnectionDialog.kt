@@ -13,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.FocusRequester
@@ -121,10 +123,21 @@ internal fun LuminaDialogFrame(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         content = content,
                     )
-                    if (footer != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.CenterEnd) { footer() }
-                    }
+                    // The footer node always exists and only its contents change. Adding or removing it
+                    // while the page content also changes corrupts the dialog's layout tree.
+                    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .then(
+                                if (footer != null) {
+                                    Modifier.drawBehind { drawLine(dividerColor, Offset(0f, 0.5f), Offset(size.width, 0.5f), 1f) }
+                                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) { footer?.invoke() }
                 }
             }
         }

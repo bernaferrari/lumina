@@ -46,7 +46,7 @@ fun LuminaInvitationSheet(
         title = "Share invitation",
         onDismiss = onDismiss,
         footer = {
-            OmarchyButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
+            OmarchyButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
                 Text("Done")
             }
         },

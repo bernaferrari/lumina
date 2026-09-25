@@ -137,7 +137,7 @@ fun LuminaAddRdpMachineSheet(
                 onClick = ::save,
                 enabled = canSave,
                 shape = RoundedCornerShape(4.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
             }
