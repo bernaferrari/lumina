@@ -9,8 +9,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.components.home.OmarchyHomeIcons
 import org.jetbrains.compose.resources.stringResource
 
 /** A bounded connection form with its dismiss and primary action always reachable. */
@@ -68,18 +67,25 @@ fun LuminaConnectionDialog(
                     ) {
                         if (onBack != null) {
                             IconButton(onClick = onBack, enabled = !busy) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(Res.string.back))
+                                Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(20.dp))
                             }
                         }
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        IconButton(onClick = onDismiss, enabled = !busy) { Icon(Icons.Rounded.Close, stringResource(Res.string.cancel)) }
+                        IconButton(onClick = onDismiss, enabled = !busy) {
+                            Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(20.dp))
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                     Column(
                         Modifier.weight(
                             1f,
                             fill = fixedHeight != null,
-                        ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(horizontal = 24.dp, vertical = 8.dp),
+                        ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            top = 20.dp,
+                            bottom = if (footer == null) 22.dp else 12.dp,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         content = content,
                     )
