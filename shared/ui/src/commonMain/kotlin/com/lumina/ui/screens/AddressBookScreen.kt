@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.selection.selectableGroup
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.SavedHost
 import com.lumina.ui.components.ConnectionFormField
@@ -326,7 +328,7 @@ internal fun AddressBookEntryDialog(
             OmarchyButton(
                 onClick = { onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor) },
                 enabled = hostId.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(4.dp),
             ) { Text(stringResource(Res.string.save)) }
         },
@@ -354,36 +356,29 @@ internal fun AddressBookEntryDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(Res.string.ab_platform), style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(
+                    stringResource(Res.string.ab_platform),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Platform.entries.forEach { p ->
-                        FilterChip(
+                        com.lumina.ui.components.settings.SettingsChoice(
                             selected = p == platform,
                             onClick = { platform = p },
-                            label = { Text(friendlyPlatformLabel(p)) },
-                        )
-                    }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(Res.string.ab_accent_color), style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AddressBookColorSwatch(
-                        label = "Automatic",
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selected = selectedColor == null,
-                        onClick = { selectedColor = null },
-                    )
-                    ADDRESS_BOOK_COLORS.forEach { choice ->
-                        AddressBookColorSwatch(
-                            label = choice.name,
-                            color = parseHexColor(choice.hex) ?: MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White,
-                            selected = selectedColor == choice.hex,
-                            onClick = { selectedColor = choice.hex },
-                        )
+                            modifier = Modifier.border(
+                                1.dp,
+                                if (p == platform) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(4.dp),
+                            ),
+                        ) {
+                            Text(friendlyPlatformLabel(p), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
+                        }
                     }
                 }
             }
@@ -391,27 +386,6 @@ internal fun AddressBookEntryDialog(
     }
 }
 
-@Composable
-private fun AddressBookColorSwatch(label: String, color: Color, contentColor: Color, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier =
-        Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(color)
-            .border(
-                width = if (selected) 3.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(4.dp),
-            ).semantics { contentDescription = label }
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
-        }
-    }
-}
 
 /** Parses a `#RRGGBB` / `#AARRGGBB` hex string to a Compose [Color]; null on malformed input. */
 private fun parseHexColor(hex: String): Color? {

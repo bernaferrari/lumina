@@ -197,7 +197,7 @@ class ProtocolConnectionFormsTest {
             assertEquals(3389, saved.single().first.port)
             assertEquals(" pass with spaces ", saved.single().second)
             val button = scene.button("Save computer").boundsInRoot
-            assertTrue(button.width in 400f..520f)
+            assertTrue(button.height >= 48f && button.right > 640f, "Save sits at the right of the dialog footer")
         } finally {
             scene.close()
         }

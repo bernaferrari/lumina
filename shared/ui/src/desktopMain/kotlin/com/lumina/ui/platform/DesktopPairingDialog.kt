@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
@@ -74,7 +76,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                             busy = false
                         }
                     }
-                }, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+                }, enabled = !busy && address.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (busy) "Preparing…" else "Copy invitation") }
         },
     ) {
