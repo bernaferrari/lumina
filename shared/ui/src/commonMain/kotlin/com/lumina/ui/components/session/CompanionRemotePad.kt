@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaChip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -320,13 +321,13 @@ internal fun CompanionRemotePad(
                                 } else {
                                     stringResource(Res.string.companion_remote_pad_switch_to_workspace, label)
                                 }
-                                FilterChip(
+                                LuminaChip(
                                     selected = item.active,
                                     onClick = {
                                         companionWorkspaceTargetAction(latestSnapshot, latestEnabled, item.id)?.let(latestInvoke)
                                     },
                                     enabled = enabled && snapshot.supported && !item.active,
-                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = label,
                                     modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).semantics {
                                         contentDescription = itemDescription
                                     },

@@ -2,25 +2,17 @@ package com.lumina.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,17 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
 
+/** A plain theme-colored backdrop, for surfaces like the session where the pixel field would distract. */
 @Composable
 fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -56,24 +44,6 @@ fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable ()
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelFieldInput(input)) {
         OmarchyPixelField(Modifier.fillMaxSize(), input)
         content()
-    }
-}
-
-@Composable
-fun LuminaHeroHeader(title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -136,88 +106,6 @@ fun LuminaPathChip(label: String, leadingIcon: ImageVector? = null, modifier: Mo
 }
 
 @Composable
-fun LuminaHostCard(
-    displayName: String,
-    metaLine: String,
-    pathLabel: String,
-    pathIcon: ImageVector?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        colors =
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Box(
-                modifier =
-                Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = displayName.firstOrNull()?.uppercase() ?: "?",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            LuminaPathChip(label = pathLabel, leadingIcon = pathIcon, highlighted = true)
-        }
-    }
-}
-
-@Composable
-fun LuminaEmptyState(title: String, body: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 fun LuminaStatusDot(active: Boolean, modifier: Modifier = Modifier) {
     val color by animateColorAsState(
         targetValue =
@@ -236,41 +124,6 @@ fun LuminaStatusDot(active: Boolean, modifier: Modifier = Modifier) {
             .clip(CircleShape)
             .background(color),
     )
-}
-
-@Composable
-fun LuminaNetworkRow(modeLabel: String, tailscaleActive: Boolean, onEnableTailscale: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LuminaStatusDot(active = modeLabel != "IDLE")
-            Column {
-                Text(
-                    text = "Network",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = modeLabel.replace('_', ' ').lowercase().replaceFirstChar { it.titlecase() },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-        if (!tailscaleActive) {
-            OmarchyOutlinedButton(onClick = onEnableTailscale, shape = RoundedCornerShape(4.dp)) {
-                Text("Tailscale")
-            }
-        } else {
-            LuminaPathChip(label = "Tailscale on", highlighted = true)
-        }
-    }
 }
 
 @Composable
@@ -324,58 +177,6 @@ fun LuminaGlassMetricsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun LuminaToolbarAction(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-) {
-    val containerColor by animateColorAsState(
-        targetValue =
-        if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = LuminaExpressiveMotion.fastEffectsSpec(),
-        label = "toolbarActionBg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue =
-        if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = LuminaExpressiveMotion.fastEffectsSpec(),
-        label = "toolbarActionFg",
-    )
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.widthIn(min = 64.dp).semantics {
-            if (!enabled) disabledReason?.let { stateDescription = "Unavailable: $it" }
-        },
-        shape = RoundedCornerShape(4.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = containerColor,
-    ) {
-        Column(
-            modifier = Modifier.heightIn(min = 48.dp).padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = contentColor)
         }
     }
 }

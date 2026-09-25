@@ -12,12 +12,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -88,13 +89,13 @@ private fun ChatBubble(message: ChatMessage) {
     val align = if (message.fromHost) Alignment.Start else Alignment.End
     val container =
         if (message.fromHost) {
-            MaterialTheme.colorScheme.surfaceVariant
+            MaterialTheme.colorScheme.surfaceContainerHighest
         } else {
             MaterialTheme.colorScheme.primary
         }
     val onContainer =
         if (message.fromHost) {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSurface
         } else {
             MaterialTheme.colorScheme.onPrimary
         }
@@ -102,7 +103,7 @@ private fun ChatBubble(message: ChatMessage) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = align,
     ) {
-        Surface(color = container, shape = MaterialTheme.shapes.medium) {
+        Surface(color = container, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), modifier = Modifier.widthIn(max = 420.dp)) {
             Text(
                 text = message.text,
                 color = onContainer,

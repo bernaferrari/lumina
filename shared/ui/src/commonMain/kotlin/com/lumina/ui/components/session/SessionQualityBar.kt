@@ -2,6 +2,7 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -76,21 +76,7 @@ internal fun SessionQualityBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 QUALITY_PRESETS.forEach { option ->
-                    FilterChip(
-                        selected = preset == option,
-                        onClick = { onPresetSelected(option) },
-                        label = {
-                            Text(
-                                text = option.displayLabel(),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        },
-                        colors =
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    )
+                    LuminaChip(selected = preset == option, onClick = { onPresetSelected(option) }, label = option.displayLabel())
                 }
                 if (preset == QualityPreset.AUTO) {
                     QualityLevelBadge(level)

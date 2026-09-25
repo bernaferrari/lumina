@@ -314,3 +314,50 @@ fun omarchyTextFieldColors(): TextFieldColors {
         cursorColor = colors.primary,
     )
 }
+
+/**
+ * A session tool (keyboard, files, displays...). On desktop it opens in the shared dialog
+ * frame, centred over the picture; on touch devices it rises as a bottom sheet with the same
+ * header. [content] is laid out in a scrolling column either way, so it must not scroll itself.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LuminaToolSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxPanelWidth: Dp = 560.dp,
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
+        LuminaConnectionDialog(title = title, onDismiss = onDismiss, maxPanelWidth = maxPanelWidth, footer = footer, modifier = modifier, content = content)
+        return
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        dragHandle = null,
+        modifier = modifier,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp))
+            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp)) }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content,
+        )
+        if (footer != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.CenterEnd) { footer() }
+        }
+    }
+}

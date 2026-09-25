@@ -104,3 +104,14 @@ internal fun LuminaDialogText(text: String, modifier: Modifier = Modifier, muted
         color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
     )
 }
+
+/** The small uppercase label above a group: INPUT, SCREEN, FUNCTION KEYS. */
+@Composable
+fun LuminaSectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text.uppercase(),
+        modifier,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
