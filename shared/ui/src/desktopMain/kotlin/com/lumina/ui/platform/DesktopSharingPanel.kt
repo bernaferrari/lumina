@@ -57,8 +57,6 @@ internal fun DesktopSharingPanel(
     connectionCode: String?,
     busy: Boolean,
     error: String?,
-    permissionNote: String?,
-    continuesInBackground: Boolean = false,
     fingerprint: String? = null,
     onPairDevice: (() -> Unit)? = null,
     onSetupTailscale: (() -> Unit)? = null,
@@ -100,72 +98,44 @@ internal fun DesktopSharingPanel(
             }
         },
     ) {
-        SharingStatus(
-            running,
-            if (running) {
-                listOfNotNull(
-                    "Paired devices can connect.",
-                    if (nearbyEnabled) "Visible on your network." else null,
-                    if (continuesInBackground) "Keeps sharing after you close Lumina." else "Stops when you quit Lumina.",
-                ).joinToString(" ")
-            } else {
-                "No one can connect right now."
-            },
-        )
-        if (!running) {
-            LuminaChoiceGroup {
+        SharingStatus(running)
+        // Short labels and values, like a settings list: no sentences to read.
+        LuminaChoiceGroup {
+            if (!running) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .toggleable(value = nearbyEnabled, enabled = !busy, role = Role.Switch, onValueChange = onNearbyChange)
                         .semantics(mergeDescendants = true) {
                             contentDescription = "Visible nearby"
                             stateDescription = if (nearbyEnabled) "On" else "Off"
                         }
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RowText("Visible nearby", "Devices on your network can find it. They still need to pair.", Modifier.weight(1f))
+                    RowLabel("Visible nearby", Modifier.weight(1f))
                     LuminaSwitch(checked = nearbyEnabled, enabled = !busy)
                 }
+            } else {
+                ValueRow("Visible nearby", if (nearbyEnabled) "On" else "Off")
             }
-            if (tailscaleConnected) {
-                // Status, not a control: good to know before starting, nothing to do here.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    Icon(OmarchyHomeIcons.Signal, null, Modifier.padding(top = 1.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    Note("Tailscale is connected, so paired devices can reach this computer from anywhere.")
-                }
+            LuminaChoiceDivider()
+            when {
+                running && tailscaleAddress != null -> ValueRow("Tailscale", tailscaleAddress, mono = true) { SmallAction("Copy", onCopyAddress) }
+                tailscaleConnected -> ValueRow("Tailscale", "Connected")
+                onSetupTailscale != null -> ValueRow("Tailscale", "Off") { SmallAction("Set up", onSetupTailscale) }
+                else -> ValueRow("Tailscale", "Off")
             }
-            permissionNote?.let { Note(it) }
-        } else {
-            // Only addresses someone can use; routes that aren't set up stay out of the way.
-            val showCode = connectionCode != null
-            if (tailscaleAddress != null || showCode) {
-                LuminaChoiceGroup {
-                    if (tailscaleAddress != null) {
-                        RouteRow(OmarchyHomeIcons.Signal, "Tailscale address", tailscaleAddress) { SmallAction("Copy", onCopyAddress) }
-                    }
-                    if (tailscaleAddress != null && showCode) LuminaChoiceDivider()
-                    if (showCode) {
-                        RouteRow(OmarchyHomeIcons.Link, "Connection code", connectionCode!!.chunked(3).joinToString(" ")) { SmallAction("Copy", onCopyCode) }
-                    }
-                }
+            if (running && connectionCode != null) {
+                LuminaChoiceDivider()
+                ValueRow("Connection code", connectionCode.chunked(3).joinToString(" "), mono = true) { SmallAction("Copy", onCopyCode) }
             }
-            if (tailscaleAddress == null && onSetupTailscale != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Note("To connect from outside this network,", Modifier.weight(1f, fill = false))
-                    SmallAction("set up Tailscale", onSetupTailscale)
-                }
-            }
-            if (fingerprint != null) {
-                if (showFingerprint) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Note("A device connecting for the first time shows this code. If it doesn’t match, don’t continue.")
-                        SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
-                    }
-                } else {
-                    SmallAction("Show security code") { showFingerprint = true }
-                }
+        }
+        if (running && fingerprint != null) {
+            if (showFingerprint) {
+                SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
+                Note("Devices connecting for the first time show this code. It should match.")
+            } else {
+                SmallAction("Show security code") { showFingerprint = true }
             }
         }
         error?.let {
@@ -178,25 +148,42 @@ internal fun DesktopSharingPanel(
 }
 
 @Composable
-private fun SharingStatus(running: Boolean, detail: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+private fun SharingStatus(running: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.padding(top = 7.dp).size(10.dp).background(
+            Modifier.size(10.dp).background(
                 if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 CircleShape,
             ),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                if (running) "Sharing is on" else "Sharing is off",
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-            )
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            if (running) "Sharing is on" else "Sharing is off",
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+        )
+    }
+}
+
+@Composable
+private fun RowLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp))
+}
+
+/** A label on the left, its value on the right, and an optional action after it. */
+@Composable
+private fun ValueRow(label: String, value: String, mono: Boolean = false, action: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = if (action != null) 4.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        RowLabel(label, Modifier.weight(1f))
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            color = if (mono) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        action?.invoke()
     }
 }
 
@@ -210,39 +197,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-@Composable
-private fun RowText(title: String, detail: String, modifier: Modifier = Modifier, monospace: Boolean = false) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
-        Text(
-            detail,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                letterSpacing = 0.sp,
-                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            ),
-            color = if (monospace) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
-@Composable
-private fun RouteRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    detail: String,
-    action: @Composable () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        RowText(title, detail, Modifier.weight(1f), monospace = true)
-        action()
-    }
-}
 
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {

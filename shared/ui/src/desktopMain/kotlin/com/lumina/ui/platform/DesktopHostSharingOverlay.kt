@@ -69,8 +69,6 @@ fun DesktopHostSharingOverlay() {
         connectionCode = connectivity.relayDeviceId?.takeIf { !connectivity.relayUrl.isNullOrBlank() && it.isNotBlank() },
         busy = busy,
         error = error ?: hostStatus,
-        permissionNote = hostOnboardingPermissionStep()?.body,
-        continuesInBackground = DesktopHostLauncher.continuesInBackground,
         fingerprint = fingerprint,
         onPairDevice = {
             if (running) {
