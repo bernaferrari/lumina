@@ -115,7 +115,7 @@ class AddComputerFlowTest {
         sheet.draw()
         assertTrue(sheet.hasText("This pairing link expired"))
         sheet.back()
-        sheet.click("Set up a computer")
+        sheet.click("It isn’t set up yet")
         assertFalse(sheet.hasText("This pairing link expired"), "Pairing errors must not follow you to another page")
     }
 
@@ -178,7 +178,7 @@ class AddComputerFlowTest {
         fun hasSetupCommand() = sheet.nodes().any { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("./scripts/setup-omarchy.sh") } == true
         }
-        sheet.click("Set up a computer")
+        sheet.click("It isn’t set up yet")
         assertTrue(sheet.hasText("On the other computer"))
         assertTrue(sheet.hasText("Turn on sharing"))
         sheet.capture("add-setup")
