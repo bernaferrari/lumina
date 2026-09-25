@@ -96,9 +96,7 @@ pub fn write_identity(cert_path: &Path, key_path: &Path, identity: &SelfSigned) 
 pub fn generate_self_signed() -> Result<SelfSigned> {
     let mut params = CertificateParams::new(vec!["lumina.local".to_string()])
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    params
-        .distinguished_name
-        .push(DnType::CommonName, "Lumina");
+    params.distinguished_name.push(DnType::CommonName, "Lumina");
     params.subject_alt_names.push(SanType::DnsName(
         "lumina.local".try_into().expect("dns name"),
     ));

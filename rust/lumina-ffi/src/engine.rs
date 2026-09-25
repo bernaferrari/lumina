@@ -85,8 +85,7 @@ pub(crate) struct EngineState {
     /// Holding the parking_lot engine lock across a network await is
     /// forbidden; this tokio mutex is the seam that lets sends queue as
     /// runtime tasks under a bounded timeout instead.
-    pub(crate) control_stream:
-        Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
+    pub(crate) control_stream: Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
     pub(crate) control_receiver: Option<ControlRecvHalf>,
     /// Identifies the published control stream so an old receive pump cannot
     /// clear requests belonging to a replacement session.

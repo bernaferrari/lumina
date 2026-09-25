@@ -4,11 +4,11 @@
 //! without an SSH side channel. Servers that only implement legacy cut-text
 //! continue to work via the positive-length code path.
 
-use std::io::Write;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use image::{DynamicImage, ImageFormat};
 use lumina_core::error::{LuminaError, Result};
+use std::io::Write;
 
 pub const PSEUDO_EXTENDED_CLIPBOARD: i32 = -0x3f5e1a32; // 0xC0A1E5CE
 
@@ -65,11 +65,8 @@ pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<Extende
     }
 
     let zlib_payload = &bytes[4..];
-    let inflated = crate::encodings::capped_inflate(
-        zlib_payload,
-        MAX_CLIPBOARD_BYTES,
-        "extended clipboard",
-    )?;
+    let inflated =
+        crate::encodings::capped_inflate(zlib_payload, MAX_CLIPBOARD_BYTES, "extended clipboard")?;
 
     let mut data = ExtendedClipboardData::default();
     let mut offset = 0usize;

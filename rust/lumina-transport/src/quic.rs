@@ -9,7 +9,6 @@ use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
 
-
 use crate::tls::{self, SelfSigned};
 
 #[derive(Debug, Clone)]

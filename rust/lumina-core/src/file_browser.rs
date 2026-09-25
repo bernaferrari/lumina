@@ -359,10 +359,7 @@ mod tests {
         fs::create_dir_all(home.join("a/b")).unwrap();
 
         // "a/../b" would land inside home, but any `..` is denied outright.
-        assert_transport_error(
-            resolve_safe_path("a/../b", &home),
-            "path traversal denied",
-        );
+        assert_transport_error(resolve_safe_path("a/../b", &home), "path traversal denied");
         assert_transport_error(
             resolve_safe_path("../../etc", &home),
             "path traversal denied",
@@ -455,8 +452,7 @@ mod tests {
 
         // Absolute path under the real home.
         let (mut file, name, size) =
-            open_download_file(dir.join("notes.txt").to_str().unwrap())
-                .expect("open download");
+            open_download_file(dir.join("notes.txt").to_str().unwrap()).expect("open download");
         assert_eq!(name, "notes.txt");
         assert_eq!(size, b"hello download".len() as u64);
         let mut contents = String::new();
@@ -468,8 +464,7 @@ mod tests {
             .strip_prefix(home_directory().unwrap())
             .unwrap()
             .join("notes.txt");
-        let (_, name, _) = open_download_file(relative.to_str().unwrap())
-            .expect("relative open");
+        let (_, name, _) = open_download_file(relative.to_str().unwrap()).expect("relative open");
         assert_eq!(name, "notes.txt");
     }
 
@@ -519,9 +514,8 @@ mod tests {
 
         // Downloading through an in-home symlink yields the target's name,
         // size, and readable contents.
-        let (mut file, name, size) =
-            open_download_file(dir.join("link.txt").to_str().unwrap())
-                .expect("symlink under home downloads");
+        let (mut file, name, size) = open_download_file(dir.join("link.txt").to_str().unwrap())
+            .expect("symlink under home downloads");
         assert_eq!(name, "target.txt");
         assert_eq!(size, b"via link".len() as u64);
         let mut contents = String::new();

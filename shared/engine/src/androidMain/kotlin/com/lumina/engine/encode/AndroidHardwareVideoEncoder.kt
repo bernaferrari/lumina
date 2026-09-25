@@ -26,6 +26,11 @@ class AndroidHardwareVideoEncoder(
 
     @Volatile
     private var controlHandler: Handler? = null
+    private var mimeType: String = ""
+
+    /** Reused YUV420 scratch sized to the active frame; avoids a per-frame allocation. */
+    private val yuvBuffer: ByteArray =
+        ByteArray(width.coerceAtLeast(1) * height.coerceAtLeast(1) * 3 / 2)
 
     /**
      * Routes runtime parameter changes onto the thread that owns the codec.

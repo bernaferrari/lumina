@@ -166,7 +166,13 @@ pub fn decode_rre(
             // u16 rectangle arithmetic or panic.
             continue;
         }
-        framebuffer.blit_raw(sub_x as u16, sub_y as u16, sw, sh, &expand_pixel(fg, sw, sh, bpp));
+        framebuffer.blit_raw(
+            sub_x as u16,
+            sub_y as u16,
+            sw,
+            sh,
+            &expand_pixel(fg, sw, sh, bpp),
+        );
     }
     Ok(offset)
 }
@@ -614,9 +620,7 @@ fn decode_tight_basic_compression(
             blit_tpixes(framebuffer, x, y, w, h, &data, tpixel);
             Ok(())
         }
-        other => Err(LuminaError::Other(format!(
-            "invalid Tight filter {other}"
-        ))),
+        other => Err(LuminaError::Other(format!("invalid Tight filter {other}"))),
     }
 }
 
@@ -1014,7 +1018,7 @@ mod tests {
         data.extend_from_slice(&[0x10, 0x20, 0x30]); // palette color 0
         data.extend_from_slice(&[0x40, 0x50, 0x60]); // palette color 1
         data.extend_from_slice(&[0x70, 0x80, 0x90]); // palette color 2
-        // 8-bit indices, 4 rows of 4 (>= 12 bytes, so zlib-compressed).
+                                                     // 8-bit indices, 4 rows of 4 (>= 12 bytes, so zlib-compressed).
         let indices = [0u8, 1, 2, 0, 2, 1, 0, 2, 1, 0, 2, 1, 2, 0, 1, 2];
         let compressed = zlib_compress(&indices);
         push_compact_length(&mut data, compressed.len());
@@ -1046,7 +1050,11 @@ mod tests {
             for col in 0..2usize {
                 for channel in 0..3usize {
                     let index = (row * 2 + col) * 3 + channel;
-                    let diag = if col > 0 { above[(col - 1) * 3 + channel] } else { 0 };
+                    let diag = if col > 0 {
+                        above[(col - 1) * 3 + channel]
+                    } else {
+                        0
+                    };
                     let predicted = (left[channel] as i32 + above[col * 3 + channel] as i32
                         - diag as i32)
                         .clamp(0, 255) as u16;
@@ -1083,7 +1091,9 @@ mod tests {
 
         let mut stream = std::io::Cursor::new([0xC0u8, 0, 0, 0].as_slice());
         let error = decode_tight(&mut framebuffer, 0, 0, 4, 4, &mut stream).unwrap_err();
-        assert!(error.to_string().contains("invalid Tight compression control"));
+        assert!(error
+            .to_string()
+            .contains("invalid Tight compression control"));
     }
 
     #[test]
@@ -1105,7 +1115,13 @@ mod tests {
         decode_rre(&mut framebuffer, 0, 0, 8, 8, &data, 0).unwrap();
         // Background everywhere except the in-bounds subrect.
         assert_eq!(&framebuffer.data[0..4], &[0, 0, 0, 0]);
-        assert_eq!(&framebuffer.data[(1 * 8 + 1) * 4..(1 * 8 + 1) * 4 + 4], &[9, 8, 7, 6]);
-        assert_eq!(&framebuffer.data[(1 * 8 + 2) * 4..(1 * 8 + 2) * 4 + 4], &[9, 8, 7, 6]);
+        assert_eq!(
+            &framebuffer.data[(1 * 8 + 1) * 4..(1 * 8 + 1) * 4 + 4],
+            &[9, 8, 7, 6]
+        );
+        assert_eq!(
+            &framebuffer.data[(1 * 8 + 2) * 4..(1 * 8 + 2) * 4 + 4],
+            &[9, 8, 7, 6]
+        );
     }
 }

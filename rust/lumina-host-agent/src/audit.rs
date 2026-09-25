@@ -267,7 +267,7 @@ pub fn record_session_timeout(session_id: &str, reason: &str) {
 /// thread after flushing every pending batched row, so a caller that records
 /// and immediately queries observes its own events.
 pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
-    let Some(writer) = DB.lock().as_ref().map(|handle| Arc::clone(handle)) else {
+    let Some(writer) = DB.lock().as_ref().map(Arc::clone) else {
         return Vec::new();
     };
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
@@ -297,7 +297,7 @@ fn record(event_type: &str, details: Value) {
         "audit event"
     );
 
-    let Some(writer) = DB.lock().as_ref().map(|handle| Arc::clone(handle)) else {
+    let Some(writer) = DB.lock().as_ref().map(Arc::clone) else {
         return;
     };
     let _ = writer.tx.send(WriterMessage::Record(PendingRecord {
@@ -321,9 +321,7 @@ fn run_writer(mut conn: Connection, rx: Receiver<WriterMessage>) {
 
     loop {
         match rx.recv() {
-            Ok(message) => {
-                handle_message(&mut conn, message, &mut batch, &mut input_windows)
-            }
+            Ok(message) => handle_message(&mut conn, message, &mut batch, &mut input_windows),
             Err(_) => {
                 flush(&mut conn, &mut batch);
                 break;
@@ -331,14 +329,9 @@ fn run_writer(mut conn: Connection, rx: Receiver<WriterMessage>) {
         }
         // Collect a batch bounded by both row count and wall time.
         let deadline = Instant::now() + FLUSH_INTERVAL;
-        loop {
-            let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
+        while let Some(timeout) = deadline.checked_duration_since(Instant::now()) {
             match rx.recv_timeout(timeout) {
-                Ok(message) => {
-                    handle_message(&mut conn, message, &mut batch, &mut input_windows)
-                }
+                Ok(message) => handle_message(&mut conn, message, &mut batch, &mut input_windows),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     flush(&mut conn, &mut batch);
@@ -650,7 +643,13 @@ mod tests {
         assert_eq!(burst[0].details["input_type"], "mouse");
         // The nine suppressed events are accounted for on the next window's
         // row, not lost silently.
-        assert_eq!(events.iter().filter(|e| e.details["session_id"] == "sess-other").count(), 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.details["session_id"] == "sess-other")
+                .count(),
+            1
+        );
 
         // After the window rolls over a new row persists and carries the
         // suppressed count for the audited burst.
@@ -661,7 +660,11 @@ mod tests {
             .iter()
             .filter(|e| e.details["session_id"] == "sess-burst")
             .collect();
-        assert_eq!(burst.len(), 2, "second window persists a new row: {events:?}");
+        assert_eq!(
+            burst.len(),
+            2,
+            "second window persists a new row: {events:?}"
+        );
         assert_eq!(burst[1].details["coalesced"], 9, "suppressed count carried");
 
         let _ = std::fs::remove_file(&path);

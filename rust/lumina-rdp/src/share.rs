@@ -1,4 +1,9 @@
-//! Local filesystem access for the RDPDR-backed Lumina share root (`dirs::home_dir()`).
+//! Local filesystem access for the RDPDR-backed Lumina share root.
+//!
+//! The share is a dedicated `~/LuminaShare` directory (created on demand),
+//! NOT the whole home directory: an RDP peer gets read/write access to
+//! exactly this folder, so `~/.ssh`, `~/.aws`, and friends stay out of
+//! reach. Override for tests/automation with `LUMINA_RDP_SHARE_ROOT`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -23,10 +28,19 @@ pub struct ShareListing {
 
 /// Same root as [`crate::channels::build_rdpdr`] / [`crate::rdpdr_backend::LuminaRdpdrBackend`].
 pub fn share_root() -> PathBuf {
-    std::env::var_os("HOME")
+    if let Some(root) = std::env::var_os("LUMINA_RDP_SHARE_ROOT") {
+        let root = PathBuf::from(root);
+        let _ = fs::create_dir_all(&root);
+        return root;
+    }
+    let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-        .unwrap_or_else(std::env::temp_dir)
+        .unwrap_or_else(std::env::temp_dir);
+    let share = home.join("LuminaShare");
+    // Best-effort: a read-only home just means the peer sees an empty share.
+    let _ = fs::create_dir_all(&share);
+    share
 }
 
 pub fn list_directory(requested_path: &str) -> Result<ShareListing> {

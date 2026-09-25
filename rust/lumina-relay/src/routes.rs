@@ -81,8 +81,9 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .layer(cors_layer())
         .with_state(state.clone());
     let router = if serve_web {
-        router
-            .fallback_service(ServeDir::new(state.web_root.clone()).append_index_html_on_directories(true))
+        router.fallback_service(
+            ServeDir::new(state.web_root.clone()).append_index_html_on_directories(true),
+        )
     } else {
         router
     };
@@ -103,10 +104,7 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("DENY"),
-    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'self'; connect-src 'self' wss: https:"),

@@ -227,9 +227,7 @@ pub fn vnc_file_channel_start_progress_pump(callback: Box<dyn FileTransferCallba
 #[uniffi::export]
 pub fn vnc_stop_file_progress_pump(session_id: String) {
     FILE_CHANNEL.lock().file_callback = None;
-    tracing::debug!(
-        "vnc file progress pump stopped (session {session_id}, idempotent)"
-    );
+    tracing::debug!("vnc file progress pump stopped (session {session_id}, idempotent)");
 }
 
 #[uniffi::export]

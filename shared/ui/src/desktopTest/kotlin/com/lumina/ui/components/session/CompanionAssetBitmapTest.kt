@@ -1,30 +1,59 @@
 package com.lumina.ui.components.session
 
-import com.lumina.engine.protocol.DesktopCompanionAsset
-import java.awt.image.BufferedImage
-import java.io.ByteArrayOutputStream
-import java.util.Random
-import javax.imageio.ImageIO
-import kotlin.io.encoding.Base64
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
-class CompanionAssetBitmapTest {
-    @Test fun previewAcceptsRealImageLargerThanIconBudget() {
-        val random = Random(42)
-        val source = BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB)
-        for (y in 0 until 128) for (x in 0 until 128) source.setRGB(x, y, random.nextInt())
-        val output = ByteArrayOutputStream()
-        ImageIO.write(source, "png", output)
-        val bytes = output.toByteArray()
-        assertTrue(bytes.size > 32 * 1024)
-        val asset = DesktopCompanionAsset("visible_window_crop", "image/png", Base64.encode(bytes), 128, 128)
-        assertNotNull(decodeCompanionPreview(asset))
-        assertNull(decodeCompanionIcon(asset.dataBase64, asset.mimeType, 64, 64))
+private const val ONE_BY_ONE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+class CompanionAssetBitmapCacheTest {
+    @Test
+    fun unchangedAssetReusesDecodedBitmapButMetadataChangesDoNot() {
+        clearCompanionAssetBitmapCacheForTest()
+        try {
+            val first = assertNotNull(decodeCompanionIcon(ONE_BY_ONE_PNG, "image/png", 1, 1))
+            val second = assertNotNull(decodeCompanionIcon(ONE_BY_ONE_PNG, "image/png", 1, 1))
+            assertSame(first, second)
+
+            val changedMetadata = assertNotNull(decodeCompanionIcon(ONE_BY_ONE_PNG, "image/png", 2, 1))
+            assertNotSame(first, changedMetadata)
+        } finally {
+            clearCompanionAssetBitmapCacheForTest()
+        }
     }
 
-    @Test fun malformedOrOversizedAssetsAreRejected() {
-        assertNull(decodeCompanionPreview(DesktopCompanionAsset("visible_window_crop", "image/png", "not base64!", 40, 40)))
-        assertNull(decodeCompanionPreview(DesktopCompanionAsset("visible_window_crop", "image/png", "", 513, 40)))
-        assertNull(decodeCompanionIcon("AAAA", "image/svg+xml", 16, 16))
+    @Test
+    fun malformedOrOversizedAssetsDoNotEnterCache() {
+        clearCompanionAssetBitmapCacheForTest()
+        try {
+            assertNull(decodeCompanionIcon("not base64", "image/png", 1, 1))
+            assertNull(decodeCompanionIcon("AAAA", "image/png", 1, 1))
+            assertNull(decodeCompanionIcon("A".repeat(((32 * 1024 + 2) / 3) * 4 + 1), "image/png", 1, 1))
+            assertEquals(0, companionAssetBitmapCacheEntryCountForTest())
+            assertEquals(0L, companionAssetBitmapCacheInputBytesForTest())
+            assertEquals(0L, companionAssetBitmapCacheDecodedBytesForTest())
+        } finally {
+            clearCompanionAssetBitmapCacheForTest()
+        }
+    }
+
+    @Test
+    fun cacheStaysWithinCountAndByteBounds() {
+        clearCompanionAssetBitmapCacheForTest()
+        try {
+            repeat(COMPANION_ASSET_CACHE_MAX_ENTRIES + 8) { index ->
+                assertNotNull(decodeCompanionIcon(ONE_BY_ONE_PNG, "image/png", index + 1, index + 1))
+            }
+
+            assertEquals(COMPANION_ASSET_CACHE_MAX_ENTRIES, companionAssetBitmapCacheEntryCountForTest())
+            assertTrue(companionAssetBitmapCacheInputBytesForTest() <= COMPANION_ASSET_CACHE_MAX_INPUT_BYTES)
+            assertTrue(companionAssetBitmapCacheDecodedBytesForTest() <= COMPANION_ASSET_CACHE_MAX_DECODED_BYTES)
+        } finally {
+            clearCompanionAssetBitmapCacheForTest()
+        }
     }
 }

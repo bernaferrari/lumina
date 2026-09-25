@@ -10,8 +10,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 use tokio_tungstenite::accept_hdr_async;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -92,6 +92,8 @@ async fn main() -> anyhow::Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
+// tungstenite's handshake callback dictates the large Response error type.
+#[allow(clippy::result_large_err)]
 async fn handle_client(
     stream: TcpStream,
     peer: SocketAddr,
@@ -116,10 +118,7 @@ async fn handle_client(
 
     // Authenticated gateways expect {"type":"authenticate","token":...} as
     // the very first message (mirrors the web gateway contract).
-    if let Some(expected) = access_token
-        .as_deref()
-        .filter(|token| !token.is_empty())
-    {
+    if let Some(expected) = access_token.as_deref().filter(|token| !token.is_empty()) {
         let Message::Text(text) = &first else {
             anyhow::bail!("gateway authentication must be a JSON text message");
         };

@@ -1981,9 +1981,7 @@ async fn session_close_tears_down_and_promotes_queue() {
     let (status, json) = post_json(
         app.clone(),
         "/v1/devices/connect",
-        format!(
-            r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#
-        ),
+        format!(r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#),
     )
     .await;
     assert_eq!(json["status"].as_str(), Some("queued"));
@@ -2016,9 +2014,18 @@ async fn session_close_tears_down_and_promotes_queue() {
     assert_eq!(status, StatusCode::OK, "close failed: {json}");
     assert_eq!(json["status"].as_str(), Some("closed"));
     assert!(!state.ephemeral.read().sessions.contains_key(&session_id));
-    assert!(!state.ephemeral.read().session_tokens.contains_key(&session_id));
+    assert!(!state
+        .ephemeral
+        .read()
+        .session_tokens
+        .contains_key(&session_id));
     // Durable ledger stamped as ended.
-    assert!(state.store.get_session(&session_id).unwrap().ended_at.is_some());
+    assert!(state
+        .store
+        .get_session(&session_id)
+        .unwrap()
+        .ended_at
+        .is_some());
     // The host's pending poll no longer lists the closed session (it lists
     // the promoted one instead, which the viewer picks up below).
     let (status, json) = get_json(
@@ -2147,7 +2154,11 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(state.ephemeral.read().signaled_sessions.contains("ghost_sess"));
+    assert!(state
+        .ephemeral
+        .read()
+        .signaled_sessions
+        .contains("ghost_sess"));
 
     // …and the same poll now refreshes it.
     let (_status, _j) = get_json(
@@ -2163,7 +2174,10 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
         .get("ghost_sess")
         .copied()
         .unwrap();
-    assert!(activity > opened_at + 30.0, "signaled session must be refreshed");
+    assert!(
+        activity > opened_at + 30.0,
+        "signaled session must be refreshed"
+    );
 }
 
 #[tokio::test]
@@ -2196,10 +2210,19 @@ async fn eviction_reaps_unsignaled_ghost_sessions() {
     evict_state(&state);
 
     let e = state.ephemeral.read();
-    assert!(!e.sessions.contains_key("ghost_old"), "old ghost must be reaped");
+    assert!(
+        !e.sessions.contains_key("ghost_old"),
+        "old ghost must be reaped"
+    );
     assert!(!e.signaled_sessions.contains("ghost_old"));
-    assert!(e.sessions.contains_key("live_old"), "signaled session must survive");
-    assert!(e.sessions.contains_key("ghost_young"), "young ghost must survive");
+    assert!(
+        e.sessions.contains_key("live_old"),
+        "signaled session must survive"
+    );
+    assert!(
+        e.sessions.contains_key("ghost_young"),
+        "young ghost must survive"
+    );
 }
 
 // ── GET /v1/webrtc/ice (auth-gated TURN bootstrap) ──────────────────────────
@@ -2241,7 +2264,10 @@ async fn webrtc_ice_endpoint_requires_auth_and_mints_turn_credentials() {
     let username = turn["username"].as_str().expect("REST username");
     let (expiry, _) = username.split_once(':').expect("expiry:id format");
     let expiry: u64 = expiry.parse().expect("numeric expiry");
-    assert!(expiry > now_epoch() as u64, "credential must be future-dated");
+    assert!(
+        expiry > now_epoch() as u64,
+        "credential must be future-dated"
+    );
     assert!(!turn["credential"].as_str().unwrap_or("").is_empty());
     assert_eq!(turn["credentialType"].as_str(), Some("password"));
 
@@ -2335,7 +2361,10 @@ async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
     let ts1 = entries[0]["ts"].as_f64().expect("ts on first entry");
     let ts2 = entries[1]["ts"].as_f64().expect("ts on second entry");
     assert!(ts2 > ts1, "timestamps must be monotonic");
-    assert_eq!(json["latestTs"].as_f64(), Some(ts2.max(entries[2]["ts"].as_f64().unwrap())));
+    assert_eq!(
+        json["latestTs"].as_f64(),
+        Some(ts2.max(entries[2]["ts"].as_f64().unwrap()))
+    );
     assert!(entries[0]["candidate"].as_str().is_some());
 
     // Cursor: only strictly newer entries come back.
@@ -2359,24 +2388,43 @@ async fn security_headers_cover_api_and_static_responses() {
     let app = build_router(state, true); // serve_web = true, web_root = "."
 
     // API route: hardening headers present, HSTS absent without TLS.
-    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let req = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let h = resp.headers();
-    assert_eq!(h.get("x-content-type-options").and_then(|v| v.to_str().ok()), Some("nosniff"));
-    assert_eq!(h.get("x-frame-options").and_then(|v| v.to_str().ok()), Some("DENY"));
     assert_eq!(
-        h.get("content-security-policy").and_then(|v| v.to_str().ok()),
+        h.get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        h.get("x-frame-options").and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+    assert_eq!(
+        h.get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
         Some("default-src 'self'; connect-src 'self' wss: https:")
     );
-    assert!(h.get("strict-transport-security").is_none(), "no HSTS without TLS");
+    assert!(
+        h.get("strict-transport-security").is_none(),
+        "no HSTS without TLS"
+    );
 
     // Static fallback (ServeDir) is wrapped by the same layer.
-    let req = Request::builder().uri("/Cargo.toml").body(Body::empty()).unwrap();
+    let req = Request::builder()
+        .uri("/Cargo.toml")
+        .body(Body::empty())
+        .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(
-        resp.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
 
@@ -2384,10 +2432,15 @@ async fn security_headers_cover_api_and_static_responses() {
     let mut tls_state = test_state();
     tls_state.tls_enabled = true;
     let tls_app = build_router(tls_state, false);
-    let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+    let req = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
     let resp = tls_app.oneshot(req).await.unwrap();
     assert_eq!(
-        resp.headers().get("strict-transport-security").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("strict-transport-security")
+            .and_then(|v| v.to_str().ok()),
         Some("max-age=31536000; includeSubDomains")
     );
 }
