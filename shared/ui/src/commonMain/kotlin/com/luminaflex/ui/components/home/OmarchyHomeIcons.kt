@@ -85,6 +85,51 @@ internal object OmarchyHomeIcons {
         moveTo(12f, 17f); lineTo(12.01f, 17f)
     }
 
+    val Theme = icon("OmarchyTheme") {
+        moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, false, 21f, 12f); horizontalLineTo(12f); close()
+        moveTo(12f, 3f); verticalLineTo(12f)
+    }
+
+    val Lock = icon("OmarchyLock") {
+        moveTo(6f, 10f); horizontalLineTo(18f); verticalLineTo(21f); horizontalLineTo(6f); close()
+        moveTo(8f, 10f); verticalLineTo(7f); arcTo(4f, 4f, 0f, false, true, 16f, 7f); verticalLineTo(10f)
+        moveTo(12f, 14f); verticalLineTo(17f)
+    }
+
+    val Shield = icon("OmarchyShield") {
+        moveTo(12f, 3f); lineTo(20f, 6f); verticalLineTo(12f)
+        curveTo(20f, 16.5f, 16.5f, 19.8f, 12f, 21f)
+        curveTo(7.5f, 19.8f, 4f, 16.5f, 4f, 12f); verticalLineTo(6f); close()
+        moveTo(9f, 12f); lineTo(11f, 14f); lineTo(15f, 10f)
+    }
+
+    val Sliders = icon("OmarchySliders") {
+        moveTo(4f, 6f); horizontalLineTo(13f); moveTo(17f, 6f); horizontalLineTo(20f)
+        moveTo(15f, 4f); verticalLineTo(8f)
+        moveTo(4f, 12f); horizontalLineTo(7f); moveTo(11f, 12f); horizontalLineTo(20f)
+        moveTo(9f, 10f); verticalLineTo(14f)
+        moveTo(4f, 18f); horizontalLineTo(15f); moveTo(19f, 18f); horizontalLineTo(20f)
+        moveTo(17f, 16f); verticalLineTo(20f)
+    }
+
+    val Signal = icon("OmarchySignal") {
+        moveTo(3f, 8f); quadTo(12f, 1f, 21f, 8f)
+        moveTo(6f, 12f); quadTo(12f, 7f, 18f, 12f)
+        moveTo(9f, 16f); quadTo(12f, 13f, 15f, 16f)
+        moveTo(12f, 20f); lineTo(12.01f, 20f)
+    }
+
+    val Monitor = icon("OmarchyMonitor") {
+        moveTo(3f, 4f); horizontalLineTo(21f); verticalLineTo(17f); horizontalLineTo(3f); close()
+        moveTo(8f, 21f); horizontalLineTo(16f)
+        moveTo(12f, 17f); verticalLineTo(21f)
+        moveTo(9f, 9f); lineTo(11f, 11f); lineTo(9f, 13f)
+    }
+
+    val ChevronDown = icon("OmarchyChevronDown") {
+        moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
+    }
+
     val Check = icon("OmarchyCheck") {
         moveTo(4f, 12f); lineTo(9f, 17f); lineTo(20f, 6f)
     }
