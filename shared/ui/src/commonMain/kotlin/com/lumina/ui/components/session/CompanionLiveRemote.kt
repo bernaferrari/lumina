@@ -132,6 +132,8 @@ internal fun CompanionLiveRemote(
     controller: SunshineStreamController?,
     stream: SunshineStreamState,
     videoWanted: Boolean,
+    /** Raw keyboard/pointer input gate (RVW-A): true for a Sunshine-only session with a live stream. */
+    literalInputEnabled: Boolean,
     paired: Boolean,
     pairing: Boolean,
     pairingPin: String?,
@@ -174,7 +176,9 @@ internal fun CompanionLiveRemote(
     val colors = MaterialTheme.colorScheme
     val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
     val keyboardGate = streamKeyboardGate(
-        sessionInputEnabled = enabled && !interactionsBlocked,
+        // Literal input is its own capability (RVW-A/DD): it does not require the
+        // companion API, and delivery needs the live Sunshine connection, not video.
+        sessionInputEnabled = literalInputEnabled && !interactionsBlocked,
         controllerAvailable = controller != null,
         streamLive = live,
         videoWanted = videoWanted,
@@ -277,7 +281,7 @@ internal fun CompanionLiveRemote(
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
                                     Text("Video is off", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "You can still switch windows and use desktop actions.",
+                                        videoOffEmptyStateBody(snapshot.supported),
                                         style = MaterialTheme.typography.bodySmall,
                                         textAlign = TextAlign.Center,
                                     )
@@ -533,6 +537,16 @@ internal fun CompanionLiveRemote(
             },
         )
     }
+}
+
+/**
+ * Video-off copy that never promises controls the session lacks (RVW-BB): only a
+ * companion-capable host still takes window/desktop actions with video off.
+ */
+internal fun videoOffEmptyStateBody(companionSupported: Boolean): String = if (companionSupported) {
+    "You can still switch windows and use desktop actions."
+} else {
+    "Turn video back on to see and control this computer."
 }
 
 /** Stack labels only where horizontal controls would crowd the available width. */

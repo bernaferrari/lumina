@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.StreamQualityProfile
 import com.lumina.domain.model.VideoCodec
 import com.lumina.domain.security.CredentialVault
 import com.lumina.engine.sunshine.SunshineEndpoint
@@ -40,6 +41,8 @@ class SunshineSessionOrchestrator(
     private val credentialVault: CredentialVault,
     private val streamController: SunshineStreamController,
     private val companionSessionProvider: () -> Boolean,
+    /** Resolves the session's StreamQualityProfile so stream starts carry the configured quality. */
+    private val streamQualityProvider: suspend () -> StreamQualityProfile,
 ) {
     private var pairingJob: Job? = null
     private var pairingSequence = 0L
@@ -351,7 +354,14 @@ class SunshineSessionOrchestrator(
                 sunshineErrorMessage = null,
             )
         }
-        streamController.start(SunshineStreamRequest(host = address, identityJson = identity, codec = codec))
+        streamController.start(
+            buildSunshineStreamRequest(
+                profile = streamQualityProvider(),
+                host = address,
+                identityJson = identity,
+                codec = codec,
+            ),
+        )
     }
 
     fun stopSunshineStream() {
@@ -441,6 +451,26 @@ private fun sunshineHost(endpoint: String?): String? {
     if (value.startsWith('[')) return value.substringBefore(']').removePrefix("[").takeIf { it.isNotBlank() }
     return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
 }
+
+/**
+ * Carries the session's resolved quality profile into the stream request
+ * (RVW-C) instead of falling back to SunshineStreamRequest's 720p/30fps
+ * defaults: resolution, fps, and bitrate come from the configured profile.
+ */
+internal fun buildSunshineStreamRequest(
+    profile: StreamQualityProfile,
+    host: String,
+    identityJson: String,
+    codec: String,
+): SunshineStreamRequest = SunshineStreamRequest(
+    host = host,
+    identityJson = identityJson,
+    codec = codec,
+    width = profile.resolution.width,
+    height = profile.resolution.height,
+    fps = profile.targetFps,
+    bitrateKbps = profile.targetBitrateKbps,
+)
 
 private fun String.toVideoCodec(): VideoCodec? = when (lowercase()) {
     "av1" -> VideoCodec.AV1
