@@ -155,6 +155,10 @@ data class DesktopCompanionSnapshot(
     val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
     /** Every key binding on the host, to show and to press as a chord. Absent on older hosts. */
     val keybinds: List<DesktopCompanionKeybind> = emptyList(),
+    /** True while the host's lock screen is up. */
+    val locked: Boolean = false,
+    /** The host's current desktop notifications, newest first. */
+    val notifications: List<DesktopCompanionNotification> = emptyList(),
     val menu: List<DesktopCompanionMenuItem> = emptyList(),
     val operation: DesktopCompanionOperation? = null,
     val capabilities: List<String> = emptyList(),
@@ -222,6 +226,10 @@ data class DesktopCompanionWindow(
 
 @Serializable
 data class DesktopCompanionShortcut(val id: String, val label: String, val shortcut: String)
+
+/** A desktop notification shown on the host. */
+@Serializable
+data class DesktopCompanionNotification(val id: Long, val app: String = "", val summary: String = "", val body: String = "")
 
 /** A host key binding: modifiers (SUPER, CTRL, ALT, SHIFT), Hyprland's key name, and what it does. */
 @Serializable

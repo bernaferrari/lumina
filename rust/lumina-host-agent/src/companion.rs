@@ -835,6 +835,8 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
                 .take(MAX_ITEMS)
                 .collect(),
             keybinds: parse_keybinds(&binds),
+            locked: lock_screen_active(),
+            notifications: read_notifications(),
             menu: companion_menu::build(),
             operation: companion_operation::current(),
             capabilities,
@@ -1624,6 +1626,82 @@ fn focus_direction(action: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether hyprlock is running for this user: the desktop behind it is not usable.
+#[cfg(target_os = "linux")]
+fn lock_screen_active() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(uid) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
+        return false;
+    };
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        })
+        .any(|entry| {
+            entry.metadata().map(|m| m.uid() == uid).unwrap_or(false)
+                && std::fs::read_to_string(entry.path().join("comm"))
+                    .map(|c| c.trim() == "hyprlock")
+                    .unwrap_or(false)
+        })
+}
+
+/// Current mako notifications, newest first. Best effort: mako's JSON listing
+/// (`makoctl list`, D-Bus `aa{sv}` shape) is parsed; any failure yields none.
+/// TODO: newer mako prints text from `makoctl list`; read org.freedesktop.Notifications instead.
+#[cfg(target_os = "linux")]
+fn read_notifications() -> Vec<lumina_core::companion::CompanionNotification> {
+    let output = std::process::Command::new("makoctl")
+        .arg("list")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match output {
+        Ok(out) if out.status.success() => serde_json::from_slice::<Value>(&out.stdout)
+            .map(|value| parse_mako_notifications(&value))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_mako_notifications(value: &Value) -> Vec<lumina_core::companion::CompanionNotification> {
+    fn field(item: &Value, key: &str) -> String {
+        item.get(key)
+            .and_then(|f| f.get("data"))
+            .and_then(Value::as_str)
+            .map(bounded_string)
+            .unwrap_or_default()
+    }
+    value
+        .get("data")
+        .and_then(Value::as_array)
+        .and_then(|outer| outer.first())
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item
+                .get("id")
+                .and_then(|f| f.get("data"))
+                .and_then(Value::as_u64)?;
+            Some(lumina_core::companion::CompanionNotification {
+                id: u32::try_from(id).ok()?,
+                app: field(item, "app-name"),
+                summary: field(item, "summary"),
+                body: field(item, "body"),
+            })
+        })
+        .take(16)
+        .collect()
+}
+
 /// Every keyboard binding in the default submap, as modifiers, key and description. The
 /// client presses these as key chords; the host never dispatches from this list, so
 /// `exec` binds stay behind the keyboard exactly as on the machine itself.
@@ -1634,11 +1712,17 @@ fn parse_keybinds(value: &Value) -> Vec<lumina_core::companion::CompanionKeybind
         .into_iter()
         .flatten()
         .filter(|bind| {
-            bind.get("submap").and_then(as_string).unwrap_or_default().is_empty()
+            bind.get("submap")
+                .and_then(as_string)
+                .unwrap_or_default()
+                .is_empty()
                 && !bind.get("mouse").and_then(Value::as_bool).unwrap_or(false)
         })
         .filter_map(|bind| {
-            let key = bind.get("key").and_then(as_string).filter(|k| !k.is_empty() && !k.starts_with("mouse"))?;
+            let key = bind
+                .get("key")
+                .and_then(as_string)
+                .filter(|k| !k.is_empty() && !k.starts_with("mouse"))?;
             let modmask = bind.get("modmask").and_then(|v| v.as_i64()).unwrap_or(0);
             let modifiers = [(64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT")]
                 .iter()
@@ -1652,7 +1736,11 @@ fn parse_keybinds(value: &Value) -> Vec<lumina_core::companion::CompanionKeybind
                 .or_else(|| {
                     let dispatcher = bind.get("dispatcher").and_then(as_string)?;
                     let arg = bind.get("arg").and_then(as_string).unwrap_or_default();
-                    Some(if arg.is_empty() { dispatcher } else { format!("{dispatcher} {arg}") })
+                    Some(if arg.is_empty() {
+                        dispatcher
+                    } else {
+                        format!("{dispatcher} {arg}")
+                    })
                 })?;
             Some(lumina_core::companion::CompanionKeybind {
                 modifiers,
@@ -1724,6 +1812,20 @@ fn as_i32(value: &Value) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn mako_notifications_are_parsed_from_its_json_listing() {
+        let listing = serde_json::json!({"type": "aa{sv}", "data": [[
+            {"app-name": {"type": "s", "data": "Signal"}, "summary": {"type": "s", "data": "Ana"}, "body": {"type": "s", "data": "Lunch?"}, "id": {"type": "u", "data": 42}},
+            {"summary": {"type": "s", "data": "no id"}}
+        ]]});
+        let parsed = parse_mako_notifications(&listing);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, 42);
+        assert_eq!(parsed[0].app, "Signal");
+        assert_eq!(parsed[0].body, "Lunch?");
+        assert!(parse_mako_notifications(&serde_json::json!("text")).is_empty());
+    }
+
+    #[test]
     fn keybinds_list_default_submap_keys_with_descriptions() {
         let binds = serde_json::json!([
             {"modmask": 64, "key": "RETURN", "dispatcher": "exec", "arg": "uwsm app -- alacritty", "description": "Terminal", "submap": ""},
@@ -1736,7 +1838,10 @@ mod tests {
         assert_eq!(parsed[0].modifiers, vec!["SUPER".to_owned()]);
         assert_eq!(parsed[0].key, "RETURN");
         assert_eq!(parsed[0].description, "Terminal");
-        assert_eq!(parsed[1].modifiers, vec!["SUPER".to_owned(), "SHIFT".to_owned()]);
+        assert_eq!(
+            parsed[1].modifiers,
+            vec!["SUPER".to_owned(), "SHIFT".to_owned()]
+        );
         assert_eq!(parsed[1].description, "exec browser");
     }
 
@@ -1852,6 +1957,8 @@ mod tests {
             windows: vec![],
             shortcuts: vec![],
             keybinds: Vec::new(),
+            locked: false,
+            notifications: Vec::new(),
             menu: vec![],
             operation: None,
             capabilities: vec![],

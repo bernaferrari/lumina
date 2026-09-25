@@ -495,6 +495,13 @@ pub struct DesktopCompanionSnapshot {
     /// client to press as a key chord. Never dispatched by the host from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keybinds: Vec<CompanionKeybind>,
+    /// True while the host's lock screen (hyprlock) is up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// The host's current desktop notifications, newest first. Best effort: empty when
+    /// the notification daemon can't be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notifications: Vec<CompanionNotification>,
     #[serde(default)]
     pub menu: Vec<CompanionMenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -622,6 +629,16 @@ pub struct CompanionWindow {
     pub floating: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<CompanionAsset>,
+}
+
+/// A desktop notification on the host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionNotification {
+    pub id: u32,
+    pub app: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
 }
 
 /// One host key binding: modifiers such as `SUPER`/`SHIFT`, the key name as Hyprland
@@ -901,6 +918,8 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                locked: false,
+                notifications: Vec::new(),
                 menu: vec![CompanionMenuItem {
                     id: "app".into(),
                     parent_id: None,
@@ -1018,6 +1037,8 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                locked: false,
+                notifications: Vec::new(),
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],
@@ -1065,6 +1086,8 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                locked: false,
+                notifications: Vec::new(),
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],
