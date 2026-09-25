@@ -66,7 +66,17 @@ internal data class PaletteEntry(
 internal enum class PaletteKind(val label: String) { Window("Window"), Workspace("Workspace"), Action("Action"), Shortcut("Shortcut"), Keybind("Keys") }
 
 /** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts. */
-internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot): List<PaletteEntry> = buildList {
+internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot, displayTarget: String? = null): List<PaletteEntry> = buildList {
+    if (snapshot.virtualDisplay != null) {
+        add(PaletteEntry("screen:off", PaletteKind.Action, "Back to the computer’s screen", "Remove the screen made for this device", virtualDisplayOffAction(), "display monitor"))
+    } else if (displayTarget != null) {
+        add(
+            PaletteEntry(
+                "screen:on", PaletteKind.Action, "Make a screen for this device",
+                "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer", virtualDisplayAction(displayTarget), "display monitor fit",
+            ),
+        )
+    }
     val workspaceNames = snapshot.workspaces.associate { it.id to it.name }
     snapshot.windows.distinctBy { it.address }.forEach { window ->
         val workspace = workspaceNames[window.workspaceId]?.takeIf { it.isNotBlank() && it != window.workspaceId.toString() }
@@ -188,7 +198,8 @@ internal fun CompanionCommandPalette(
     onChord: ((List<com.lumina.engine.sunshine.SunshineInputEvent>) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
-    val entries = remember(snapshot) { companionPaletteEntries(snapshot) }
+    val displayTarget = LocalClientDisplayTarget.current
+    val entries = remember(snapshot, displayTarget) { companionPaletteEntries(snapshot, displayTarget) }
     val results = remember(entries, query) { filterPalette(entries, query) }
     var selected by remember { mutableIntStateOf(0) }
     LaunchedEffect(query) { selected = 0 }

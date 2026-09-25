@@ -86,6 +86,9 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     SCRATCHPAD("scratchpad", DesktopCompanionPermission.INPUT),
     THEME("theme", DesktopCompanionPermission.THEME),
     MENU_ACTION("menu_action", DesktopCompanionPermission.APP_LAUNCH),
+    VIRTUAL_DISPLAY("virtual_display", DesktopCompanionPermission.INPUT),
+    VIRTUAL_DISPLAY_OFF("virtual_display_off", DesktopCompanionPermission.INPUT),
+    APP_MODE("app_mode", DesktopCompanionPermission.INPUT),
     UNKNOWN("", DesktopCompanionPermission.NONE),
     ;
 
@@ -155,6 +158,8 @@ data class DesktopCompanionSnapshot(
     val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
     /** Every key binding on the host, to show and to press as a chord. Absent on older hosts. */
     val keybinds: List<DesktopCompanionKeybind> = emptyList(),
+    /** The host screen Lumina made to match this device, while it exists. */
+    @SerialName("virtual_display") val virtualDisplay: DesktopCompanionVirtualDisplay? = null,
     /** True while the host's lock screen is up. */
     val locked: Boolean = false,
     /** The host's current desktop notifications, newest first. */
@@ -226,6 +231,15 @@ data class DesktopCompanionWindow(
 
 @Serializable
 data class DesktopCompanionShortcut(val id: String, val label: String, val shortcut: String)
+
+/** A headless host screen sized to a client. */
+@Serializable
+data class DesktopCompanionVirtualDisplay(
+    val name: String,
+    val width: Int,
+    val height: Int,
+    @SerialName("scale_percent") val scalePercent: Int = 100,
+)
 
 /** A desktop notification shown on the host. */
 @Serializable

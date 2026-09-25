@@ -195,6 +195,11 @@ internal fun SessionControlDeck(
             BoxWithConstraints {
                 val toolHeight = maxHeight
                 val toolWidth = maxWidth
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val displayTarget = remember(toolWidth, toolHeight, density) {
+                    with(density) { clientDisplayTarget(toolWidth.roundToPx(), toolHeight.roundToPx(), density.density) }
+                }
+                androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
                 val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                 val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
                 Box(Modifier.fillMaxSize()) {
@@ -303,6 +308,20 @@ internal fun SessionControlDeck(
                                                 connectionMenu = false
                                                 immersive = true
                                             })
+                                            if (snapshot?.supported == true && enabled) {
+                                                // A host screen sized like this device: sharp text, nothing scaled down.
+                                                if (snapshot.virtualDisplay == null) {
+                                                    DropdownMenuItem(text = { Text("Make a screen for this device") }, onClick = {
+                                                        connectionMenu = false
+                                                        onInvokeAction(virtualDisplayAction(displayTarget).scopedTo(snapshot))
+                                                    })
+                                                } else {
+                                                    DropdownMenuItem(text = { Text("Back to the computer’s screen") }, onClick = {
+                                                        connectionMenu = false
+                                                        onInvokeAction(virtualDisplayOffAction().scopedTo(snapshot))
+                                                    })
+                                                }
+                                            }
                                             if (canUndo && enabled) {
                                                 DropdownMenuItem(
                                                     text = { Text("Undo") },
@@ -606,6 +625,7 @@ internal fun SessionControlDeck(
                 }
             }
         }
+            }
     }
 }
 
