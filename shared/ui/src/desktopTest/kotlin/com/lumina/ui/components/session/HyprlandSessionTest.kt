@@ -1,0 +1,100 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.scene.ComposeScenePointer
+import androidx.compose.ui.unit.Density
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
+import com.lumina.engine.protocol.DesktopCompanionShortcut
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.engine.protocol.DesktopCompanionWorkspace
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** The Hyprland session: palette search, workspace stepping, and the three-finger swipe. */
+@OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+class HyprlandSessionTest {
+    private val snapshot = DesktopCompanionSnapshot(
+        schema = 1,
+        supported = true,
+        workspaces = listOf(
+            DesktopCompanionWorkspace(1, "1", active = false, windows = 2),
+            DesktopCompanionWorkspace(2, "code", active = true, windows = 1),
+            DesktopCompanionWorkspace(4, "chat", active = false, windows = 1),
+        ),
+        windows = listOf(
+            DesktopCompanionWindow("0x1", "Lumina — Chromium", "chromium", 1, focused = false, x = 0, y = 0, width = 100, height = 100),
+            DesktopCompanionWindow("0x2", "main.kt", "nvim", 2, focused = true, x = 0, y = 0, width = 100, height = 100),
+            DesktopCompanionWindow("0x3", "Signal", "Signal", 4, focused = false, x = 0, y = 0, width = 100, height = 100),
+        ),
+        shortcuts = listOf(DesktopCompanionShortcut("semantic:fullscreen", "Fullscreen", "Super + F")),
+        menu = listOf(
+            DesktopCompanionMenuItem("style", label = "Style"),
+            DesktopCompanionMenuItem("style:theme", "style", "Theme"),
+            DesktopCompanionMenuItem("style:theme:nord", "style:theme", "Nord", action = DesktopCompanionAction("theme", "nord")),
+        ),
+        videoEnabled = false,
+    )
+
+    @Test fun paletteFindsWindowsWorkspacesActionsAndShortcuts() {
+        val entries = companionPaletteEntries(snapshot)
+        assertEquals(DesktopCompanionAction("focus_window", "0x3"), filterPalette(entries, "signal").first().action)
+        assertEquals(DesktopCompanionAction("workspace", "2"), filterPalette(entries, "code").first { it.kind == PaletteKind.Workspace }.action)
+        val nord = filterPalette(entries, "nord").single()
+        assertEquals("Style › Theme", nord.detail)
+        assertEquals(DesktopCompanionAction("shortcut", "semantic:fullscreen"), filterPalette(entries, "full").single().action)
+        assertTrue(filterPalette(entries, "chrom lum").single().title.startsWith("Lumina"), "Every word must match")
+        assertEquals(entries, filterPalette(entries, "  "))
+    }
+
+    @Test fun workspaceStepsWrapAroundTheExistingOnes() {
+        assertEquals(4, adjacentWorkspace(snapshot, 1))
+        assertEquals(1, adjacentWorkspace(snapshot, -1))
+        assertEquals(1, adjacentWorkspace(snapshot.copy(workspaces = snapshot.workspaces.map { if (it.id == 4) it.copy(active = true) else it.copy(active = false) }), 1))
+        assertEquals(null, adjacentWorkspace(null, 1))
+    }
+
+    private fun swipe(dx: Float, dy: Float = 0f): List<SunshineGestureEvent> {
+        val events = mutableListOf<SunshineGestureEvent>()
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            Box(Modifier.fillMaxSize().sunshineGestures(SunshinePointerMode.Trackpad, Size(400f, 400f), Size(800f, 400f), SunshineViewportTransform(), onInput = events::add))
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            fun fingers(type: PointerEventType, shift: Offset, pressed: Boolean, count: Int, time: Long) {
+                val points = (0 until count).map { ComposeScenePointer(PointerId(it.toLong()), Offset(150f + it * 40f, 200f) + shift, pressed, PointerType.Touch) }
+                scene.sendPointerEvent(eventType = type, pointers = points, timeMillis = time)
+                scene.render(time * 1_000_000)
+            }
+            fingers(PointerEventType.Press, Offset.Zero, true, 1, 100)
+            fingers(PointerEventType.Press, Offset.Zero, true, 2, 105)
+            fingers(PointerEventType.Press, Offset.Zero, true, 3, 110)
+            repeat(6) { fingers(PointerEventType.Move, Offset(dx * (it + 1) / 6f, dy * (it + 1) / 6f), true, 3, 130L + it * 16) }
+            fingers(PointerEventType.Release, Offset(dx, dy), false, 3, 300)
+        } finally {
+            scene.close()
+        }
+        return events
+    }
+
+    @Test fun threeFingerSwipeChangesWorkspaceAndNeverClicks() {
+        val left = swipe(-120f)
+        assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.WorkspaceSwipe(1)), left.filterIsInstance<SunshineGestureEvent.WorkspaceSwipe>())
+        assertTrue(left.none { it is SunshineGestureEvent.Button || it is SunshineGestureEvent.Scroll })
+        assertEquals(SunshineGestureEvent.WorkspaceSwipe(-1), swipe(120f).filterIsInstance<SunshineGestureEvent.WorkspaceSwipe>().single())
+        assertTrue(swipe(20f, 120f).none { it is SunshineGestureEvent.WorkspaceSwipe }, "A vertical swipe is not a workspace change")
+    }
+}

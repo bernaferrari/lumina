@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import androidx.compose.ui.unit.dp
 import kotlin.math.sqrt
 
 /** Input vocabulary deliberately independent of the Sunshine transport module. */
@@ -24,6 +25,9 @@ sealed interface SunshineGestureEvent {
     data class MoveRelative(val dx: Float, val dy: Float) : SunshineGestureEvent
     data class Button(val button: Int, val pressed: Boolean) : SunshineGestureEvent
     data class Scroll(val dx: Float, val dy: Float) : SunshineGestureEvent
+
+    /** A three-finger horizontal swipe: -1 for the previous workspace, 1 for the next. Never sent to the remote. */
+    data class WorkspaceSwipe(val direction: Int) : SunshineGestureEvent
 }
 
 enum class SunshinePointerMode { Touch, Trackpad }
@@ -248,6 +252,8 @@ fun Modifier.sunshineGestures(
                 var previousCentroid = Offset.Zero
                 var startRadius = 0f
                 var previousRadius = 0f
+                var threeFinger = false
+                var swipe = Offset.Zero
                 var lastTime = first.uptimeMillis
                 var localTransform = currentTransform
                 val gain = (videoSize.width / displaySize.width.coerceAtLeast(1f)).coerceIn(0.6f, 2f) / localTransform.zoom
@@ -331,6 +337,19 @@ fun Modifier.sunshineGestures(
                                 held = false
                             }
                             val centroid = active.map { it.position }.reduce { a, b -> a + b } / active.size.toFloat()
+                            // Three fingers belong to the desktop, not the remote pointer: they only
+                            // measure a horizontal swipe to change workspace.
+                            if (active.size >= 3 && !threeFinger) {
+                                threeFinger = true
+                                previousCentroid = centroid
+                            }
+                            if (threeFinger) {
+                                swipe += centroid - previousCentroid
+                                previousCentroid = centroid
+                                if (swipe.getDistance() > viewConfiguration.touchSlop) multiMoved = true
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
                             val radius = (active[0].position - active[1].position).getDistance() / 2f
                             if (!multiStarted) {
                                 multiStarted = true
@@ -393,6 +412,9 @@ fun Modifier.sunshineGestures(
                             lastPosition = change.position
                         }
                         event.changes.forEach { it.consume() }
+                    }
+                    if (threeFinger && !cancelled && abs(swipe.x) >= 64.dp.toPx() && abs(swipe.x) > abs(swipe.y) * 1.5f) {
+                        emit(SunshineGestureEvent.WorkspaceSwipe(if (swipe.x < 0f) 1 else -1))
                     }
                     val inside = lastPosition.x in 0f..displaySize.width && lastPosition.y in 0f..displaySize.height
                     if (!cancelled && !moved && !multiMoved && !held && inside && maxPointers <= 3) {

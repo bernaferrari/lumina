@@ -17,11 +17,13 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
-internal fun SunshineGestureEvent.toSunshineInput(): SunshineInputEvent = when (this) {
+/** The remote input for a gesture, or null for gestures Lumina handles itself (workspace swipes). */
+internal fun SunshineGestureEvent.toSunshineInput(): SunshineInputEvent? = when (this) {
     is SunshineGestureEvent.MoveAbsolute -> SunshineInputEvent.MoveAbsolute(x, y)
     is SunshineGestureEvent.MoveRelative -> SunshineInputEvent.MoveRelative(dx, dy)
     is SunshineGestureEvent.Button -> SunshineInputEvent.Button(button, pressed)
     is SunshineGestureEvent.Scroll -> SunshineInputEvent.Scroll(dx, dy)
+    is SunshineGestureEvent.WorkspaceSwipe -> null
 }
 
 /** Input options for the video surface. Neither pointer mode creates a separate pad. */
