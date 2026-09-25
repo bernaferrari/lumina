@@ -56,12 +56,14 @@ internal data class PaletteEntry(
     val kind: PaletteKind,
     val title: String,
     val detail: String?,
-    val action: DesktopCompanionAction,
+    /** A semantic host action, or null for a key binding pressed through [chord]. */
+    val action: DesktopCompanionAction?,
     /** Extra words that should match, such as the app class or a workspace number. */
     val keywords: String = "",
+    val chord: List<com.lumina.engine.sunshine.SunshineInputEvent>? = null,
 )
 
-internal enum class PaletteKind(val label: String) { Window("Window"), Workspace("Workspace"), Action("Action"), Shortcut("Shortcut") }
+internal enum class PaletteKind(val label: String) { Window("Window"), Workspace("Workspace"), Action("Action"), Shortcut("Shortcut"), Keybind("Keys") }
 
 /** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts. */
 internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot): List<PaletteEntry> = buildList {
@@ -112,6 +114,21 @@ internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot): List<P
             ),
         )
     }
+    // The host's own bindings, pressed as keys: the same thing the person's hands would do.
+    snapshot.keybinds.forEach { bind ->
+        val label = keybindLabel(bind)
+        add(
+            PaletteEntry(
+                key = "keys:$label",
+                kind = PaletteKind.Keybind,
+                title = bind.description.replaceFirstChar(Char::uppercase),
+                detail = label,
+                action = null,
+                keywords = "keys ${bind.modifiers.joinToString(" ")} ${bind.key}",
+                chord = keybindChord(bind),
+            ),
+        )
+    }
     snapshot.shortcuts.forEach { shortcut ->
         add(
             PaletteEntry(
@@ -154,6 +171,7 @@ private fun PaletteKind.icon(): ImageVector = when (this) {
     PaletteKind.Workspace -> OmarchyHomeIcons.Grid
     PaletteKind.Action -> OmarchyHomeIcons.Bolt
     PaletteKind.Shortcut -> OmarchyHomeIcons.Keyboard
+    PaletteKind.Keybind -> OmarchyHomeIcons.Command
 }
 
 /**
@@ -166,6 +184,8 @@ internal fun CompanionCommandPalette(
     enabled: Boolean,
     onInvoke: (DesktopCompanionAction) -> Unit,
     onDismiss: () -> Unit,
+    /** Presses key bindings on the remote; null while there's no live input to send them through. */
+    onChord: ((List<com.lumina.engine.sunshine.SunshineInputEvent>) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     val entries = remember(snapshot) { companionPaletteEntries(snapshot) }
@@ -174,10 +194,11 @@ internal fun CompanionCommandPalette(
     LaunchedEffect(query) { selected = 0 }
     val list = rememberLazyListState()
     LaunchedEffect(selected) { if (results.isNotEmpty()) list.animateScrollToItem(selected.coerceIn(0, results.lastIndex)) }
+    fun runnable(entry: PaletteEntry) = enabled && (entry.action != null || (entry.chord != null && onChord != null))
     fun run(entry: PaletteEntry) {
-        if (!enabled) return
+        if (!runnable(entry)) return
         onDismiss()
-        onInvoke(entry.action.scopedTo(snapshot))
+        entry.action?.let { onInvoke(it.scopedTo(snapshot)) } ?: entry.chord?.let { onChord?.invoke(it) }
     }
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
         Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss), contentAlignment = Alignment.TopCenter) {
@@ -219,7 +240,13 @@ internal fun CompanionCommandPalette(
                     } else {
                         LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
                             itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
-                                PaletteRow(entry, index == selected, enabled) { run(entry) }
+                                val note = when {
+                                    entry.kind != PaletteKind.Keybind -> null
+                                    entry.chord == null -> "Can’t be pressed from here"
+                                    onChord == null -> "Needs screen viewing"
+                                    else -> null
+                                }
+                                PaletteRow(entry, index == selected, runnable(entry), note) { run(entry) }
                             }
                         }
                     }
@@ -237,7 +264,7 @@ internal fun CompanionCommandPalette(
 }
 
 @Composable
-private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -255,11 +282,17 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
             tint = if (selected) colors.primary else colors.onSurfaceVariant,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(entry.title, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                entry.title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.5f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             entry.detail?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(entry.kind.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.onSurfaceVariant)
+        Text(note ?: entry.kind.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.onSurfaceVariant)
     }
 }

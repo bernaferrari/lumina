@@ -834,6 +834,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
                 .chain(parse_safe_shortcuts(&binds))
                 .take(MAX_ITEMS)
                 .collect(),
+            keybinds: parse_keybinds(&binds),
             menu: companion_menu::build(),
             operation: companion_operation::current(),
             capabilities,
@@ -1623,6 +1624,46 @@ fn focus_direction(action: &str) -> Option<&'static str> {
     }
 }
 
+/// Every keyboard binding in the default submap, as modifiers, key and description. The
+/// client presses these as key chords; the host never dispatches from this list, so
+/// `exec` binds stay behind the keyboard exactly as on the machine itself.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_keybinds(value: &Value) -> Vec<lumina_core::companion::CompanionKeybind> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|bind| {
+            bind.get("submap").and_then(as_string).unwrap_or_default().is_empty()
+                && !bind.get("mouse").and_then(Value::as_bool).unwrap_or(false)
+        })
+        .filter_map(|bind| {
+            let key = bind.get("key").and_then(as_string).filter(|k| !k.is_empty() && !k.starts_with("mouse"))?;
+            let modmask = bind.get("modmask").and_then(|v| v.as_i64()).unwrap_or(0);
+            let modifiers = [(64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT")]
+                .iter()
+                .filter(|(bit, _)| modmask & bit != 0)
+                .map(|(_, name)| (*name).to_owned())
+                .collect();
+            let description = bind
+                .get("description")
+                .and_then(as_string)
+                .filter(|d| !d.is_empty())
+                .or_else(|| {
+                    let dispatcher = bind.get("dispatcher").and_then(as_string)?;
+                    let arg = bind.get("arg").and_then(as_string).unwrap_or_default();
+                    Some(if arg.is_empty() { dispatcher } else { format!("{dispatcher} {arg}") })
+                })?;
+            Some(lumina_core::companion::CompanionKeybind {
+                modifiers,
+                key: bounded_string(&key),
+                description: bounded_string(&description),
+            })
+        })
+        .take(MAX_ITEMS)
+        .collect()
+}
+
 fn shortcut_id(bind: &Value) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     for value in ["dispatcher", "arg", "key", "modmask", "submap"] {
@@ -1682,6 +1723,23 @@ fn as_i32(value: &Value) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keybinds_list_default_submap_keys_with_descriptions() {
+        let binds = serde_json::json!([
+            {"modmask": 64, "key": "RETURN", "dispatcher": "exec", "arg": "uwsm app -- alacritty", "description": "Terminal", "submap": ""},
+            {"modmask": 65, "key": "B", "dispatcher": "exec", "arg": "browser", "description": "", "submap": ""},
+            {"modmask": 64, "key": "mouse:272", "dispatcher": "movewindow", "arg": "", "mouse": true, "submap": ""},
+            {"modmask": 0, "key": "escape", "dispatcher": "submap", "arg": "reset", "submap": "resize"}
+        ]);
+        let parsed = parse_keybinds(&binds);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].modifiers, vec!["SUPER".to_owned()]);
+        assert_eq!(parsed[0].key, "RETURN");
+        assert_eq!(parsed[0].description, "Terminal");
+        assert_eq!(parsed[1].modifiers, vec!["SUPER".to_owned(), "SHIFT".to_owned()]);
+        assert_eq!(parsed[1].description, "exec browser");
+    }
+
     use super::*;
     use lumina_core::companion::CompanionAction;
 
@@ -1793,6 +1851,7 @@ mod tests {
             workspaces: vec![],
             windows: vec![],
             shortcuts: vec![],
+            keybinds: Vec::new(),
             menu: vec![],
             operation: None,
             capabilities: vec![],

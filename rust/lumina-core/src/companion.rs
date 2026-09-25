@@ -491,6 +491,10 @@ pub struct DesktopCompanionSnapshot {
     pub workspaces: Vec<CompanionWorkspace>,
     pub windows: Vec<CompanionWindow>,
     pub shortcuts: Vec<CompanionShortcut>,
+    /// Every keyboard binding in the host's default submap, for display and for the
+    /// client to press as a key chord. Never dispatched by the host from this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keybinds: Vec<CompanionKeybind>,
     #[serde(default)]
     pub menu: Vec<CompanionMenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -618,6 +622,15 @@ pub struct CompanionWindow {
     pub floating: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<CompanionAsset>,
+}
+
+/// One host key binding: modifiers such as `SUPER`/`SHIFT`, the key name as Hyprland
+/// reports it (`RETURN`, `B`, `XF86AudioRaiseVolume`), and its description.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionKeybind {
+    pub modifiers: Vec<String>,
+    pub key: String,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -887,6 +900,7 @@ mod tests {
                 workspaces: vec![],
                 windows: vec![],
                 shortcuts: vec![],
+                keybinds: Vec::new(),
                 menu: vec![CompanionMenuItem {
                     id: "app".into(),
                     parent_id: None,
@@ -1003,6 +1017,7 @@ mod tests {
                 workspaces: vec![],
                 windows: vec![],
                 shortcuts: vec![],
+                keybinds: Vec::new(),
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],
@@ -1049,6 +1064,7 @@ mod tests {
                 workspaces: vec![],
                 windows: vec![],
                 shortcuts: vec![],
+                keybinds: Vec::new(),
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],

@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -126,6 +127,10 @@ internal fun SessionControlDeck(
     }
     var immersive by rememberSaveable { mutableStateOf(false) }
     var paletteOpen by remember { mutableStateOf(false) }
+    // Super held on this keyboard is held on the remote too; show it, as Hyprland users rely on it.
+    var superHeld by remember { mutableStateOf(false) }
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (!windowFocused) superHeld = false }
     val pages = rememberSaveableStateHolder()
     val theme = companionTheme(snapshot?.theme)
     // A theme Lumina ships keeps its full palette; others come from the host's three colours.
@@ -150,11 +155,16 @@ internal fun SessionControlDeck(
     }
     MaterialTheme(colorScheme = scheme, typography = fineControlTypography()) {
         if (paletteOpen && snapshot != null) {
-            CompanionCommandPalette(snapshot, enabled, onInvoke = onInvokeAction, onDismiss = { paletteOpen = false })
+            val streaming = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING
+            CompanionCommandPalette(
+                snapshot, enabled, onInvoke = onInvokeAction, onDismiss = { paletteOpen = false },
+                onChord = sunshineController?.takeIf { streaming && !watchOnly }?.let { controller -> { controller.sendInputs(it) } },
+            )
         }
         Surface(
             // Deck shortcuts are read before the video's keyboard capture, so they never reach the remote.
             modifier.onPreviewKeyEvent { event ->
+                superHeld = if (event.key == Key.MetaLeft || event.key == Key.MetaRight) event.type == KeyEventType.KeyDown else event.isMetaPressed
                 when (val shortcut = deckShortcut(event)) {
                     null -> false
                     is DeckShortcut.Workspace -> { goToWorkspace(shortcut.id); true }
@@ -188,6 +198,21 @@ internal fun SessionControlDeck(
                 val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                 val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
                 Box(Modifier.fillMaxSize()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = superHeld && snapshot?.supported == true,
+                        enter = androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.fadeOut(),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp).zIndex(2f),
+                    ) {
+                        Row(
+                            Modifier.background(accent, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Command, null, Modifier.size(13.dp), tint = scheme.onPrimary)
+                            Text("Super", style = MaterialTheme.typography.labelMedium, color = scheme.onPrimary)
+                        }
+                    }
                     Column(Modifier.fillMaxSize()) {
                         if (!immersive) {
                             Row(

@@ -21,6 +21,7 @@ import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** The Hyprland session: palette search, workspace stepping, and the three-finger swipe. */
@@ -40,6 +41,10 @@ class HyprlandSessionTest {
             DesktopCompanionWindow("0x3", "Signal", "Signal", 4, focused = false, x = 0, y = 0, width = 100, height = 100),
         ),
         shortcuts = listOf(DesktopCompanionShortcut("semantic:fullscreen", "Fullscreen", "Super + F")),
+        keybinds = listOf(
+            com.lumina.engine.protocol.DesktopCompanionKeybind(listOf("SUPER"), "RETURN", "terminal"),
+            com.lumina.engine.protocol.DesktopCompanionKeybind(listOf("SUPER", "SHIFT"), "code:65", "odd key"),
+        ),
         menu = listOf(
             DesktopCompanionMenuItem("style", label = "Style"),
             DesktopCompanionMenuItem("style:theme", "style", "Theme"),
@@ -57,6 +62,22 @@ class HyprlandSessionTest {
         assertEquals(DesktopCompanionAction("shortcut", "semantic:fullscreen"), filterPalette(entries, "full").single().action)
         assertTrue(filterPalette(entries, "chrom lum").single().title.startsWith("Lumina"), "Every word must match")
         assertEquals(entries, filterPalette(entries, "  "))
+    }
+
+    @Test fun keybindsArePressedAsChordsAndReadNaturally() {
+        val entries = filterPalette(companionPaletteEntries(snapshot), "terminal")
+        val terminal = entries.single()
+        assertEquals("Terminal", terminal.title)
+        assertEquals("Super + Enter", terminal.detail)
+        assertEquals(null, terminal.action)
+        val chord = assertNotNull(terminal.chord)
+        assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x5B, true), chord.first())
+        assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x0D, true), chord[1])
+        assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x5B, false), chord.last())
+        assertEquals(null, filterPalette(companionPaletteEntries(snapshot), "odd key").single().chord, "Unknown keys are shown, not pressed")
+        assertEquals(0x70, hyprlandKeyCode("F1"))
+        assertEquals(0x42, hyprlandKeyCode("b"))
+        assertEquals(0xAF, hyprlandKeyCode("XF86AudioRaiseVolume"))
     }
 
     @Test fun workspaceStepsWrapAroundTheExistingOnes() {

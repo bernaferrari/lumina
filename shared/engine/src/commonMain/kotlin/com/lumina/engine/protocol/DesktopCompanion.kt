@@ -153,6 +153,8 @@ data class DesktopCompanionSnapshot(
     val workspaces: List<DesktopCompanionWorkspace> = emptyList(),
     val windows: List<DesktopCompanionWindow> = emptyList(),
     val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
+    /** Every key binding on the host, to show and to press as a chord. Absent on older hosts. */
+    val keybinds: List<DesktopCompanionKeybind> = emptyList(),
     val menu: List<DesktopCompanionMenuItem> = emptyList(),
     val operation: DesktopCompanionOperation? = null,
     val capabilities: List<String> = emptyList(),
@@ -220,6 +222,10 @@ data class DesktopCompanionWindow(
 
 @Serializable
 data class DesktopCompanionShortcut(val id: String, val label: String, val shortcut: String)
+
+/** A host key binding: modifiers (SUPER, CTRL, ALT, SHIFT), Hyprland's key name, and what it does. */
+@Serializable
+data class DesktopCompanionKeybind(val modifiers: List<String> = emptyList(), val key: String, val description: String)
 
 /** Host-provided hierarchy; folders navigate locally and leaves carry semantic actions. */
 @Serializable
