@@ -2,6 +2,12 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaChoiceRow
+import com.lumina.ui.components.LuminaChoiceDivider
+import com.lumina.ui.components.LuminaChoiceGroup
+import com.lumina.ui.components.LuminaDialogText
+import com.lumina.ui.components.LuminaToolSheet
+import com.lumina.ui.components.LuminaChip
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,17 +21,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -33,19 +35,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -296,16 +297,7 @@ private fun Controls(
             // Speed selector.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PLAYBACK_SPEEDS.forEach { value ->
-                    FilterChip(
-                        selected = speed == value,
-                        onClick = { onSpeedChanged(value) },
-                        label = {
-                            Text(
-                                text = speedLabel(value),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
-                    )
+                    LuminaChip(selected = speed == value, onClick = { onSpeedChanged(value) }, label = speedLabel(value))
                 }
             }
         }
@@ -367,77 +359,23 @@ fun SessionRecordingsSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    ModalBottomSheet(
-        shape = RoundedCornerShape(4.dp),
-        tonalElevation = 0.dp,
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { OmarchyTextButton(onClick = onDismiss) { Text("Close") } },
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Text(
-                text = "Recordings",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            if (recordings.isEmpty()) {
-                Text(
-                    text = "No saved recordings yet. Record a session to see it here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
-                )
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(recordings, key = { it.dir }) { recording ->
-                        RecordingRow(recording = recording, onClick = { onPlay(recording) })
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Record,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+    LuminaToolSheet(title = "Recordings", onDismiss = onDismiss, maxPanelWidth = 480.dp) {
+        if (recordings.isEmpty()) {
+            LuminaDialogText("No saved recordings yet. Record a session to see it here.")
+        } else {
+            LuminaChoiceGroup {
+                recordings.forEachIndexed { index, recording ->
+                    if (index > 0) LuminaChoiceDivider()
+                    LuminaChoiceRow(
+                        title = recording.name,
+                        onClick = { onPlay(recording) },
+                        icon = com.lumina.ui.components.home.OmarchyHomeIcons.Record,
+                        trailing = {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Play, "Play", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        },
                     )
                 }
             }
-            Text(
-                text = recording.name,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Play,
-                contentDescription = "Play",
-                tint = MaterialTheme.colorScheme.primary,
-            )
         }
     }
 }

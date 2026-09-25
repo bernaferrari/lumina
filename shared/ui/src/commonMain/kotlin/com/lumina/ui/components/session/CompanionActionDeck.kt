@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaChip
 import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -22,10 +23,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
@@ -428,12 +427,11 @@ internal fun DeckEditorContent(
                                 Res.string.companion_deck_layout_not_selected
                             },
                         )
-                        FilterChip(
+                        LuminaChip(
                             selected = layout == option,
                             onClick = { onLayoutChange(option) },
-                            label = { Text(optionLabel) },
+                            label = optionLabel,
                             modifier = Modifier.heightIn(min = 48.dp).semantics {
-                                role = Role.RadioButton
                                 contentDescription = layoutContentDescription
                                 stateDescription = layoutStateDescription
                             },

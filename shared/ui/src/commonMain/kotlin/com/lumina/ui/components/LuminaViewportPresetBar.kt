@@ -13,13 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,22 +61,7 @@ fun LuminaViewportPresetBar(
             ) {
                 presets.forEach { preset ->
                     val isSelected = preset.id == selected.id
-                    FilterChip(
-                        selected = isSelected,
-                        shape = RoundedCornerShape(2.dp),
-                        onClick = { onSelect(preset.id) },
-                        label = {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        },
-                        colors =
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
+                    LuminaChip(selected = isSelected, onClick = { onSelect(preset.id) }, label = preset.label)
                 }
                 IconButton(onClick = onCycle) {
                     Icon(

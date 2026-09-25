@@ -202,18 +202,14 @@ fun LuminaAddVncMachineSheet(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VncAuthMode.entries.forEach { mode ->
-                    FilterChip(
+                    LuminaChip(
                         selected = authMode == mode,
                         onClick = { authMode = mode },
-                        label = {
-                            Text(
-                                when (mode) {
-                                    VncAuthMode.AUTO -> stringResource(Res.string.protocol_auth_auto)
-                                    VncAuthMode.VNC_PASSWORD -> stringResource(Res.string.protocol_auth_password)
-                                    VncAuthMode.MACOS_LOGIN -> stringResource(Res.string.protocol_auth_mac)
-                                    VncAuthMode.NONE -> stringResource(Res.string.protocol_auth_none)
-                                },
-                            )
+                        label = when (mode) {
+                            VncAuthMode.AUTO -> stringResource(Res.string.protocol_auth_auto)
+                            VncAuthMode.VNC_PASSWORD -> stringResource(Res.string.protocol_auth_password)
+                            VncAuthMode.MACOS_LOGIN -> stringResource(Res.string.protocol_auth_mac)
+                            VncAuthMode.NONE -> stringResource(Res.string.protocol_auth_none)
                         },
                     )
                 }

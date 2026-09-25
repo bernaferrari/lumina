@@ -1,0 +1,91 @@
+package com.lumina.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val ChipShape = RoundedCornerShape(3.dp)
+
+/**
+ * A square, outlined choice. Selected chips take the accent for border, tint, and text,
+ * like the active workspace in Omarchy's bar. Use [role] RadioButton when exactly one of
+ * a group is chosen, Checkbox when several can be.
+ */
+@Composable
+fun LuminaChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    role: Role = Role.RadioButton,
+) {
+    val colors = MaterialTheme.colorScheme
+    val content by animateColorAsState(
+        when {
+            !enabled && !selected -> colors.onSurface.copy(alpha = 0.38f)
+            selected -> colors.primary
+            else -> colors.onSurface
+        },
+        tween(140),
+    )
+    val border by animateColorAsState(if (selected) colors.primary else colors.outlineVariant, tween(140))
+    Row(
+        modifier.heightIn(min = 36.dp).widthIn(min = 36.dp).clip(ChipShape)
+            .background(if (selected) colors.primary.copy(alpha = 0.12f) else colors.surfaceContainer)
+            .border(1.dp, border, ChipShape)
+            .selectable(selected, enabled = enabled, role = role, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leadingIcon?.let { Icon(it, null, Modifier.size(15.dp), tint = content) }
+        Text(label, color = content, style = chipTextStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A key on the remote keyboard: sends [label] (or the key it names) each time it's pressed. */
+@Composable
+fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).clip(ChipShape)
+            .background(colors.surfaceContainerHigh)
+            .border(1.dp, colors.outlineVariant, ChipShape)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
+        icon?.let { Icon(it, null, Modifier.size(15.dp), tint = tint) }
+        Text(label, color = tint, style = chipTextStyle(), maxLines = 1)
+    }
+}
+
+@Composable
+private fun chipTextStyle() = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp)

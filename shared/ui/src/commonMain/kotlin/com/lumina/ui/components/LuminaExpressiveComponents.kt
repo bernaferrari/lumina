@@ -58,13 +58,3 @@ fun LuminaFileTransferProgress(label: String, progress: () -> Float, modifier: M
         )
     }
 }
-
-/** Explicit close action replaces the decorative drag handle on tool sheets. */
-@Composable
-internal fun LuminaToolSheetDismiss(onDismiss: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
-        OmarchyTextButton(onClick = onDismiss, shape = RoundedCornerShape(4.dp)) {
-            Text("Close")
-        }
-    }
-}
