@@ -67,13 +67,14 @@ class VncFileChannel {
 
     /** Caller must hold [stateMutex]. */
     private fun closeLocked() {
+        // Stop the native progress pump first so no callback fires into this
+        // channel while the QUIC connection below tears down; idempotent and
+        // no-op-safe by Rust design. The session id is for native logging only
+        // (the file channel is process-global).
+        PlatformRust.vncStopFileProgressPump("vnc-file-channel")
         if (isOpen()) {
             PlatformRust.vncFileChannelClose()
         }
-        // Replace the native progress callback with a no-op so a late native
-        // event cannot emit into this channel after close; the register API
-        // supports re-registration, so no separate unregister call exists.
-        PlatformRust.vncFileChannelStartProgressPump { _, _, _ -> }
         openHost = null
         lifecycle = Lifecycle.CLOSED
     }

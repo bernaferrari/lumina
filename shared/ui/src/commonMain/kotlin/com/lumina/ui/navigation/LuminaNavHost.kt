@@ -50,7 +50,6 @@ import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionCredentialKind
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.requiredSessionCredential
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -64,29 +63,32 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     val snackbarScope = rememberCoroutineScope()
     val sessionConnect: SessionConnectCoordinator = koinInject()
     val launchGate = remember { SessionLaunchGate() }
+    val launchController = remember(sessionConnect, homeViewModel) {
+        SessionLaunchController(
+            shouldOpenSession = LuminaNavigationPolicy::shouldOpenSession,
+            resolveProfile = sessionConnect::resolveProfile,
+            requiredCredential = { profile, hostId ->
+                requiredSessionCredential(
+                    profile,
+                    hostId,
+                    sessionConnect.vncPassword(hostId),
+                    sessionConnect.rdpPassword(hostId),
+                )
+            },
+            openSession = { hostId, companionMode -> backStack.add(LuminaSessionRoute(hostId, companionMode)) },
+            onPreflightFailed = {
+                homeViewModel.cancelSessionLaunch()
+                snackbarHostState.showSnackbar("Could not read this computer's sign-in details. Try again.")
+            },
+        )
+    }
     var launchCredential by remember { mutableStateOf<SessionLaunchCredential?>(null) }
     // A session route stays "over home" until its first frame connects, so connecting,
     // identity checks, and failures are answered in context instead of on an empty screen.
     var establishedSession by remember { mutableStateOf<LuminaSessionRoute?>(null) }
 
     suspend fun requestSession(hostId: String, companionMode: Boolean = false) {
-        if (!LuminaNavigationPolicy.shouldOpenSession(backStack.lastOrNull(), hostId) || !launchGate.begin()) return
-        try {
-            val profile = sessionConnect.resolveProfile(hostId)
-            val kind = requiredSessionCredential(profile, hostId, sessionConnect.vncPassword(hostId), sessionConnect.rdpPassword(hostId))
-            if (kind == null) {
-                backStack.add(LuminaSessionRoute(hostId, companionMode))
-            } else {
-                launchGate.offer(PendingSessionLaunch(hostId, companionMode, profile, kind))
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            homeViewModel.cancelSessionLaunch()
-            snackbarHostState.showSnackbar("Could not read this computer's sign-in details. Try again.")
-        } finally {
-            launchGate.finishResolving()
-        }
+        launchController.requestSession(launchGate, backStack.lastOrNull(), hostId, companionMode)
     }
     fun cancelLaunch() {
         launchGate.cancel()

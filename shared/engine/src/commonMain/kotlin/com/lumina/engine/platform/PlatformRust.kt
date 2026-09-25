@@ -54,6 +54,8 @@ expect object PlatformRust {
 
     fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit)
 
+    fun vncStopFileProgressPump(sessionId: String)
+
     fun vncFileChannelStartTransfer(path: String, direction: String): String
 
     fun vncFileChannelRequestDownload(remotePath: String): String

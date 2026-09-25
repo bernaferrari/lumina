@@ -18,11 +18,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -64,6 +66,7 @@ import com.lumina.ui.theme.LocalLuminaExpressiveTokens
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
@@ -73,6 +76,13 @@ import kotlin.math.roundToInt
  * math, and paints collaborator/trackpad cursors. Extracted verbatim from
  * [com.lumina.ui.screens.SessionScreen]; [SessionVideoRegion] is the wiring
  * entry point used by the screen.
+ *
+ * Frame delivery is draw-phase-only: [frameFlow] feeds snapshot state that no
+ * composition reads directly, and the [Canvas] draw lambda is its sole reader,
+ * so an incoming frame (up to 60fps) invalidates the draw scope alone — the
+ * composable subtree, the pointer-input coroutines and the gesture modifiers
+ * never re-run for a new frame. Composition observes only rarely-changing
+ * projections (frame dimensions, first-frame flags) via [derivedStateOf].
  */
 @Composable
 internal fun RemoteDesktopCanvas(
@@ -82,7 +92,7 @@ internal fun RemoteDesktopCanvas(
     viewportZoom: Float = 1f,
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
-    collaboratorCursors: List<CollaboratorCursor> = emptyList(),
+    collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
     connectionStatus: ConnectionStatus,
     remoteInputEnabled: Boolean = false,
     pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
@@ -102,16 +112,24 @@ internal fun RemoteDesktopCanvas(
     hardwareInput: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
-    // Only this composable subscribes to frameFlow, so a new frame (up to 60fps)
-    // recomposes ONLY the canvas — never the toolbar/status/input handlers in
-    // SessionScreen, which observe SessionUiState (no longer carries the frame).
-    val frame = frameFlow.collectAsState().value
-    val renderer = remember { VideoFrameRenderer() }
-    val imageBitmap =
-        remember(frame?.timestampUs) {
-            frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.let { renderer.render(it) }
-        }
-    val gpuSurfaceFrame = frame != null && usesGpuVideoSurface && frame.data.isEmpty()
+    // Frame holder read ONLY inside the Canvas draw lambda below; writing it
+    // invalidates the draw phase, not composition.
+    val frameState = remember { mutableStateOf<VideoFrame?>(null) }
+    LaunchedEffect(frameFlow) {
+        frameFlow.collect { frame -> frameState.value = frame }
+    }
+    val frameCache = remember { DrawPhaseFrameCache(VideoFrameRenderer()) }
+    // Rarely-changing projections: derivedStateOf notifies composition only
+    // when the projected value changes, so these reads recompose on the first
+    // frame or a resolution change — never per frame.
+    val frameSize = remember { derivedStateOf { frameState.value?.let { it.width to it.height } } }
+    val hasFrame = remember { derivedStateOf { frameState.value != null } }
+    val softwareFrameReady = remember { derivedStateOf { frameState.value?.data?.isNotEmpty() == true } }
+    // Android GPU path: the surface renders frames itself, so composition only
+    // needs to know THAT surface frames are flowing. Projecting the per-frame
+    // data test down to a Boolean keeps empty-data frames from invalidating
+    // anything beyond the draw phase.
+    val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value?.data?.isEmpty() == true } }
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
     val transformModifier =
@@ -136,7 +154,7 @@ internal fun RemoteDesktopCanvas(
                     connectionStatus = connectionStatus,
                     remoteInputEnabled = remoteInputEnabled,
                     pointerMode = pointerMode,
-                    hasFrame = frame != null,
+                    hasFrame = hasFrame.value,
                 )
             }
             // Letterboxing belongs to the active host/app theme, rather than a
@@ -144,7 +162,9 @@ internal fun RemoteDesktopCanvas(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center,
     ) {
-        if ((imageBitmap != null || gpuSurfaceFrame) && frame != null) {
+        val activeFrameSize = frameSize.value
+        if (activeFrameSize != null && (softwareFrameReady.value || gpuSurfaceActive.value)) {
+            val (frameWidth, frameHeight) = activeFrameSize
             val streamModifier =
                 if (phoneFrame) {
                     Modifier
@@ -153,7 +173,7 @@ internal fun RemoteDesktopCanvas(
                 } else {
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f))
+                        .aspectRatio(frameWidth.toFloat() / frameHeight.toFloat().coerceAtLeast(1f))
                 }
 
             if (phoneFrame) {
@@ -165,16 +185,16 @@ internal fun RemoteDesktopCanvas(
 
                 ) {
                     SessionVideoLayer(
-                        frame = frame,
-                        imageBitmap = imageBitmap,
-                        gpuSurface = gpuSurfaceFrame,
-                        frameWidth = frame.width,
-                        frameHeight = frame.height,
+                        frameState = frameState,
+                        frameCache = frameCache,
+                        gpuSurface = gpuSurfaceActive.value,
+                        frameWidth = frameWidth,
+                        frameHeight = frameHeight,
                         smoothScaling = smoothScaling,
                         viewportZoom = viewportZoom,
                         viewportPanX = viewportPanX,
                         viewportPanY = viewportPanY,
-                        collaboratorCursors = collaboratorCursors,
+                        collaboratorCursorFlow = collaboratorCursorFlow,
                         remoteInputEnabled = remoteInputEnabled,
                         pointerMode = pointerMode,
                         trackpadCursorX = trackpadCursorX,
@@ -197,16 +217,16 @@ internal fun RemoteDesktopCanvas(
                 }
             } else {
                 SessionVideoLayer(
-                    frame = frame,
-                    imageBitmap = imageBitmap,
-                    gpuSurface = gpuSurfaceFrame,
-                    frameWidth = frame.width,
-                    frameHeight = frame.height,
+                    frameState = frameState,
+                    frameCache = frameCache,
+                    gpuSurface = gpuSurfaceActive.value,
+                    frameWidth = frameWidth,
+                    frameHeight = frameHeight,
                     smoothScaling = smoothScaling,
                     viewportZoom = viewportZoom,
                     viewportPanX = viewportPanX,
                     viewportPanY = viewportPanY,
-                    collaboratorCursors = collaboratorCursors,
+                    collaboratorCursorFlow = collaboratorCursorFlow,
                     remoteInputEnabled = remoteInputEnabled,
                     pointerMode = pointerMode,
                     trackpadCursorX = trackpadCursorX,
@@ -238,7 +258,7 @@ internal fun RemoteDesktopCanvas(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = connectingMessage(connectionStatus, frame != null),
+                    text = connectingMessage(connectionStatus, hasFrame.value),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -273,8 +293,8 @@ internal fun sessionVideoStateDescription(
 
 @Composable
 private fun SessionVideoLayer(
-    frame: VideoFrame,
-    imageBitmap: ImageBitmap?,
+    frameState: State<VideoFrame?>,
+    frameCache: DrawPhaseFrameCache,
     gpuSurface: Boolean,
     frameWidth: Int,
     frameHeight: Int,
@@ -282,7 +302,7 @@ private fun SessionVideoLayer(
     viewportZoom: Float,
     viewportPanX: Float,
     viewportPanY: Float,
-    collaboratorCursors: List<CollaboratorCursor>,
+    collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
     trackpadCursorX: Float,
@@ -305,86 +325,59 @@ private fun SessionVideoLayer(
     Box(modifier = modifier) {
         if (gpuSurface) {
             GpuVideoSurface(
-                width = frame.width,
-                height = frame.height,
+                width = frameWidth,
+                height = frameHeight,
                 modifier = Modifier.fillMaxSize(),
                 viewportZoom = viewportZoom,
                 viewportPanX = viewportPanX,
                 viewportPanY = viewportPanY,
             )
         }
-        if (imageBitmap != null) {
-            VideoFrameCanvas(
-                bitmap = imageBitmap,
-                frameWidth = frameWidth,
-                frameHeight = frameHeight,
-                smoothScaling = smoothScaling,
-                viewportZoom = viewportZoom,
-                viewportPanX = viewportPanX,
-                viewportPanY = viewportPanY,
-                collaboratorCursors = collaboratorCursors,
-                remoteInputEnabled = remoteInputEnabled,
-                pointerMode = pointerMode,
-                trackpadCursorX = trackpadCursorX,
-                trackpadCursorY = trackpadCursorY,
-                collaborationPointerEnabled = collaborationPointerEnabled,
-                cursorColor = cursorColor,
-                trackpadCursorColor = trackpadCursorColor,
-                onPointerMove = onPointerMove,
-                onAbsoluteTap = onAbsoluteTap,
-                onAbsoluteMove = onAbsoluteMove,
-                onAbsoluteDragStart = onAbsoluteDragStart,
-                onAbsoluteDragEnd = onAbsoluteDragEnd,
-                onTrackpadTap = onTrackpadTap,
-                onTrackpadDrag = onTrackpadDrag,
-                onRightClick = onRightClick,
-                onMouseScroll = onMouseScroll,
-                onViewportTransform = onViewportTransform,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (gpuSurface) {
-            VideoFrameCanvas(
-                bitmap = null,
-                frameWidth = frameWidth,
-                frameHeight = frameHeight,
-                smoothScaling = smoothScaling,
-                viewportZoom = viewportZoom,
-                viewportPanX = viewportPanX,
-                viewportPanY = viewportPanY,
-                collaboratorCursors = collaboratorCursors,
-                remoteInputEnabled = remoteInputEnabled,
-                pointerMode = pointerMode,
-                trackpadCursorX = trackpadCursorX,
-                trackpadCursorY = trackpadCursorY,
-                collaborationPointerEnabled = collaborationPointerEnabled,
-                cursorColor = cursorColor,
-                trackpadCursorColor = trackpadCursorColor,
-                onPointerMove = onPointerMove,
-                onAbsoluteTap = onAbsoluteTap,
-                onAbsoluteMove = onAbsoluteMove,
-                onAbsoluteDragStart = onAbsoluteDragStart,
-                onAbsoluteDragEnd = onAbsoluteDragEnd,
-                onTrackpadTap = onTrackpadTap,
-                onTrackpadDrag = onTrackpadDrag,
-                onRightClick = onRightClick,
-                onMouseScroll = onMouseScroll,
-                onViewportTransform = onViewportTransform,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        // One canvas in every mode: with the GPU surface active the renderer
+        // yields no bitmap (empty frame data) and only the cursors paint.
+        VideoFrameCanvas(
+            frameState = frameState,
+            frameCache = frameCache,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight,
+            smoothScaling = smoothScaling,
+            viewportZoom = viewportZoom,
+            viewportPanX = viewportPanX,
+            viewportPanY = viewportPanY,
+            collaboratorCursorFlow = collaboratorCursorFlow,
+            remoteInputEnabled = remoteInputEnabled,
+            pointerMode = pointerMode,
+            trackpadCursorX = trackpadCursorX,
+            trackpadCursorY = trackpadCursorY,
+            collaborationPointerEnabled = collaborationPointerEnabled,
+            cursorColor = cursorColor,
+            trackpadCursorColor = trackpadCursorColor,
+            onPointerMove = onPointerMove,
+            onAbsoluteTap = onAbsoluteTap,
+            onAbsoluteMove = onAbsoluteMove,
+            onAbsoluteDragStart = onAbsoluteDragStart,
+            onAbsoluteDragEnd = onAbsoluteDragEnd,
+            onTrackpadTap = onTrackpadTap,
+            onTrackpadDrag = onTrackpadDrag,
+            onRightClick = onRightClick,
+            onMouseScroll = onMouseScroll,
+            onViewportTransform = onViewportTransform,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
 @Composable
 private fun VideoFrameCanvas(
-    bitmap: ImageBitmap?,
+    frameState: State<VideoFrame?>,
+    frameCache: DrawPhaseFrameCache,
     frameWidth: Int,
     frameHeight: Int,
     smoothScaling: Boolean = true,
     viewportZoom: Float = 1f,
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
-    collaboratorCursors: List<CollaboratorCursor> = emptyList(),
+    collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
     trackpadCursorX: Float,
@@ -443,6 +436,10 @@ private fun VideoFrameCanvas(
                 frameHeight = frameHeight,
             ),
     ) {
+        // Draw-phase reads: reading snapshot state here re-executes only this
+        // draw scope — a new frame or cursor move invalidates the draw phase,
+        // never composition, layout, or the pointer-input coroutines above.
+        val bitmap = frameCache.bitmapFor(frameState.value)
         val scale = minOf(size.width / frameWidth, size.height / frameHeight)
         val drawWidth = frameWidth * scale
         val drawHeight = frameHeight * scale
@@ -475,7 +472,7 @@ private fun VideoFrameCanvas(
                 center = Offset(cx, cy),
             )
         }
-        collaboratorCursors.filter { it.active }.forEach { cursor ->
+        collaboratorCursorFlow.value.filter { it.active }.forEach { cursor ->
             val cx = offsetX + cursor.x * drawWidth
             val cy = offsetY + cursor.y * drawHeight
             drawCircle(
@@ -489,6 +486,27 @@ private fun VideoFrameCanvas(
                 center = Offset(cx, cy),
             )
         }
+    }
+}
+
+/**
+ * Draw-phase render cache for [VideoFrameCanvas]. Both new frames and cursor
+ * updates invalidate the Canvas draw scope; this skips the renderer's pixel
+ * upload when the frame timestamp is unchanged (cursor-only redraws). The
+ * renderer inside owns the reused backing store, so uploads are one copy into
+ * a stable bitmap plus the per-frame image wrap.
+ */
+private class DrawPhaseFrameCache(private val renderer: VideoFrameRenderer) {
+    private var cachedTimestampUs: Long = Long.MIN_VALUE
+    private var cachedBitmap: ImageBitmap? = null
+
+    fun bitmapFor(frame: VideoFrame?): ImageBitmap? {
+        val timestampUs = frame?.timestampUs ?: Long.MIN_VALUE
+        if (timestampUs != cachedTimestampUs) {
+            cachedTimestampUs = timestampUs
+            cachedBitmap = frame?.let(renderer::render)
+        }
+        return cachedBitmap
     }
 }
 
@@ -764,7 +782,7 @@ internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewMod
         viewportZoom = state.viewportZoom,
         viewportPanX = state.viewportPanX,
         viewportPanY = state.viewportPanY,
-        collaboratorCursors = state.collaboratorCursors.values.toList(),
+        collaboratorCursorFlow = viewModel.collaboratorCursorFlow,
         connectionStatus = state.connectionStatus,
         remoteInputEnabled = remoteInputEnabled,
         pointerMode = state.pointerMode,

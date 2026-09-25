@@ -23,7 +23,6 @@ import platform.Foundation.writeToFile
 import platform.posix.memcpy
 
 private fun previewPath(hostId: String): String {
-    val safeId = hostId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     val dir = NSHomeDirectory() + "/Documents/lumina/previews"
     NSFileManager.defaultManager.createDirectoryAtPath(
         path = dir,
@@ -31,7 +30,7 @@ private fun previewPath(hostId: String): String {
         attributes = null,
         error = null,
     )
-    return "$dir/$safeId.jpg"
+    return "$dir/${previewFileName(hostId)}"
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -60,6 +59,15 @@ internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
 internal actual suspend fun readStoredPath(hostId: String): String? {
     val path = previewPath(hostId)
     return path.takeIf { NSFileManager.defaultManager.fileExistsAtPath(path) }
+}
+
+/** One directory listing instead of one existence probe per host. */
+internal actual suspend fun listStoredPreviews(): Map<String, String> {
+    val dir = NSHomeDirectory() + "/Documents/lumina/previews"
+    val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(dir, error = null)
+        ?.filterIsInstance<String>()
+        ?: return emptyMap()
+    return names.associateWith { name -> "$dir/$name" }
 }
 
 @OptIn(ExperimentalForeignApi::class)

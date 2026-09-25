@@ -11,6 +11,7 @@ internal fun ffiErrorMessage(error: LuminaFfiException): String = when (error) {
     is LuminaFfiException.AuthFailed -> "Authentication failed"
     is LuminaFfiException.Crypto -> "Crypto error"
     is LuminaFfiException.InvalidInput -> "Invalid input"
+    is LuminaFfiException.Timeout -> "Timed out"
 }
 
 internal inline fun <T> ffiJvmCall(block: () -> T): T = try {

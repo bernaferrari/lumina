@@ -80,6 +80,9 @@ kotlin {
             implementation(project.dependencies.project(":shared:connectivity"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.sqldelight.jvm)
+            // SessionViewModel characterization tests drive the real Orbit
+            // container on a TestScope with virtual-time reconnect backoff.
+            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)

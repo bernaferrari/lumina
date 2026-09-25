@@ -13,6 +13,7 @@ import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
+import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
@@ -50,7 +51,7 @@ class SessionConnectCoordinatorTest {
                 ThrowingEndpointResolver,
             ),
             sessionRepository = sessionRepository,
-            vncMachineStore = VncMachineStore(sessionRepository, NoOpHostRepository()),
+            vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
             configRepository = configRepository,
             credentialVault = vault,
             hostRepository = NoOpHostRepository(),
@@ -169,7 +170,9 @@ private object ThrowingEndpointResolver : HostEndpointResolver {
 }
 
 /** Minimal in-memory [SessionRepository] over a mutable profile list. */
-private class FakeSessionRepository(private val profiles: MutableList<ConnectionProfile>) : SessionRepository {
+private class FakeSessionRepository(private val profiles: MutableList<ConnectionProfile>) :
+    SessionRepository,
+    MachineLifecycleRepository {
     override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
 
     override fun observeMetrics(): Flow<StreamMetrics> = MutableStateFlow(StreamMetrics())
@@ -184,6 +187,20 @@ private class FakeSessionRepository(private val profiles: MutableList<Connection
     override suspend fun deleteProfile(id: String) {
         profiles.removeAll { it.id == id }
     }
+
+    override suspend fun saveMachineAtomic(
+        profile: ConnectionProfile,
+        host: RemoteHost?,
+        vncPassword: String?,
+        sshPassword: String?,
+    ): Unit = saveProfile(profile)
+
+    override suspend fun deleteMachineCascade(hostId: String) {
+        profiles.removeAll { it.hostId == hostId || it.id == hostId }
+    }
+
+    override suspend fun profileForHostId(hostId: String): ConnectionProfile? =
+        profiles.find { it.hostId == hostId } ?: profiles.find { it.id == hostId }
 }
 
 /** No-op [HostRepository]; resolveProfile never mutates hosts through machine stores here. */

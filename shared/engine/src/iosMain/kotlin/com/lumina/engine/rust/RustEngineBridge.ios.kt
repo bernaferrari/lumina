@@ -76,7 +76,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                             width = width.toInt(),
                             height = height.toInt(),
                             timestampUs = timestampUs.toLong(),
-                            data = rgba.toByteArray(),
+                            data = frameStaging.copyOf(rgba),
                             stride = stride.toInt(),
                         ),
                     )
@@ -84,6 +84,23 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
             },
         )
     }
+
+    /**
+     * Single remaining per-frame copy on the iOS software-decode path.
+     *
+     * The Swift decoder hands each frame's `NSData` back as a zero-copy view
+     * over decoder-owned staging memory (see `LuminaVideoDecoder.swift`): the
+     * view is overwritten when the frame after next permutes into the same
+     * buffer. This staging pool copies the bytes once into one of two
+     * reusable Kotlin-owned buffers that alternate per frame, so frame N stays
+     * readable while frame N+1 decodes into the other buffer — matching the
+     * decoder's two-deep rotation. Downstream only ever needs the newest
+     * frame (the frame sink is a conflated StateFlow and the Skia renderer
+     * uploads synchronously during the draw phase), which is what keeps the
+     * two-deep rotation safe. Buffers grow on dimension changes and are never
+     * re-allocated frame-to-frame.
+     */
+    private val frameStaging = ReusableFrameStaging()
 
     actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
         bridge.startMetricsPumpWithDelegate(
@@ -473,7 +490,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                             width = width.toInt(),
                             height = height.toInt(),
                             timestampUs = timestampUs.toLong(),
-                            data = rgba.toByteArray(),
+                            data = webrtcFrameStaging.copyOf(rgba),
                             stride = stride.toInt(),
                         ),
                     )
@@ -501,6 +518,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
             },
         )
     }
+
+    private val webrtcFrameStaging = ReusableFrameStaging()
 
     actual fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
@@ -601,6 +620,31 @@ private fun toRemoteDisplay(dict: NSDictionary): RemoteDisplay = RemoteDisplay(
     name = dict.objectForKey("name") as? String ?: "",
     primary = dict.objectForKey("primary") as? Boolean ?: false,
 )
+
+/**
+ * Rotating two-buffer staging for decoded RGBA frames crossing the FFI
+ * boundary. The `NSData` the Swift delegate receives is a zero-copy view over
+ * decoder-owned memory with a two-frame lifetime; [copyOf] performs the one
+ * copy that gives the bytes a Kotlin-owned home and rotates buffers so the
+ * previous frame stays readable. See `RustEngineBridge.frameStaging` for the
+ * full lifetime contract.
+ */
+private class ReusableFrameStaging {
+    private val buffers = arrayOfNulls<ByteArray>(2)
+    private var next = 0
+
+    fun copyOf(source: NSData): ByteArray {
+        val length = source.length.toInt()
+        if (length == 0) return ByteArray(0)
+        val slot = next
+        next = next xor 1
+        val buffer = buffers[slot]?.takeIf { it.size >= length } ?: ByteArray(length).also { buffers[slot] = it }
+        buffer.usePinned { pinned ->
+            memcpy(pinned.addressOf(0), source.bytes, length.toULong())
+        }
+        return buffer
+    }
+}
 
 private fun NSData.toByteArray(): ByteArray {
     val length = this.length.toInt()

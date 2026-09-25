@@ -80,3 +80,146 @@ impl StreamRuntimeConfig {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_encode::yuv::ColorMatrix;
+    use parking_lot::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn new_snapshot_reflects_constructor_without_clamping() {
+        // Only `apply` enforces the floors; the constructor stores verbatim.
+        let config = StreamRuntimeConfig::new(100, 50, 0, 0, "DISPLAY_P3");
+        assert_eq!(config.snapshot(), (100, 50, 0, 0, ColorMatrix::DisplayP3));
+        let config = StreamRuntimeConfig::new(1920, 1080, 8000, 60, "bt709");
+        assert_eq!(config.snapshot(), (1920, 1080, 8000, 60, ColorMatrix::Bt709));
+        // Color-space matching is case-insensitive.
+        let config = StreamRuntimeConfig::new(640, 360, 1000, 30, "display_p3");
+        assert_eq!(config.snapshot(), (640, 360, 1000, 30, ColorMatrix::DisplayP3));
+    }
+
+    #[test]
+    fn apply_clamps_floors_and_updates_the_snapshot() {
+        let config = StreamRuntimeConfig::new(640, 360, 1000, 30, "bt709");
+        for (max_width, max_height, bitrate_kbps, max_fps, color_space, expected) in [
+            (100u32, 50u32, 0u32, 0u32, "bt709", (320u32, 240u32, 1000u32, 1u32, ColorMatrix::Bt709)),
+            (320, 240, 1000, 1, "display_p3", (320, 240, 1000, 1, ColorMatrix::DisplayP3)),
+            (3840, 2160, 50000, 144, "DISPLAY_P3", (3840, 2160, 50000, 144, ColorMatrix::DisplayP3)),
+            (1920, 1080, 8000, 60, "srgb", (1920, 1080, 8000, 60, ColorMatrix::Bt709)),
+        ] {
+            config.apply(max_width, max_height, bitrate_kbps, max_fps, color_space);
+            assert_eq!(
+                config.snapshot(),
+                expected,
+                "apply({max_width}, {max_height}, {bitrate_kbps}, {max_fps}, {color_space})"
+            );
+        }
+    }
+
+    #[test]
+    fn keyframe_request_is_edge_triggered() {
+        let config = StreamRuntimeConfig::new(640, 360, 1000, 30, "bt709");
+        // A fresh config arms one keyframe so a new viewer can join a static
+        // desktop; taking it clears the request until someone re-arms it.
+        assert!(config.take_keyframe_request());
+        assert!(!config.take_keyframe_request());
+        assert!(!config.take_keyframe_request());
+        config.request_keyframe();
+        assert!(config.take_keyframe_request());
+        assert!(!config.take_keyframe_request());
+    }
+
+    /// std::thread stress (no tokio): requesters race takers and appliers.
+    /// Invariants after joining: the number of granted keyframes never
+    /// exceeds the number of requests plus the initial arm (no phantom
+    /// requests), and every snapshot field holds a value some applier wrote
+    /// (per-field atomicity — fields never tear into invalid mixes).
+    #[test]
+    fn concurrent_request_take_and_apply_stay_consistent() {
+        let config = Arc::new(StreamRuntimeConfig::new(1280, 720, 4000, 30, "bt709"));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let granted = Arc::new(AtomicUsize::new(0));
+        let applied: Arc<Mutex<Vec<(u32, u32, u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let mut threads = Vec::new();
+        for _ in 0..3 {
+            let config = Arc::clone(&config);
+            let requests = Arc::clone(&requests);
+            let stop = Arc::clone(&stop);
+            threads.push(std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    config.request_keyframe();
+                    requests.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        }
+        for _ in 0..3 {
+            let config = Arc::clone(&config);
+            let granted = Arc::clone(&granted);
+            let stop = Arc::clone(&stop);
+            threads.push(std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if config.take_keyframe_request() {
+                        granted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }));
+        }
+        for worker in 0..2u32 {
+            let config = Arc::clone(&config);
+            let applied = Arc::clone(&applied);
+            let stop = Arc::clone(&stop);
+            threads.push(std::thread::spawn(move || {
+                let values = if worker == 0 {
+                    (1920u32, 1080u32, 8000u32, 60u32, "display_p3")
+                } else {
+                    (640u32, 360u32, 1000u32, 15u32, "bt709")
+                };
+                while !stop.load(Ordering::Relaxed) {
+                    config.apply(values.0, values.1, values.2, values.3, values.4);
+                    applied.lock().push((values.0, values.1, values.2, values.3));
+                }
+            }));
+        }
+
+        std::thread::sleep(Duration::from_millis(300));
+        stop.store(true, Ordering::Relaxed);
+        for thread in threads {
+            thread.join().expect("stress thread panicked");
+        }
+
+        let final_take = config.take_keyframe_request();
+        let total_granted = granted.load(Ordering::Relaxed) + usize::from(final_take);
+        let total_requests = requests.load(Ordering::Relaxed);
+        assert!(total_granted >= 1, "stress must make keyframe progress");
+        assert!(
+            total_granted <= total_requests + 1,
+            "granted {total_granted} keyframes from {total_requests} requests + the initial arm"
+        );
+
+        let (width, height, bitrate, fps, _matrix) = config.snapshot();
+        let applied = applied.lock().clone();
+        assert!(!applied.is_empty());
+        assert!(
+            applied.iter().any(|&(w, _, _, _)| w == width),
+            "snapshot width {width} was never applied"
+        );
+        assert!(
+            applied.iter().any(|&(_, h, _, _)| h == height),
+            "snapshot height {height} was never applied"
+        );
+        assert!(
+            applied.iter().any(|&(_, _, b, _)| b == bitrate),
+            "snapshot bitrate {bitrate} was never applied"
+        );
+        assert!(
+            applied.iter().any(|&(_, _, _, f)| f == fps),
+            "snapshot fps {fps} was never applied"
+        );
+    }
+}

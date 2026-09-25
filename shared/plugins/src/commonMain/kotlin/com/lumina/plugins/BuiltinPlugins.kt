@@ -10,6 +10,7 @@ import org.koin.core.annotation.Singleton
 class DefaultPluginEventBus : PluginEventBus {
     private val _events = MutableSharedFlow<PluginEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<PluginEvent> = _events.asSharedFlow()
+    val hasSubscribers: Boolean get() = _events.subscriptionCount.value > 0
 
     override suspend fun emit(event: PluginEvent) {
         _events.emit(event)
@@ -131,6 +132,10 @@ class SessionPluginCoordinator(private val registry: PluginRegistry, private val
     }
 
     suspend fun onFrameCaptured(width: Int, height: Int) {
+        // Frame-captured is the only per-frame event; with no plugin attached
+        // (the common case) publishing would allocate an event per frame for
+        // nothing. The remaining lifecycle events are rare and stay unconditional.
+        if (!eventBus.hasSubscribers) return
         eventBus.publish(PluginEvent.FrameCaptured(width, height))
     }
 

@@ -50,8 +50,12 @@ kotlin {
                 implementation(libs.ktor.client.cio)
             }
         }
-        iosMain.dependencies {
-            implementation(libs.ktor.client.darwin)
+        getByName("desktopTest") {
+            dependencies {
+                // MockEngine drives the relay error-mapping tests; version kept inline
+                // to avoid racing siblings on the shared version catalog.
+                implementation("io.ktor:ktor-client-mock:${libs.versions.ktor.get()}")
+            }
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

@@ -23,9 +23,11 @@ class RelayBootstrapClient(private val configRepository: ConfigRepository) {
             return RelayBootstrapResponse()
         }
         val auth = relayGetAuth(baseUrl, "/v1/bootstrap", deviceId, token)
-        return client
-            .get(auth.url) {
-                header(HttpHeaders.Authorization, auth.authorization)
-            }.body()
+        return relayServiceCall("bootstrap fetch") {
+            client
+                .get(auth.url) {
+                    header(HttpHeaders.Authorization, auth.authorization)
+                }.body()
+        }
     }
 }

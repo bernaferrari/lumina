@@ -78,6 +78,10 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun disconnect() {
+        // Stop the native encoded-frame pump before touching the decoder so a
+        // late packet callback cannot resurrect (or decode into) a decoder for
+        // a session that is going away. No-op when no WebRTC pump is running.
+        RustEngineBridgeWebRtc.stopEncodedFramePump()
         // Deny new packet admission first, then release and drop the decoder,
         // all under the lock so a racing onPacket can neither recreate nor use
         // a released decoder.

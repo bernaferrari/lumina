@@ -16,6 +16,15 @@ import org.jetbrains.skia.ImageInfo
  *
  * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
  * concurrent sessions from aliasing the same buffer.
+ *
+ * Buffer ownership on the iOS software-decode path: the bytes in
+ * [VideoFrame.data] live in one of two rotating buffers owned by
+ * `RustEngineBridge` (see `ReusableFrameStaging` there), which copied them once
+ * out of the Swift decoder's zero-copy staging. A frame's bytes are valid until
+ * two frames later; this renderer uploads them synchronously in the draw phase
+ * (invoked from the canvas's draw lambda), well inside that window, and the
+ * upload copies into this instance-owned bitmap — the frame's borrowed buffer
+ * is never retained past [render] returning.
  */
 actual class VideoFrameRenderer {
     private var skiaBitmap: Bitmap? = null

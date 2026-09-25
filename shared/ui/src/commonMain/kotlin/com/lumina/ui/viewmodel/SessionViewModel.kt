@@ -11,6 +11,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemotePointerMode
+import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.StreamQualityProfile
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.StreamingSettings
@@ -28,6 +29,7 @@ import com.lumina.domain.security.SessionPermissions
 import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.InputEvent
@@ -39,6 +41,8 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.quality.AdaptiveQualityController
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
+import com.lumina.engine.rust.ConnectionFailureKind
+import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineEndpoint
 import com.lumina.engine.sunshine.SunshineProbe
@@ -96,6 +100,7 @@ import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
 import kotlin.concurrent.Volatile
+import kotlin.math.roundToInt
 
 @Factory
 class SessionViewModel(
@@ -135,6 +140,80 @@ class SessionViewModel(
      */
     private val frameSink = MutableStateFlow<VideoFrame?>(null)
     val frameFlow: StateFlow<VideoFrame?> = frameSink.asStateFlow()
+
+    /**
+     * High-frequency collaborator-cursor side-channel, mirroring [frameFlow].
+     * Cursor moves arrive at pointer frequency; routing them through the Orbit
+     * intent queue recomposed the whole session screen for a paint that only
+     * [com.lumina.ui.components.session.RemoteDesktopCanvas] performs. The canvas
+     * reads this flow inside its draw phase, so a cursor update invalidates the
+     * draw scope alone. [SessionUiState.collaboratorCursors] has no other reader
+     * and is intentionally left at its default.
+     */
+    private val collaboratorCursorSink = MutableStateFlow<List<CollaboratorCursor>>(emptyList())
+    val collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>> = collaboratorCursorSink.asStateFlow()
+
+    /** Cursor bookkeeping shared by the engine's cursor and participant collectors. */
+    private val collaboratorCursorLock = Any()
+    private val collaboratorCursorsById = HashMap<String, CollaboratorCursor>()
+
+    /**
+     * Metrics side-channel. Every metrics tick lands here without an Orbit
+     * reduce; [SessionUiState.metrics] is mirrored only when a value its
+     * consumers render actually changes (see [metricsRenderKey]).
+     */
+    private val metricsSink = MutableStateFlow(StreamMetrics())
+    val metricsFlow: StateFlow<StreamMetrics> = metricsSink.asStateFlow()
+
+    /** Last metrics projection already mirrored into [SessionUiState.metrics]. */
+    @Volatile
+    private var lastMetricsRenderKey: MetricsRenderKey? = null
+
+    /**
+     * Projection of [StreamMetrics] at the precision its [SessionUiState]
+     * consumers render: the developer metrics panel shows Int-rounded
+     * latency/fps/bitrate and the delivered/decoded/presented/frame-age lines,
+     * and session diagnostics buckets frame age by whole milliseconds.
+     * Sub-integer churn below those precisions re-renders nothing, so it must
+     * not run the Orbit reduce pipeline either.
+     */
+    private data class MetricsRenderKey(
+        val latencyMs: Int,
+        val fps: Int,
+        val bitrateKbps: Int,
+        val deliveredFps: Int,
+        val decodedFps: Int,
+        val presentedFps: Int,
+        val frameAgeMs: Int,
+    )
+
+    private fun metricsRenderKey(metrics: StreamMetrics) = MetricsRenderKey(
+        latencyMs = metrics.latencyMs.roundToInt(),
+        fps = metrics.fps.roundToInt(),
+        bitrateKbps = metrics.bitrateKbps.roundToInt(),
+        deliveredFps = metrics.deliveredFps.roundToInt(),
+        decodedFps = metrics.decodedFps.roundToInt(),
+        presentedFps = metrics.presentedFps.roundToInt(),
+        frameAgeMs = metrics.frameAgeMs.roundToInt(),
+    )
+
+    private fun publishCollaboratorCursor(cursor: CollaboratorCursor) {
+        val snapshot =
+            synchronized(collaboratorCursorLock) {
+                if (cursor.active) {
+                    collaboratorCursorsById[cursor.participantId] = cursor
+                } else {
+                    collaboratorCursorsById.remove(cursor.participantId)
+                }
+                collaboratorCursorsById.values.toList()
+            }
+        collaboratorCursorSink.value = snapshot
+    }
+
+    private fun clearCollaboratorCursors() {
+        synchronized(collaboratorCursorLock) { collaboratorCursorsById.clear() }
+        collaboratorCursorSink.value = emptyList()
+    }
 
     /** Last viewport presets/preset delivered with a frame, used to skip no-op reduces. */
     @Volatile
@@ -193,9 +272,30 @@ class SessionViewModel(
     @Volatile
     private var autoReconnectAttempts = 0
 
+    init {
+        scope.launch {
+            // SessionFeatureController clears cursors in Orbit state when Together
+            // mode is turned off; the canvas reads the side-channel now, so mirror
+            // that clear here. Setting an unchanged value is a no-op for collectors.
+            container.stateFlow.collect { state ->
+                if (!state.collaborationEnabled) clearCollaboratorCursors()
+            }
+        }
+    }
+
     /** Config snapshot used by the in-flight auto-reconnect decision chain. */
     @Volatile
     private var lastAutoReconnectConfig: LuminaConfig? = null
+
+    /**
+     * Transient-failure copy that armed the in-flight chain. The post-delay
+     * re-consult must see it, not the "Reconnecting…" status text that
+     * [beginAutoReconnectAttempt] writes into the UI state meanwhile — the
+     * status copy carries no reconnectable keyword, so consulting it would
+     * silently SKIP every retry.
+     */
+    @Volatile
+    private var lastAutoReconnectMessage: String? = null
 
     /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
     private var autoReconnectJob: Job? = null
@@ -228,7 +328,16 @@ class SessionViewModel(
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
                 adaptiveQuality?.updateMetrics(metrics)
-                intent { reduce { state.copy(metrics = metrics) } }
+                metricsSink.value = metrics
+                // SessionUiState.metrics still feeds session diagnostics and the
+                // developer metrics panel; mirror it through Orbit only when a
+                // value those consumers render changes, so an unchanged tick
+                // skips the reduce pipeline entirely.
+                val renderKey = metricsRenderKey(metrics)
+                if (renderKey != lastMetricsRenderKey) {
+                    lastMetricsRenderKey = renderKey
+                    intent { reduce { state.copy(metrics = metrics) } }
+                }
             },
             onFrame = { frame, presets, resolved ->
                 sessionMedia.maybeRecordVideoFrame(frame)
@@ -285,17 +394,10 @@ class SessionViewModel(
                 }
             },
             onCollabCursor = { cursor ->
-                intent {
-                    reduce {
-                        val updated =
-                            if (cursor.active) {
-                                state.collaboratorCursors + (cursor.participantId to cursor)
-                            } else {
-                                state.collaboratorCursors - cursor.participantId
-                            }
-                        state.copy(collaboratorCursors = updated)
-                    }
-                }
+                // Cursor moves bypass the Orbit intent queue, mirroring frames:
+                // only RemoteDesktopCanvas paints them, and it reads the flow in
+                // its draw phase.
+                publishCollaboratorCursor(cursor)
             },
             onClipboardSyncActive = { active ->
                 intent { reduce { state.copy(clipboardSyncActive = active) } }
@@ -1133,6 +1235,7 @@ class SessionViewModel(
                 val config = configRepository.getConfig()
                 val attempt = autoReconnectAttempts
                 lastAutoReconnectConfig = config
+                lastAutoReconnectMessage = message
                 // Pre-delay consult: config/transient gate + attempt-budget exhaustion.
                 when (
                     SessionLifecyclePolicy.autoReconnectDecision(
@@ -1179,6 +1282,7 @@ class SessionViewModel(
     private fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
         autoReconnectAttempts = attempt + 1
         frameSink.value = null
+        clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
         intent {
@@ -1213,7 +1317,7 @@ class SessionViewModel(
         if (SessionLifecyclePolicy.autoReconnectDecision(
                 attemptIndex = attempt,
                 config = lastAutoReconnectConfig ?: return@intent,
-                message = state.errorMessage.orEmpty(),
+                message = lastAutoReconnectMessage ?: state.errorMessage.orEmpty(),
                 currentStatus = state.connectionStatus,
             ) == AutoReconnectDecision.SKIP
         ) {
@@ -1235,10 +1339,7 @@ class SessionViewModel(
         // Only positively auth-classified failures re-prompt for credentials.
         // Bare transport classifications (FfiException "ConnectionFailed", a
         // plain "connection failed") stay transient and go to auto-reconnect.
-        val message = error.message?.lowercase().orEmpty()
-        return message.contains("auth") ||
-            message.contains("credential") ||
-            message.contains("password")
+        return RustBridgeErrorMapping.classify(error) is ConnectionFailureKind.Auth
     }
 
     fun retryConnect() = intent {
@@ -1251,6 +1352,7 @@ class SessionViewModel(
         val previousEngine = engine
         engine = null
         frameSink.value = null
+        clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
         reduce {
@@ -1285,6 +1387,7 @@ class SessionViewModel(
             val hostId = state.hostId
             val frame = frameSink.value
             frameSink.value = null
+            clearCollaboratorCursors()
             lastFramePresets = null
             lastFrameViewport = null
             interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
@@ -2362,39 +2465,24 @@ class SessionViewModel(
 }
 
 /**
- * User-friendly connection-failure copy. Maps opaque transport / Rust errors to a
- * small set of actionable messages surfaced via [SessionUiState.errorMessage].
+ * User-friendly connection-failure copy. Classification itself lives in the engine's
+ * single sniffer ([RustBridgeErrorMapping.classify]); this only maps the resulting
+ * [ConnectionFailureKind] to the actionable messages surfaced via
+ * [SessionUiState.errorMessage].
  */
-internal fun classifyConnectionError(error: Throwable): String {
-    val text = error.message?.lowercase().orEmpty()
-    // Auth/credential failures first — they read like "couldn't connect" but the
-    // fix is the password, not the network.
-    if (text.contains("auth") ||
-        text.contains("password") ||
-        text.contains("credential") ||
-        text.contains("unauthorized") ||
-        text.contains("forbidden")
-    ) {
-        return ConnectionErrorMessages.AUTH_FAILED
-    }
-    return when {
-        text.contains("relay") || text.contains("502") || text.contains("503") || text.contains("504") ->
-            ConnectionErrorMessages.RELAY_ERROR
-        text.contains("timeout") ||
-            text.contains("timed out") ||
-            text.contains("deadline") ||
-            text.contains("expired") ->
-            ConnectionErrorMessages.NETWORK_TIMEOUT
-        text.contains("refused") || text.contains("reset by peer") || text.contains("connection reset") ->
-            ConnectionErrorMessages.CONNECTION_REFUSED
-        text.contains("not found") ||
-            text.contains("no such host") ||
-            text.contains("unknown host") ||
-            text.contains("name resolution") ||
-            text.contains("unable to resolve") ->
-            ConnectionErrorMessages.HOST_NOT_FOUND
-        else -> ConnectionErrorMessages.GENERIC
-    }
+internal fun classifyConnectionError(error: Throwable): String = when (RustBridgeErrorMapping.classify(error)) {
+    ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
+    ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
+    ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
+    ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
+    ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
+    // Unsupported certificates, unreachable routes and generic transport blips
+    // have no dedicated copy — they read as a plain "couldn't connect".
+    ConnectionFailureKind.Unsupported,
+    ConnectionFailureKind.Unreachable,
+    ConnectionFailureKind.Transient,
+    is ConnectionFailureKind.Unknown,
+    -> ConnectionErrorMessages.GENERIC
 }
 
 private fun sunshineHost(endpoint: String?): String? {

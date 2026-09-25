@@ -8,8 +8,6 @@ import com.lumina.connectivity.relay.RelayBootstrapClient
 import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.isRelayDeviceId
 import com.lumina.connectivity.relay.syncRelayBootstrap
-import com.lumina.connectivity.vnc.VncMachineStore
-import com.lumina.connectivity.vnc.toVncMachine
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.FrameRateCap
@@ -25,6 +23,7 @@ import com.lumina.domain.model.StreamQualityPreset
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VideoCodec
+import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.model.VncMachine
 import com.lumina.domain.model.isImplemented
 import com.lumina.domain.repository.ConfigRepository
@@ -39,6 +38,7 @@ import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
 import com.lumina.ui.viewmodel.home.HomeConnectionPolicy
+import com.lumina.ui.viewmodel.home.HomeMachinesCoordinator
 import com.lumina.ui.viewmodel.home.HomeSettingsCoordinator
 import com.lumina.ui.viewmodel.home.withDiscoveredHosts
 import kotlinx.coroutines.CancellationException
@@ -72,8 +72,7 @@ class HomeViewModel(
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
     private val sessionRepository: SessionRepository,
-    private val vncMachineStore: VncMachineStore,
-    private val rdpMachineStore: RdpMachineStore,
+    rdpMachineStore: RdpMachineStore,
     private val credentialVault: CredentialVault,
     private val pairingImport: PairingImportCoordinator,
     @Named("main") parentScope: CoroutineScope,
@@ -86,6 +85,16 @@ class HomeViewModel(
     private var autoConnectAttempted = false
     private var closed = false
     private var pendingPairingRaw: String? = null
+
+    /** Machine CRUD and saved-host removal, mirroring the session-side controllers. */
+    private val machines =
+        HomeMachinesCoordinator(
+            host = this,
+            homeConnect = homeConnect,
+            sessionRepository = sessionRepository,
+            rdpMachineStore = rdpMachineStore,
+            rediscoverHosts = { discoverHosts(showErrors = false) },
+        )
 
     /** Release every collector and poller owned by this factory-scoped model. */
     fun close() {
@@ -108,8 +117,8 @@ class HomeViewModel(
             }
         }
         scope.launch {
-            refreshVncMachines()
-            refreshRdpMachines()
+            machines.refreshVncMachines()
+            machines.refreshRdpMachines()
         }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
@@ -344,11 +353,7 @@ class HomeViewModel(
         }
     }
 
-    fun removeSavedHost(hostId: String) = intent {
-        homeConnect.removeSavedHost(hostId)
-        postSideEffect(HomeSideEffect.ShowMessage("Removed from My computers"))
-        discoverHosts(showErrors = false)
-    }
+    fun removeSavedHost(hostId: String) = machines.removeSavedHost(hostId)
 
     fun setSavedHostTransport(hostId: String, preference: TransportPreference) = intent {
         val host =
@@ -639,18 +644,9 @@ class HomeViewModel(
         reduce { state.copy(addVncMachineSheetVisible = false) }
     }
 
-    fun saveVncMachine(machine: VncMachine) = intent {
-        homeConnect.saveVncMachine(machine)
-        refreshVncMachines()
-        reduce { state.copy(addVncMachineSheetVisible = false) }
-        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
-    }
+    fun saveVncMachine(machine: VncMachine) = machines.saveVncMachine(machine)
 
-    fun deleteVncMachine(machine: VncMachine) = intent {
-        homeConnect.deleteVncMachine(machine)
-        refreshVncMachines()
-        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
-    }
+    fun deleteVncMachine(machine: VncMachine) = machines.deleteVncMachine(machine)
 
     fun connectToVncMachine(machine: VncMachine) = intent {
         interactionLogger.action(
@@ -676,18 +672,9 @@ class HomeViewModel(
         reduce { state.copy(addRdpMachineSheetVisible = false) }
     }
 
-    fun saveRdpMachine(machine: RdpMachine, password: String? = null) = intent {
-        homeConnect.saveRdpMachine(machine, password)
-        refreshRdpMachines()
-        reduce { state.copy(addRdpMachineSheetVisible = false) }
-        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
-    }
+    fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
 
-    fun deleteRdpMachine(machine: RdpMachine) = intent {
-        homeConnect.deleteRdpMachine(machine)
-        refreshRdpMachines()
-        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
-    }
+    fun deleteRdpMachine(machine: RdpMachine) = machines.deleteRdpMachine(machine)
 
     fun wakeVncMachine(machine: VncMachine) = intent {
         postSideEffect(
@@ -719,24 +706,6 @@ class HomeViewModel(
             )
         }
         postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
-    }
-
-    private suspend fun refreshVncMachines() {
-        val machines =
-            sessionRepository
-                .getProfiles()
-                .mapNotNull { it.toVncMachine() }
-                .sortedBy { it.name.lowercase() }
-        intent {
-            reduce { state.copy(vncMachines = machines) }
-        }
-    }
-
-    private suspend fun refreshRdpMachines() {
-        val machines = rdpMachineStore.loadMachines()
-        intent {
-            reduce { state.copy(rdpMachines = machines) }
-        }
     }
 
     fun connectToHost(
@@ -808,8 +777,7 @@ class HomeViewModel(
      */
     fun completeOnboarding() = intent {
         interactionLogger.action("screen.home", "onboarding.complete")
-        homeSettings.setOnboardingCompleted(true)
-        reduce { state.copy(settings = state.settings.copy(onboardingCompleted = true)) }
+        updateSetting({ it.copy(app = it.app.copy(onboardingCompleted = true)) }) { it.copy(onboardingCompleted = true) }
     }
 
     fun exportSettingsYaml() = intent {
@@ -819,14 +787,12 @@ class HomeViewModel(
     }
 
     fun setAutoFindDevices(enabled: Boolean) = intent {
-        homeSettings.setAutoFindDevices(enabled)
-        reduce { state.copy(settings = state.settings.copy(autoFindDevices = enabled)) }
+        updateSetting({ it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }) { it.copy(autoFindDevices = enabled) }
         if (enabled) discoverHosts(showErrors = false)
     }
 
     fun setAutoConnectEnabled(enabled: Boolean) = intent {
-        homeSettings.setAutoConnectEnabled(enabled)
-        reduce { state.copy(settings = state.settings.copy(autoConnectEnabled = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }) { it.copy(autoConnectEnabled = enabled) }
     }
 
     fun setTailscaleEnabled(enabled: Boolean) = intent {
@@ -844,28 +810,24 @@ class HomeViewModel(
     }
 
     fun setPhoneViewportDefault(enabled: Boolean) = intent {
-        homeSettings.setPhoneViewportDefault(enabled)
-        reduce { state.copy(settings = state.settings.copy(phoneViewportDefault = enabled)) }
+        val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
+        updateSetting({ it.copy(viewer = it.viewer.copy(lastViewportPresetId = presetId)) }) { it.copy(phoneViewportDefault = enabled) }
     }
 
     fun setHostLiveNotification(enabled: Boolean) = intent {
-        homeSettings.setHostLiveNotification(enabled)
-        reduce { state.copy(settings = state.settings.copy(hostLiveNotification = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(hostLiveNotification = enabled)) }) { it.copy(hostLiveNotification = enabled) }
     }
 
     fun setTheme(theme: String) = intent {
-        homeSettings.setTheme(theme)
-        reduce { state.copy(settings = state.settings.copy(theme = theme)) }
+        updateSetting({ it.copy(app = it.app.copy(theme = theme)) }) { it.copy(theme = theme) }
     }
 
     fun setMatchHostTheme(enabled: Boolean) = intent {
-        homeSettings.setMatchHostTheme(enabled)
-        reduce { state.copy(settings = state.settings.copy(matchHostTheme = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(matchHostTheme = enabled)) }) { it.copy(matchHostTheme = enabled) }
     }
 
     fun setAccent(accent: String) = intent {
-        homeSettings.setAccent(accent)
-        reduce { state.copy(settings = state.settings.copy(accent = accent)) }
+        updateSetting({ it.copy(app = it.app.copy(accent = accent)) }) { it.copy(accent = accent) }
     }
 
     fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
@@ -877,68 +839,61 @@ class HomeViewModel(
                     wideColorEnabled = enableColor,
                 ),
             )
-        updateConfig { config ->
-            config.copy(
-                streaming =
-                config.streaming.copy(
-                    qualityPreset = preset,
-                    wideColorEnabled = enableColor,
-                ),
-            )
-        }
-        reduce {
-            state.copy(
-                settings =
-                state.settings.copy(
+        updateSetting(
+            persist = { config ->
+                config.copy(
+                    streaming = config.streaming.copy(
+                        qualityPreset = preset,
+                        wideColorEnabled = enableColor,
+                    ),
+                )
+            },
+            reduce = { settings ->
+                settings.copy(
                     streamQualityPreset = preset,
                     highQualityColor = enableColor,
                     streamQualitySummary = "${profile.label} · ${profile.detailLine}",
-                ),
-            )
-        }
+                )
+            },
+        )
     }
 
     fun setFrameRateLock(enabled: Boolean) = intent {
-        homeSettings.setFrameRateLock(enabled)
-        reduce { state.copy(settings = state.settings.copy(frameRateLock = enabled)) }
+        updateSetting({ it.copy(streaming = it.streaming.copy(frameRateLock = enabled)) }) { it.copy(frameRateLock = enabled) }
     }
 
     fun setRequirePin(enabled: Boolean) = intent {
-        updateConfig { config ->
-            config.copy(
-                security =
-                config.security.copy(
-                    requirePin = enabled,
-                    pinHash = if (enabled) config.security.pinHash else null,
-                ),
-            )
-        }
-        reduce { state.copy(settings = state.settings.copy(requirePin = enabled, hasPinSet = enabled && state.settings.hasPinSet)) }
+        updateSetting(
+            persist = { config ->
+                config.copy(
+                    security = config.security.copy(
+                        requirePin = enabled,
+                        pinHash = if (enabled) config.security.pinHash else null,
+                    ),
+                )
+            },
+            reduce = { it.copy(requirePin = enabled, hasPinSet = enabled && it.hasPinSet) },
+        )
     }
 
     fun setBiometricUnlock(enabled: Boolean) = intent {
-        homeSettings.setBiometricUnlock(enabled)
-        reduce { state.copy(settings = state.settings.copy(biometricUnlock = enabled)) }
+        updateSetting({ it.copy(security = it.security.copy(biometricUnlock = enabled)) }) { it.copy(biometricUnlock = enabled) }
     }
 
     fun setAuditLogging(enabled: Boolean) = intent {
-        homeSettings.setAuditLogging(enabled)
-        reduce { state.copy(settings = state.settings.copy(auditLogging = enabled)) }
+        updateSetting({ it.copy(security = it.security.copy(auditLogging = enabled)) }) { it.copy(auditLogging = enabled) }
     }
 
     fun setDeveloperMode(enabled: Boolean) = intent {
-        homeSettings.setDeveloperMode(enabled)
-        reduce { state.copy(settings = state.settings.copy(developerMode = enabled)) }
+        updateSetting({ it.copy(features = it.features.copy(developerMode = enabled)) }) { it.copy(developerMode = enabled) }
     }
 
     fun setMenuBarIconEnabled(enabled: Boolean) = intent {
-        homeSettings.setMenuBarIconEnabled(enabled)
-        reduce { state.copy(settings = state.settings.copy(menuBarIconEnabled = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }) { it.copy(menuBarIconEnabled = enabled) }
     }
 
     fun setHideDockWhenBackgrounded(enabled: Boolean) = intent {
-        homeSettings.setHideDockWhenBackgrounded(enabled)
-        reduce { state.copy(settings = state.settings.copy(hideDockWhenBackgrounded = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }) { it.copy(hideDockWhenBackgrounded = enabled) }
     }
 
     fun setTransportPreference(preference: TransportPreference) = intent {
@@ -946,101 +901,92 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.ShowMessage("This transport is not available yet on this device."))
             return@intent
         }
-        updateConfig { it.copy(app = it.app.copy(transportPreference = preference)) }
-        reduce { state.copy(settings = state.settings.copy(transportPreference = preference)) }
+        updateSetting({ it.copy(app = it.app.copy(transportPreference = preference)) }) { it.copy(transportPreference = preference) }
     }
 
     fun setAutoReconnectSessions(enabled: Boolean) = intent {
-        updateConfig { it.copy(app = it.app.copy(autoReconnectSessions = enabled)) }
-        reduce { state.copy(settings = state.settings.copy(autoReconnectSessions = enabled)) }
+        updateSetting({ it.copy(app = it.app.copy(autoReconnectSessions = enabled)) }) { it.copy(autoReconnectSessions = enabled) }
     }
 
     fun setTurnUrl(value: String) = intent {
         val trimmed = value.trim().ifBlank { null }
-        updateConfig { it.copy(connectivity = it.connectivity.copy(turnUrl = trimmed)) }
-        reduce { state.copy(settings = state.settings.copy(turnUrl = value.trim())) }
+        updateSetting({ it.copy(connectivity = it.connectivity.copy(turnUrl = trimmed)) }) { it.copy(turnUrl = value.trim()) }
     }
 
     fun setTurnUsername(value: String) = intent {
         val trimmed = value.trim().ifBlank { null }
-        updateConfig { it.copy(connectivity = it.connectivity.copy(turnUsername = trimmed)) }
-        reduce { state.copy(settings = state.settings.copy(turnUsername = value.trim())) }
+        updateSetting({ it.copy(connectivity = it.connectivity.copy(turnUsername = trimmed)) }) { it.copy(turnUsername = value.trim()) }
     }
 
     fun setTurnCredential(value: String) = intent {
         val trimmed = value.trim().ifBlank { null }
-        updateConfig { it.copy(connectivity = it.connectivity.copy(turnCredential = trimmed)) }
-        reduce { state.copy(settings = state.settings.copy(turnCredential = value.trim())) }
+        updateSetting({ it.copy(connectivity = it.connectivity.copy(turnCredential = trimmed)) }) { it.copy(turnCredential = value.trim()) }
     }
 
     fun setCollaboration(enabled: Boolean) = intent {
-        updateConfig { it.copy(features = it.features.copy(collaboration = enabled)) }
-        reduce { state.copy(settings = state.settings.copy(collaboration = enabled)) }
+        updateSetting({ it.copy(features = it.features.copy(collaboration = enabled)) }) { it.copy(collaboration = enabled) }
     }
 
     fun setAiAssist(enabled: Boolean) = intent {
-        updateConfig { it.copy(features = it.features.copy(aiAssist = enabled)) }
-        reduce { state.copy(settings = state.settings.copy(aiAssist = enabled)) }
+        updateSetting({ it.copy(features = it.features.copy(aiAssist = enabled)) }) { it.copy(aiAssist = enabled) }
     }
 
     fun setPrinting(enabled: Boolean) = intent {
-        updateConfig { it.copy(features = it.features.copy(printing = enabled)) }
-        reduce { state.copy(settings = state.settings.copy(printing = enabled)) }
+        updateSetting({ it.copy(features = it.features.copy(printing = enabled)) }) { it.copy(printing = enabled) }
     }
 
     fun setHotCorners(enabled: Boolean) = intent {
-        updateConfig { it.copy(features = it.features.copy(hotCorners = enabled)) }
-        reduce { state.copy(settings = state.settings.copy(hotCorners = enabled)) }
+        updateSetting({ it.copy(features = it.features.copy(hotCorners = enabled)) }) { it.copy(hotCorners = enabled) }
     }
 
     fun setOnDisconnectAction(action: HostPowerAction) = intent {
-        updateConfig { it.copy(security = it.security.copy(onDisconnectAction = action)) }
-        reduce { state.copy(settings = state.settings.copy(onDisconnectAction = action)) }
+        updateSetting({ it.copy(security = it.security.copy(onDisconnectAction = action)) }) { it.copy(onDisconnectAction = action) }
     }
 
     fun addTrustedHost(hostId: String) = intent {
         val normalized = hostId.trim()
         if (normalized.isBlank()) return@intent
-        updateConfig { config ->
-            val hosts = config.security.trustedHosts
-            if (hosts.any { it.equals(normalized, ignoreCase = true) }) {
-                config
-            } else {
-                config.copy(security = config.security.copy(trustedHosts = hosts + normalized))
-            }
-        }
-        reduce {
-            val updated = state.settings.trustedHosts.toMutableList()
-            if (updated.none { it.equals(normalized, ignoreCase = true) }) {
-                updated += normalized
-            }
-            state.copy(settings = state.settings.copy(trustedHosts = updated))
-        }
+        updateSetting(
+            persist = { config ->
+                val hosts = config.security.trustedHosts
+                if (hosts.any { it.equals(normalized, ignoreCase = true) }) {
+                    config
+                } else {
+                    config.copy(security = config.security.copy(trustedHosts = hosts + normalized))
+                }
+            },
+            reduce = { settings ->
+                val updated = settings.trustedHosts.toMutableList()
+                if (updated.none { it.equals(normalized, ignoreCase = true) }) {
+                    updated += normalized
+                }
+                settings.copy(trustedHosts = updated)
+            },
+        )
     }
 
     fun removeTrustedHost(hostId: String) = intent {
-        updateConfig { config ->
-            config.copy(
-                security =
-                config.security.copy(
+        updateSetting(
+            persist = { config ->
+                config.copy(
+                    security =
+                    config.security.copy(
+                        trustedHosts =
+                        config.security.trustedHosts.filterNot {
+                            it.equals(hostId, ignoreCase = true)
+                        },
+                    ),
+                )
+            },
+            reduce = { settings ->
+                settings.copy(
                     trustedHosts =
-                    config.security.trustedHosts.filterNot {
+                    settings.trustedHosts.filterNot {
                         it.equals(hostId, ignoreCase = true)
                     },
-                ),
-            )
-        }
-        reduce {
-            state.copy(
-                settings =
-                state.settings.copy(
-                    trustedHosts =
-                    state.settings.trustedHosts.filterNot {
-                        it.equals(hostId, ignoreCase = true)
-                    },
-                ),
-            )
-        }
+                )
+            },
+        )
     }
 
     fun trustLastConnectedHost() = intent {
@@ -1049,21 +995,23 @@ class HomeViewModel(
                 ?.trim()
                 .orEmpty()
         if (hostId.isBlank()) return@intent
-        updateConfig { config ->
-            val hosts = config.security.trustedHosts
-            if (hosts.any { it.equals(hostId, ignoreCase = true) }) {
-                config
-            } else {
-                config.copy(security = config.security.copy(trustedHosts = hosts + hostId))
-            }
-        }
-        reduce {
-            val updated = state.settings.trustedHosts.toMutableList()
-            if (updated.none { it.equals(hostId, ignoreCase = true) }) {
-                updated += hostId
-            }
-            state.copy(settings = state.settings.copy(trustedHosts = updated))
-        }
+        updateSetting(
+            persist = { config ->
+                val hosts = config.security.trustedHosts
+                if (hosts.any { it.equals(hostId, ignoreCase = true) }) {
+                    config
+                } else {
+                    config.copy(security = config.security.copy(trustedHosts = hosts + hostId))
+                }
+            },
+            reduce = { settings ->
+                val updated = settings.trustedHosts.toMutableList()
+                if (updated.none { it.equals(hostId, ignoreCase = true) }) {
+                    updated += hostId
+                }
+                settings.copy(trustedHosts = updated)
+            },
+        )
     }
 
     fun showCopiedMessage(message: String) = intent {
@@ -1072,67 +1020,57 @@ class HomeViewModel(
 
     fun setAppPin(pin: String) = intent {
         val hash = PinHasher.hash(pin)
-        updateConfig { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) }
-        reduce {
-            state.copy(
-                settings = state.settings.copy(requirePin = true, hasPinSet = true),
-            )
-        }
+        updateSetting(
+            persist = { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) },
+            reduce = { it.copy(requirePin = true, hasPinSet = true) },
+        )
         postSideEffect(HomeSideEffect.ShowMessage("PIN saved. Lumina will lock on next launch."))
     }
 
     fun setTargetFps(fps: Int) = intent {
         val option = FrameRateOption.fromFps(fps)
-        updateConfig { config ->
-            config.copy(streaming = config.streaming.copy(targetFps = option.fps))
-        }
-        reduce { state.copy(settings = state.settings.copy(targetFps = option.fps)) }
+        updateSetting(
+            persist = { config -> config.copy(streaming = config.streaming.copy(targetFps = option.fps)) },
+            reduce = { it.copy(targetFps = option.fps) },
+        )
     }
 
     fun setCodecPreference(preference: CodecPreference) = intent {
         // A concrete choice also drives the negotiation-preferred codec so it takes
         // effect on the next session; AUTO falls back to the system default (AV1).
         val resolvedCodec = preference.toVideoCodec() ?: VideoCodec.AV1
-        updateConfig { config ->
-            config.copy(
-                streaming =
-                config.streaming.copy(
-                    codecPreference = preference,
-                    preferredCodec = resolvedCodec,
-                ),
-            )
-        }
-        reduce { state.copy(settings = state.settings.copy(codecPreference = preference)) }
+        updateSetting(
+            persist = { config ->
+                config.copy(
+                    streaming = config.streaming.copy(
+                        codecPreference = preference,
+                        preferredCodec = resolvedCodec,
+                    ),
+                )
+            },
+            reduce = { it.copy(codecPreference = preference) },
+        )
     }
 
     fun setResolutionCap(cap: ResolutionCap) = intent {
-        updateConfig { config ->
-            config.copy(streaming = config.streaming.copy(resolutionCap = cap))
-        }
-        reduce { state.copy(settings = state.settings.copy(resolutionCap = cap)) }
+        updateSetting({ config -> config.copy(streaming = config.streaming.copy(resolutionCap = cap)) }) { it.copy(resolutionCap = cap) }
     }
 
     fun setFrameRateCap(cap: FrameRateCap) = intent {
-        updateConfig { config ->
-            config.copy(streaming = config.streaming.copy(frameRateCap = cap))
-        }
-        reduce { state.copy(settings = state.settings.copy(frameRateCap = cap)) }
+        updateSetting({ config -> config.copy(streaming = config.streaming.copy(frameRateCap = cap)) }) { it.copy(frameRateCap = cap) }
     }
 
     fun setAllowCidrList(value: String) = intent {
         val ranges = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        updateConfig { it.copy(security = it.security.copy(allowCidrList = ranges)) }
-        reduce { state.copy(settings = state.settings.copy(allowCidrList = value)) }
+        updateSetting({ it.copy(security = it.security.copy(allowCidrList = ranges)) }) { it.copy(allowCidrList = value) }
     }
 
     fun setMaxSessionMinutes(minutes: Int) = intent {
-        updateConfig { it.copy(security = it.security.copy(maxSessionMinutes = minutes)) }
-        reduce { state.copy(settings = state.settings.copy(maxSessionMinutes = minutes)) }
+        updateSetting({ it.copy(security = it.security.copy(maxSessionMinutes = minutes)) }) { it.copy(maxSessionMinutes = minutes) }
     }
 
     fun setIdleTimeoutMinutes(minutes: Int) = intent {
-        updateConfig { it.copy(security = it.security.copy(idleTimeoutMinutes = minutes)) }
-        reduce { state.copy(settings = state.settings.copy(idleTimeoutMinutes = minutes)) }
+        updateSetting({ it.copy(security = it.security.copy(idleTimeoutMinutes = minutes)) }) { it.copy(idleTimeoutMinutes = minutes) }
     }
 
     fun setHighQualityColor(enabled: Boolean) = intent {
@@ -1142,30 +1080,34 @@ class HomeViewModel(
             StreamQualityProfiles.resolve(
                 config.streaming.copy(wideColorEnabled = enabled),
             )
-        updateConfig { current ->
-            current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled))
-        }
-        reduce {
-            state.copy(
-                settings =
-                state.settings.copy(
+        updateSetting(
+            persist = { current -> current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled)) },
+            reduce = { settings ->
+                settings.copy(
                     highQualityColor = enabled,
                     streamQualitySummary = "${profile.label} · ${profile.detailLine}",
-                ),
-            )
-        }
+                )
+            },
+        )
     }
 
     fun setSmoothScaling(enabled: Boolean) = intent {
         interactionLogger.state("sheet.settings", "smooth_scaling", mapOf("enabled" to enabled.toString()))
-        updateConfig { config ->
-            config.copy(viewer = config.viewer.copy(smoothScaling = enabled))
-        }
-        reduce { state.copy(settings = state.settings.copy(smoothScaling = enabled)) }
+        updateSetting({ config -> config.copy(viewer = config.viewer.copy(smoothScaling = enabled)) }) { it.copy(smoothScaling = enabled) }
     }
 
-    private suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
-        configRepository.updateConfig(transform)
+    /**
+     * Single persist-and-reduce step for every settings setter: applies [persist]
+     * to the durable config (via [HomeSettingsCoordinator.update]) and mirrors the
+     * result into [HomeSettingsState] with [reduce], exactly as the former
+     * coordinator-call and updateConfig setter variants did.
+     */
+    private suspend fun Syntax<HomeState, HomeSideEffect>.updateSetting(
+        persist: (LuminaConfig) -> LuminaConfig,
+        reduce: (HomeSettingsState) -> HomeSettingsState,
+    ) {
+        homeSettings.update(persist)
+        this.reduce { state.copy(settings = reduce(state.settings)) }
     }
 
     /** Ensures relay registration and heartbeat before starting desktop host sharing. */

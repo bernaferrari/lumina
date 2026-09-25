@@ -29,13 +29,17 @@ class HostPreviewStore {
     }
 
     suspend fun warmCache(hostIds: List<String>) {
-        hostIds.forEach { id ->
-            if (_previewPaths.value[id] == null) {
-                readStoredPath(id)?.let { path ->
-                    _previewPaths.value = _previewPaths.value + (id to path)
-                }
-            }
-        }
+        val known = _previewPaths.value
+        val missing = hostIds.filter { known[it] == null }
+        if (missing.isEmpty()) return
+        // One directory listing replaces N per-host existence probes; the
+        // discovered paths are applied as a single immutable map update
+        // instead of N intermediate copies.
+        val stored = listStoredPreviews()
+        if (stored.isEmpty()) return
+        val additions = missing.mapNotNull { id -> stored[previewFileName(id)]?.let { path -> id to path } }
+        if (additions.isEmpty()) return
+        _previewPaths.value = _previewPaths.value + additions
     }
 }
 
@@ -68,3 +72,9 @@ internal expect suspend fun encodePreviewToFile(hostId: String, frame: VideoFram
 internal expect suspend fun decodePreviewFromFile(path: String): ImageBitmap?
 
 internal expect suspend fun readStoredPath(hostId: String): String?
+
+/** File-name form of [hostId] used by every platform's preview storage. */
+internal fun previewFileName(hostId: String): String = hostId.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".jpg"
+
+/** All stored previews from one directory listing, keyed by [previewFileName]. */
+internal expect suspend fun listStoredPreviews(): Map<String, String>

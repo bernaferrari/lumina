@@ -102,13 +102,9 @@ object SunshineViewportMath {
         return Offset(((untransformed.x - left) / image.width).coerceIn(0f, 1f), ((untransformed.y - top) / image.height).coerceIn(0f, 1f))
     }
 
-    fun clampPan(display: Size, video: Size, zoom: Float, pan: Offset): Offset {
-        val image = imageRect(display, video)
-        val z = zoom.coerceIn(1f, 4f)
-        val limitX = ((image.width * z - display.width) / 2f).coerceAtLeast(0f)
-        val limitY = ((image.height * z - display.height) / 2f).coerceAtLeast(0f)
-        return Offset(pan.x.coerceIn(-limitX, limitX), pan.y.coerceIn(-limitY, limitY))
-    }
+    fun clampPan(display: Size, video: Size, zoom: Float, pan: Offset): Offset =
+        // Zoom policy stays here (bounded 1..4); the arithmetic lives in ViewportMath.
+        ViewportMath.clampPan(display.width, display.height, video.width, video.height, zoom.coerceIn(1f, 4f), pan)
 
     /** Projects a point in video pixels through the current fit-center transform. */
     fun videoPointToDisplay(display: Size, video: Size, transform: SunshineViewportTransform, point: Offset): Offset? {

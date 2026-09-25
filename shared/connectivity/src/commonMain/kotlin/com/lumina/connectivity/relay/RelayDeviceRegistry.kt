@@ -3,6 +3,7 @@ package com.lumina.connectivity.relay
 import com.lumina.domain.model.IceServerConfig
 import com.lumina.domain.repository.ConfigRepository
 import io.ktor.client.call.body
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -118,8 +119,15 @@ private data class RelayDeviceListResponse(val devices: List<RelayDeviceInfo> = 
 private data class RelayHeartbeatResponse(val ok: Boolean = false)
 
 @Singleton(binds = [RelayDeviceRegistry::class])
-class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : RelayDeviceRegistry {
-    private val client = relayHttpClient()
+class KtorRelayDeviceRegistry(
+    private val configRepository: ConfigRepository,
+    /** Test seam for the one-time handoff claim window; `null` keeps the production default. */
+    private val supportHandoffTtlSeconds: Long? = null,
+    /** Test seam: drives the shared relay client with a mock engine; `null` uses the production engine. */
+    private val httpClientEngine: HttpClientEngine? = null,
+) : RelayDeviceRegistry {
+    private val handoffTtlSeconds: Long = supportHandoffTtlSeconds ?: SUPPORT_HANDOFF_TTL_SECONDS
+    private val client = relayHttpClient(httpClientEngine)
     private val supportMutex = Mutex()
     private val pendingSupport = mutableMapOf<Pair<String, String>, Pair<TimeSource.Monotonic.ValueTimeMark, RelaySupportConnection>>()
 
@@ -138,56 +146,64 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
         platform: String,
         deviceId: String?,
         hostCertB64: String?,
-    ): RelayDeviceRegistration = client
-        .post("$relayUrl/v1/devices/register") {
-            contentType(ContentType.Application.Json)
-            setBody(
-                buildMap {
-                    put("name", name)
-                    put("platform", platform)
-                    deviceId?.let { put("deviceId", it) }
-                    hostCertB64?.let { put("hostCertB64", it) }
-                },
-            )
-        }.body()
-
-    override suspend fun connectToDevice(relayUrl: String, deviceId: String, password: String, transport: String?): RelayDeviceConnection =
+    ): RelayDeviceRegistration = relayServiceCall("device registration") {
         client
-            .post("$relayUrl/v1/devices/connect") {
+            .post("$relayUrl/v1/devices/register") {
                 contentType(ContentType.Application.Json)
                 setBody(
                     buildMap {
-                        put("deviceId", deviceId)
-                        put("password", password)
-                        transport?.let { put("transport", it) }
+                        put("name", name)
+                        put("platform", platform)
+                        deviceId?.let { put("deviceId", it) }
+                        hostCertB64?.let { put("hostCertB64", it) }
                     },
                 )
             }.body()
+    }
 
-    override suspend fun rotatePassword(relayUrl: String, deviceId: String, password: String): String {
-        val connection: RelayDeviceConnection =
+    override suspend fun connectToDevice(relayUrl: String, deviceId: String, password: String, transport: String?): RelayDeviceConnection =
+        relayServiceCall("device connect") {
             client
                 .post("$relayUrl/v1/devices/connect") {
-                    parameter("rotate_password", "true")
                     contentType(ContentType.Application.Json)
                     setBody(
                         buildMap {
                             put("deviceId", deviceId)
                             put("password", password)
+                            transport?.let { put("transport", it) }
                         },
                     )
                 }.body()
-        return connection.newPassword
-            ?: error("Relay did not return a rotated password")
-    }
+        }
+
+    override suspend fun rotatePassword(relayUrl: String, deviceId: String, password: String): String =
+        relayServiceCall("password rotation") {
+            val connection: RelayDeviceConnection =
+                client
+                    .post("$relayUrl/v1/devices/connect") {
+                        parameter("rotate_password", "true")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            buildMap {
+                                put("deviceId", deviceId)
+                                put("password", password)
+                            },
+                        )
+                    }.body()
+            connection.newPassword
+                ?: error("Relay did not return a rotated password")
+        }
 
     override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection {
-        val connection = client.post("$relayUrl/v1/devices/support-connect") {
-            contentType(ContentType.Application.Json)
-            setBody(mapOf("code" to code.trim()))
-        }.body<RelaySupportConnection>()
+        val connection =
+            relayServiceCall("support-code connect") {
+                client.post("$relayUrl/v1/devices/support-connect") {
+                    contentType(ContentType.Application.Json)
+                    setBody(mapOf("code" to code.trim()))
+                }.body<RelaySupportConnection>()
+            }
         supportMutex.withLock {
-            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= SUPPORT_HANDOFF_TTL_SECONDS }
+            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= handoffTtlSeconds }
             if (pendingSupport.size >= MAX_PENDING_SUPPORT) pendingSupport.remove(pendingSupport.keys.first())
             pendingSupport[relayUrl.trimEnd('/') to connection.deviceId] = TimeSource.Monotonic.markNow() to connection
             lastSupportCodes[relayUrl.trimEnd('/')] = SupportCodeMint(TimeSource.Monotonic.markNow(), code.trim(), connection.deviceId)
@@ -197,7 +213,7 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
 
     override suspend fun takeSupportConnection(relayUrl: String, deviceId: String): RelaySupportConnection? {
         val handoff = supportMutex.withLock {
-            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= SUPPORT_HANDOFF_TTL_SECONDS }
+            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= handoffTtlSeconds }
             pendingSupport.remove(relayUrl.trimEnd('/') to deviceId)?.second
         }
         if (handoff != null) return handoff
@@ -222,11 +238,14 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
         }
     }
 
-    override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode = client
-        .post("$relayUrl/v1/devices/support-code") {
-            contentType(ContentType.Application.Json)
-            setBody(mapOf("deviceId" to deviceId, "token" to token))
-        }.body()
+    override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode =
+        relayServiceCall("support-code creation") {
+            client
+                .post("$relayUrl/v1/devices/support-code") {
+                    contentType(ContentType.Application.Json)
+                    setBody(mapOf("deviceId" to deviceId, "token" to token))
+                }.body()
+        }
 
     override suspend fun createInvitation(): Result<com.lumina.domain.model.SessionInvitation> = runCatching {
         val connectivity = configRepository.getConfig().connectivity
@@ -253,46 +272,52 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
     }
 
     override suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean) {
-        client.post("$relayUrl/v1/devices/$deviceId/pin") {
-            contentType(ContentType.Application.Json)
-            setBody(mapOf("token" to token, "pinned" to pinned))
+        relayServiceCall("device pin update") {
+            client.post("$relayUrl/v1/devices/$deviceId/pin") {
+                contentType(ContentType.Application.Json)
+                setBody(mapOf("token" to token, "pinned" to pinned))
+            }
         }
     }
 
-    override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> {
+    override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> = relayServiceCall("device listing") {
         val connectivity = configRepository.getConfig().connectivity
         val deviceId = connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() }
         val token = connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
         // GET /v1/devices is now device-authed; with no device token yet (first run /
         // anonymous) skip gracefully with an empty list rather than forcing a 401.
-        if (deviceId == null || token == null) return emptyList()
+        if (deviceId == null || token == null) {
+            return@relayServiceCall emptyList()
+        }
         val auth = relayGetAuth(relayUrl, "/v1/devices", deviceId, token)
         val response: RelayDeviceListResponse =
             client
                 .get(auth.url) {
                     header(HttpHeaders.Authorization, auth.authorization)
                 }.body()
-        return response.devices
+        response.devices
     }
 
-    override suspend fun heartbeat(relayUrl: String, deviceId: String, token: String): Boolean {
+    override suspend fun heartbeat(relayUrl: String, deviceId: String, token: String): Boolean = relayServiceCall("heartbeat") {
         val response: RelayHeartbeatResponse =
             client
                 .post("$relayUrl/v1/devices/heartbeat") {
                     contentType(ContentType.Application.Json)
                     setBody(mapOf("deviceId" to deviceId, "token" to token))
                 }.body()
-        return response.ok
+        response.ok
     }
 
     override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? = runCatching {
-        client
-            .get("$relayUrl/v1/devices/pending") {
-                url {
-                    parameters.append("deviceId", deviceId)
-                    parameters.append("token", token)
-                }
-            }.body<RelayPendingSession>()
+        relayServiceCall("pending-session fetch") {
+            client
+                .get("$relayUrl/v1/devices/pending") {
+                    url {
+                        parameters.append("deviceId", deviceId)
+                        parameters.append("token", token)
+                    }
+                }.body<RelayPendingSession>()
+        }
     }.getOrNull()
 }
 
