@@ -1,6 +1,6 @@
 # Security
 
-LuminaFlex is end-to-end encrypted: media keys are derived between viewer and host and never touch the relay. This is a brief model — full detail lives in [ARCHITECTURE.md §4](../ARCHITECTURE.md).
+Lumina is end-to-end encrypted: media keys are derived between viewer and host and never touch the relay. This is a brief model — full detail lives in [ARCHITECTURE.md §4](../ARCHITECTURE.md).
 
 ## End-to-end encryption
 
@@ -78,7 +78,7 @@ MITM the ECDHE handshake. Hosts without a device password refuse empty
   engine. JVM keeps an AES-GCM implementation for isolated domain operation;
   iOS uses only the engine backend so key custody remains in Keychain.
 - **Desktop key custody:** a random 32-byte key is stored at
-  `~/.luminaflex/credential.key` (POSIX mode `0600` when supported). Offline
+  `~/.lumina/credential.key` (POSIX mode `0600` when supported). Offline
   theft of the DB alone is not enough; the key file is also required.
 - **Android key custody:** a random 32-byte data key is encrypted by a
   non-exportable AES-GCM key in Android Keystore; only the wrapped blob is stored

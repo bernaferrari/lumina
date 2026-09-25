@@ -2,7 +2,7 @@
 """One-shot: auto-reconnect once on transient session errors when app.autoReconnectSessions is true."""
 from pathlib import Path
 
-p = Path(__file__).resolve().parents[1] / "shared/ui/src/commonMain/kotlin/com/luminaflex/ui/viewmodel/SessionViewModel.kt"
+p = Path(__file__).resolve().parents[1] / "shared/ui/src/commonMain/kotlin/com/lumina/ui/viewmodel/SessionViewModel.kt"
 t = p.read_text()
 if "autoReconnectAttempted" in t:
     print("already patched")

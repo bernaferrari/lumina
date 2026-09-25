@@ -17,11 +17,11 @@ export const MSG_HANDSHAKE = 18;
 export const HANDSHAKE_VERSION = 1;
 export const HANDSHAKE_RANDOM_LEN = 32;
 
-export const LABEL_VIDEO_S2C = new TextEncoder().encode("lumina-flex-v1/video/s2c");
-export const LABEL_AUDIO_S2C = new TextEncoder().encode("lumina-flex-v1/audio/s2c");
-export const LABEL_CTRL_S2C = new TextEncoder().encode("lumina-flex-v1/ctrl/s2c");
-export const LABEL_CTRL_C2S = new TextEncoder().encode("lumina-flex-v1/ctrl/c2s");
-export const LABEL_AUTH = new TextEncoder().encode("lumina-flex-v1/auth");
+export const LABEL_VIDEO_S2C = new TextEncoder().encode("lumina-v1/video/s2c");
+export const LABEL_AUDIO_S2C = new TextEncoder().encode("lumina-v1/audio/s2c");
+export const LABEL_CTRL_S2C = new TextEncoder().encode("lumina-v1/ctrl/s2c");
+export const LABEL_CTRL_C2S = new TextEncoder().encode("lumina-v1/ctrl/c2s");
+export const LABEL_AUTH = new TextEncoder().encode("lumina-v1/auth");
 export const ROLE_CLIENT = new TextEncoder().encode("client");
 export const ROLE_SERVER = new TextEncoder().encode("server");
 

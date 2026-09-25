@@ -182,7 +182,7 @@ pub(in crate::routes) async fn enable_2fa(
             .into_response();
     }
     let secret = generate_totp_secret();
-    let otpauth_url = totp_provisioning_url(&secret, "LuminaFlex", &device.name);
+    let otpauth_url = totp_provisioning_url(&secret, "Lumina", &device.name);
     state.store.set_device_totp(&id, Some(&secret));
     (
         StatusCode::OK,

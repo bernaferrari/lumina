@@ -1,0 +1,46 @@
+package com.lumina.ui.components.home
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.domain.model.TransportPreference
+import com.lumina.domain.model.userLabel
+
+/** The checked preference is the persisted host override, or the app default. */
+@Composable
+internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (TransportPreference) -> Unit) {
+    TransportPreference.entries.forEach { preference ->
+        val isSelected = preference == selected
+        DropdownMenuItem(
+            text = {
+                Text(
+                    preference.userLabel(),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            modifier = Modifier.semantics {
+                this.selected = isSelected
+                role = Role.RadioButton
+            },
+            contentPadding = PaddingValues(start = 46.dp, end = 12.dp),
+            trailingIcon = {
+                if (isSelected) Icon(OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                else Spacer(Modifier.size(16.dp))
+            },
+            onClick = { onSelect(preference) },
+        )
+    }
+}

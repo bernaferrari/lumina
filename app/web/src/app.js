@@ -446,7 +446,7 @@ async function decodePacket(packet) {
 async function ensureCodecs() {
   const codecs = await probeDecoderSupport();
   if (codecs.length === 0) {
-    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native LuminaFlex app.", "error");
+    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native Lumina app.", "error");
     return false;
   }
   return true;
@@ -717,7 +717,7 @@ async function connect(wsUrl, hostLabel) {
 
   const gatewayCodecs = await probeDecoderSupport();
   if (gatewayCodecs.length === 0) {
-    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native LuminaFlex app.", "error");
+    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native Lumina app.", "error");
     return;
   }
 

@@ -9,14 +9,14 @@ koinCompiler {
 }
 
 android {
-    namespace = "com.luminaflex.android"
+    namespace = "com.lumina.android"
     compileSdk =
         libs.versions.android.compileSdk
             .get()
             .toInt()
 
     defaultConfig {
-        applicationId = "com.luminaflex.app"
+        applicationId = "com.lumina.app"
         minSdk =
             libs.versions.android.minSdk
                 .get()

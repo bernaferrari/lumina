@@ -1,6 +1,6 @@
 # Evidence-backed quality bar
 
-LuminaFlex does not call itself “9/10 everywhere” because it compiled or looked
+Lumina does not call itself “9/10 everywhere” because it compiled or looked
 good in one screenshot. The claim gate is `make quality-9` and covers the full
 test/security gate, release-mode latency, repeated authenticated reconnects
 under deterministic datagram loss/reordering with RSS/thread growth budgets,
@@ -30,7 +30,7 @@ The final gate requires these files. Each uses
 - `accessibility.json`: touch target, Dynamic Type/font scaling, keyboard-only,
   focus order, screen-reader labels, contrast, and reduced-motion results.
 - `competitor.json`: the same devices, network profile, resolution, codec,
-  workload, and measurement method for LuminaFlex, RustDesk, and AnyDesk.
+  workload, and measurement method for Lumina, RustDesk, and AnyDesk.
 
 The scorecard refuses to infer device quality from compile-only CI. Until all
 required evidence exists and every score is at least 8.5, its top-level

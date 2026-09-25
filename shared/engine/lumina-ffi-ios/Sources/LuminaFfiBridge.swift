@@ -51,7 +51,7 @@ import Security
     /// Returns the stable 256-bit credential key for this installation, creating
     /// it in the device-only Keychain on first use.
     @objc public func deviceSecretKeyAndReturnError(_ error: NSErrorPointer) -> NSData? {
-        let service = "com.luminaflex.credential-key"
+        let service = "com.lumina.credential-key"
         let account = "device-key-v1"
         let lookup: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

@@ -14,7 +14,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.luminaflex.domain"
+        namespace = "com.lumina.domain"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()
@@ -74,7 +74,7 @@ koinCompiler {
 sqldelight {
     databases {
         create("LuminaDatabase") {
-            packageName.set("com.luminaflex.domain.db")
+            packageName.set("com.lumina.domain.db")
         }
     }
 }

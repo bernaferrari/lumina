@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap local git for LuminaFlex (no remote required).
+# Bootstrap local git for Lumina (no remote required).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,7 +28,7 @@ echo "==> Kotlin compile check"
 if ! git diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
   echo "==> Initial commit"
   git add -A
-  git commit -m "LuminaFlex: relay WebRTC web viewer, shared capture, E2EE, demos, CI"
+  git commit -m "Lumina: relay WebRTC web viewer, shared capture, E2EE, demos, CI"
 fi
 
 echo ""

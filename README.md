@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="app/web/icons/icon-192.png" width="96" height="96" alt="LuminaFlex app icon">
+  <img src="app/web/icons/icon-192.png" width="96" height="96" alt="Lumina app icon">
 </p>
 
-<h1 align="center">LuminaFlex</h1>
+<h1 align="center">Lumina</h1>
 
 <p align="center">
   <strong>Fast, private remote access from one focused app.</strong><br>
@@ -17,15 +17,15 @@
 </p>
 
 > [!IMPORTANT]
-> LuminaFlex is an engineering beta, not a published consumer release. The
+> Lumina is an engineering beta, not a published consumer release. The
 > product is implemented in source, but signed installers, app-store builds,
 > and a hosted public relay are not available yet. See
 > [Project status](#project-status) and [Distribution](docs/DISTRIBUTION.md).
 
-## Why LuminaFlex
+## Why Lumina
 
 Remote desktop software should feel immediate without asking users to trade
-away privacy or control. LuminaFlex is built around four ideas:
+away privacy or control. Lumina is built around four ideas:
 
 - **A native media path.** Rust handles capture, codecs, encryption, and
   transport; the UI stays responsive and platform-aware.
@@ -87,7 +87,7 @@ Linux capture and codec packages are listed in the
 
 ```bash
 git clone https://github.com/bernaferrari/luminaflex.git
-cd luminaflex
+cd lumina
 
 ./scripts/build-rust.sh
 ./gradlew :app:desktop:run
@@ -152,7 +152,7 @@ lifecycle, protocol flow, and platform implementations.
 
 ## Security model
 
-Native LuminaFlex sessions use authenticated ephemeral X25519 key exchange,
+Native Lumina sessions use authenticated ephemeral X25519 key exchange,
 HKDF-SHA256 key derivation, and independent ChaCha20-Poly1305 keys for control,
 video, and audio. Credentials are sealed at rest with platform-backed key
 custody where available.
@@ -196,7 +196,7 @@ unsigned packaging. Remaining release work includes signing and notarization,
 store delivery, a packaged iOS app shell, hosted infrastructure, and broader
 physical/off-site validation.
 
-This repository deliberately does not claim that LuminaFlex is faster than
+This repository deliberately does not claim that Lumina is faster than
 RustDesk, AnyDesk, or another product until controlled results support that
 statement. The [quality scorecard](docs/QUALITY_SCORECARD.md) defines the bar.
 

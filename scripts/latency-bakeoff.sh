@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measure LuminaFlex loopback QUIC + E2EE handshake latency.
+# Measure Lumina loopback QUIC + E2EE handshake latency.
 #
 # Usage:
 #   ./scripts/latency-bakeoff.sh
@@ -78,7 +78,7 @@ Automated loopback numbers from \`./scripts/latency-bakeoff.sh\`.
 | **Path** | In-process QUIC loopback + X25519 E2EE handshake |
 | **Samples** | ${SAMPLES} |
 
-## LuminaFlex (this run)
+## Lumina (this run)
 
 | Metric | p50 (ms) | p95 (ms) | p99 (ms) | Budget p95 (ms) |
 |--------|----------|----------|----------|-----------------|

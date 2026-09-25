@@ -57,8 +57,8 @@ binary_path = Path(binary)
 if not binary_path.is_file():
     raise SystemExit(f"FAIL: installed binary is missing: {binary}")
 metadata = {
-    "schema": "luminaflex.install-metadata/v1",
-    "product": "LuminaFlex",
+    "schema": "lumina.install-metadata/v1",
+    "product": "Lumina",
     "release_version": os.environ["LUMINA_INSTALL_VERSION"],
     "updated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     "binary": {

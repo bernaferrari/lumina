@@ -1,6 +1,6 @@
 [package]
 name = "lumina-decode"
-description = "AV1/VP8/VP9 video decoder for LuminaFlex"
+description = "AV1/VP8/VP9 video decoder for Lumina"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -489,7 +489,7 @@ fn build_config(options: &RdpConnectOptions) -> Result<connector::Config> {
         },
         bitmap: None,
         client_build: 0,
-        client_name: "LuminaFlex".to_owned(),
+        client_name: "Lumina".to_owned(),
         client_dir: "C:\\Windows\\System32\\mstscax.dll".to_owned(),
         #[cfg(windows)]
         platform: MajorPlatformType::WINDOWS,

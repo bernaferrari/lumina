@@ -25,7 +25,7 @@ from pathlib import Path
 destination, version, commit, os_name, architecture, kernel, captured_at = sys.argv[1:]
 Path(destination).write_text(json.dumps({
     "schema": 1,
-    "product": "LuminaFlex",
+    "product": "Lumina",
     "version": version,
     "commit": commit,
     "os": os_name,
@@ -55,7 +55,7 @@ done
 RUNTIME_HEALTH="${LUMINA_RUNTIME_HEALTH_FILE:-}"
 if [[ -z "$RUNTIME_HEALTH" ]]; then
   case "$(uname -s)" in
-    Darwin|Linux) RUNTIME_HEALTH="${HOME}/.luminaflex/runtime-health.json" ;;
+    Darwin|Linux) RUNTIME_HEALTH="${HOME}/.lumina/runtime-health.json" ;;
   esac
 fi
 if [[ -n "$RUNTIME_HEALTH" && -f "$RUNTIME_HEALTH" ]]; then
@@ -72,7 +72,7 @@ const allowed = [
 if (keys.length !== allowed.length || keys.some((key, index) => key !== allowed[index])) {
   throw new Error(`runtime health has non-allowlisted fields: ${keys.join(', ')}`);
 }
-if (health.schema !== 1 || health.product !== 'LuminaFlex') {
+if (health.schema !== 1 || health.product !== 'Lumina') {
   throw new Error('runtime health schema/product mismatch');
 }
 fs.writeFileSync(destination, `${JSON.stringify(health, null, 2)}\n`);

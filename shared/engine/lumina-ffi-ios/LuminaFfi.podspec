@@ -1,10 +1,10 @@
 Pod::Spec.new do |s|
   s.name             = 'LuminaFfi'
   s.version          = '0.1.0'
-  s.summary          = 'LuminaFlex Rust FFI bindings'
+  s.summary          = 'Lumina Rust FFI bindings'
   s.homepage         = 'https://github.com/bernaferrari/luminaflex'
   s.license          = { :type => 'MIT' }
-  s.author           = { 'LuminaFlex' => 'dev@luminaflex.app' }
+  s.author           = { 'Lumina' => 'dev@lumina.app' }
   s.platform         = :ios, '15.0'
   s.swift_version    = '5.0'
   s.source           = { :path => '.' }

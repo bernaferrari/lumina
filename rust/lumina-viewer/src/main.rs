@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
-#[command(name = "lumina-viewer", about = "LuminaFlex QUIC + AV1 viewer demo")]
+#[command(name = "lumina-viewer", about = "Lumina QUIC + AV1 viewer demo")]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:4433")]
     host: SocketAddr,

@@ -85,7 +85,7 @@ try:
     result("endpoint", "pass", f"parsed {endpoint}")
 except ValueError as error:
     result("endpoint", "fail", str(error), "Use --endpoint=HOST:PORT or --endpoint=[IPv6]:PORT.")
-    payload = {"schema": "luminaflex.omarchy-diagnostics/v1", "endpoint": endpoint, "checks": checks}
+    payload = {"schema": "lumina.omarchy-diagnostics/v1", "endpoint": endpoint, "checks": checks}
     print(json.dumps(payload, indent=2) if json_output else "FAIL endpoint: " + str(error))
     raise SystemExit(1)
 
@@ -167,7 +167,7 @@ else:
     result("udp_probe", "info", "not run (read-only local checks only)", "Add --probe for one bounded UDP send; it does not change firewall rules.")
 
 payload = {
-    "schema": "luminaflex.omarchy-diagnostics/v1",
+    "schema": "lumina.omarchy-diagnostics/v1",
     "endpoint": endpoint,
     "host": host,
     "port": port,
@@ -177,7 +177,7 @@ payload = {
 if json_output:
     print(json.dumps(payload, indent=2, sort_keys=True))
 else:
-    print(f"LuminaFlex host diagnostics for {endpoint}")
+    print(f"Lumina host diagnostics for {endpoint}")
     for check in checks:
         line = f"{check['status'].upper():5} {check['name']}: {check['summary']}"
         print(line)

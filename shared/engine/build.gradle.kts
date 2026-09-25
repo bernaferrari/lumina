@@ -55,7 +55,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.luminaflex.engine"
+        namespace = "com.lumina.engine"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()
@@ -99,7 +99,7 @@ kotlin {
 
     cocoapods {
         name = "LuminaEngine"
-        summary = "LuminaFlex Rust engine bindings"
+        summary = "Lumina Rust engine bindings"
         homepage = "https://github.com/bernaferrari/luminaflex"
         version = "0.1.0"
         ios.deploymentTarget = iosDeploymentTarget

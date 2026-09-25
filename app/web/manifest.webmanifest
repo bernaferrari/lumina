@@ -1,6 +1,6 @@
 {
-  "name": "LuminaFlex Remote",
-  "short_name": "LuminaFlex",
+  "name": "Lumina Remote",
+  "short_name": "Lumina",
   "description": "Fast, beautiful remote desktop in your browser",
   "start_url": "/?source=pwa",
   "display": "standalone",

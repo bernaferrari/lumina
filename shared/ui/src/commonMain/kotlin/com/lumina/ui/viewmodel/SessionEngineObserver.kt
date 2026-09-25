@@ -1,0 +1,246 @@
+package com.lumina.ui.viewmodel
+
+import com.lumina.domain.model.StreamMetrics
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.engine.protocol.AudioFrame
+import com.lumina.engine.protocol.ChatMessage
+import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.CollaboratorCursor
+import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.platform.ClipboardContent
+import com.lumina.ui.platform.observeLocalClipboardChanges
+import com.lumina.ui.platform.writeClipboardContent
+import com.lumina.ui.platform.writeClipboardText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+
+internal class SessionEngineObserver(
+    private val scope: CoroutineScope,
+    private val onFrameCaptured: suspend (Int, Int) -> Unit,
+    private val onMetrics: suspend (StreamMetrics) -> Unit,
+    private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset) -> Unit,
+    private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
+    private val onClipboardPreview: suspend (String, Boolean) -> Unit,
+    private val onFileTransfer: suspend (String?, FileTransferProgress?) -> Unit,
+    private val onRemoteAudio: suspend (AudioFrame) -> Unit,
+    private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
+    private val onClipboardSyncActive: suspend (Boolean) -> Unit,
+    private val onChat: suspend (ChatMessage) -> Unit,
+    private val onConnectionEvent: suspend (ConnectionEvent) -> Unit,
+) {
+    private var observationJob: Job? = null
+    private var clipboardSyncJob: Job? = null
+    private var lastLocalClipboardSent: String? = null
+    private var lastRemoteClipboardReceived: String? = null
+    private var lastLocalImageHash: Int? = null
+    private var lastRemoteImageHash: Int? = null
+    private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
+
+    fun observe(protocolEngine: ProtocolEngine, currentViewportPreset: () -> ViewportPreset) {
+        stopObserving()
+        val parent = SupervisorJob(scope.coroutineContext[Job])
+        observationJob = parent
+        val observationScope = CoroutineScope(scope.coroutineContext + parent)
+        observationScope.launch {
+            protocolEngine.observeMetrics().collectLatest { metrics ->
+                onMetrics(metrics)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeVideoFrames().collectLatest { frame ->
+                val streamPreset =
+                    if (frame.height > frame.width) {
+                        ViewportPreset.matchStream(frame.width, frame.height)
+                    } else {
+                        null
+                    }
+                val presets = buildAvailablePresets(streamPreset)
+                val resolved = resolveActivePreset(currentViewportPreset(), streamPreset)
+                onFrame(frame, presets, resolved)
+                onFrameCaptured(frame.width, frame.height)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeDisplays().collectLatest { displays ->
+                onDisplays(displays)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeClipboard().collectLatest { payload ->
+                applyRemoteClipboard(payload, showToast = true, onClipboardPreview)
+            }
+        }
+        startLocalClipboardSync(protocolEngine, observationScope)
+        observationScope.launch {
+            protocolEngine.observeFileTransferProgress().collectLatest { progress ->
+                onFileTransfer(formatFileTransferProgress(progress), progress)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeCollaboratorCursors().collectLatest { cursor ->
+                onCollabCursor(cursor)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeRemoteAudio().collectLatest { frame ->
+                onRemoteAudio(frame)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeCollaboratorParticipants().collectLatest { participant ->
+                if (!participant.joined) {
+                    onCollabCursor(
+                        CollaboratorCursor(
+                            participantId = participant.participantId,
+                            name = participant.name,
+                            x = 0f,
+                            y = 0f,
+                            active = false,
+                        ),
+                    )
+                }
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeChat().collectLatest { message ->
+                onChat(message)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeConnectionEvents().collectLatest { event ->
+                onConnectionEvent(event)
+            }
+        }
+    }
+
+    fun stopObserving() {
+        observationJob?.cancel()
+        observationJob = null
+        clipboardSyncJob?.cancel()
+        clipboardSyncJob = null
+        lastLocalClipboardSent = null
+        lastRemoteClipboardReceived = null
+        lastLocalImageHash = null
+        lastRemoteImageHash = null
+        suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
+    }
+
+    /** True when no engine observation is currently attached. Test-visible on purpose. */
+    fun hasNoActiveObservation(): Boolean = observationJob == null
+
+    private fun startLocalClipboardSync(protocolEngine: ProtocolEngine, observationScope: CoroutineScope) {
+        clipboardSyncJob?.cancel()
+        clipboardSyncJob =
+            observationScope.launch {
+                observeLocalClipboardChanges().collectLatest { content ->
+                    if (Clock.System.now() < suppressLocalClipboardSyncUntil) return@collectLatest
+                    when (content) {
+                        is ClipboardContent.Text -> {
+                            val text = content.value.trim()
+                            if (text.isEmpty()) return@collectLatest
+                            if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) {
+                                return@collectLatest
+                            }
+                            lastLocalClipboardSent = text
+                            lastLocalImageHash = null
+                            protocolEngine.sendClipboard(ClipboardPayload(text = text))
+                        }
+                        is ClipboardContent.Image -> {
+                            val hash = content.bytes.contentHashCode()
+                            if (hash == lastRemoteImageHash || hash == lastLocalImageHash) {
+                                return@collectLatest
+                            }
+                            lastLocalImageHash = hash
+                            lastLocalClipboardSent = null
+                            protocolEngine.sendClipboard(
+                                ClipboardPayload(
+                                    imageBytes = content.bytes,
+                                    imageMimeType = content.mimeType,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        observationScope.launch { onClipboardSyncActive(true) }
+    }
+
+    private suspend fun applyRemoteClipboard(
+        payload: ClipboardPayload,
+        showToast: Boolean,
+        onClipboardPreview: suspend (String, Boolean) -> Unit,
+    ) {
+        suppressLocalClipboardSyncUntil = Clock.System.now() + 2.seconds
+
+        payload.text?.trim()?.takeIf { it.isNotEmpty() }?.let { trimmed ->
+            lastRemoteClipboardReceived = trimmed
+            lastLocalClipboardSent = trimmed
+            lastRemoteImageHash = null
+            lastLocalImageHash = null
+            writeClipboardText(trimmed)
+            onClipboardPreview(trimmed.take(80), showToast)
+            return
+        }
+
+        val imageBytes = payload.imageBytes ?: return
+        if (imageBytes.isEmpty()) return
+
+        val hash = imageBytes.contentHashCode()
+        lastRemoteImageHash = hash
+        lastLocalImageHash = hash
+        lastRemoteClipboardReceived = null
+        lastLocalClipboardSent = null
+
+        val mimeType = payload.imageMimeType ?: "image/png"
+        val extension =
+            when {
+                mimeType.contains("png") -> "png"
+                mimeType.contains("gif") -> "gif"
+                mimeType.contains("webp") -> "webp"
+                else -> "jpg"
+            }
+        writeClipboardContent(
+            ClipboardContent.Image(
+                bytes = imageBytes,
+                fileName = "clipboard.$extension",
+                mimeType = mimeType,
+            ),
+        )
+        onClipboardPreview("Image copied from remote", showToast)
+    }
+
+    private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> = buildList {
+        addAll(ViewportPreset.defaults)
+        streamPreset?.let { add(it) }
+    }.distinctBy { it.id }
+
+    private fun resolveActivePreset(current: ViewportPreset, streamPreset: ViewportPreset?): ViewportPreset = when {
+        current.id == ViewportPreset.Full.id -> current
+        current.id == "match_stream" && streamPreset != null -> streamPreset
+        else -> current
+    }
+}
+
+internal fun formatFileTransferProgress(progress: FileTransferProgress): String {
+    val total = progress.totalBytes
+    val transferred = progress.bytesTransferred
+    if (total > 0) {
+        val percent = (transferred * 100 / total).coerceIn(0, 100)
+        return "$percent% · ${formatBytes(transferred)} of ${formatBytes(total)}"
+    }
+    return formatBytes(transferred)
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
+    bytes >= 1_000 -> "${bytes / 1_000} KB"
+    else -> "$bytes B"
+}

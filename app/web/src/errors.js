@@ -1,5 +1,5 @@
 /**
- * Typed error classes for the LuminaFlex web viewer/host.
+ * Typed error classes for the Lumina web viewer/host.
  *
  * Every error carries a descriptive `message` and a distinct `name`, so callers
  * can branch on `instanceof` (or `error.name`) instead of parsing strings.

@@ -1,0 +1,307 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.lumina.engine.protocol.*
+import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.theme.LuminaTheme
+import java.io.File
+import kotlin.test.*
+
+internal fun fineControlFixture() = DesktopCompanionSnapshot(
+    1,
+    true,
+    videoEnabled = false,
+    generation = 1,
+    revision = 1,
+    workspaces = listOf(DesktopCompanionWorkspace(1, "Code", true, 3), DesktopCompanionWorkspace(2, "Logs", false, 1)),
+    capabilities = listOf("move_window_to_workspace", "window_state"),
+    windows = listOf(
+        DesktopCompanionWindow("a", "camera.rs", "Neovim", 1, true),
+        DesktopCompanionWindow("b", "Project terminal", "Ghostty", 1, false),
+        DesktopCompanionWindow("c", "Today", "Notes", 1, false),
+        DesktopCompanionWindow("d", "Host logs", "Ghostty", 2, false),
+    ),
+)
+
+@OptIn(ExperimentalComposeUiApi::class)
+class FineControlLayoutTest {
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun SemanticsNode.text(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
+    private fun SemanticsNode.named(value: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+    private fun ImageComposeScene.draw(name: String) {
+        Snapshot.sendApplyNotifications()
+        val image = render(System.nanoTime())
+        File("build/outputs/fine-control/$name.png").apply {
+            parentFile.mkdirs()
+            writeBytes(image.encodeToData()!!.bytes)
+        }
+    }
+
+    @Test fun pickerSearchAndOverflowDoNotFocusAndSelectionWaitsForHost() {
+        var snapshot by mutableStateOf(fineControlFixture())
+        val actions = mutableListOf<DesktopCompanionAction>()
+        var confirmed = 0
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionWindowPicker(snapshot, true, actions::add, {}, onFocused = { confirmed++ })
+            }
+        }
+        try {
+            scene.draw("picker-phone")
+            scene.nodes().single { it.named("Options for Project terminal") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("picker-options")
+            assertTrue(actions.isEmpty(), "Options must not focus the window")
+            // Dismiss the popup through its semantics before searching.
+            scene.nodes().firstOrNull { it.config.getOrNull(SemanticsActions.Dismiss) != null }
+                ?.config?.get(SemanticsActions.Dismiss)?.action?.invoke()
+            scene.draw("picker-closed-options")
+            scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Host logs"))
+            scene.draw("picker-search")
+            assertTrue(actions.isEmpty(), "Typing a local search must never emit host input")
+            val row = scene.nodes().single { it.named("Open Host logs, Ghostty") }
+            assertTrue(row.boundsInRoot.height >= 48f)
+            row.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("picker-pending")
+            assertEquals("d", actions.single().target)
+            assertEquals(1L, actions.single().generation)
+            assertEquals(0, confirmed)
+            snapshot = snapshot.copy(revision = 2, windows = snapshot.windows.map { it.copy(focused = it.address == "d") })
+            scene.draw("picker-confirmed")
+            scene.draw("picker-after-confirmed")
+            assertEquals(1, confirmed)
+            assertEquals(1, actions.size, "Host observations must not echo another request")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun desktopCompositionFramesTheScreenBesideACompactSidebar() {
+        var mounts = 0
+        var disposals = 0
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onInvokeAction = {}, fullScreen = true,
+                    hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {
+                        DisposableEffect(Unit) {
+                            mounts++
+                            onDispose { disposals++ }
+                        }
+                        FineControlReviewFrame()
+                    },
+                )
+            }
+        }
+        try {
+            scene.draw("desktop-reference-comparison")
+            val screen = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            assertTrue(screen.left >= 260f && screen.right <= 1280f)
+            assertTrue(screen.width > 900f && screen.height > 500f)
+            scene.nodes().single { it.named("Full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("desktop-full-screen")
+            scene.draw("desktop-full-screen-settled")
+            scene.nodes().single { it.named("Exit full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("desktop-full-screen-exit")
+            assertEquals(1, mounts, "Full-screen changes must retain the decoder surface")
+            assertEquals(0, disposals)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun sessionToolbarFitsPhoneLandscapeAndLargeText() {
+        for ((width, height, scale) in listOf(Triple(360, 640, 1f), Triple(390, 844, 2f), Triple(844, 390, 1.5f))) {
+            val scene = ImageComposeScene(width, height, Density(1f, scale)) {
+                LuminaTheme(darkTheme = true) {
+                    SessionControlDeck(
+                        true, fineControlFixture(), false, null, false,
+                        onRefresh = {}, onDismiss = {}, onInvokeAction = {}, fullScreen = true,
+                        hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {},
+                    )
+                }
+            }
+            try {
+                scene.draw("toolbar-$width-$scale")
+                listOf("Windows", "Keyboard", "Tools").forEach { label ->
+                    val control = scene.nodes().single { it.text(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                    val bounds = control.boundsInRoot
+                    assertTrue(bounds.width >= 44f && bounds.height >= 44f, "$label must keep a full target")
+                    assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= height, "$label must remain in view")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun desktopToolsAreBoundedAndRetainTheRemoteSurface() {
+        var mounts = 0
+        var disposals = 0
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onInvokeAction = actions::add, fullScreen = true,
+                    hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {
+                        DisposableEffect(Unit) {
+                            mounts++
+                            onDispose { disposals++ }
+                        }
+                    },
+                )
+            }
+        }
+        try {
+            scene.draw("tools-closed")
+            scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-menu")
+            scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-apps-panel")
+            val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            assertTrue(panel.boundsInRoot.width <= 461f, "Desktop tools must remain a bounded panel")
+            assertTrue(panel.boundsInRoot.height <= 672f, "Tools must leave room around the remote canvas")
+            assertEquals(1, mounts)
+            assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
+            assertTrue(actions.isEmpty(), "Browsing tools is local")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun windowSwipeCommitsOnlyOnReleaseAndRejectsReplacedGeneration() {
+        var snapshot by mutableStateOf(fineControlFixture())
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(390, 120, Density(1f)) {
+            LuminaTheme { CompanionWindowCarousel(snapshot, true, actions::add) }
+        }
+        try {
+            scene.draw("strip-before-swipe")
+            val start = scene.nodes().single { it.named("Choose a window") }.boundsInRoot.center
+            fun pointer(type: PointerEventType, x: Float) = scene.sendPointerEvent(type, start + Offset(x, 0f), type = PointerType.Touch)
+            pointer(PointerEventType.Press, 0f)
+            pointer(PointerEventType.Move, -85f)
+            assertTrue(actions.isEmpty())
+            pointer(PointerEventType.Release, -85f)
+            assertEquals("b", actions.single().target)
+            actions.clear()
+            pointer(PointerEventType.Press, 0f)
+            pointer(PointerEventType.Move, -85f)
+            snapshot = snapshot.copy(generation = 2)
+            scene.draw("strip-new-generation")
+            pointer(PointerEventType.Release, -85f)
+            assertTrue(actions.isEmpty(), "A gesture must never cross a host generation")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun adaptiveSessionKeepsPickerSearchAcrossSidebarAndPhoneOverlay() {
+        var width by mutableStateOf(1100)
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(1200, 900, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                Box(Modifier.width(width.dp).height(844.dp)) {
+                    SessionControlDeck(
+                        true, fineControlFixture(), false, null, false,
+                        onRefresh = {}, onDismiss = {}, onInvokeAction = actions::add,
+                        fullScreen = true, hostName = "Studio", sunshineVideoEnabled = true, videoSurface = { FineControlReviewFrame() },
+                    )
+                }
+            }
+        }
+        try {
+            scene.draw("session-desktop")
+            scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("terminal"))
+            scene.draw("session-search")
+            width = 390
+            scene.draw("session-phone")
+            scene.nodes().single { it.named("Choose a window") }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("session-phone-picker")
+            assertEquals(
+                "terminal",
+                scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                    .config[SemanticsProperties.EditableText].text,
+            )
+            assertTrue(actions.isEmpty(), "Resizing and opening tools must not send host actions")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun keyboardHasArrowsAndBalancedChordsWithoutSendingLocalDraft() {
+        for ((width, height, scale) in listOf(Triple(360, 640, 1f), Triple(390, 844, 1.5f), Triple(844, 390, 1f))) {
+            val sent = mutableListOf<List<SunshineInputEvent>>()
+            var target by mutableStateOf("a")
+            var composedTarget: String? = null
+            val scene = ImageComposeScene(width, height, Density(1f, scale)) {
+                LuminaTheme(darkTheme = true) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Column {
+                            val currentTarget = target
+                            SideEffect { composedTarget = currentTarget }
+                            CompanionStreamKeyboard(true, "Olá 世界 🙂", {
+                            }, onDismiss = {}, onInput = {}, onChord = sent::add, targetKey = currentTarget)
+                        }
+                    }
+                }
+            }
+            fun key(name: String) = scene.nodes().single { it.named(name) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            try {
+                scene.draw("keyboard-$width-$scale")
+                listOf("Arrow left", "Arrow down", "Arrow up", "Arrow right").forEach { name ->
+                    val bounds = key(name).boundsInRoot
+                    assertTrue(bounds.width >= 48f && bounds.height >= 48f, "$name must have a full touch target")
+                    assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= height)
+                }
+                key("Ctrl").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("keyboard-ctrl-$width")
+                key("Super").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("keyboard-chord-$width")
+                key("Arrow right").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("keyboard-sent-$width")
+                assertEquals(RemoteKeySelection(setOf(RemoteModifier.Ctrl, RemoteModifier.Super)).chord(0x27), sent.single())
+                assertFalse(key("Ctrl").config[SemanticsProperties.Selected])
+                key("Enter").config[SemanticsActions.OnClick].action!!.invoke()
+                assertEquals(streamKeyChord(0x0D), sent.last(), "Enter is never the draft submission")
+                key("Alt").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("keyboard-alt-$width")
+                target = "b"
+                // Target resets are synchronous in composition. Await that actual
+                // composition, not the selected-state assertion, before reading semantics.
+                val targetDeadline = System.nanoTime() + 1_000_000_000L
+                while (composedTarget != "b" && System.nanoTime() < targetDeadline) {
+                    Snapshot.sendApplyNotifications()
+                    scene.render(System.nanoTime())
+                    Thread.yield()
+                }
+                scene.draw("keyboard-new-target-$width")
+                assertEquals("b", composedTarget, "The scene must compose the changed target before reading key semantics")
+                assertFalse(key("Alt").config[SemanticsProperties.Selected])
+                assertEquals(2, sent.size, "Local state and target changes must not send input")
+            } finally {
+                scene.close()
+            }
+        }
+    }
+}

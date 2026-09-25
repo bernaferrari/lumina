@@ -281,7 +281,7 @@ ios_status = (
 )
 
 manifest = {
-    "schema": "luminaflex.artifact-identity/v1",
+    "schema": "lumina.artifact-identity/v1",
     "collection": {
         "mode": "local-filesystem-observation-only",
         "build_status": "not-recorded",

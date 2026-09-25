@@ -10,7 +10,7 @@ kotlin {
     jvmToolchain(17)
 
     android {
-        namespace = "com.luminaflex.plugins"
+        namespace = "com.lumina.plugins"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()

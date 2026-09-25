@@ -1,4 +1,4 @@
-//! Authenticated key-exchange handshake for LuminaFlex sessions.
+//! Authenticated key-exchange handshake for Lumina sessions.
 //!
 //! Wire flow over the control stream (length-prefixed JSON frames, before any
 //! normal control traffic):

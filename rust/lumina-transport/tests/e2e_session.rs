@@ -1,4 +1,4 @@
-//! End-to-end integration test: a real host↔viewer LuminaFlex session over
+//! End-to-end integration test: a real host↔viewer Lumina session over
 //! loopback QUIC, through the authenticated E2EE handshake.
 //!
 //! This is the "better than RustDesk" trust proof. It exercises a *genuine*

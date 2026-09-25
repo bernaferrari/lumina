@@ -1,0 +1,2281 @@
+package com.lumina.ui.viewmodel
+
+import com.lumina.connectivity.ConnectivityManager
+import com.lumina.connectivity.rdp.isRdpSession
+import com.lumina.connectivity.vnc.isMacOsVncTarget
+import com.lumina.connectivity.vnc.isVncSession
+import com.lumina.domain.model.CompanionDeckLayout
+import com.lumina.domain.model.CompanionFavorite
+import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.RemotePointerMode
+import com.lumina.domain.model.StreamQualityProfile
+import com.lumina.domain.model.StreamQualityProfiles
+import com.lumina.domain.model.StreamingSettings
+import com.lumina.domain.model.TransportType
+import com.lumina.domain.model.VideoCodec
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.domain.model.VncAuthMode
+import com.lumina.domain.model.companionDeckLayout
+import com.lumina.domain.model.moveCompanionFavorite
+import com.lumina.domain.model.setCompanionDeckLayout
+import com.lumina.domain.model.toggleCompanionFavorite
+import com.lumina.domain.repository.ConfigRepository
+import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.SessionPermissions
+import com.lumina.engine.platform.resolveHostCertPath
+import com.lumina.engine.platform.stageRelayHostCert
+import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.InputEvent
+import com.lumina.engine.protocol.PowerAction
+import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.protocol.RemoteFileEntry
+import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.quality.AdaptiveQualityController
+import com.lumina.engine.quality.AdaptiveQualityLevel
+import com.lumina.engine.quality.QualityPreset
+import com.lumina.engine.rust.FfiException
+import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.engine.sunshine.SunshineEndpoint
+import com.lumina.engine.sunshine.SunshineProbe
+import com.lumina.engine.sunshine.SunshineServerInfo
+import com.lumina.engine.sunshine.SunshineStreamController
+import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.engine.sunshine.SunshineStreamRequest
+import com.lumina.engine.sunshine.captureScreenshot
+import com.lumina.engine.sunshine.sunshineAvailableCodecs
+import com.lumina.engine.sunshine.sunshineGenerateClientIdentity
+import com.lumina.engine.sunshine.sunshinePairClient
+import com.lumina.eventlog.InteractionLogger
+import com.lumina.plugins.SessionPluginCoordinator
+import com.lumina.ui.components.RemoteSpecialKey
+import com.lumina.ui.components.RemoteTextDeliveryMode
+import com.lumina.ui.platform.copyScreenshotPng
+import com.lumina.ui.platform.isSessionRecordingExportSupported
+import com.lumina.ui.platform.saveScreenshotPng
+import com.lumina.ui.platform.sunshineGeneratePairingPin
+import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.viewmodel.session.AutoReconnectDecision
+import com.lumina.ui.viewmodel.session.CertTrustDecision
+import com.lumina.ui.viewmodel.session.CompanionActionFeedback
+import com.lumina.ui.viewmodel.session.CompanionRequestGate
+import com.lumina.ui.viewmodel.session.SessionChatController
+import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
+import com.lumina.ui.viewmodel.session.SessionDisplayController
+import com.lumina.ui.viewmodel.session.SessionFeatureController
+import com.lumina.ui.viewmodel.session.SessionFinderController
+import com.lumina.ui.viewmodel.session.SessionInputActions
+import com.lumina.ui.viewmodel.session.SessionLaunchCredential
+import com.lumina.ui.viewmodel.session.SessionLifecyclePolicy
+import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionTunnelController
+import com.lumina.ui.viewmodel.session.SessionViewportController
+import com.lumina.ui.viewmodel.session.companionActionFeedback
+import com.lumina.ui.viewmodel.session.validUndo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.koin.core.annotation.Factory
+import org.koin.core.annotation.Named
+import org.orbitmvi.orbit.Container
+import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.container
+import kotlin.concurrent.Volatile
+
+@Factory
+class SessionViewModel(
+    private val sessionConnect: SessionConnectCoordinator,
+    private val sessionMedia: SessionMediaServices,
+    private val sessionInput: SessionInputActions,
+    private val sessionRemoteIo: SessionRemoteIo,
+    private val connectivity: ConnectivityManager,
+    private val engineFactory: ProtocolEngineFactory,
+    private val pluginCoordinator: SessionPluginCoordinator,
+    private val configRepository: ConfigRepository,
+    private val hostPreviewStore: HostPreviewStore,
+    private val interactionLogger: InteractionLogger,
+    private val rustBridge: RustEngineBridge,
+    private val credentialVault: CredentialVault,
+    @Named("main") parentScope: CoroutineScope,
+) : ContainerHost<SessionUiState, SessionSideEffect> {
+    private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
+    private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
+    override val container: Container<SessionUiState, SessionSideEffect> =
+        scope.container(SessionUiState())
+
+    /**
+     * High-frequency frame side-channel. Decoded video frames (up to 60fps) bypass
+     * the Orbit intent queue and [SessionUiState] entirely and are emitted here, so a
+     * new frame never recomposes the toolbar/status/input handlers — only
+     * `RemoteDesktopCanvas` observes this flow. Keeping frames off the Orbit queue
+     * also stops frame decoding from contending with input intents, which are
+     * serialized through that queue.
+     */
+    private val frameSink = MutableStateFlow<VideoFrame?>(null)
+    val frameFlow: StateFlow<VideoFrame?> = frameSink.asStateFlow()
+
+    /** Last viewport presets/preset delivered with a frame, used to skip no-op reduces. */
+    private var lastFramePresets: List<ViewportPreset>? = null
+    private var lastFrameViewport: ViewportPreset? = null
+
+    init {
+        scope.launch {
+            configRepository.observeConfig().collectLatest { config ->
+                intent {
+                    reduce {
+                        state.copy(
+                            smoothScaling = config.viewer.smoothScaling,
+                            companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty(),
+                            companionDeckLayout = config.viewer.companionDeckLayout(state.hostId),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Connection bookkeeping. All writes happen inside Orbit intents, which the
+    // event loop serializes on Dispatchers.Default — the single-writer rule below
+    // relies on that confinement. close() is the one out-of-intent entry point;
+    // its cleanup work is funneled through an intent first (see [close]).
+    private var engine: ProtocolEngine? = null
+
+    /** Independent Sunshine surface; semantic companion controls remain usable without it. */
+    val sunshineStreamController = SunshineStreamController()
+    private var sunshinePairingJob: Job? = null
+    private var sunshinePairingSequence = 0L
+
+    /** Prevents a failed automatic start from being retried by recomposition. */
+    private var sunshineAutoStartSession: String? = null
+
+    /** Invalidates a probe that is suspended while the app/session is being stopped. */
+    @Volatile
+    private var sunshineStartGeneration = 0L
+
+    /** Cross-thread flag: set from Main during composition disposal, read by intents. */
+    @Volatile
+    private var closed = false
+    private var lastProfile: ConnectionProfile? = null
+
+    /** Preserved across reconnects so a companion session never silently becomes video. */
+    private var companionSession = false
+
+    /** 0-based count of auto-reconnect attempts used this session. */
+    private var autoReconnectAttempts = 0
+
+    /** Config snapshot used by the in-flight auto-reconnect decision chain. */
+    private var lastAutoReconnectConfig: LuminaConfig? = null
+
+    /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
+    private var autoReconnectJob: Job? = null
+
+    /** Current Orbit connection intent, cancellable immediately by the user. */
+    @Volatile
+    private var activeConnectJob: Job? = null
+    private var adaptiveQuality: AdaptiveQualityController? = null
+    private var adaptiveQualityLevelJob: Job? = null
+    private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
+
+    /** Current adaptive quality rung (EXCELLENT→CRITICAL), driven by [AdaptiveQualityController]. */
+    val adaptiveQualityLevel: StateFlow<AdaptiveQualityLevel> = _adaptiveQualityLevel.asStateFlow()
+    private val _qualityPreset = MutableStateFlow(QualityPreset.AUTO)
+
+    /** User-selected preset. AUTO adapts to the network; the others freeze the level. */
+    val qualityPreset: StateFlow<QualityPreset> = _qualityPreset.asStateFlow()
+    private var pendingNegotiated: NegotiatedSession? = null
+    private var pendingVncNegotiated: NegotiatedSession? = null
+    private val engineObserver =
+        SessionEngineObserver(
+            scope = scope,
+            onFrameCaptured = pluginCoordinator::onFrameCaptured,
+            onMetrics = { metrics ->
+                adaptiveQuality?.updateMetrics(metrics)
+                intent { reduce { state.copy(metrics = metrics) } }
+            },
+            onFrame = { frame, presets, resolved ->
+                sessionMedia.maybeRecordVideoFrame(frame)
+                // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
+                // and must not contend with input intents. Only RemoteDesktopCanvas observes
+                // frameFlow, so chrome (toolbar/status) never recomposes on a new frame.
+                frameSink.value = frame
+                // Viewport/display presets change rarely (only on a resolution change), so only
+                // enqueue a reduce when they actually differ — keeps frames off the intent queue.
+                if (presets != lastFramePresets || resolved != lastFrameViewport) {
+                    lastFramePresets = presets
+                    lastFrameViewport = resolved
+                    intent {
+                        reduce {
+                            state.copy(
+                                availableViewportPresets = presets,
+                                viewportPreset = resolved,
+                            )
+                        }
+                    }
+                }
+            },
+            onDisplays = { displays ->
+                intent {
+                    reduce {
+                        val keepSelection = displays.any { it.index == state.selectedDisplayIndex }
+                        state.copy(
+                            displays = displays,
+                            selectedDisplayIndex =
+                            when {
+                                keepSelection -> state.selectedDisplayIndex
+                                else -> displays.firstOrNull()?.index ?: 0
+                            },
+                        )
+                    }
+                }
+            },
+            onClipboardPreview = { preview, showToast ->
+                intent {
+                    reduce { state.copy(clipboardPreview = preview) }
+                    if (showToast) {
+                        postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
+                    }
+                }
+            },
+            onFileTransfer = { status, progress ->
+                intent {
+                    reduce {
+                        state.copy(
+                            fileTransferStatus = status,
+                            fileTransferProgress = progress,
+                        )
+                    }
+                }
+            },
+            onCollabCursor = { cursor ->
+                intent {
+                    reduce {
+                        val updated =
+                            if (cursor.active) {
+                                state.collaboratorCursors + (cursor.participantId to cursor)
+                            } else {
+                                state.collaboratorCursors - cursor.participantId
+                            }
+                        state.copy(collaboratorCursors = updated)
+                    }
+                }
+            },
+            onClipboardSyncActive = { active ->
+                intent { reduce { state.copy(clipboardSyncActive = active) } }
+            },
+            onRemoteAudio = { frame ->
+                sessionMedia.maybeRecordAudioFrame(frame)
+                sessionMedia.playRemoteAudio(frame)
+            },
+            onChat = { message ->
+                intent {
+                    reduce {
+                        state.copy(chatMessages = state.chatMessages + message)
+                    }
+                }
+            },
+            onConnectionEvent = ::onEngineConnectionEvent,
+        )
+
+    // ── Domain delegates ───────────────────────────────────────────────────────
+    // Each controller owns one feature slice (viewport, features, tunnels, chat,
+    // display picker, finder) and mutates this VM's Orbit state through the shared
+    // ContainerHost (this). Public methods below delegate to them.
+    private val viewportController =
+        SessionViewportController(
+            host = this,
+            scope = scope,
+            configRepository = configRepository,
+            interactionLogger = interactionLogger,
+            frameProvider = { frameSink.value },
+        )
+    private val featureController =
+        SessionFeatureController(
+            host = this,
+            scope = scope,
+            sessionMedia = sessionMedia,
+            interactionLogger = interactionLogger,
+            rustBridge = rustBridge,
+            engineProvider = { engine },
+        )
+    private val tunnelController =
+        SessionTunnelController(
+            host = this,
+            scope = scope,
+            rustBridge = rustBridge,
+        )
+    private val chatController =
+        SessionChatController(
+            host = this,
+            scope = scope,
+            rustBridge = rustBridge,
+        )
+    private val displayController =
+        SessionDisplayController(
+            host = this,
+            scope = scope,
+            engineProvider = { engine },
+        )
+    private val finderController =
+        SessionFinderController(
+            host = this,
+            scope = scope,
+            sessionRemoteIo = sessionRemoteIo,
+            interactionLogger = interactionLogger,
+            engineProvider = { engine },
+        )
+
+    fun connect(
+        hostId: String,
+        profile: ConnectionProfile? = null,
+        companionMode: Boolean = false,
+        launchCredential: SessionLaunchCredential? = null,
+    ): Job {
+        activeConnectJob?.takeIf { it.isActive }?.let { return it }
+        return trackConnectJob(connectInternal(hostId, profile, companionMode, launchCredential?.consume(hostId)))
+    }
+
+    private fun trackConnectJob(job: Job): Job {
+        activeConnectJob = job
+        job.invokeOnCompletion { if (activeConnectJob === job) activeConnectJob = null }
+        return job
+    }
+
+    private fun connectInternal(
+        hostId: String,
+        profile: ConnectionProfile? = null,
+        companionMode: Boolean = false,
+        launchCredential: SessionLaunchCredential.Value? = null,
+    ) = intent {
+        // Manual connect / first connect resets the auto-reconnect budget.
+        // Reconnect attempts pass through here too — only clear when not already reconnecting.
+        if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
+            autoReconnectAttempts = 0
+        }
+        if (state.connectionStatus == ConnectionStatus.CONNECTING ||
+            state.connectionStatus == ConnectionStatus.NEGOTIATING ||
+            state.connectionStatus == ConnectionStatus.CONNECTED
+        ) {
+            return@intent
+        }
+        if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
+
+        val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
+        lastProfile = resolvedProfile
+        interactionLogger.setSessionContext(hostId = hostId)
+        interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
+        val config = configRepository.getConfig()
+        val viewerConfig = config.viewer
+        val savedPresetId = viewerConfig.lastViewportPresetId
+        val pointerMode = RemotePointerMode.fromId(viewerConfig.lastPointerMode)
+        val displayName =
+            when {
+                viewerConfig.lastConnectedHostId == hostId &&
+                    !viewerConfig.lastConnectedHostName.isNullOrBlank() ->
+                    viewerConfig.lastConnectedHostName!!
+                resolvedProfile.name.isNotBlank() && resolvedProfile.name != "Default" -> resolvedProfile.name
+                else -> hostId
+            }
+        val vncCandidate = isVncSession(resolvedProfile, hostId)
+        val rdpCandidate = !vncCandidate && isRdpSession(resolvedProfile, hostId)
+        val macVncTarget = vncCandidate && isMacOsVncTarget(resolvedProfile)
+        reduce {
+            state.copy(
+                hostId = hostId,
+                hostDisplayName = displayName,
+                isVncSession = vncCandidate,
+                isRdpSession = rdpCandidate,
+                macVncTarget = macVncTarget,
+                vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
+                rdpSftpAvailable = rdpCandidate && resolvedProfile.sshTunnel != null,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                errorMessage = null,
+                pendingVncAuth = null,
+                pendingRdpAuth = null,
+                viewportPreset = ViewportPreset.byId(savedPresetId),
+                pointerMode = pointerMode,
+                trackpadCursorX = 0.5f,
+                trackpadCursorY = 0.5f,
+                smoothScaling = viewerConfig.smoothScaling,
+                companionMode = companionSession,
+                companionDeckVisible = companionSession,
+                companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
+                companionDeckLayout = viewerConfig.companionDeckLayout(hostId),
+                companionSnapshot = null,
+                companionFeedback = null,
+                companionPreviewLoading = false,
+                companionPreview = null,
+                companionPreviewError = null,
+                companionLoading = companionSession,
+                companionErrorMessage = null,
+                sunshineServerInfo = null,
+                sunshineIdentityAvailable = false,
+                sunshinePairing = false,
+                sunshinePairingPin = null,
+                sunshineErrorMessage = null,
+                sunshineSelectedCodec = null,
+                sunshineVideoEnabled = true,
+            )
+        }
+        sunshineAutoStartSession = null
+        pluginCoordinator.ensureBuiltins()
+
+        val streaming = config.streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        val vncPassword = if (vncCandidate) launchCredential?.password ?: sessionConnect.vncPassword(hostId) else null
+        val rdpPassword = if (rdpCandidate) launchCredential?.password ?: sessionConnect.rdpPassword(hostId) else null
+        if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                    pendingVncAuth =
+                    PendingVncAuth(
+                        hostId = hostId,
+                        displayName = displayName,
+                        authMode = resolvedProfile.vncAuthMode,
+                        username = resolvedProfile.vncUsername,
+                    ),
+                )
+            }
+            return@intent
+        }
+        if (rdpCandidate && rdpPassword.isNullOrBlank()) {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                    pendingRdpAuth =
+                    PendingRdpAuth(
+                        hostId = hostId,
+                        displayName = displayName,
+                        username = resolvedProfile.rdpUsername,
+                        domain = resolvedProfile.rdpDomain,
+                    ),
+                )
+            }
+            return@intent
+        }
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile = resolvedProfile,
+                    config = config,
+                    vncPassword = vncPassword,
+                    rdpPassword = rdpPassword,
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                )
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
+            }
+
+        reduce {
+            state.copy(
+                connectionPath = negotiated.connectionPath,
+                resolvedEndpoint = negotiated.hostAddress ?: negotiated.relayEndpoint,
+                streamQualityLabel =
+                "${qualityProfile.label} · " +
+                    "${negotiated.agreed.maxResolution.width}×${negotiated.agreed.maxResolution.height}",
+            )
+        }
+
+        if (negotiated.agreed.e2ee && negotiated.agreed.transport != TransportType.VNC) {
+            val fingerprint =
+                runCatching {
+                    val certPath = negotiated.hostCertB64?.let {
+                        requireNotNull(stageRelayHostCert(it)) { "Could not stage paired host certificate" }
+                    }?.let(::resolveHostCertPath)
+                        ?: negotiated.certPath?.let(::resolveHostCertPath)
+                        ?: resolveHostCertPath(config.viewer.hostCertPath)
+                    rustBridge.certFingerprint(certPath)
+                }.getOrElse {
+                    val message = "Couldn't verify host certificate."
+                    reduce {
+                        state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    return@intent
+                }
+            when (
+                SessionLifecyclePolicy.certTrustDecision(
+                    hostId = hostId,
+                    observedFingerprint = fingerprint,
+                    pinnedFingerprints = config.security.trustedCertFingerprints,
+                )
+            ) {
+                CertTrustDecision.MISMATCH -> {
+                    val message = "Host certificate fingerprint mismatch."
+                    reduce {
+                        state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    return@intent
+                }
+                CertTrustDecision.NEEDS_PROMPT -> {
+                    pendingNegotiated = negotiated
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.NEGOTIATING,
+                            pendingCertTrust =
+                            PendingCertTrust(
+                                hostId = hostId,
+                                displayName = state.hostDisplayName,
+                                fingerprint = fingerprint,
+                            ),
+                        )
+                    }
+                    return@intent
+                }
+                CertTrustDecision.TRUSTED -> Unit
+            }
+        }
+
+        pendingVncNegotiated = negotiated
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        openProtocolConnection(
+            hostId = hostId,
+            profile = resolvedProfile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun submitVncPassword(password: String, username: String? = null) = intent {
+        val pending = state.pendingVncAuth ?: return@intent
+        val profile = lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
+        val config = configRepository.getConfig()
+        val streaming = config.streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        reduce {
+            state.copy(
+                pendingVncAuth = null,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                errorMessage = null,
+            )
+        }
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile =
+                    profile.copy(
+                        vncUsername = username ?: profile.vncUsername,
+                    ),
+                    config = config,
+                    vncPassword = password,
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                        pendingVncAuth = pending,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
+            }
+        pendingVncNegotiated = negotiated
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        openProtocolConnection(
+            hostId = pending.hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun dismissVncAuth() = intent {
+        reduce {
+            state.copy(
+                pendingVncAuth = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — credentials were not provided.",
+            )
+        }
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
+    }
+
+    // ── Permission requests ────────────────────────────────────────────────────
+
+    /**
+     * Host: respond to an interactive permission request from a viewer. An
+     * "always" grant is recorded on the live permission profile for the rest of
+     * the session; the dialog is dismissed either way and the decision is sent
+     * back over the control channel.
+     */
+    fun respondToPermissionRequest(granted: Boolean, always: Boolean) = intent {
+        val pending = state.pendingPermissionRequest
+        reduce {
+            val perms =
+                if (pending != null && granted && always) {
+                    state.permissions.withGrant(pending.action, always = true)
+                } else {
+                    state.permissions
+                }
+            state.copy(permissions = perms, pendingPermissionRequest = null)
+        }
+        if (pending != null) {
+            val action = pending.action
+            scope.launch {
+                runCatching {
+                    engine?.sendPermissionResponse(
+                        action = action,
+                        granted = granted,
+                        scope =
+                        if (always) {
+                            com.lumina.engine.protocol.PermissionScope.ALWAYS
+                        } else {
+                            com.lumina.engine.protocol.PermissionScope.ONCE
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Surface a viewer's permission request to the host UI for a decision. */
+    fun showPermissionRequest(action: String, reason: String, requestId: String = "") = intent {
+        reduce {
+            state.copy(pendingPermissionRequest = PendingPermissionRequest(action, reason, requestId))
+        }
+    }
+
+    /** Viewer: request an action the current profile denies. */
+    fun requestPermission(action: String, reason: String) {
+        scope.launch {
+            runCatching { engine?.sendPermissionRequest(action, reason) }
+        }
+    }
+
+    // ── Connection queue ───────────────────────────────────────────────────────
+
+    /** Reflect the viewer's position in the relay connection queue (null once promoted). */
+    fun setQueuePosition(position: Int?) = intent {
+        reduce { state.copy(queuePosition = position) }
+    }
+
+    fun submitRdpPassword(password: String, username: String, domain: String?) = intent {
+        val pending = state.pendingRdpAuth ?: return@intent
+        val profile = lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
+        val config = configRepository.getConfig()
+        val streaming = config.streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        reduce {
+            state.copy(
+                pendingRdpAuth = null,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                errorMessage = null,
+            )
+        }
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile =
+                    profile.copy(
+                        rdpUsername = username,
+                        rdpDomain = domain,
+                    ),
+                    config = config,
+                    rdpPassword = password,
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                        pendingRdpAuth = pending,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
+            }
+        scope.launch {
+            runCatching {
+                credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
+            }.onFailure { error ->
+                postSideEffect(
+                    SessionSideEffect.ShowToast(error.message ?: "Couldn't save the RDP password on this device."),
+                )
+            }
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        openProtocolConnection(
+            hostId = pending.hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun dismissRdpAuth() = intent {
+        reduce {
+            state.copy(
+                pendingRdpAuth = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — credentials were not provided.",
+            )
+        }
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
+    }
+
+    fun confirmCertTrust() = intent {
+        val pending = state.pendingCertTrust ?: return@intent
+        val negotiated = pendingNegotiated ?: return@intent
+        val profile = lastProfile ?: return@intent
+        configRepository.updateConfig { current ->
+            current.copy(
+                security =
+                current.security.copy(
+                    trustedCertFingerprints =
+                    current.security.trustedCertFingerprints +
+                        (pending.hostId to pending.fingerprint),
+                ),
+            )
+        }
+        reduce { state.copy(pendingCertTrust = null) }
+        val streaming = configRepository.getConfig().streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        openProtocolConnection(
+            hostId = pending.hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun rejectCertTrust() = intent {
+        pendingNegotiated = null
+        reduce {
+            state.copy(
+                pendingCertTrust = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — host certificate was not trusted.",
+            )
+        }
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
+    }
+
+    private fun openProtocolConnection(
+        hostId: String,
+        profile: ConnectionProfile,
+        negotiated: NegotiatedSession,
+        streaming: StreamingSettings,
+        qualityProfile: StreamQualityProfile,
+    ) = trackConnectJob(
+        intent {
+            val relayEndpoint = negotiated.relayEndpoint
+            if (relayEndpoint != null) {
+                connectivity.connectViaRelay(profile.hostId, relayEndpoint)
+            } else {
+                connectivity.connectP2P(profile.hostId)
+            }
+
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val protocolEngine =
+                engineFactory.create(
+                    transport = negotiated.agreed.transport,
+                    capabilities = negotiated.agreed,
+                )
+            engine = protocolEngine
+
+            val vncSession = negotiated.agreed.transport == TransportType.VNC
+            val rdpSession = negotiated.agreed.transport == TransportType.RDP
+            val protocolBridgeSession = vncSession || rdpSession
+            reduce {
+                state.copy(
+                    isVncSession = vncSession,
+                    isRdpSession = rdpSession,
+                    vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
+                    rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
+                )
+            }
+            val colorSpace = qualityProfile.colorSpace.name
+            val adaptiveActive =
+                setupAdaptiveQuality(
+                    protocolEngine = protocolEngine,
+                    colorSpace = colorSpace,
+                    adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+                )
+            reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
+
+            val connectResult =
+                if (companionSession) {
+                    protocolEngine.connectDesktopCompanion(negotiated)
+                } else {
+                    protocolEngine.connect(negotiated)
+                }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            connectResult
+                .onSuccess {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf(
+                            "status" to ConnectionStatus.CONNECTED.name,
+                            "session_id" to negotiated.sessionId,
+                            "transport" to negotiated.agreed.transport.name,
+                        ),
+                    )
+                    configRepository.updateConfig { config ->
+                        config.copy(
+                            viewer =
+                            config.viewer.copy(
+                                lastConnectedHostId = hostId,
+                                lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+                            ),
+                        )
+                    }
+                    negotiated.vncPassword?.let { savedPassword ->
+                        scope.launch {
+                            runCatching {
+                                credentialVault.saveVncPassword(
+                                    hostId = hostId,
+                                    displayName = state.hostDisplayName,
+                                    password = savedPassword,
+                                )
+                            }.onFailure { error ->
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                postSideEffect(
+                                    SessionSideEffect.ShowToast(
+                                        error.message ?: "Couldn't save the VNC password on this device.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                    autoReconnectAttempts = 0
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
+                            collaborationEnabled = false,
+                            audioSupported =
+                            (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
+                                rdpSession,
+                            audioEnabled = false,
+                            recordingSupported =
+                            if (protocolBridgeSession) {
+                                bridgeRecording
+                            } else {
+                                negotiated.agreed.recording
+                            },
+                            partialRecording = protocolBridgeSession,
+                            recordingEnabled = false,
+                            curtainMode = false,
+                        )
+                    }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (state.sunshineVideoEnabled && companionSession) startSunshineStream(autoStart = true)
+                    // The semantic deck is useful alongside video as well as in
+                    // control-only mode; fetch its snapshot whenever the session
+                    // transport exposes the companion API.
+                    refreshDesktopCompanion()
+                    pluginCoordinator.onSessionConnected(negotiated.sessionId)
+                    if (!companionSession) {
+                        engineObserver.observe(
+                            protocolEngine = protocolEngine,
+                            currentViewportPreset = { state.viewportPreset },
+                        )
+                    }
+                    // A manual preset freezes the stream at its fixed level; apply it on connect so
+                    // it takes effect immediately. AUTO adapts up/down from the negotiated config.
+                    adaptiveQuality?.let { controller ->
+                        if (controller.currentPreset() != QualityPreset.AUTO) {
+                            val level = controller.level.value
+                            scope.launch {
+                                protocolEngine.sendStreamConfig(
+                                    maxWidth = level.width,
+                                    maxHeight = level.height,
+                                    bitrateKbps = level.bitrateKbps,
+                                    maxFps = level.maxFps,
+                                    colorSpace = colorSpace,
+                                )
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (vncSession && isVncAuthFailure(error)) {
+                        reduce {
+                            state.copy(
+                                connectionStatus = ConnectionStatus.NEGOTIATING,
+                                errorMessage = null,
+                                pendingVncAuth =
+                                PendingVncAuth(
+                                    hostId = hostId,
+                                    displayName = state.hostDisplayName,
+                                    authMode = profile.vncAuthMode,
+                                    username = profile.vncUsername,
+                                ),
+                            )
+                        }
+                        pendingVncNegotiated = negotiated
+                        return@intent
+                    }
+                    val message = classifyConnectionError(error)
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                    )
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.ERROR,
+                            errorMessage = message,
+                        )
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    scheduleAutoReconnect(message)
+                }
+            pendingNegotiated = null
+            pendingVncNegotiated = null
+        },
+    )
+
+    /** Selects a quality preset. AUTO adapts to the network; the others freeze the level. */
+    fun setQualityPreset(preset: QualityPreset) = intent {
+        _qualityPreset.value = preset
+        adaptiveQuality?.setPreset(preset)
+    }
+
+    /**
+     * Builds the per-session [AdaptiveQualityController]. Live metrics fed via the
+     * session metrics flow drive it; each level change requests a new stream config and
+     * publishes the level for the UI. Bridge sessions, or sessions with adaptive quality
+     * disabled, get no controller and keep the default level.
+     */
+    private fun setupAdaptiveQuality(protocolEngine: ProtocolEngine, colorSpace: String, adaptiveEnabled: Boolean): Boolean {
+        adaptiveQualityLevelJob?.cancel()
+        adaptiveQuality = null
+        if (!adaptiveEnabled) return false
+        val controller =
+            AdaptiveQualityController(
+                initialPreset = _qualityPreset.value,
+                onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
+                    scope.launch {
+                        protocolEngine.sendStreamConfig(
+                            maxWidth = maxWidth,
+                            maxHeight = maxHeight,
+                            bitrateKbps = bitrateKbps,
+                            maxFps = maxFps,
+                            colorSpace = colorSpace,
+                        )
+                    }
+                },
+            )
+        adaptiveQuality = controller
+        adaptiveQualityLevelJob =
+            scope.launch {
+                controller.level.collect { level ->
+                    _adaptiveQualityLevel.value = level
+                    intent {
+                        reduce { state.copy(streamQualityLabel = qualityLabel(controller.currentPreset(), level)) }
+                    }
+                }
+            }
+        return true
+    }
+
+    private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): String {
+        val dims = "${level.width}×${level.height}"
+        val mode =
+            when (preset) {
+                QualityPreset.AUTO -> "Auto"
+                QualityPreset.QUALITY -> "Quality"
+                QualityPreset.BALANCED -> "Balanced"
+                QualityPreset.LOW_BANDWIDTH -> "Data Saver"
+            }
+        return if (preset == QualityPreset.AUTO) "$mode · ${level.name} ($dims)" else "$mode · $dims"
+    }
+
+    /** Engine-reported mid-session lifecycle events (reconnects, unrecoverable loss). */
+    private fun onEngineConnectionEvent(event: ConnectionEvent) {
+        when (event) {
+            is ConnectionEvent.Reconnecting -> intent {
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.RECONNECTING,
+                        errorMessage =
+                        SessionLifecyclePolicy.reconnectingStatusMessage(
+                            event.attempt - 1,
+                            SessionLifecyclePolicy.nextReconnectDelayMs(event.attempt - 1) ?: 0L,
+                        ),
+                    )
+                }
+            }
+
+            is ConnectionEvent.UnrecoverableError -> intent {
+                val message = classifyConnectionError(event.cause)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                )
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+            }
+        }
+    }
+
+    private fun scheduleAutoReconnect(message: String) {
+        scope.launch {
+            val config = configRepository.getConfig()
+            val attempt = autoReconnectAttempts
+            lastAutoReconnectConfig = config
+            // Pre-delay consult: config/transient gate + attempt-budget exhaustion.
+            when (
+                SessionLifecyclePolicy.autoReconnectDecision(
+                    attemptIndex = attempt,
+                    config = config,
+                    message = message,
+                    currentStatus = ConnectionStatus.RECONNECTING,
+                )
+            ) {
+                AutoReconnectDecision.SKIP -> return@launch
+                AutoReconnectDecision.EXHAUSTED -> {
+                    intent {
+                        reduce {
+                            state.copy(
+                                connectionStatus = ConnectionStatus.ERROR,
+                                errorMessage = exhaustedReconnectMessage(),
+                            )
+                        }
+                        postSideEffect(
+                            SessionSideEffect.ShowToast(
+                                "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+                AutoReconnectDecision.WAIT -> Unit
+            }
+            val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
+            intent { beginAutoReconnectAttempt(attempt, delayMs) }
+            kotlinx.coroutines.delay(delayMs)
+            autoReconnectJob = null
+            // The engine teardown + reconnect below must run as an intent: Orbit
+            // serializes intents on its event loop, so this cannot interleave with
+            // connect/retryConnect/disconnect mutating [engine] concurrently.
+            intent { completeAutoReconnect(attempt) }
+        }.also { autoReconnectJob = it }
+    }
+
+    private fun exhaustedReconnectMessage(): String = "Couldn't reconnect after " +
+        "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
+
+    /** Runs inside an intent — single-writer alongside the other connection intents. */
+    private fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
+        autoReconnectAttempts = attempt + 1
+        frameSink.value = null
+        lastFramePresets = null
+        lastFrameViewport = null
+        intent {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.RECONNECTING,
+                    errorMessage =
+                    SessionLifecyclePolicy.reconnectingStatusMessage(
+                        attempt,
+                        delayMs,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Runs inside an intent after the backoff delay. Post-delay consult of the same
+     * policy decision point: the user-cancel bail ([currentStatus] no longer
+     * RECONNECTING) can only be evaluated once the wait has elapsed.
+     */
+    private fun completeAutoReconnect(attempt: Int) {
+        if (autoReconnectAttempts != attempt + 1) return
+        val stateNow = container.stateFlow.value
+        val profile = lastProfile ?: return
+        // The config/transient half of the gate was already checked pre-delay; only
+        // the user-cancel bail (status left RECONNECTING) can change during the wait,
+        // so re-consult the decision with the pre-checked inputs held constant.
+        if (SessionLifecyclePolicy.autoReconnectDecision(
+                attemptIndex = attempt,
+                config = lastAutoReconnectConfig ?: return,
+                message = stateNow.errorMessage.orEmpty(),
+                currentStatus = stateNow.connectionStatus,
+            ) == AutoReconnectDecision.SKIP
+        ) {
+            autoReconnectAttempts = 0
+            return
+        }
+        intent {
+            engineObserver.stopObserving()
+            engine?.disconnect()
+            engine = null
+            trackConnectJob(connectInternal(stateNow.hostId, profile))
+        }
+    }
+
+    private fun isVncAuthFailure(error: Throwable): Boolean {
+        if (error is FfiException && error.code == "ConnectionFailed") return true
+        val message = error.message?.lowercase().orEmpty()
+        return message.contains("auth") ||
+            message.contains("password") ||
+            message.contains("connection failed")
+    }
+
+    fun retryConnect() = intent {
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        autoReconnectAttempts = 0
+        val hostId = state.hostId
+        val profile = lastProfile ?: return@intent
+        engineObserver.stopObserving()
+        engine?.disconnect()
+        engine = null
+        frameSink.value = null
+        lastFramePresets = null
+        lastFrameViewport = null
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = null,
+            )
+        }
+        trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession))
+    }
+
+    fun disconnect(): Job {
+        // Cancel before enqueueing cleanup; Orbit serializes intents, so doing
+        // this only inside the cleanup intent would allow a slow negotiate to
+        // keep running and potentially open a late engine.
+        activeConnectJob?.cancel()
+        activeConnectJob = null
+        return intent {
+            val hostId = state.hostId
+            val frame = frameSink.value
+            frameSink.value = null
+            lastFramePresets = null
+            lastFrameViewport = null
+            interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
+            sunshinePairingJob?.cancel()
+            sunshinePairingJob = null
+            sunshineAutoStartSession = null
+            sunshineStartGeneration++
+            sunshineStreamController.stop()
+            autoReconnectJob?.cancel()
+            autoReconnectJob = null
+            autoReconnectAttempts = 0
+            engineObserver.stopObserving()
+            if (sessionMedia.sessionRecordingActive) {
+                val stop = sessionMedia.stopRecording()
+                when {
+                    stop.exportedPath != null ->
+                        postSideEffect(SessionSideEffect.ShowToast("Session exported to ${stop.exportedPath}"))
+                    stop.path != null ->
+                        postSideEffect(SessionSideEffect.ShowToast("Session saved to ${stop.path}"))
+                }
+            }
+            sessionMedia.stopAll(engine)
+            adaptiveQualityLevelJob?.cancel()
+            adaptiveQualityLevelJob = null
+            adaptiveQuality = null
+            _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
+            engine?.disconnect()
+            engine = null
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                    viewportPresetBarVisible = false,
+                    curtainMode = false,
+                    clipboardSyncActive = false,
+                    clipboardPreview = null,
+                    audioEnabled = false,
+                    recordingEnabled = false,
+                    adaptiveQualityActive = false,
+                )
+            }
+            if (hostId.isNotBlank() && frame != null) {
+                scope.launch {
+                    hostPreviewStore.saveFromFrame(hostId, frame)
+                }
+            }
+            interactionLogger.clearSessionContext()
+            postSideEffect(SessionSideEffect.Disconnected)
+        }
+    }
+
+    /**
+     * Composition lifecycle cleanup. Unlike [disconnect], this does not emit a
+     * navigation side effect; it closes native/session resources and then
+     * cancels every collector owned by this factory-scoped model.
+     *
+     * Runs on the composition (Main) thread while intents run on Orbit's event
+     * loop, so the engine snapshot is taken inside an intent first: intents are
+     * serialized, meaning once this cleanup intent has drained no in-flight or
+     * queued intent can assign [engine] afterwards, and [closed] makes later
+     * reconnect paths no-op. The captured engine is torn down outside the
+     * intent, since disconnect() may block and must not stall the event loop.
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        activeConnectJob?.cancel()
+        activeConnectJob = null
+        sunshinePairingJob?.cancel()
+        sunshineStreamController.close()
+        val activeEngine =
+            runCatching {
+                var snapshot: ProtocolEngine? = null
+                kotlinx.coroutines.runBlocking {
+                    withTimeoutOrNull(2_000) {
+                        intent {
+                            if (!closed) return@intent
+                            engineObserver.stopObserving()
+                            autoReconnectJob?.cancel()
+                            autoReconnectJob = null
+                            adaptiveQualityLevelJob?.cancel()
+                            adaptiveQualityLevelJob = null
+                            snapshot = engine
+                            engine = null
+                        }
+                    }
+                }
+                snapshot
+            }.getOrNull()
+        scope.launch {
+            runCatching { sessionMedia.stopAll(activeEngine) }
+            runCatching { activeEngine?.disconnect() }
+            sessionMedia.close()
+            lifecycleJob.cancel()
+        }
+    }
+
+    fun toggleViewportPresetBar() = viewportController.toggleViewportPresetBar()
+
+    fun selectViewportPreset(presetId: String) = viewportController.selectViewportPreset(presetId)
+
+    fun cycleViewportPreset() = viewportController.cycleViewportPreset()
+
+    fun toggleToolbar() = intent {
+        reduce { state.copy(toolbarVisible = !state.toolbarVisible) }
+    }
+
+    fun toggleCurtainMode() = featureController.toggleCurtainMode()
+
+    fun performPowerAction(action: PowerAction) = featureController.performPowerAction(action)
+
+    fun toggleCollaboration() = featureController.toggleCollaboration()
+
+    fun toggleAudio() = featureController.toggleAudio()
+
+    fun toggleRecording() = featureController.toggleRecording()
+
+    fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendSpecialKey(engine, key, state.isVncSession, state.permissions)
+    }
+
+    fun sendRemoteKey(keyCode: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendKeyCode(engine, keyCode, state.isVncSession, state.permissions)
+    }
+
+    fun sendRemoteKeyDown(keyCode: Int, nowMs: Long = sessionInput.nowMs()) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendKeyDown(engine, keyCode, nowMs, state.permissions)
+    }
+
+    fun sendRemoteKeyUp(keyCode: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendKeyUp(engine, keyCode, state.permissions)
+    }
+
+    fun pollRemoteKeyRepeat(nowMs: Long = sessionInput.nowMs()) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.pollKeyRepeat(engine, nowMs, state.permissions)
+    }
+
+    fun flushRemoteModifiers() = intent {
+        sessionInput.flushModifiers(engine, state.permissions)
+    }
+
+    fun sendImeCommit(text: String) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || text.isEmpty()) {
+            return@intent
+        }
+        sessionInput.sendImeCommit(engine, text, state.permissions)
+    }
+
+    fun reportCursor(x: Float, y: Float, active: Boolean) = intent {
+        if (!state.collaborationEnabled) return@intent
+        sessionMedia.sendCollabCursor(engine, x, y, active)
+    }
+
+    fun toggleWatchOnlyMode() = featureController.toggleWatchOnlyMode()
+
+    /**
+     * Toggle a single flag on the viewer-side permission profile (Settings).
+     * Watch-only is owned by [toggleWatchOnlyMode]; while active the fine-grained
+     * toggles are disabled in the UI.
+     */
+    fun updatePermission(transform: (SessionPermissions) -> SessionPermissions) = intent {
+        reduce { state.copy(permissions = transform(state.permissions)) }
+    }
+
+    /** Send whiteboard/annotation strokes to the host (see [SessionFeatureController]). */
+    fun sendWhiteboard(pathsJson: String) = featureController.sendWhiteboard(pathsJson)
+
+    /** Toggle the transparent annotation overlay over the stream. */
+    fun toggleAnnotationMode() = featureController.toggleAnnotationMode()
+
+    // ── Chat ───────────────────────────────────────────────────────────────────
+    fun toggleChat() = chatController.toggleChat()
+
+    fun sendChatMessage(text: String) = chatController.sendChatMessage(text)
+
+    // ── Screenshot ──────────────────────────────────────────────────────────────
+    fun takeScreenshot() = featureController.takeScreenshot()
+
+    /** Saves the current decoded Sunshine surface without capturing app chrome. */
+    fun takeSunshineScreenshot(copyToClipboard: Boolean = false) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.screenshotBusy ||
+            sunshineStreamController.state.value.phase != SunshineStreamPhase.STREAMING
+        ) {
+            return@intent
+        }
+        reduce { state.copy(screenshotBusy = true) }
+        val result = try {
+            sunshineStreamController.captureScreenshot()?.let { frame ->
+                if (copyToClipboard) {
+                    if (copyScreenshotPng(frame.width, frame.height, frame.rgba, frame.stride)) "copied" else null
+                } else {
+                    saveScreenshotPng(frame.width, frame.height, frame.rgba, frame.stride)
+                }
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+        reduce { state.copy(screenshotBusy = false) }
+        postSideEffect(
+            SessionSideEffect.ShowToast(
+                when {
+                    result == "copied" -> "Screenshot copied"
+                    result is String && result.startsWith("content://") -> "Screenshot saved to Pictures/Lumina"
+                    result is String -> "Saved screenshot to $result"
+                    else -> "Live screenshot is unavailable"
+                },
+            ),
+        )
+    }
+
+    // ── Switch sides ────────────────────────────────────────────────────────────
+    fun switchSides() = featureController.switchSides()
+
+    // ── Session transfer ───────────────────────────────────────────────────────
+    fun transferSession(targetDeviceId: String, message: String?) = featureController.transferSession(targetDeviceId, message)
+
+    // ── VPN tunnel ──────────────────────────────────────────────────────────────
+    fun toggleVpn() = featureController.toggleVpn()
+
+    // ── Reverse scroll ──────────────────────────────────────────────────────────
+    fun toggleReverseScroll() = featureController.toggleReverseScroll()
+
+    // ── TCP tunnels ─────────────────────────────────────────────────────────────
+    fun toggleTunnelSheet() = tunnelController.toggleTunnelSheet()
+
+    fun refreshTunnels() = tunnelController.refreshTunnels()
+
+    fun openTunnel(localPort: Int) = tunnelController.openTunnel(localPort)
+
+    fun closeTunnel(tunnelId: String) = tunnelController.closeTunnel(tunnelId)
+
+    fun sendRemoteInput(event: InputEvent) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendEvent(engine, event, state.permissions)
+    }
+
+    fun toggleCompanionDeck() = intent {
+        val willOpen = !state.companionDeckVisible
+        reduce { state.copy(companionDeckVisible = !state.companionDeckVisible) }
+        if (willOpen) refreshDesktopCompanion()
+    }
+
+    fun openCompanionDeck() = intent {
+        reduce { state.copy(companionDeckVisible = true) }
+        refreshDesktopCompanion()
+    }
+
+    fun toggleCompanionFavorite(favorite: CompanionFavorite) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.toggleCompanionFavorite(hostId, favorite))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save favorites. Try again."))
+        }
+    }
+
+    fun moveCompanionFavorite(favoriteKey: String, delta: Int) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.moveCompanionFavorite(hostId, favoriteKey, delta))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t reorder the deck. Try again."))
+        }
+    }
+
+    fun setCompanionDeckLayout(layout: CompanionDeckLayout) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.setCompanionDeckLayout(hostId, layout))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the deck layout. Try again."))
+        }
+    }
+
+    fun closeCompanionDeck() = intent {
+        reduce { state.copy(companionDeckVisible = false) }
+    }
+
+    private val companionRequests = CompanionRequestGate()
+    private var companionActionSequence = 0L
+
+    fun undoDesktopMove() = intent {
+        state.companionFeedback?.validUndo(state.companionSnapshot)?.let { invokeDesktopAction(it) }
+    }
+
+    fun refreshDesktopCompanion() = intent {
+        val activeEngine = engine ?: return@intent
+        val hostId = state.hostId
+        fun isCurrent() = engine === activeEngine &&
+            state.hostId == hostId &&
+            state.connectionStatus == ConnectionStatus.CONNECTED
+        if (!isCurrent()) return@intent
+        companionRequests.refresh {
+            if (!isCurrent()) return@refresh
+            reduce { if (isCurrent()) state.copy(companionLoading = true) else state }
+            try {
+                val result = activeEngine.fetchDesktopCompanion()
+                if (!isCurrent()) return@refresh
+                result.onSuccess { snapshot ->
+                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    val message = error.message ?: "Desktop companion is unavailable."
+                    val config = configRepository.getConfig()
+                    val shouldReconnect =
+                        isCurrent() &&
+                            companionSession &&
+                            config.app.autoReconnectSessions &&
+                            sessionConnect.isTransientDisconnect(message) &&
+                            autoReconnectJob?.isActive != true
+                    if (shouldReconnect) {
+                        // A companion request timeout usually means the control
+                        // stream died while the media session still looked alive.
+                        // Re-enter the normal reconnect path so a restarted host
+                        // can recover without leaving the deck permanently disabled.
+                        val connectionMessage = classifyConnectionError(error)
+                        reduce {
+                            if (isCurrent()) {
+                                state.copy(
+                                    connectionStatus = ConnectionStatus.RECONNECTING,
+                                    errorMessage = connectionMessage,
+                                    companionErrorMessage = null,
+                                    companionLoading = false,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                        if (engine === activeEngine && state.hostId == hostId && state.connectionStatus == ConnectionStatus.RECONNECTING) {
+                            scheduleAutoReconnect(connectionMessage)
+                        }
+                    } else {
+                        reduce { if (isCurrent()) state.copy(companionErrorMessage = message) else state }
+                    }
+                }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
+            }
+        }
+    }
+
+    fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
+        val activeEngine = engine ?: return@intent
+        val hostId = state.hostId
+        fun isCurrent() = engine === activeEngine &&
+            state.hostId == hostId &&
+            state.connectionStatus == ConnectionStatus.CONNECTED
+        fun canInvoke() =
+            isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null && state.companionSnapshot?.supported == true
+        if (!canInvoke()) return@intent
+        val sequence = ++companionActionSequence
+        reduce { state.copy(companionFeedback = CompanionActionFeedback("Waiting for desktop…")) }
+        // Orbit intents can overlap at suspension points. Wait for an in-flight
+        // snapshot instead of silently discarding a tap on an enabled control.
+        companionRequests.action {
+            if (!canInvoke()) {
+                reduce {
+                    if (isCurrent() &&
+                        sequence == companionActionSequence
+                    ) {
+                        state.copy(companionFeedback = CompanionActionFeedback("Action cancelled"))
+                    } else {
+                        state
+                    }
+                }
+                return@action
+            }
+            val before = state.companionSnapshot
+            // Every mutating action is scoped to the exact desktop snapshot the
+            // user acted on. The host can then reject a stale target instead of
+            // applying a gesture to a replacement window/workspace.
+            val request = (if (action.revisionToken != null) action else action.scopedTo(before ?: return@action)).copy(
+                actionId = action.actionId ?: "ui-action-$sequence",
+            )
+            reduce {
+                if (isCurrent()) {
+                    state.copy(
+                        companionLoading = true,
+                        companionFeedback = if (sequence ==
+                            companionActionSequence
+                        ) {
+                            CompanionActionFeedback("Sending…")
+                        } else {
+                            state.companionFeedback
+                        },
+                    )
+                } else {
+                    state
+                }
+            }
+            try {
+                val result = activeEngine.invokeDesktopAction(request)
+                if (!isCurrent()) return@action
+                result.onSuccess { snapshot ->
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionSnapshot = snapshot,
+                                companionErrorMessage = null,
+                                companionFeedback = if (sequence ==
+                                    companionActionSequence
+                                ) {
+                                    companionActionFeedback(request, before, snapshot)
+                                } else {
+                                    state.companionFeedback
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionErrorMessage = error.message ?: "Desktop action could not be applied.",
+                                companionFeedback = if (sequence ==
+                                    companionActionSequence
+                                ) {
+                                    CompanionActionFeedback("Action failed")
+                                } else {
+                                    state.companionFeedback
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
+            }
+        }
+    }
+
+    private var companionPreviewSequence = 0L
+
+    fun requestCompanionPreview() = intent {
+        val activeEngine = engine ?: return@intent
+        val snapshot = state.companionSnapshot ?: return@intent
+        if (!snapshot.supported || "focused_preview" !in snapshot.capabilities) return@intent
+        val address = snapshot.windows.firstOrNull { it.focused }?.address ?: return@intent
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val sequence = ++companionPreviewSequence
+        fun isCurrent() =
+            engine === activeEngine && sequence == companionPreviewSequence && state.connectionStatus == ConnectionStatus.CONNECTED
+        reduce { state.copy(companionPreviewLoading = true, companionPreviewError = null) }
+        companionRequests.action {
+            if (!isCurrent()) return@action
+            try {
+                if (state.companionSnapshot?.supported != true || "focused_preview" !in state.companionSnapshot!!.capabilities) {
+                    reduce { state.copy(companionPreviewError = "Preview is no longer available on this host.") }
+                    return@action
+                }
+                val currentSnapshot = state.companionSnapshot ?: return@action
+                val request = DesktopCompanionAction("focused_preview", address).scopedTo(currentSnapshot)
+                val result = activeEngine.invokeDesktopAction(request)
+                if (!isCurrent()) return@action
+                result.onSuccess { snapshot ->
+                    val preview = snapshot.focusedPreview
+                    val sameWindow = preview?.status != "ready" ||
+                        (
+                            preview.windowAddress == address &&
+                                snapshot.windows.any { it.address == address && it.focused }
+                            )
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionSnapshot = snapshot,
+                                companionPreview = preview.takeIf { sameWindow },
+                                companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce { if (isCurrent()) state.copy(companionPreviewError = error.message ?: "Preview is unavailable.") else state }
+                }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionPreviewLoading = false) else state }
+            }
+        }
+    }
+
+    fun setDesktopVideoEnabled(enabled: Boolean) = intent {
+        if (!companionSession || state.watchOnlyMode) return@intent
+        val activeEngine = engine ?: return@intent
+        activeEngine.setDesktopVideoEnabled(enabled)
+            .onSuccess { refreshDesktopCompanion() }
+            .onFailure { error -> reduce { state.copy(companionErrorMessage = error.message ?: "Screen sharing could not be changed.") } }
+    }
+
+    /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */
+    fun probeSunshine() = intent {
+        val host = sunshineHost(state.resolvedEndpoint)
+        val hostId = state.hostId
+        val endpoint = state.resolvedEndpoint
+        if (host == null) {
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
+            return@intent
+        }
+        probeSunshineHost(host).fold(
+            onSuccess = { info ->
+                val saved = credentialVault.sunshineIdentity(state.hostId) != null
+                reduce {
+                    if (state.hostId == hostId &&
+                        state.resolvedEndpoint == endpoint
+                    ) {
+                        state.copy(
+                            sunshineServerInfo = info,
+                            sunshineIdentityAvailable = saved,
+                            sunshineSelectedCodec = null,
+                            sunshineErrorMessage = null,
+                        )
+                    } else {
+                        state
+                    }
+                }
+            },
+            onFailure = { error ->
+                reduce {
+                    if (state.hostId == hostId &&
+                        state.resolvedEndpoint == endpoint
+                    ) {
+                        state.copy(
+                            sunshineSelectedCodec = null,
+                            sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                        )
+                    } else {
+                        state
+                    }
+                }
+            },
+        )
+    }
+
+    /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
+    fun beginSunshinePairing() = intent {
+        if (state.sunshinePairing || sunshinePairingJob?.isCompleted == false) return@intent
+        val host = sunshineHost(state.resolvedEndpoint)
+        if (host == null) {
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
+            return@intent
+        }
+        val hostId = state.hostId
+        val endpoint = state.resolvedEndpoint
+        val displayName = state.hostDisplayName.ifBlank { "Lumina phone" }
+        val pin = sunshineGeneratePairingPin()
+        val sequence = ++sunshinePairingSequence
+        reduce {
+            state.copy(
+                sunshinePairing = true,
+                sunshinePairingPin = pin,
+                sunshineSelectedCodec = null,
+                sunshineErrorMessage = null,
+            )
+        }
+        sunshinePairingJob?.cancel()
+        sunshinePairingJob = scope.launch {
+            try {
+                val probe = probeSunshineHost(host).getOrThrow()
+                if (container.stateFlow.value.hostId != hostId || container.stateFlow.value.resolvedEndpoint != endpoint) return@launch
+                val existing = credentialVault.sunshineIdentity(hostId)
+                val identity = existing ?: sunshineGenerateClientIdentity(displayName)
+                val paired = sunshinePairClient(host, pin, identity)
+                if (container.stateFlow.value.hostId != hostId || container.stateFlow.value.resolvedEndpoint != endpoint) return@launch
+                credentialVault.saveSunshineIdentity(hostId, displayName, paired)
+                if (container.stateFlow.value.hostId != hostId ||
+                    container.stateFlow.value.resolvedEndpoint != endpoint ||
+                    sunshinePairingSequence != sequence
+                ) {
+                    return@launch
+                }
+                intent {
+                    if (state.hostId == hostId && state.resolvedEndpoint == endpoint && sunshinePairingSequence == sequence) {
+                        reduce {
+                            state.copy(
+                                sunshineServerInfo = probe,
+                                sunshineIdentityAvailable = true,
+                                sunshineErrorMessage = null,
+                                sunshinePairingPin = null,
+                            )
+                        }
+                    }
+                }
+                if (container.stateFlow.value.sunshineVideoEnabled &&
+                    companionSession &&
+                    sunshinePairingSequence == sequence &&
+                    container.stateFlow.value.hostId == hostId &&
+                    container.stateFlow.value.resolvedEndpoint == endpoint
+                ) {
+                    // The initial connect may have attempted before credentials existed.
+                    sunshineAutoStartSession = null
+                    startSunshineStream(autoStart = true)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                intent {
+                    if (state.hostId == hostId &&
+                        sunshinePairingSequence == sequence
+                    ) {
+                        reduce {
+                            state.copy(
+                                sunshineErrorMessage =
+                                error.message ?: "Sunshine pairing failed.",
+                                sunshinePairingPin = null,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                intent {
+                    if (state.hostId == hostId && sunshinePairingSequence == sequence) {
+                        reduce { state.copy(sunshinePairing = false) }
+                        sunshinePairingJob = null
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelSunshinePairing() {
+        if (sunshinePairingJob?.isCompleted == false) {
+            sunshinePairingJob?.cancel()
+            intent { reduce { state.copy(sunshinePairingPin = null, sunshineErrorMessage = "Stopping the current Sunshine pairing…") } }
+        } else {
+            intent { reduce { state.copy(sunshinePairing = false, sunshinePairingPin = null) } }
+        }
+    }
+
+    fun setSunshineVideoEnabled(enabled: Boolean) {
+        sunshineStartGeneration++
+        intent {
+            reduce { state.copy(sunshineVideoEnabled = enabled) }
+            if (enabled) {
+                sunshineAutoStartSession = null
+                startSunshineStream(autoStart = true)
+            } else {
+                reduce { state.copy(sunshineSelectedCodec = null) }
+                sunshineStreamController.stop()
+            }
+        }
+    }
+
+    fun startSunshineStream() = startSunshineStream(autoStart = false)
+
+    private fun startSunshineStream(autoStart: Boolean) = intent {
+        if (!state.sunshineVideoEnabled || (autoStart && !companionSession)) return@intent
+        val hostId = state.hostId
+        val endpoint = state.resolvedEndpoint
+        val host = sunshineHost(state.resolvedEndpoint)
+        val sessionKey = "$hostId|$endpoint"
+        val phase = sunshineStreamController.state.value.phase
+        if (phase == SunshineStreamPhase.WAITING_FOR_SURFACE ||
+            phase == SunshineStreamPhase.CONNECTING ||
+            phase == SunshineStreamPhase.STREAMING
+        ) {
+            return@intent
+        }
+        if (autoStart) {
+            if (!state.sunshineVideoEnabled || sunshineAutoStartSession == sessionKey) return@intent
+            // Mark before the network probe so duplicate queued intents cannot race it.
+            sunshineAutoStartSession = sessionKey
+        }
+        if (host == null) {
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
+            return@intent
+        }
+        val startGeneration = ++sunshineStartGeneration
+        val identity = credentialVault.sunshineIdentity(state.hostId)
+        if (sunshineStartGeneration != startGeneration || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
+        if (identity.isNullOrBlank()) {
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "Pair Sunshine before starting screen sharing.",
+                )
+            }
+            return@intent
+        }
+        val probe = probeSunshineHost(host).getOrElse { error ->
+            reduce {
+                if (sunshineStartGeneration == startGeneration &&
+                    state.hostId == hostId &&
+                    state.resolvedEndpoint == endpoint
+                ) {
+                    state.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                    )
+                } else {
+                    state
+                }
+            }
+            return@intent
+        }
+        if (sunshineStartGeneration != startGeneration || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
+        if (autoStart && (!state.sunshineVideoEnabled || sunshineAutoStartSession != sessionKey)) return@intent
+        val codec = sunshinePreferredCodec(
+            probe.serverCodecModeSupport,
+            // The stream controller performs the platform decoder check before
+            // opening the connection; keep this set limited to codecs exposed
+            // by the current client decoder ladder.
+            sunshineAvailableCodecs(),
+        )
+        if (codec == null) {
+            reduce {
+                state.copy(
+                    sunshineServerInfo = probe,
+                    sunshineIdentityAvailable = true,
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
+                )
+            }
+            return@intent
+        }
+        reduce {
+            state.copy(
+                sunshineServerInfo = probe,
+                sunshineIdentityAvailable = true,
+                sunshineSelectedCodec = codec.toVideoCodec(),
+                sunshineErrorMessage = null,
+            )
+        }
+        sunshineStreamController.start(SunshineStreamRequest(host = host, identityJson = identity, codec = codec))
+    }
+
+    fun stopSunshineStream() {
+        sunshineStartGeneration++
+        intent {
+            reduce { state.copy(sunshineSelectedCodec = null) }
+            sunshineStreamController.stop()
+        }
+    }
+
+    /** Resume once after app foregrounding; a failed stream gets one explicit lifecycle retry. */
+    fun resumeSunshineStream() {
+        if (!container.stateFlow.value.sunshineVideoEnabled) return
+        sunshineAutoStartSession = null
+        sunshineStartGeneration++
+        startSunshineStream(autoStart = true)
+    }
+
+    private suspend fun probeSunshineHost(host: String): Result<SunshineServerInfo> {
+        val probe = SunshineProbe()
+        return try {
+            probe.probe(SunshineEndpoint(host))
+        } finally {
+            probe.close()
+        }
+    }
+
+    fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY, state.permissions)
+    }
+
+    fun sendTrackpadTap() = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY, state.permissions)
+    }
+
+    fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        val drag =
+            sessionInput.trackpadDragResult(
+                cursorX = state.trackpadCursorX,
+                cursorY = state.trackpadCursorY,
+                deltaX = deltaX,
+                deltaY = deltaY,
+                canvasWidth = canvasWidth,
+                canvasHeight = canvasHeight,
+                frame = frame,
+            ) ?: return@intent
+        val (point, norm) = drag
+        reduce {
+            state.copy(
+                trackpadCursorX = norm.first,
+                trackpadCursorY = norm.second,
+            )
+        }
+        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y), state.permissions)
+    }
+
+    fun togglePointerMode() = viewportController.togglePointerMode()
+
+    fun toggleKeyboardSheet() = intent {
+        val visible = !state.keyboardSheetVisible
+        interactionLogger.action("screen.session", if (visible) "keyboard.open" else "keyboard.close")
+        reduce {
+            state.copy(
+                keyboardSheetVisible = visible,
+                touchBarSheetVisible = if (visible) false else state.touchBarSheetVisible,
+            )
+        }
+    }
+
+    fun closeKeyboardSheet() = intent {
+        reduce { state.copy(keyboardSheetVisible = false) }
+    }
+
+    fun toggleTouchBarSheet() = intent {
+        if (!state.macVncTarget) return@intent
+        val visible = !state.touchBarSheetVisible
+        interactionLogger.action("screen.session", if (visible) "touch_bar.open" else "touch_bar.close")
+        reduce {
+            state.copy(
+                touchBarSheetVisible = visible,
+                keyboardSheetVisible = if (visible) false else state.keyboardSheetVisible,
+            )
+        }
+    }
+
+    fun closeTouchBarSheet() = intent {
+        reduce { state.copy(touchBarSheetVisible = false) }
+    }
+
+    fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode = RemoteTextDeliveryMode.TYPE) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.watchOnlyMode ||
+            text.isEmpty()
+        ) {
+            return@intent
+        }
+        sessionInput
+            .sendText(engine, text, mode, state.permissions)
+            ?.onSuccess {
+                postSideEffect(
+                    SessionSideEffect.ShowToast(
+                        when (mode) {
+                            RemoteTextDeliveryMode.PASTE -> "Pasted to remote"
+                            RemoteTextDeliveryMode.TYPE -> "Sent to remote"
+                        },
+                    ),
+                )
+            }?.onFailure { error ->
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send text"))
+            }
+    }
+
+    fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY, state.permissions)
+    }
+
+    fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY, state.permissions)
+    }
+
+    fun sendAbsoluteDragEnd() = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendAbsoluteDragEnd(engine, state.permissions)
+    }
+
+    fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = frameSink.value ?: return@intent
+        sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY, state.permissions)
+    }
+
+    fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendScroll(engine, deltaX, deltaY, state.permissions)
+    }
+
+    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
+
+    fun resetViewportTransform() = viewportController.resetViewportTransform()
+
+    fun showDisplayPicker() = displayController.showDisplayPicker()
+
+    fun dismissDisplayPicker() = displayController.dismissDisplayPicker()
+
+    fun selectDisplay(index: Int) = displayController.selectDisplay(index)
+
+    fun cycleDisplay() = displayController.cycleDisplay()
+
+    fun syncClipboardToHost(text: String) = intent {
+        engine
+            ?.sendClipboard(ClipboardPayload(text = text))
+            ?.onSuccess {
+                postSideEffect(SessionSideEffect.ShowToast("Pasted to remote clipboard"))
+            }?.onFailure { error ->
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Clipboard failed"))
+            }
+    }
+
+    fun sendFromClipboard() = intent {
+        when (val outcome = sessionRemoteIo.sendClipboardToHost(engine, state.permissions)) {
+            SessionRemoteIo.ClipboardSendOutcome.Empty -> notifyClipboardEmpty()
+            is SessionRemoteIo.ClipboardSendOutcome.TextPaste -> {
+                outcome.result
+                    ?.onSuccess { postSideEffect(SessionSideEffect.ShowToast("Pasted to remote")) }
+                    ?.onFailure { error ->
+                        postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Paste failed"))
+                    }
+            }
+            is SessionRemoteIo.ClipboardSendOutcome.ImageTransfer -> {
+                outcome.result
+                    ?.onSuccess {
+                        postSideEffect(SessionSideEffect.ShowToast("Sending ${outcome.fileName}…"))
+                    }?.onFailure { error ->
+                        postSideEffect(
+                            SessionSideEffect.ShowToast(error.message ?: "Couldn't send photo"),
+                        )
+                    }
+            }
+            SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
+                postSideEffect(
+                    SessionSideEffect.ShowToast("Couldn't prepare that photo for sending"),
+                )
+            }
+        }
+    }
+
+    fun notifyClipboardEmpty() = intent {
+        postSideEffect(
+            SessionSideEffect.ShowToast(
+                "Nothing to send — copy text or a photo on this device first",
+            ),
+        )
+    }
+
+    fun notifyFilePickerUnavailable() = intent {
+        postSideEffect(SessionSideEffect.ShowToast("File transfer isn't available on this device yet"))
+    }
+
+    fun notifyFileStagingFailed() = intent {
+        postSideEffect(SessionSideEffect.ShowToast("Couldn't prepare that file for sending"))
+    }
+
+    fun openRemoteFinder() = finderController.openRemoteFinder()
+
+    fun closeRemoteFinder() = finderController.closeRemoteFinder()
+
+    fun refreshRemoteFinder() = finderController.refreshRemoteFinder()
+
+    fun openRemoteFinderPath(path: String) = finderController.openRemoteFinderPath(path)
+
+    fun remoteFinderNavigateUp() = finderController.remoteFinderNavigateUp()
+
+    fun downloadRemoteFinderFile(entry: RemoteFileEntry) = finderController.downloadRemoteFinderFile(entry)
+
+    fun uploadToRemoteFinderDirectory(localPath: String) = finderController.uploadToRemoteFinderDirectory(localPath)
+
+    fun uploadFile(path: String) = intent {
+        if (path.isBlank()) {
+            postSideEffect(SessionSideEffect.ShowToast("No file selected"))
+            return@intent
+        }
+        val fileName = sessionRemoteIo.fileNameOf(path)
+        sessionRemoteIo
+            .uploadFile(engine, path, state.permissions)
+            ?.onSuccess {
+                postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
+            }?.onFailure { error ->
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
+            }
+    }
+}
+
+/**
+ * User-friendly connection-failure copy. Maps opaque transport / Rust errors to a
+ * small set of actionable messages surfaced via [SessionUiState.errorMessage].
+ */
+internal fun classifyConnectionError(error: Throwable): String {
+    val text = error.message?.lowercase().orEmpty()
+    // Auth/credential failures first — they read like "couldn't connect" but the
+    // fix is the password, not the network.
+    if (text.contains("auth") ||
+        text.contains("password") ||
+        text.contains("credential") ||
+        text.contains("unauthorized") ||
+        text.contains("forbidden")
+    ) {
+        return ConnectionErrorMessages.AUTH_FAILED
+    }
+    return when {
+        text.contains("relay") || text.contains("502") || text.contains("503") || text.contains("504") ->
+            ConnectionErrorMessages.RELAY_ERROR
+        text.contains("timeout") ||
+            text.contains("timed out") ||
+            text.contains("deadline") ||
+            text.contains("expired") ->
+            ConnectionErrorMessages.NETWORK_TIMEOUT
+        text.contains("refused") || text.contains("reset by peer") || text.contains("connection reset") ->
+            ConnectionErrorMessages.CONNECTION_REFUSED
+        text.contains("not found") ||
+            text.contains("no such host") ||
+            text.contains("unknown host") ||
+            text.contains("name resolution") ||
+            text.contains("unable to resolve") ->
+            ConnectionErrorMessages.HOST_NOT_FOUND
+        else -> ConnectionErrorMessages.GENERIC
+    }
+}
+
+private fun sunshineHost(endpoint: String?): String? {
+    val value = endpoint?.trim()?.removePrefix("https://")?.removePrefix("http://")?.substringBefore('/') ?: return null
+    if (value.isBlank()) return null
+    if (value.startsWith('[')) return value.substringBefore(']').removePrefix("[").takeIf { it.isNotBlank() }
+    return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
+}
+
+internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String>): String? {
+    val advertised = buildSet {
+        if ((serverFlags and 0x0001_0000u) != 0u) add("av1")
+        if ((serverFlags and 0x0000_0100u) != 0u) add("hevc")
+        if ((serverFlags and 0x0000_0001u) != 0u) add("h264")
+    }
+    return listOf("av1", "hevc", "h264").firstOrNull { it in advertised && it in decoderCodecs }
+}
+
+private fun String.toVideoCodec(): VideoCodec? = when (lowercase()) {
+    "av1" -> VideoCodec.AV1
+    "vp9" -> VideoCodec.VP9
+    "vp8" -> VideoCodec.VP8
+    "hevc", "h265" -> VideoCodec.H265
+    "h264" -> VideoCodec.H264
+    else -> null
+}
+
+internal object ConnectionErrorMessages {
+    const val HOST_NOT_FOUND = "Host not found — check the address and try again"
+    const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
+    const val AUTH_FAILED = "Authentication failed — check your password"
+    const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
+    const val RELAY_ERROR = "Relay error — the relay server may be down. Try again later."
+    const val GENERIC = "Couldn't connect. Check that the other device is online."
+}

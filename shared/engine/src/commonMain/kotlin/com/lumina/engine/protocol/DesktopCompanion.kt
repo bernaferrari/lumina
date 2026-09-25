@@ -1,0 +1,236 @@
+package com.lumina.engine.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class DesktopCompanionAction(
+    @SerialName("type") val type: String,
+    val target: String? = null,
+    /** Stable client identity used to make a mutation retry-safe across a request timeout. */
+    @SerialName("action_id") val actionId: String? = null,
+    /** Optional host snapshot token; omitted for backward-compatible actions. */
+    val generation: Long? = null,
+    val revision: Long? = null,
+) {
+    val kind: DesktopCompanionActionKind
+        get() = DesktopCompanionActionKind.fromWire(type)
+
+    /** A complete optimistic-concurrency token, when this action carries one. */
+    val revisionToken: DesktopCompanionRevision?
+        get() = DesktopCompanionRevision.fromWire(generation, revision)
+
+    /** Attach a complete snapshot token without changing the wire shape. */
+    fun scopedTo(snapshot: DesktopCompanionSnapshot): DesktopCompanionAction =
+        snapshot.revisionToken?.let(::scopedTo) ?: copy(generation = null, revision = null)
+
+    /** Attach a validated token while retaining the existing flat wire fields. */
+    fun scopedTo(revision: DesktopCompanionRevision): DesktopCompanionAction = copy(
+        generation = revision.generation,
+        revision = revision.revision,
+    )
+}
+
+/**
+ * Complete host desktop state identity used for optimistic action scoping.
+ *
+ * The transport intentionally keeps its existing flat `generation` and
+ * `revision` fields for compatibility. This model prevents callers from
+ * constructing or forwarding only half of the token.
+ */
+data class DesktopCompanionRevision(
+    val generation: Long,
+    val revision: Long,
+) {
+    init {
+        require(generation > 0L && revision > 0L) {
+            "Desktop companion revisions must be positive"
+        }
+    }
+
+    companion object {
+        fun fromWire(generation: Long?, revision: Long?): DesktopCompanionRevision? =
+            if (generation != null && revision != null && generation > 0L && revision > 0L) {
+                DesktopCompanionRevision(generation, revision)
+            } else {
+                null
+            }
+    }
+}
+
+enum class DesktopCompanionActionKind(val wireName: String, val permission: DesktopCompanionPermission) {
+    SNAPSHOT("snapshot", DesktopCompanionPermission.VIEW),
+    FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.VIEW),
+    VIDEO("video", DesktopCompanionPermission.VIEW),
+    WORKSPACE("workspace", DesktopCompanionPermission.INPUT),
+    FOCUS_WINDOW("focus_window", DesktopCompanionPermission.INPUT),
+    MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
+    REORDER_WINDOW("reorder_window", DesktopCompanionPermission.INPUT),
+    RESIZE_WINDOW("resize_window", DesktopCompanionPermission.INPUT),
+    FULLSCREEN_WINDOW("fullscreen_window", DesktopCompanionPermission.INPUT),
+    FLOATING_WINDOW("floating_window", DesktopCompanionPermission.INPUT),
+    PASTE_TEXT("paste_text", DesktopCompanionPermission.INPUT_AND_CLIPBOARD),
+    REMOTE_KEY("remote_key", DesktopCompanionPermission.INPUT),
+    SHORTCUT("shortcut", DesktopCompanionPermission.INPUT),
+    FOCUS_LEFT("focus_left", DesktopCompanionPermission.INPUT),
+    FOCUS_RIGHT("focus_right", DesktopCompanionPermission.INPUT),
+    FOCUS_UP("focus_up", DesktopCompanionPermission.INPUT),
+    FOCUS_DOWN("focus_down", DesktopCompanionPermission.INPUT),
+    WORKSPACE_NEXT("workspace_next", DesktopCompanionPermission.INPUT),
+    WORKSPACE_PREVIOUS("workspace_previous", DesktopCompanionPermission.INPUT),
+    FULLSCREEN("fullscreen", DesktopCompanionPermission.INPUT),
+    FLOATING("floating", DesktopCompanionPermission.INPUT),
+    MENU("menu", DesktopCompanionPermission.SYSTEM),
+    THEME_MENU("theme_menu", DesktopCompanionPermission.THEME),
+    SYSTEM_MENU("system_menu", DesktopCompanionPermission.SYSTEM),
+    SCRATCHPAD("scratchpad", DesktopCompanionPermission.INPUT),
+    THEME("theme", DesktopCompanionPermission.THEME),
+    MENU_ACTION("menu_action", DesktopCompanionPermission.APP_LAUNCH),
+    UNKNOWN("", DesktopCompanionPermission.NONE),
+    ;
+
+    companion object {
+        fun fromWire(value: String): DesktopCompanionActionKind =
+            entries.firstOrNull { it.wireName == value } ?: UNKNOWN
+    }
+}
+
+enum class DesktopCompanionPermission {
+    NONE,
+    VIEW,
+    INPUT,
+    CLIPBOARD,
+    INPUT_AND_CLIPBOARD,
+    FILES,
+    APP_LAUNCH,
+    THEME,
+    SYSTEM,
+    ADMIN,
+}
+
+@Serializable
+enum class DesktopCompanionActionOutcome {
+    @SerialName("accepted") ACCEPTED,
+    @SerialName("running") RUNNING,
+    @SerialName("applied") APPLIED,
+    @SerialName("rejected") REJECTED,
+    @SerialName("failed") FAILED,
+}
+
+@Serializable
+internal data class CompanionWireResponse(
+    @SerialName("request_id") val requestId: String,
+    val snapshot: DesktopCompanionSnapshot? = null,
+    val error: String? = null,
+    val outcome: DesktopCompanionActionOutcome? = null,
+)
+
+/** Reject host responses that would otherwise look like a successful snapshot. */
+internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionSnapshot {
+    error?.let { throw FailedProtocolOperation(it) }
+    when (outcome) {
+        DesktopCompanionActionOutcome.REJECTED ->
+            throw DeniedProtocolOperation("Desktop companion action was rejected")
+        DesktopCompanionActionOutcome.FAILED ->
+            throw FailedProtocolOperation("Desktop companion action failed")
+        else -> Unit
+    }
+    val snapshot = snapshot ?: throw FailedProtocolOperation("Desktop companion returned no snapshot")
+    if (!snapshot.supported) {
+        throw UnsupportedProtocolOperation(
+            snapshot.message ?: "Desktop companion is unsupported by the host",
+        )
+    }
+    return snapshot
+}
+
+@Serializable
+data class DesktopCompanionSnapshot(
+    val schema: Int,
+    val supported: Boolean,
+    val message: String? = null,
+    val theme: DesktopCompanionTheme? = null,
+    val workspaces: List<DesktopCompanionWorkspace> = emptyList(),
+    val windows: List<DesktopCompanionWindow> = emptyList(),
+    val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
+    val menu: List<DesktopCompanionMenuItem> = emptyList(),
+    val operation: DesktopCompanionOperation? = null,
+    val capabilities: List<String> = emptyList(),
+    @SerialName("video_enabled") val videoEnabled: Boolean,
+    @SerialName("focused_preview") val focusedPreview: DesktopCompanionPreview? = null,
+    @SerialName("workspace_viewport") val workspaceViewport: DesktopCompanionViewport? = null,
+    /** Zero is the backward-compatible value supplied by older hosts. */
+    val generation: Long = 0L,
+    /** Zero means the host did not supply a state revision. */
+    val revision: Long = 0L,
+) {
+    /** A complete host token; legacy or malformed partial tokens are treated as absent. */
+    val revisionToken: DesktopCompanionRevision?
+        get() = DesktopCompanionRevision.fromWire(generation, revision)
+}
+
+@Serializable
+data class DesktopCompanionViewport(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+)
+
+@Serializable
+data class DesktopCompanionPreview(
+    val status: String,
+    @SerialName("window_address") val windowAddress: String? = null,
+    val asset: DesktopCompanionAsset? = null,
+)
+
+@Serializable
+data class DesktopCompanionAsset(
+    val kind: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("data_base64") val dataBase64: String,
+    val width: Int,
+    val height: Int,
+    /** Optional content address used to reuse decoded assets across snapshots. */
+    val hash: String? = null,
+    /** Optional host-local source revision used to invalidate a named asset. */
+    val revision: String? = null,
+)
+
+@Serializable
+data class DesktopCompanionTheme(val name: String, val background: String, val foreground: String, val accent: String)
+
+@Serializable
+data class DesktopCompanionWorkspace(val id: Int, val name: String, val active: Boolean, val windows: Int)
+
+@Serializable
+data class DesktopCompanionWindow(
+    val address: String,
+    val title: String,
+    val app: String,
+    @SerialName("workspace_id") val workspaceId: Int,
+    val focused: Boolean,
+    val x: Int? = null,
+    val y: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val floating: Boolean = false,
+    val icon: DesktopCompanionAsset? = null,
+)
+
+@Serializable
+data class DesktopCompanionShortcut(val id: String, val label: String, val shortcut: String)
+
+/** Host-provided hierarchy; folders navigate locally and leaves carry semantic actions. */
+@Serializable
+data class DesktopCompanionMenuItem(
+    val id: String,
+    @SerialName("parent_id") val parentId: String? = null,
+    val label: String,
+    val description: String? = null,
+    val action: DesktopCompanionAction? = null,
+    val icon: DesktopCompanionAsset? = null,
+)
+
+@Serializable
+data class DesktopCompanionOperation(val label: String, val status: String, val message: String? = null)

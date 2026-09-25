@@ -3,7 +3,7 @@ name = "lumina-web-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WebSocket bridge from browsers to LuminaFlex QUIC hosts"
+description = "WebSocket bridge from browsers to Lumina QUIC hosts"
 
 [dependencies]
 anyhow.workspace = true

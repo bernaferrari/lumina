@@ -207,7 +207,7 @@ enum Source {
 #[command(
     name = "lumina-host-agent",
     version = env!("CARGO_PKG_VERSION"),
-    about = "LuminaFlex host agent",
+    about = "Lumina host agent",
     after_help = "For authenticated Linux desktop sharing: lumina-host-agent sharing start\nFor sharing controls and pairing: lumina-host-agent sharing --help\nRaw foreground options below are intended for advanced and development setups."
 )]
 struct Args {
@@ -630,14 +630,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let incoming = dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".luminaflex")
+        .join(".lumina")
         .join("incoming");
     if let Err(error) = set_incoming_directory(&incoming) {
         tracing::warn!("failed to create incoming directory: {error}");
     }
     info!("incoming files directory: {}", incoming.display());
     info!(
-        "LuminaFlex host agent — bind={} codec={:?} fps={} bitrate={}kbps max={}x{} speed={}",
+        "Lumina host agent — bind={} codec={:?} fps={} bitrate={}kbps max={}x{} speed={}",
         args.bind,
         args.codec,
         args.fps,

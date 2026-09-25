@@ -208,10 +208,10 @@ pub fn build_rdpsnd(audio: Arc<Mutex<RdpAudioState>>) -> Rdpsnd {
 
 pub fn build_rdpdr() -> Rdpdr {
     let backend = LuminaRdpdrBackend::new(vec![(1, share_root())]);
-    Rdpdr::new(Box::new(backend), "LuminaFlex".to_owned())
+    Rdpdr::new(Box::new(backend), "Lumina".to_owned())
         .with_drives(Some(vec![(1, "Lumina".to_owned())]))
         // Printer channel stub: announce capability but backend returns NOT_SUPPORTED.
-        .with_printer(2, "LuminaFlex".to_owned())
+        .with_printer(2, "Lumina".to_owned())
 }
 
 pub fn unicode_text_format() -> ClipboardFormat {

@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # RelayDeviceRegistry.kt
-reg = ROOT / "shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/relay/RelayDeviceRegistry.kt"
+reg = ROOT / "shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/relay/RelayDeviceRegistry.kt"
 t = reg.read_text()
 if "pinned: Boolean" not in t.split("RelayDeviceInfo")[1].split(")")[0]:
     t = t.replace(
@@ -73,7 +73,7 @@ private data class RelayDeviceListResponse""",
 reg.write_text(t)
 
 # DefaultConnectivityManager - pin relay hosts to DB
-dcm = ROOT / "shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/DefaultConnectivityManager.kt"
+dcm = ROOT / "shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/DefaultConnectivityManager.kt"
 t = dcm.read_text()
 if "hostRepository.upsertHost" not in t or "pinned" not in t:
     block = """        connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { relayUrl ->
@@ -117,7 +117,7 @@ if "hostRepository.upsertHost" not in t or "pinned" not in t:
 dcm.write_text(t)
 
 # AppConfig
-app = ROOT / "shared/domain/src/commonMain/kotlin/com/luminaflex/domain/model/AppConfig.kt"
+app = ROOT / "shared/domain/src/commonMain/kotlin/com/lumina/domain/model/AppConfig.kt"
 t = app.read_text()
 if "autoReconnectSessions" not in t:
     t = t.replace(

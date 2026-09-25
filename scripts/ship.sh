@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# LuminaFlex quality gate (build + test). The gate NEVER mutates git history.
+# Lumina quality gate (build + test). The gate NEVER mutates git history.
 #
 # Usage:
 #   scripts/ship.sh                  # build + test only; refuses nothing, commits nothing.
@@ -13,7 +13,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 PUBLISH=0
-COMMIT_MESSAGE="LuminaFlex: quality gate publish"
+COMMIT_MESSAGE="Lumina: quality gate publish"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --publish) PUBLISH=1 ;;

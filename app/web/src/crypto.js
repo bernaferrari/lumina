@@ -2,7 +2,7 @@
  * End-to-end encryption for the web viewer.
  *
  * **Password-derived video key (always available):** HKDF-SHA256 with salt
- * "lumina-flex-pw-v1" and info "lumina-flex-v1/video/s2c". Matches
+ * "lumina-pw-v1" and info "lumina-v1/video/s2c". Matches
  * `lumina_crypto::password_video_key` on the Rust host path so the relay
  * (which only stores a scrypt hash) cannot derive the key. **No forward secrecy.**
  *
@@ -13,8 +13,8 @@
  * Record format: 12-byte nonce || ChaCha20-Poly1305 ciphertext+tag.
  */
 
-const PW_SALT = new TextEncoder().encode("lumina-flex-pw-v1");
-const VIDEO_INFO = new TextEncoder().encode("lumina-flex-v1/video/s2c");
+const PW_SALT = new TextEncoder().encode("lumina-pw-v1");
+const VIDEO_INFO = new TextEncoder().encode("lumina-v1/video/s2c");
 
 /**
  * Derive the 32-byte video channel key from the shared device password.

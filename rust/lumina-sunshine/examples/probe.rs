@@ -13,7 +13,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let host = std::env::var("SUNSHINE_HOST")?;
     let pin = std::env::var("SUNSHINE_PIN")?;
-    let identity = Identity::generate("LuminaFlex probe")?;
+    let identity = Identity::generate("Lumina probe")?;
     eprintln!("Waiting for Sunshine PIN confirmation");
     let identity = pair(&host, &pin, identity)?;
     eprintln!("Pairing verified; starting stream");

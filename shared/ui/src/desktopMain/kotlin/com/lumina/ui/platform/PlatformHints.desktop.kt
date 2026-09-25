@@ -1,0 +1,19 @@
+package com.lumina.ui.platform
+
+actual val supportsHostNotificationSetting: Boolean = false
+
+actual val supportsHostMode: Boolean = true
+
+actual val showHostProminentOnHome: Boolean = false
+
+actual val prefersHostInTray: Boolean = true
+
+actual val supportsMdnsDiscovery: Boolean = true
+
+actual val prefersSettingsDialog: Boolean = true
+
+actual val supportsPhoneViewportSetting: Boolean = true
+
+actual val supportsHostAccessPolicies: Boolean = true
+
+actual val interactionLogPlatformId: String = "desktop"

@@ -5,7 +5,7 @@ Pod::Spec.new do |spec|
     spec.source                   = { :http=> ''}
     spec.authors                  = ''
     spec.license                  = ''
-    spec.summary                  = 'LuminaFlex Rust engine bindings'
+    spec.summary                  = 'Lumina Rust engine bindings'
     spec.vendored_frameworks      = 'build/cocoapods/framework/engine.framework'
     spec.libraries                = 'c++'
     spec.ios.deployment_target    = '15.0'

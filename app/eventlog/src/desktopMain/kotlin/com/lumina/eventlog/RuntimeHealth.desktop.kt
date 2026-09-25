@@ -1,0 +1,22 @@
+package com.lumina.eventlog
+
+import java.io.File
+
+actual fun resolveRuntimeHealthPath(): String {
+    val home = System.getProperty("user.home") ?: "."
+    return File(home, ".lumina/runtime-health.json").absolutePath
+}
+
+internal actual fun installRuntimeCrashHook(recorder: RuntimeHealthRecorder) {
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        recorder.recordCrash(throwable.javaClass.simpleName)
+        previous?.uncaughtException(thread, throwable)
+    }
+}
+
+internal actual class RuntimeHealthLock {
+    private val monitor = Any()
+
+    actual fun <T> withLock(block: () -> T): T = synchronized(monitor, block)
+}

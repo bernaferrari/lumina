@@ -1,0 +1,145 @@
+package com.lumina.engine.protocol
+
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+
+class CompanionSnapshotWireTest {
+    @Test fun readsHostSnakeCasePreviewAndAddress() {
+        val snapshot =
+            Json.decodeFromString<DesktopCompanionSnapshot>(
+                """{"schema":1,"supported":true,"video_enabled":false,"focused_preview":{"status":"ready","window_address":"0xabc","asset":{"kind":"visible_window_crop","mime_type":"image/png","data_base64":"AAAA","width":512,"height":288}}}""",
+            )
+        assertEquals("ready", snapshot.focusedPreview?.status)
+        assertEquals("0xabc", snapshot.focusedPreview?.windowAddress)
+        assertEquals(512, snapshot.focusedPreview?.asset?.width)
+    }
+
+    @Test fun assetContentAddressMetadataIsOptionalAndRoundTrips() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false,"focused_preview":{"status":"ready","asset":{"kind":"app_icon","mime_type":"image/png","data_base64":"AQID","width":1,"height":1,"hash":"0123456789abcdef","revision":"mtime:1"}}}""",
+        )
+
+        assertEquals("0123456789abcdef", snapshot.focusedPreview?.asset?.hash)
+        assertEquals("mtime:1", snapshot.focusedPreview?.asset?.revision)
+        val encoded = Json.encodeToString(DesktopCompanionSnapshot.serializer(), snapshot)
+        assert(encoded.contains("\"hash\":\"0123456789abcdef\""))
+        assert(encoded.contains("\"revision\":\"mtime:1\""))
+    }
+
+    @Test fun olderHostWithoutAssetsStillDecodes() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>("""{"schema":1,"supported":true,"video_enabled":false}""")
+        assertNull(snapshot.focusedPreview)
+        assertEquals(0L, snapshot.generation)
+        assertEquals(0L, snapshot.revision)
+    }
+
+    @Test fun actionOutcomeIsOptionalAndUsesTypedSnakeCaseWireValues() {
+        val legacy = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"legacy","error":"old response"}""",
+        )
+        assertNull(legacy.outcome)
+
+        val accepted = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"action-1","outcome":"accepted"}""",
+        )
+        assertEquals(DesktopCompanionActionOutcome.ACCEPTED, accepted.outcome)
+
+        val encoded = Json.encodeToString(CompanionWireResponse.serializer(), accepted)
+        assert(encoded.contains("\"outcome\":\"accepted\""))
+    }
+
+    @Test fun hostRejectionAndFailureNeverLookLikeSuccessfulActions() {
+        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
+        assertFailsWith<DeniedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "rejected",
+                snapshot = snapshot,
+                outcome = DesktopCompanionActionOutcome.REJECTED,
+            ).requireSupportedSnapshot()
+        }
+        assertFailsWith<FailedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "failed",
+                snapshot = snapshot,
+                outcome = DesktopCompanionActionOutcome.FAILED,
+            ).requireSupportedSnapshot()
+        }
+        assertFailsWith<UnsupportedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "unsupported",
+                snapshot = snapshot.copy(supported = false, message = "host does not support companion"),
+                outcome = DesktopCompanionActionOutcome.APPLIED,
+            ).requireSupportedSnapshot()
+        }
+    }
+
+    @Test fun actionKindAndSnapshotTokenRemainTypedWithoutChangingOldWireDefaults() {
+        val old = Json.decodeFromString<DesktopCompanionAction>("""{"type":"workspace","target":"2"}""")
+        assertEquals(DesktopCompanionActionKind.WORKSPACE, old.kind)
+        assertNull(old.generation)
+        assertNull(old.revision)
+
+        val scoped = old.scopedTo(
+            DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = false,
+                generation = 7,
+                revision = 12,
+            ),
+        )
+        assertEquals(7L, scoped.generation)
+        assertEquals(12L, scoped.revision)
+        val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
+        assert(encoded.contains("\"generation\":7"))
+        assert(encoded.contains("\"revision\":12"))
+    }
+
+    @Test fun scopedActionDoesNotInventTokensForLegacySnapshots() {
+        val action = DesktopCompanionAction("focus_window", "0xabc")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false),
+        )
+
+        assertNull(scoped.generation)
+        assertNull(scoped.revision)
+        assertEquals("0xabc", scoped.target)
+    }
+
+    @Test fun actionIdIsOptionalAndSurvivesScoping() {
+        val action = DesktopCompanionAction("focus_window", "0xabc", actionId = "ui-action-9")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, generation = 2, revision = 3),
+        )
+        assertEquals("ui-action-9", scoped.actionId)
+        val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
+        assert(encoded.contains("\"action_id\":\"ui-action-9\""))
+    }
+
+    @Test fun revisionTokenRequiresACompletePositiveWirePair() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false,"generation":7,"revision":12}""",
+        )
+
+        assertEquals(7L, snapshot.revisionToken?.generation)
+        assertEquals(12L, snapshot.revisionToken?.revision)
+        assertNull(DesktopCompanionRevision.fromWire(7L, null))
+        assertNull(DesktopCompanionRevision.fromWire(0L, 12L))
+        assertNull(DesktopCompanionRevision.fromWire(-1L, 12L))
+    }
+
+    @Test fun scopingPartialSnapshotDoesNotEmitAnInvalidToken() {
+        val action = DesktopCompanionAction("focus_window", "0xabc", actionId = "ui-action-10")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, generation = 7),
+        )
+
+        assertEquals("ui-action-10", scoped.actionId)
+        assertNull(scoped.generation)
+        assertNull(scoped.revision)
+        assertNull(scoped.revisionToken)
+    }
+}

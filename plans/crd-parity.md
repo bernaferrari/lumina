@@ -16,7 +16,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 
 ## P0 — UX & copy (no backend required)
 
-| # | CRD expectation | LuminaFlex | Status | Notes |
+| # | CRD expectation | Lumina | Status | Notes |
 |---|-----------------|------------|--------|-------|
 | 0.1 | No CLI in user UI | Web hints referenced `demo-*.sh` | **done** | `app/web/index.html`, `install.html`, extension README |
 | 0.2 | “Connect to your computer” | Home + web aligned | **done** | `HomeWelcomeHeader`, web H1 |

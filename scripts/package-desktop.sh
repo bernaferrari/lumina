@@ -80,7 +80,7 @@ EOF
 chmod +x "$STAGE/share-screen.sh"
 
 cat > "$STAGE/README.txt" <<EOF
-LuminaFlex host bundle
+Lumina host bundle
 ======================
 
 Quick share (LAN):

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LuminaFlex</string>
-    <string name="lumina_remote_input_service_label">LuminaFlex remote input</string>
-    <string name="lumina_remote_input_description">Allows LuminaFlex viewers to control this device while screen sharing is active.</string>
+    <string name="app_name">Lumina</string>
+    <string name="lumina_remote_input_service_label">Lumina remote input</string>
+    <string name="lumina_remote_input_description">Allows Lumina viewers to control this device while screen sharing is active.</string>
 </resources>

@@ -1,6 +1,6 @@
 [package]
 name = "lumina-crypto"
-description = "E2EE crypto primitives for LuminaFlex"
+description = "E2EE crypto primitives for Lumina"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

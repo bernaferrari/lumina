@@ -2,7 +2,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
 }
 
-group = "com.luminaflex"
+group = "com.lumina"
 version = "0.1.0-SNAPSHOT"
 
 // Thin Kotlin wrapper around the Rust lumina-host-agent binary

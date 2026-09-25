@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="host_notification_channel_live">Estado del uso compartido de pantalla</string>
-    <string name="host_notification_channel_live_desc">Estado en vivo mientras LuminaFlex comparte tu pantalla</string>
+    <string name="host_notification_channel_live_desc">Estado en vivo mientras Lumina comparte tu pantalla</string>
     <string name="host_notification_channel_minimal">Uso compartido de pantalla</string>
     <string name="host_notification_channel_minimal_desc">Indicador obligatorio mientras el uso compartido de pantalla esté activo</string>
     <string name="host_notification_title_live">Compartiendo tu pantalla</string>
-    <string name="host_notification_title_minimal">Host de LuminaFlex activo</string>
+    <string name="host_notification_title_minimal">Host de Lumina activo</string>
     <string name="host_notification_waiting">Esperando a un visor…</string>
     <string name="host_notification_connected">Visor conectado</string>
     <string name="host_notification_stop">Dejar de compartir</string>

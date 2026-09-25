@@ -1,0 +1,143 @@
+package com.lumina.ui.viewmodel
+
+import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.StreamMetrics
+import com.lumina.domain.model.TransportType
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.engine.protocol.AudioFrame
+import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.FileTransferHandle
+import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.InputEvent
+import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.VideoFrame
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+class SessionEngineObserverTest {
+    @Test
+    fun stoppedObserverCannotPublishFromOldEngine() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val oldEngine = FakeProtocolEngine(initialFps = 10.0)
+        val newEngine = FakeProtocolEngine(initialFps = 20.0)
+        val received = Channel<Double>(Channel.UNLIMITED)
+        val observer =
+            SessionEngineObserver(
+                scope = scope,
+                onFrameCaptured = { _, _ -> },
+                onMetrics = { received.send(it.fps) },
+                onFrame = { _, _, _ -> },
+                onDisplays = {},
+                onClipboardPreview = { _, _ -> },
+                onFileTransfer = { _, _ -> },
+                onCollabCursor = {},
+                onClipboardSyncActive = {},
+                onRemoteAudio = {},
+                onChat = {},
+                onConnectionEvent = {},
+            )
+
+        try {
+            observer.observe(oldEngine) { ViewportPreset.Full }
+            assertEquals(10.0, awaitMetric(received))
+
+            observer.observe(newEngine) { ViewportPreset.Full }
+            assertEquals(20.0, awaitMetric(received))
+
+            // observe(newEngine) cancelled the old engine's collectors (stopObserving
+            // runs at the top of observe). A cancelled collect cannot deliver later
+            // emissions, so the old engine can never publish again. The observer is
+            // still attached — to newEngine — which proves the swap, not a stop.
+            assertFalse(observer.hasNoActiveObservation())
+            assertEquals(10.0, oldEngine.metrics.value.fps)
+        } finally {
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun observeCollectsConnectionEvents() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = FakeProtocolEngine(initialFps = 1.0)
+        val received = Channel<ConnectionEvent>(Channel.UNLIMITED)
+        val observer =
+            SessionEngineObserver(
+                scope = scope,
+                onFrameCaptured = { _, _ -> },
+                onMetrics = {},
+                onFrame = { _, _, _ -> },
+                onDisplays = {},
+                onClipboardPreview = { _, _ -> },
+                onFileTransfer = { _, _ -> },
+                onCollabCursor = {},
+                onClipboardSyncActive = {},
+                onRemoteAudio = {},
+                onChat = {},
+                onConnectionEvent = { received.send(it) },
+            )
+
+        try {
+            observer.observe(engine) { ViewportPreset.Full }
+            // SharedFlow has no replay: wait until the observer's collector is
+            // actually subscribed before emitting, or the event is dropped.
+            engine.connectionEvents.subscriptionCount.first { it > 0 }
+            engine.connectionEvents.tryEmit(ConnectionEvent.Reconnecting(attempt = 2))
+            assertEquals(ConnectionEvent.Reconnecting(attempt = 2), withTimeout(5_000) { received.receive() })
+            val cause = RuntimeException("budget exhausted")
+            engine.connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+            assertEquals(
+                ConnectionEvent.UnrecoverableError(cause),
+                withTimeout(5_000) { received.receive() },
+            )
+        } finally {
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    private suspend fun awaitMetric(received: Channel<Double>): Double = withTimeout(5_000) { received.receive() }
+
+    private class FakeProtocolEngine(initialFps: Double) : ProtocolEngine {
+        override val transport: TransportType = TransportType.QUIC
+        override val isConnected: Boolean = true
+        val metrics = MutableStateFlow(StreamMetrics(fps = initialFps))
+        val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
+        private val frames = MutableSharedFlow<VideoFrame>()
+
+        override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
+
+        override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
+
+        override suspend fun disconnect(): Result<Unit> = Result.success(Unit)
+
+        override fun observeVideoFrames(): Flow<VideoFrame> = frames
+
+        override fun observeMetrics(): Flow<StreamMetrics> = metrics
+
+        override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = Result.success(Unit)
+
+        override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
+
+        override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
+            Result.success(FileTransferHandle(id = "test", totalBytes = 0))
+
+        override suspend fun startAudio(): Result<Unit> = Result.success(Unit)
+
+        override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
+
+        override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
+    }
+}

@@ -1,4 +1,4 @@
-// Service worker for LuminaFlex web viewer.
+// Service worker for Lumina web viewer.
 //
 // Cache strategy:
 //  - Network-first for the app shell, styles, and source modules

@@ -1,6 +1,6 @@
 [package]
 name = "lumina-host-agent"
-description = "Headless LuminaFlex host agent"
+description = "Headless Lumina host agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

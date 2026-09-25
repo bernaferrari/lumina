@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "manifest_version": "2026-09-19",
-  "product": "LuminaFlex",
+  "product": "Lumina",
   "scope": "Sunshine integration, companion synchronization, and related platform/release evidence",
   "result_values": {
     "verified": "The named scenario was directly exercised or covered by a focused automated test.",
@@ -76,7 +76,7 @@
       "evidence": "The native session validates and bounds encoded audio packets, retains Sunshine's explicit FEC packet class without sending parity bytes to Opus, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android and desktop connections feed decoded PCM through bounded RTP-timestamp-paced jitter buffers with an explicit 20 ms startup audio clock and RTP wrap handling before their platform players. The iOS native Sunshine stream drains the generated pollAudio frames into a bounded AVAudioPlayerNode queue.",
       "limitations": [
         "The captured audio FEC class does not expose a capture-locked parity group geometry in the local protocol structures, so audio parity recovery remains intentionally unsupported; the audio clock is not a shared video/audio host clock; and no physical-device or sustained-playback run is recorded for the iOS path.",
-        "This is separate from LuminaFlex's non-Sunshine audio paths."
+        "This is separate from Lumina's non-Sunshine audio paths."
       ]
     },
     {
