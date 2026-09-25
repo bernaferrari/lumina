@@ -35,6 +35,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ConnectionFormField(
+                autoFocus = true,
                 value = code,
                 onValueChange = { code = it.filter { character -> character in '0'..'9' }.take(6) },
                 modifier = Modifier.fillMaxWidth(),

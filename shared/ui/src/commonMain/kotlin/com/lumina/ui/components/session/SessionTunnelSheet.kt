@@ -55,6 +55,7 @@ internal fun SessionTunnelSheet(
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 ConnectionFormField(
+                    autoFocus = true,
                     value = port,
                     onValueChange = { s -> port = s.filter { it.isDigit() }.take(5) },
                     modifier = Modifier.weight(1f),

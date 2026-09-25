@@ -39,6 +39,7 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     style = MaterialTheme.typography.bodySmall,
                 )
                 ConnectionFormField(
+                    autoFocus = true,
                     value = targetDeviceId,
                     onValueChange = { targetDeviceId = it },
                     label = stringResource(Res.string.ux_transfer_device),

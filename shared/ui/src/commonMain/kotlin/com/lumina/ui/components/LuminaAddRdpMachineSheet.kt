@@ -151,6 +151,7 @@ fun LuminaAddRdpMachineSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ConnectionFormField(
+            autoFocus = true,
             value = host,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
             onSubmit = ::save,

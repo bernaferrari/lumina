@@ -170,6 +170,7 @@ fun HostOnboardingSheet(
                         if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
                             val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
                             ConnectionFormField(
+                                autoFocus = true,
                                 value = relayUrlDraft,
                                 onValueChange = onRelayUrlDraftChange,
                                 label = "Relay address",
