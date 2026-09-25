@@ -158,13 +158,15 @@ internal fun SessionHeaderBar(
 
 @Composable
 private fun SessionHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, selected: Boolean = false) {
-    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-        Icon(
-            icon,
-            contentDescription = label,
-            modifier = Modifier.size(19.dp),
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    com.lumina.ui.components.LuminaTooltip(label) {
+        IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+            Icon(
+                icon,
+                contentDescription = label,
+                modifier = Modifier.size(19.dp),
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -267,7 +269,7 @@ internal fun SessionFloatingToolbar(
                 (state.isVncSession && state.vncSftpAvailable),
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
-            onCycleViewport = { viewModel.cycleViewportPreset() },
+            displayCount = state.displays.size,
             onClipboard = { viewModel.sendFromClipboard() },
             onRemoteFinder = { viewModel.openRemoteFinder() },
             onFileTransfer = pickFile,

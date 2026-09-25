@@ -38,7 +38,7 @@ class SessionDockTest {
             LuminaSessionFloatingToolbar(
                 onDisconnect = { events += "Disconnect" },
                 onToggleCurtain = { events += "Privacy curtain" },
-                onCycleDisplay = {}, onToggleViewport = {}, onCycleViewport = {},
+                onCycleDisplay = {}, onToggleViewport = {},
                 onClipboard = { events += "Paste" }, onRemoteFinder = {},
                 onFileTransfer = { events += "Send file" },
                 clipboardEnabled = false, clipboardDisabledReason = "Clipboard access is not allowed.",
