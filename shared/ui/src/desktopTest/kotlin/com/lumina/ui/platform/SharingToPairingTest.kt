@@ -30,9 +30,9 @@ class SharingToPairingTest {
                     DesktopPairingDialog("100.74.12.5", 4433, onDismiss = { showPairing = false })
                 } else {
                     DesktopSharingPanel(
-                        running = running, nearbyEnabled = true, nearbyStatus = "Discoverable on your network",
-                        tailscaleStatus = "Connected", tailscaleAddress = "100.74.12.5", connectionCode = null, relayStatus = null,
-                        busy = false, error = null, permissionNote = null, accessNote = "Being visible doesn’t grant access.",
+                        running = running, nearbyEnabled = true,
+                        tailscaleAddress = "100.74.12.5", connectionCode = null,
+                        busy = false, error = null, permissionNote = null,
                         onPairDevice = {
                             // The overlay starts sharing first, then shows pairing.
                             running = true
