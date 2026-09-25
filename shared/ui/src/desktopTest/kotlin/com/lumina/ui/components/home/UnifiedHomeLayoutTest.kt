@@ -165,7 +165,7 @@ class UnifiedHomeLayoutTest {
             scene.saveAs("home-error-390-800")
             assertTrue(scene.nodes().any { it.hasText("Couldn’t connect") })
             assertFalse(scene.nodes().any { it.hasText("QUIC handshake timed out") }, "Technical detail is on demand")
-            scene.click("Technical details")
+            scene.click("Details")
             Snapshot.sendApplyNotifications()
             scene.render(System.nanoTime())
             assertTrue(scene.nodes().any { it.hasText("QUIC handshake timed out") })

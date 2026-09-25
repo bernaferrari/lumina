@@ -206,6 +206,7 @@ fun SettingsScreen(
         onDismiss = { confirmRelayRemoval = false },
         title = "Remove connection server?",
         confirmLabel = "Remove",
+        destructive = true,
         onConfirm = {
             relayUrlDraft = ""
             viewModel.clearRelayUrl()
@@ -850,6 +851,7 @@ private fun TrustedDevicesSettings(
             onDismiss = { pendingRemoval = null },
             title = "Remove $hostId?",
             confirmLabel = stringResource(Res.string.remove),
+            destructive = true,
             onConfirm = {
                 onRemoveTrustedHost(hostId)
                 pendingRemoval = null

@@ -43,6 +43,32 @@ fun LuminaConnectionDialog(
     footer: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
+) = LuminaDialogFrame(
+    title = {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+        )
+    },
+    onDismiss = onDismiss, onBack = onBack, busy = busy, scrollKey = scrollKey, fixedHeight = fixedHeight,
+    maxPanelWidth = maxPanelWidth, footer = footer, modifier = modifier, content = content,
+)
+
+/** The one dialog frame: header with back and close, scrollable body, and an optional footer bar. */
+@Composable
+internal fun LuminaDialogFrame(
+    title: @Composable () -> Unit,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    busy: Boolean = false,
+    scrollKey: Any? = null,
+    fixedHeight: Dp? = null,
+    maxPanelWidth: Dp = 520.dp,
+    footer: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     DialogHostConstraints { maxWidth, maxHeight ->
         val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, maxPanelWidth)
@@ -76,13 +102,7 @@ fun LuminaConnectionDialog(
                                 Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(18.dp))
                             }
                         }
-                        Text(
-                            title,
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                        )
+                        Box(Modifier.weight(1f)) { title() }
                         IconButton(onClick = onDismiss, enabled = !busy) {
                             Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp))
                         }

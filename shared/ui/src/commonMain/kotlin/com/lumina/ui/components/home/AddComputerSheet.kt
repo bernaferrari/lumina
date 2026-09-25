@@ -316,29 +316,21 @@ private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
     var copied by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val setupCommand = stringResource(Res.string.ux_setup_command)
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-            .padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                stringResource(Res.string.add_setup_step_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-            )
-            Text(
-                stringResource(Res.string.add_setup_step_body),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    val guide = "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md"
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SetupStep(1, stringResource(Res.string.add_setup_step1_title), stringResource(Res.string.add_setup_step1_body)) {
+            OmarchyTextButton(
+                onClick = { uriHandler.openUri(guide) },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Text(stringResource(Res.string.add_setup_guide), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                Icon(OmarchyHomeIcons.Forward, null, Modifier.padding(start = 4.dp).size(14.dp))
+            }
         }
+        SetupStep(2, stringResource(Res.string.add_setup_step2_title), stringResource(Res.string.add_setup_step2_body))
+        SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body))
     }
-    LuminaDialogText(stringResource(Res.string.add_setup_awake))
     LuminaChoiceGroup {
         if (supportsMdnsDiscovery) {
             LuminaChoiceRow(
@@ -356,26 +348,41 @@ private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
             detail = stringResource(Res.string.add_setup_link_detail),
         )
     }
-    OmarchyTextButton(onClick = { technicalSetup = !technicalSetup }, modifier = Modifier.heightIn(min = 44.dp)) {
-        Text(
-            stringResource(if (technicalSetup) Res.string.ux_hide_technical_setup else Res.string.ux_show_technical_setup),
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-        )
-    }
+    com.lumina.ui.components.settings.SettingsDisclosure(
+        stringResource(if (technicalSetup) Res.string.add_setup_terminal_hide else Res.string.add_setup_terminal),
+        technicalSetup,
+    ) { technicalSetup = !technicalSetup }
     if (technicalSetup) {
-        Text(stringResource(Res.string.ux_setup_beta), style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp))
-        LuminaDialogText(stringResource(Res.string.ux_setup_beta_body))
-        Text(stringResource(Res.string.ux_setup_omarchy), style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp))
         LuminaDialogText(stringResource(Res.string.ux_setup_omarchy_body))
         SelectionContainer { MonoBlock(setupCommand) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OmarchyOutlinedButton(onClick = {
-                writeClipboardText(setupCommand)
-                copied = true
-            }) { Text(stringResource(if (copied) Res.string.ux_copied else Res.string.ux_copy_command)) }
-            OmarchyTextButton(onClick = {
-                uriHandler.openUri("https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md")
-            }) { Text(stringResource(Res.string.ux_host_guide)) }
+        OmarchyOutlinedButton(onClick = {
+            writeClipboardText(setupCommand)
+            copied = true
+        }) { Text(stringResource(if (copied) Res.string.ux_copied else Res.string.ux_copy_command)) }
+    }
+}
+
+/** A numbered step: plain text, never styled like a button. */
+@Composable
+private fun SetupStep(number: Int, title: String, body: String, action: (@Composable () -> Unit)? = null) {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(
+            number.toString(),
+            Modifier.size(22.dp)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                .padding(top = 2.dp),
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+            Text(
+                body,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            action?.invoke()
         }
     }
 }

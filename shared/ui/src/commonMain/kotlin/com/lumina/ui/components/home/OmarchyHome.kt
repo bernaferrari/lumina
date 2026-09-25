@@ -2,6 +2,7 @@ package com.lumina.ui.components.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,7 +115,13 @@ internal fun OmarchyHome(
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (error != null) {
-            item(key = "error") { ConnectionIssue(error, onDismissError, Modifier.padding(bottom = 20.dp)) }
+            item(key = "error") {
+                ConnectionIssue(
+                    error,
+                    onDismissError,
+                    Modifier.padding(bottom = 20.dp).then(if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier),
+                )
+            }
         }
         if (isEmpty) {
             item(key = "empty") { EmptyHome(onAdd = onAdd, onSetup = onSetup) }
@@ -289,38 +296,50 @@ private fun EmptyHome(onAdd: () -> Unit, onSetup: () -> Unit) {
     }
 }
 
+/** A quiet notice: neutral surface, a thin error accent, one line, and details on demand. */
 @Composable
 private fun ConnectionIssue(error: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     var details by remember(error) { mutableStateOf(false) }
-    Column(
+    val colors = MaterialTheme.colorScheme
+    Row(
         modifier.fillMaxWidth()
             .clip(HomeGroupShape)
-            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.18f))
-            .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), HomeGroupShape)
-            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+            .background(colors.surfaceContainerLow.copy(alpha = 0.7f))
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), HomeGroupShape)
+            .height(IntrinsicSize.Min),
     ) {
-        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(18.dp), tint = MaterialTheme.colorScheme.error)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(Res.string.ux_connection_issue), style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp))
+        Box(Modifier.width(2.dp).fillMaxHeight().background(colors.error))
+        Row(
+            Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(OmarchyHomeIcons.Warning, null, Modifier.size(16.dp), tint = colors.error)
+            Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    stringResource(Res.string.ux_connection_help),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    stringResource(Res.string.ux_connection_issue),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
                 )
-                if (details) {
-                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(
+                    if (details) error else stringResource(Res.string.ux_connection_help),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        letterSpacing = 0.sp,
+                        fontFamily = if (details) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+                    ),
+                    color = colors.onSurfaceVariant,
+                )
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.dismiss), Modifier.size(16.dp))
-            }
-        }
-        OmarchyTextButton(onClick = { details = !details }, modifier = Modifier.padding(start = 18.dp)) {
             Text(
-                stringResource(if (details) Res.string.ux_hide_details else Res.string.ux_details),
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+                stringResource(if (details) Res.string.ux_hide_details else Res.string.ux_details_short),
+                Modifier.clip(HomeGroupShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { details = !details }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = colors.primary,
             )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.dismiss), Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+            }
         }
     }
 }

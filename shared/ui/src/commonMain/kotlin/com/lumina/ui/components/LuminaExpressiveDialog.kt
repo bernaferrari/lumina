@@ -20,6 +20,7 @@ fun LuminaExpressiveDialog(
     confirmLabel: String = "OK",
     dismissLabel: String? = "Cancel",
     confirmEnabled: Boolean = true,
+    destructive: Boolean = false,
     onConfirm: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -59,6 +60,15 @@ fun LuminaExpressiveDialog(
                     enabled = confirmEnabled && !handled,
                     shape = RoundedCornerShape(4.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
+                    // Irreversible actions read as such: an error-colored confirm, never the accent.
+                    colors = if (destructive) {
+                        androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                            contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onError,
+                        )
+                    } else {
+                        androidx.compose.material3.ButtonDefaults.buttonColors()
+                    },
                 ) {
                     Text(confirmLabel)
                 }
