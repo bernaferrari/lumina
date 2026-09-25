@@ -235,6 +235,7 @@ internal fun SessionTopOverlay(
     diagnosticReport: SessionDiagnosticReport? = null,
     onDiagnosticRetry: (() -> Unit)? = null,
     onDiagnosticReconnect: (() -> Unit)? = null,
+    headerTools: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var detailsVisible by remember { mutableStateOf(false) }
@@ -253,6 +254,7 @@ internal fun SessionTopOverlay(
             companionMode = state.companionMode,
             companionDeckVisible = state.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
+            tools = headerTools,
         )
 
         if ((state.watchOnlyMode || state.curtainMode) &&

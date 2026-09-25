@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +61,9 @@ private data class SessionOverflowAction(
     val group: SessionToolGroup = SessionToolGroup.Advanced,
     val destructive: Boolean = false,
 )
+
+/** Where session tools live: a bottom dock on touch devices, the header on desktop. */
+enum class SessionToolbarPlacement { Dock, Header }
 
 /** Compact Omarchy session dock; secondary tools share one permission-aware menu. */
 @Composable
@@ -123,6 +127,7 @@ fun LuminaSessionFloatingToolbar(
     onToggleVpn: () -> Unit = {},
     vpnActive: Boolean = false,
     developerMode: Boolean = false,
+    placement: SessionToolbarPlacement = SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -132,7 +137,10 @@ fun LuminaSessionFloatingToolbar(
         buildList {
             // Input
             add(SessionOverflowAction(if (watchOnlyMode) "Enable control" else "View only", icons.Eye, watchOnlyMode, onToggleWatchOnly, group = SessionToolGroup.Input))
-            add(SessionOverflowAction(pointerMode.label, icons.Pointer, pointerMode == RemotePointerMode.TRACKPAD, onTogglePointerMode, group = SessionToolGroup.Input))
+            // Pointer mode only changes how touch drives the cursor.
+            if (com.lumina.ui.platform.prefersOnScreenKeyboard) {
+                add(SessionOverflowAction("Trackpad pointer", icons.Pointer, pointerMode == RemotePointerMode.TRACKPAD, onTogglePointerMode, group = SessionToolGroup.Input))
+            }
             if (keyboardSupported) {
                 add(SessionOverflowAction("Keyboard", icons.Keyboard, keyboardVisible, onToggleKeyboard ?: {}, keyboardEnabled, keyboardDisabledReason, SessionToolGroup.Input))
             }
@@ -147,12 +155,12 @@ fun LuminaSessionFloatingToolbar(
             if (curtainSupported) add(SessionOverflowAction("Privacy curtain", icons.Curtain, curtainEnabled, onToggleCurtain, group = SessionToolGroup.Screen))
             add(SessionOverflowAction("Screenshot", icons.Camera, onClick = onScreenshot, enabled = screenshotEnabled, disabledReason = screenshotDisabledReason, group = SessionToolGroup.Screen))
             if (recordingSupported && onToggleRecording != null) {
-                add(SessionOverflowAction(if (recordingEnabled) "Stop recording" else "Record session", icons.Record, recordingEnabled, onToggleRecording, group = SessionToolGroup.Screen))
+                add(SessionOverflowAction("Record session", icons.Record, recordingEnabled, onToggleRecording, group = SessionToolGroup.Screen))
             }
             if (audioSupported) {
-                add(SessionOverflowAction(if (audioEnabled) "Sound on" else "Sound off", if (audioEnabled) icons.Volume else icons.Mute, audioEnabled, onToggleAudio, group = SessionToolGroup.Screen))
+                add(SessionOverflowAction("Sound", if (audioEnabled) icons.Volume else icons.Mute, audioEnabled, onToggleAudio, group = SessionToolGroup.Screen))
             }
-            add(SessionOverflowAction(if (annotationMode) "Stop drawing" else "Whiteboard", icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
+            add(SessionOverflowAction("Whiteboard", icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
             // Files and sharing
             add(SessionOverflowAction(fileTransferLabel, icons.Upload, onClick = onFileTransfer, enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason, group = SessionToolGroup.Files))
             add(SessionOverflowAction("Remote files", icons.Folder, onClick = onRemoteFinder, enabled = remoteFinderEnabled, disabledReason = remoteFinderDisabledReason, group = SessionToolGroup.Files))
@@ -164,13 +172,24 @@ fun LuminaSessionFloatingToolbar(
             if (onTransferSession != null) add(SessionOverflowAction("Transfer session", icons.Send, onClick = onTransferSession, group = SessionToolGroup.Advanced))
             if (developerMode) {
                 add(SessionOverflowAction("Tunnels", icons.Key, onClick = onTunnels, group = SessionToolGroup.Advanced))
-                add(SessionOverflowAction(if (vpnActive) "VPN tunnel on" else "VPN tunnel", icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
+                add(SessionOverflowAction("VPN tunnel", icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
             }
             if (powerActionsSupported) add(SessionOverflowAction("Power", icons.Bolt, onClick = onPower, group = SessionToolGroup.Advanced))
             // End
             add(SessionOverflowAction("Disconnect", icons.Power, onClick = onDisconnect, group = SessionToolGroup.End, destructive = true))
         }
 
+    if (placement == SessionToolbarPlacement.Header) {
+        // Desktop: tools sit in the title bar so the remote screen keeps the whole window.
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            SessionHeaderTool(clipboardLabel, icons.Paste, onClipboard, enabled = clipboardEnabled, disabledReason = clipboardDisabledReason)
+            SessionHeaderTool(fileTransferLabel, icons.Upload, onFileTransfer, enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason)
+            SessionHeaderTool("Screenshot", icons.Camera, onScreenshot, enabled = screenshotEnabled, disabledReason = screenshotDisabledReason, showLabel = false)
+            SessionHeaderTool("More", icons.More, { overflowOpen = true }, selected = overflowOpen)
+        }
+        if (overflowOpen) SessionToolsPanel(overflowActions, onDismiss = { overflowOpen = false })
+        return
+    }
     BoxWithConstraints(modifier.widthIn(max = 520.dp).fillMaxWidth()) {
     // Wide docks put icon and label side by side; narrow ones stack them.
     val inline = maxWidth >= 440.dp
@@ -244,60 +263,87 @@ fun LuminaSessionFloatingToolbar(
 /** "More": every session tool, grouped, in the shared dialog frame. Disconnect sits apart at the end. */
 @Composable
 private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: () -> Unit) {
-    LuminaConnectionDialog(title = "Session", onDismiss = onDismiss, maxPanelWidth = 440.dp) {
-        actions.groupBy { it.group }.toSortedMap().forEach { (group, items) ->
-            if (group.title.isNotEmpty()) {
-                Text(
-                    group.title.uppercase(),
-                    Modifier.padding(start = 2.dp, top = 2.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            LuminaChoiceGroup {
-                items.forEachIndexed { index, action ->
-                    if (index > 0) LuminaChoiceDivider()
-                    val tint = when {
-                        action.destructive -> MaterialTheme.colorScheme.error
-                        action.selected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val groups = actions.groupBy { it.group }.toSortedMap().toList()
+    DialogHostConstraints { hostWidth, _ ->
+        val twoColumns = hostWidth >= 760.dp
+        LuminaConnectionDialog(title = "Session", onDismiss = onDismiss, maxPanelWidth = if (twoColumns) 720.dp else 440.dp) {
+            if (twoColumns) {
+                // Each group goes to the shorter column so the panel fits without scrolling.
+                val left = mutableListOf<Pair<SessionToolGroup, List<SessionOverflowAction>>>()
+                val right = mutableListOf<Pair<SessionToolGroup, List<SessionOverflowAction>>>()
+                var leftRows = 0
+                var rightRows = 0
+                groups.forEach { entry ->
+                    val rows = entry.second.size + 1
+                    if (leftRows <= rightRows) {
+                        left += entry
+                        leftRows += rows
+                    } else {
+                        right += entry
+                        rightRows += rows
                     }
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .clickable(enabled = action.enabled, role = Role.Button) {
-                                onDismiss()
-                                action.onClick()
-                            }
-                            .semantics {
-                                if (action.selected) stateDescription = "On"
-                                if (!action.enabled) action.disabledReason?.let { stateDescription = "Unavailable: $it" }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Icon(action.icon, null, Modifier.size(18.dp), tint = if (action.enabled) tint else tint.copy(alpha = 0.4f))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                action.label,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                color = when {
-                                    !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                                    action.destructive -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                },
-                            )
-                            if (!action.enabled && action.disabledReason != null) {
-                                Text(
-                                    action.disabledReason,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { left.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) } }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { right.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) } }
+                }
+            } else {
+                groups.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionToolGroupSection(group: SessionToolGroup, items: List<SessionOverflowAction>, onDismiss: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (group.title.isNotEmpty()) {
+            Text(
+                group.title.uppercase(),
+                Modifier.padding(start = 2.dp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LuminaChoiceGroup {
+            items.forEachIndexed { index, action ->
+                if (index > 0) LuminaChoiceDivider()
+                val tint = when {
+                    action.destructive -> MaterialTheme.colorScheme.error
+                    action.selected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        .clickable(enabled = action.enabled, role = Role.Button) {
+                            onDismiss()
+                            action.onClick()
                         }
-                        if (action.selected) {
-                            Text("On", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.primary)
+                        .semantics {
+                            if (action.selected) stateDescription = "On"
+                            if (!action.enabled) action.disabledReason?.let { stateDescription = "Unavailable: $it" }
                         }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(action.icon, null, Modifier.size(17.dp), tint = if (action.enabled) tint else tint.copy(alpha = 0.4f))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            action.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                            color = when {
+                                !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                action.destructive -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        if (!action.enabled && action.disabledReason != null) {
+                            Text(action.disabledReason, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (action.selected) {
+                        Text("On", style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -346,5 +392,38 @@ private fun SessionDockAction(
                 text()
             }
         }
+    }
+}
+
+/** A title-bar tool: icon with a short label, quiet until hovered. */
+@Composable
+private fun SessionHeaderTool(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    disabledReason: String? = null,
+    selected: Boolean = false,
+    showLabel: Boolean = true,
+) {
+    val tint = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(3.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics {
+                if (!showLabel) contentDescription = label
+                if (!enabled) disabledReason?.let { stateDescription = "Unavailable: $it" }
+            }
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = tint)
+        if (showLabel) Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal), color = tint, maxLines = 1)
     }
 }
