@@ -66,6 +66,194 @@ const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
+/// After how many consecutive failures the capture worker reports the video
+/// service as stopped with a reason (it keeps retrying regardless).
+const CAPTURE_FAILURE_REPORT_AT: u32 = 5;
+
+/// Honest readiness of the shared capture/encode worker, published in the
+/// sharing state file (state.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoServiceState {
+    /// Worker started; capture or encoder not yet proven.
+    Initializing,
+    /// Capture pipeline and encoder are open and frames flow.
+    Ready,
+    /// Worker stopped (open/encoder failure or panic) with a reason.
+    Failed,
+}
+
+impl VideoServiceState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Initializing => "initializing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VideoServiceStatus {
+    state: VideoServiceState,
+    reason: Option<String>,
+}
+
+impl VideoServiceStatus {
+    fn is_ready(&self) -> bool {
+        matches!(self.state, VideoServiceState::Ready)
+    }
+    fn initializing() -> Self {
+        Self {
+            state: VideoServiceState::Initializing,
+            reason: None,
+        }
+    }
+
+    fn ready() -> Self {
+        Self {
+            state: VideoServiceState::Ready,
+            reason: None,
+        }
+    }
+
+    fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            state: VideoServiceState::Failed,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+/// Atomic writer of the sharing state file (state.json).
+///
+/// The file is rewritten (private temp file + rename, same as startup) only
+/// when the video status changes, so consumers that poll it never observe a
+/// torn write and never miss a transition. `videoState` reports the honest
+/// capture/encode readiness instead of implying the whole service is sharing
+/// before the first frame could flow.
+#[derive(Clone)]
+struct SharingState {
+    inner: Arc<SharingStateInner>,
+}
+
+struct SharingStateInner {
+    path: Option<PathBuf>,
+    /// Static fields captured once at startup: nearbyReady, pid, port,
+    /// fingerprint. Kept for compatibility with existing consumers.
+    base: serde_json::Value,
+    video: Mutex<VideoServiceStatus>,
+}
+
+impl SharingState {
+    fn new(path: Option<PathBuf>, base: serde_json::Value) -> Self {
+        let state = Self {
+            inner: Arc::new(SharingStateInner {
+                path,
+                base,
+                video: Mutex::new(VideoServiceStatus::initializing()),
+            }),
+        };
+        state.publish();
+        state
+    }
+
+    /// Whether video should be offered to newly admitted sessions. Video is
+    /// offered while the worker is still initializing (subscribers simply
+    /// wait for the first frame) and withheld once it has failed, leaving
+    /// control-only sessions.
+    fn video_offered(&self) -> bool {
+        self.inner.video.lock().state != VideoServiceState::Failed
+    }
+
+    /// True once the capture/encode worker has proven readiness (test-facing).
+    fn video_ready(&self) -> bool {
+        self.inner.video.lock().is_ready()
+    }
+
+    /// Update the video status and republish the state file on change.
+    fn set_video(&self, next: VideoServiceStatus) {
+        {
+            let mut video = self.inner.video.lock();
+            if *video == next {
+                return;
+            }
+            *video = next;
+        }
+        self.publish();
+    }
+
+    fn publish(&self) {
+        let Some(path) = &self.inner.path else {
+            return;
+        };
+        let mut document = self.inner.base.clone();
+        {
+            let video = self.inner.video.lock();
+            document["serviceRunning"] = serde_json::Value::Bool(true);
+            document["controlReady"] = serde_json::Value::Bool(true);
+            document["videoState"] = serde_json::Value::String(video.state.as_str().to_owned());
+            if let Some(reason) = &video.reason {
+                document["videoFailReason"] = serde_json::Value::String(reason.clone());
+            }
+        }
+        let bytes = match serde_json::to_vec(&document) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                warn!("failed to encode sharing state: {error}");
+                return;
+            }
+        };
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        if let Err(error) = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path))
+        {
+            warn!("failed to update sharing state {}: {error}", path.display());
+        }
+    }
+}
+
+/// Repeated failures to open the requested display never re-target another
+/// output: the worker keeps retrying the SAME output identity and only an
+/// explicit viewer selection re-targets. Past the threshold, the video
+/// service is reported stopped with the underlying error.
+fn capture_open_failure_status(
+    failures: u32,
+    display: usize,
+    error: &str,
+) -> Option<VideoServiceStatus> {
+    (failures >= CAPTURE_FAILURE_REPORT_AT).then(|| {
+        VideoServiceStatus::failed(format!(
+            "selected display unavailable (display {display}: {error})"
+        ))
+    })
+}
+
+/// Map a capture worker termination to the published video status. The
+/// encode loop never returns normally, so any exit — clean return, startup
+/// error, or panic caught at the thread boundary — means video is down
+/// while control-only sessions keep working.
+fn capture_worker_exit_status(
+    outcome: std::thread::Result<Result<(), String>>,
+) -> VideoServiceStatus {
+    match outcome {
+        Ok(Ok(())) => VideoServiceStatus::failed("capture worker exited unexpectedly"),
+        Ok(Err(reason)) => VideoServiceStatus::failed(reason),
+        Err(payload) => VideoServiceStatus::failed(format!(
+            "capture worker panicked: {}",
+            panic_message(payload.as_ref())
+        )),
+    }
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_owned()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StaticCaptureAction {
     Encode,
@@ -117,21 +305,6 @@ fn generate_device_credential() -> anyhow::Result<String> {
     // exposing a private key. The public encoding is used only as a high
     // entropy opaque access credential and is stored in the private trust file.
     Ok(KeyPair::generate()?.public_key_base64())
-}
-
-fn permissions_for_scopes(scopes: &[String]) -> control::HostPermissions {
-    control::HostPermissions {
-        view: scopes.iter().any(|scope| scope == "view"),
-        input: scopes.iter().any(|scope| scope == "input"),
-        clipboard: scopes.iter().any(|scope| scope == "clipboard"),
-        files: scopes
-            .iter()
-            .any(|scope| matches!(scope.as_str(), "file_transfer" | "files" | "file_access")),
-        app_launch: scopes.iter().any(|scope| scope == "app_launch"),
-        theme: scopes.iter().any(|scope| scope == "theme"),
-        system: scopes.iter().any(|scope| scope == "system"),
-        admin: scopes.iter().any(|scope| scope == "admin"),
-    }
 }
 
 /// Monotonic-ish wall-clock milliseconds since UNIX epoch. Used for session
@@ -702,10 +875,12 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .map(String::into_bytes)
         .unwrap_or_default();
-    let trusted_credentials = {
-        let active = device_trust.active_credentials();
-        let trust_store_is_unconfigured = device_trust.list().next().is_none();
-        if active.is_empty() && trust_store_is_unconfigured {
+    // Trust is consulted LIVE, not from this startup snapshot: the revoke
+    // CLI runs as a separate process and only edits the store file, so both
+    // admission and authenticated sessions re-read it through LiveTrustState.
+    let anonymous_seed = {
+        let unconfigured = device_trust.list().next().is_none();
+        (unconfigured && device_trust.active_credentials().is_empty()).then(|| {
             // Preserve explicit development/ECDHE-only mode when no password
             // was configured. A configured trust store never falls back to it.
             let mut scopes = vec![
@@ -719,15 +894,17 @@ async fn main() -> anyhow::Result<()> {
                 // existing explicit host flags remain its authority boundary.
                 scopes.push("admin".into());
             }
-            vec![TrustedCredential {
+            TrustedCredential {
                 device_id: "anonymous".to_owned(),
                 credential: Vec::new(),
                 scopes,
-            }]
-        } else {
-            active
-        }
+            }
+        })
     };
+    let live_trust = Arc::new(trust_store::LiveTrustState::new(
+        device_trust,
+        anonymous_seed,
+    ));
 
     let quic_server = QuicServer::new_with_identity(
         QuicConfig {
@@ -772,19 +949,19 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
-    if let Some(path) = &args.sharing_state {
-        // Write atomically (private temp file in the same directory, then
-        // rename) so a reader that polls state.json never observes a torn
-        // or partially-written snapshot.
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec(
-                &serde_json::json!({"nearbyReady": _nearby.is_some(), "pid": std::process::id(), "port": quic_server.local_addr()?.port(), "fingerprint": fingerprint}),
-            )?,
-        )?;
-        std::fs::rename(&tmp, path)?;
-    }
+    // Sharing state (state.json) publishes honest readiness: the service is
+    // running and control is ready, while videoState tracks the capture and
+    // encode worker separately (initializing → ready | failed+reason).
+    // Publishing rewrites the file atomically only on status changes.
+    let sharing_state = SharingState::new(
+        args.sharing_state.clone(),
+        serde_json::json!({
+            "nearbyReady": _nearby.is_some(),
+            "pid": std::process::id(),
+            "port": quic_server.local_addr()?.port(),
+            "fingerprint": fingerprint,
+        }),
+    );
 
     let stream_config = Arc::new(StreamRuntimeConfig::new(
         args.max_width,
@@ -821,19 +998,44 @@ async fn main() -> anyhow::Result<()> {
             &packet_tx,
             &e2ee_credential,
         );
-        std::thread::spawn(move || {
-            run_capture_encode_loop(
-                capture_display,
-                capture_stream_config,
-                capture_packet_tx,
-                capture_speed,
-                capture_codec,
-                capture_source,
-                capture_camera_index,
-            );
-        });
+        let capture_state = sharing_state.clone();
+        let supervision_state = sharing_state.clone();
+        let worker = std::thread::Builder::new()
+            .name("lumina-capture-encode".into())
+            .spawn(move || {
+                // Supervise the worker: the encode loop never returns
+                // normally, so a caught panic or a startup error marks
+                // video failed (with its reason) instead of silently
+                // killing the thread. Control-only sessions keep working.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    run_capture_encode_loop(
+                        capture_display,
+                        capture_stream_config,
+                        capture_packet_tx,
+                        capture_speed,
+                        capture_codec,
+                        capture_source,
+                        capture_camera_index,
+                        capture_state.clone(),
+                    )
+                }));
+                let status = capture_worker_exit_status(outcome);
+                warn!(
+                    "capture/encode worker stopped: {}",
+                    status.reason.as_deref().unwrap_or("unknown")
+                );
+                supervision_state.set_video(status);
+            });
+        if let Err(error) = worker {
+            let reason = format!("failed to start capture worker: {error}");
+            warn!("{reason}");
+            sharing_state.set_video(VideoServiceStatus::failed(reason));
+        }
         info!("shared capture encoder started");
     } else {
+        sharing_state.set_video(VideoServiceStatus::failed(
+            "companion-only host: Sunshine owns screen sharing; this agent publishes no video",
+        ));
         info!("companion-only host: Sunshine owns screen sharing; no capture or encoder started");
     }
 
@@ -898,20 +1100,15 @@ async fn main() -> anyhow::Result<()> {
         };
         let display_index = display_index.clone();
         let stream_config = stream_config.clone();
-        // Pairing/revocation is managed by a separate CLI process. Re-read the
-        // private trust store at admission so changes apply without dropping viewers.
-        let trusted_credentials = if args.trust_store.exists() {
-            match DeviceTrustStore::load_or_migrate(&args.trust_store, &_host_cert, None) {
-                Ok(store) => store.active_credentials(),
-                Err(error) => {
-                    warn!("Cannot read device trust: {error}");
-                    connection.close(0, b"device trust unavailable");
-                    continue;
-                }
-            }
-        } else {
-            trusted_credentials.clone()
-        };
+        // Pairing/revocation is managed by a separate CLI process. Refresh
+        // the live trust view at admission so new handshakes consult the
+        // CURRENT store: a revoked device fails immediately.
+        if let Err(error) = live_trust.refresh() {
+            warn!("Cannot read device trust: {error}");
+            connection.close(0, b"device trust unavailable");
+            continue;
+        }
+        let session_live_trust = live_trust.clone();
         let packet_tx = packet_tx.clone();
         let audio_tx = audio_tx.clone();
         let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
@@ -919,7 +1116,10 @@ async fn main() -> anyhow::Result<()> {
         let allow_power_actions = args.allow_power_actions;
         let enable_vpn = args.enable_vpn;
         let allow_tunnels = args.allow_tunnels;
-        let video_available = !args.companion_only;
+        // Honest capability advertising: video is offered while the worker is
+        // initializing or ready, and withheld once it has failed so control
+        // remains available without pretending to stream.
+        let video_available = !args.companion_only && sharing_state.video_offered();
         direct_sessions.spawn(async move {
         let _slot = slot;
         let session_id = next_session_id();
@@ -948,7 +1148,7 @@ async fn main() -> anyhow::Result<()> {
                 connection,
                 display_index.clone(),
                 stream_config.clone(),
-                trusted_credentials.clone(),
+                session_live_trust.clone(),
                 session_id.clone(),
                 power_action::DisconnectPowerAction::None,
                 packet_tx.clone(),
@@ -988,7 +1188,7 @@ async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
-    trusted_credentials: Vec<TrustedCredential>,
+    live_trust: Arc<trust_store::LiveTrustState>,
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
@@ -1019,31 +1219,59 @@ async fn stream_to_client(
             })??;
     // E2EE handshake (host side). Control and tunnel traffic remain unavailable
     // until the viewer proves the session credential and control crypto is on.
+    let trusted_credentials = live_trust.active_credentials();
     let credential_candidates: Vec<(String, Vec<u8>)> = trusted_credentials
         .iter()
         .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
         .collect();
-    let (video_key, permissions) = match lumina_transport::server_handshake_io_with_credentials(
-        &mut control_stream,
-        &credential_candidates,
-    )
-    .await
-    {
-        Ok(authenticated) => {
-            audit::record_auth_attempt(&session_id, true);
-            let permissions = trusted_credentials
-                .iter()
-                .find(|credential| credential.device_id == authenticated.credential_id)
-                .map(|credential| permissions_for_scopes(&credential.scopes))
-                .unwrap_or(fallback_permissions);
-            (authenticated.secret.key(LABEL_VIDEO_S2C), permissions)
-        }
-        Err(error) => {
-            warn!("viewer E2EE handshake failed: {error}");
-            audit::record_auth_attempt(&session_id, false);
-            return Err(error);
-        }
-    };
+    let (video_key, permissions, credential_id) =
+        match lumina_transport::server_handshake_io_with_credentials(
+            &mut control_stream,
+            &credential_candidates,
+        )
+        .await
+        {
+            Ok(authenticated) => {
+                audit::record_auth_attempt(&session_id, true);
+                // Session permissions are ALWAYS the intersection of the
+                // host's own policy (CLI flags), the paired device's scopes,
+                // and current host capabilities: a device grant can never
+                // widen a host restriction. `permissions_for_scopes` is
+                // private to control.rs, so this is the only scope→session
+                // permission path in the binary.
+                let capabilities = control::HostPermissions {
+                    view: true,
+                    input: true,
+                    clipboard: true,
+                    files: true,
+                    app_launch: true,
+                    theme: true,
+                    system: true,
+                    admin: true,
+                };
+                let permissions = trusted_credentials
+                    .iter()
+                    .find(|credential| credential.device_id == authenticated.credential_id)
+                    .map(|credential| {
+                        control::effective_permissions(
+                            &fallback_permissions,
+                            &credential.scopes,
+                            &capabilities,
+                        )
+                    })
+                    .unwrap_or(fallback_permissions);
+                (
+                    authenticated.secret.key(LABEL_VIDEO_S2C),
+                    permissions,
+                    authenticated.credential_id,
+                )
+            }
+            Err(error) => {
+                warn!("viewer E2EE handshake failed: {error}");
+                audit::record_auth_attempt(&session_id, false);
+                return Err(error);
+            }
+        };
     let video_enabled = lumina_transport::session_intent::server_with_media_policy(
         &mut control_stream,
         video_available && permissions.view,
@@ -1112,6 +1340,14 @@ async fn stream_to_client(
     // evaluated against the clocks before it has streamed a single frame.
     timeout_ticker.tick().await;
 
+    // Live revocation: re-check this session's device trust every second.
+    // A revoke/delete from the CLI takes effect on the next check; closing
+    // the connection tears down the control loop, which drops its input
+    // injector and releases held keys/buttons on the owner thread.
+    let mut trust_ticker = tokio::time::interval(Duration::from_secs(1));
+    trust_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    trust_ticker.tick().await;
+
     loop {
         if enforce_timeouts {
             if let Some(reason) = check_session_timeouts(
@@ -1165,6 +1401,22 @@ async fn stream_to_client(
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
             _ = timeout_ticker.tick(), if enforce_timeouts => continue,
+            _ = trust_ticker.tick() => {
+                // A transient read failure keeps the last good snapshot;
+                // that residual window is documented on LiveTrustState.
+                if let Err(error) = live_trust.refresh() {
+                    debug!("cannot refresh device trust for {session_id}: {error}");
+                }
+                if live_trust.session_revoked(&credential_id) {
+                    warn!(
+                        "disconnecting {session_id}: device trust for {credential_id} was revoked"
+                    );
+                    audit::record_session_timeout(&session_id, "device_revoked");
+                    connection.close(0u32, b"device_revoked");
+                    break;
+                }
+                continue;
+            },
         };
 
         // Mid-session MSG_STREAM_CONFIG fps changes must re-engage the send
@@ -1235,19 +1487,22 @@ fn try_open_capture_pipeline(
     pipeline.map_err(|error| error.to_string())
 }
 
-/// Open a capture pipeline, falling back to display 0 after repeated failures
-/// so a dead multi-monitor index cannot stall the shared capture thread forever.
+/// Open a capture pipeline, retrying the SAME output identity until it
+/// succeeds. Repeated failures never silently substitute another display
+/// (that would stream the wrong screen to a viewer who selected this one):
+/// the video service is reported stopped with a reason instead, and only an
+/// explicit viewer selection re-targets the output.
 fn open_capture_pipeline(
-    display_index: &Arc<AtomicUsize>,
-    mut active_display: usize,
+    active_display: usize,
     fps: u32,
     source: Source,
     camera_index: usize,
-) -> (CapturePipeline, usize) {
+    sharing_state: &SharingState,
+) -> CapturePipeline {
     let mut failures = 0u32;
     loop {
         match try_open_capture_pipeline(active_display, fps, source, camera_index) {
-            Ok(pipeline) => return (pipeline, active_display),
+            Ok(pipeline) => return pipeline,
             Err(error) => {
                 let label = match source {
                     Source::Screen => "screen",
@@ -1255,13 +1510,9 @@ fn open_capture_pipeline(
                 };
                 failures = failures.saturating_add(1);
                 warn!("{label} capture unavailable on display {active_display} ({error}); retrying in 1s");
-                if source == Source::Screen && active_display != 0 && failures >= 5 {
-                    warn!(
-                        "display {active_display} failed to open {failures} times; falling back to display 0"
-                    );
-                    display_index.store(0, Ordering::SeqCst);
-                    active_display = 0;
-                    failures = 0;
+                if let Some(status) = capture_open_failure_status(failures, active_display, &error)
+                {
+                    sharing_state.set_video(status);
                 }
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
             }
@@ -1269,6 +1520,8 @@ fn open_capture_pipeline(
     }
 }
 
+// Media pipeline wiring is inherently wide; grouped in a struct only when it grows further.
+#[allow(clippy::too_many_arguments)]
 fn run_capture_encode_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
@@ -1277,7 +1530,8 @@ fn run_capture_encode_loop(
     video_codec: VideoCodec,
     source: Source,
     camera_index: usize,
-) {
+    sharing_state: SharingState,
+) -> Result<(), String> {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut active_display = display_index.load(Ordering::SeqCst);
@@ -1286,15 +1540,14 @@ fn run_capture_encode_loop(
     let mut active_bitrate = bitrate_kbps;
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
-    let (mut capture, opened_display) = open_capture_pipeline(
-        &display_index,
+    let mut capture = open_capture_pipeline(
         active_display,
         active_fps,
         source,
         camera_index,
+        &sharing_state,
     );
-    active_display = opened_display;
-    let mut encoder = open_encoder(
+    let mut encoder = match open_encoder(
         video_codec,
         active_fps,
         active_bitrate,
@@ -1302,12 +1555,20 @@ fn run_capture_encode_loop(
         active_max_height,
         active_matrix,
         speed_preset,
-    )
-    .unwrap_or_else(|error| {
-        // Startup only: no previous encoder to keep. Prefer a clear process exit
-        // over a silent dead capture thread.
-        panic!("{video_codec:?} encoder failed at startup ({error}); pick a supported codec via --codec");
-    });
+    ) {
+        Ok(encoder) => encoder,
+        Err(error) => {
+            // Startup failure is reported through video_state=failed (the
+            // supervisor publishes the returned reason) instead of exiting
+            // the process or silently disabling video; control-only
+            // sessions keep working.
+            return Err(format!(
+                "{video_codec:?} encoder failed at startup ({error}); pick a supported codec via --codec"
+            ));
+        }
+    };
+    // Capture pipeline and encoder are open: video is truthfully ready.
+    sharing_state.set_video(VideoServiceStatus::ready());
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
     let mut next_frame = Instant::now();
@@ -1319,9 +1580,11 @@ fn run_capture_encode_loop(
     // capture loop is single-threaded, but a `parking_lot::Mutex` keeps the
     // pool borrow discipline explicit and costs only ~ns uncontended.
     let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
-    // Consecutive open_capture failures for the currently requested display.
-    // After ~5, fall back to display 0 so a dead index cannot DoS capture.
+    // Consecutive reopen failures for the currently requested display;
+    // reported as a stopped video service past the threshold.
     let mut open_failures = 0u32;
+    // Consecutive capture_frame failures; same reporting threshold.
+    let mut frame_failures = 0u32;
 
     loop {
         if packet_tx.receiver_count() == 0 {
@@ -1392,13 +1655,14 @@ fn run_capture_encode_loop(
                     warn!(
                         "{label} capture reopen failed on display {target_display} ({error}); attempt {open_failures}"
                     );
-                    if source == Source::Screen && target_display != 0 && open_failures >= 5 {
-                        warn!(
-                            "display {target_display} failed to open {open_failures} times; falling back to display 0"
-                        );
-                        display_index.store(0, Ordering::SeqCst);
-                        open_failures = 0;
-                        force_keyframe = true;
+                    if let Some(status) =
+                        capture_open_failure_status(open_failures, target_display, &error)
+                    {
+                        // Never silently substitute another display: keep
+                        // retrying the requested output identity and report
+                        // the stopped state with its reason. Re-targeting
+                        // happens only through an explicit viewer selection.
+                        sharing_state.set_video(status);
                     }
                     // Keep serving the previous pipeline until a reopen succeeds.
                     thread::sleep(CAPTURE_RETRY_INTERVAL);
@@ -1416,9 +1680,20 @@ fn run_capture_encode_loop(
         }
 
         let mut raw_frame = match capture.capture_frame() {
-            Ok(frame) => frame,
+            Ok(frame) => {
+                frame_failures = 0;
+                // Frames flow again (or never stopped): recover readiness.
+                sharing_state.set_video(VideoServiceStatus::ready());
+                frame
+            }
             Err(error) => {
+                frame_failures = frame_failures.saturating_add(1);
                 warn!("screen frame unavailable ({error}); retrying in 1s");
+                if frame_failures >= CAPTURE_FAILURE_REPORT_AT {
+                    sharing_state.set_video(VideoServiceStatus::failed(format!(
+                        "screen frame unavailable (display {active_display}: {error})"
+                    )));
+                }
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
                 continue;
             }
@@ -1597,39 +1872,183 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_scopes_do_not_gain_new_privileged_permissions() {
-        let permissions = permissions_for_scopes(&[
-            "view".into(),
-            "input".into(),
-            "clipboard".into(),
-            "file_transfer".into(),
-        ]);
-        assert!(permissions.view);
-        assert!(permissions.input);
-        assert!(permissions.clipboard);
-        assert!(permissions.files);
-        assert!(!permissions.app_launch);
-        assert!(!permissions.theme);
-        assert!(!permissions.system);
-        assert!(!permissions.admin);
+    fn video_status_transitions_are_truthful() {
+        // init -> ready
+        let initializing = VideoServiceStatus::initializing();
+        assert!(!initializing.is_ready());
+        let ready = VideoServiceStatus::ready();
+        assert!(ready.is_ready());
+        assert_eq!(ready.reason, None);
+        assert_eq!(VideoServiceState::Ready.as_str(), "ready");
+
+        // init -> failed(reason)
+        let failed = VideoServiceStatus::failed("encoder failed at startup");
+        assert!(!failed.is_ready());
+        assert_eq!(failed.state, VideoServiceState::Failed);
+        assert_eq!(failed.reason.as_deref(), Some("encoder failed at startup"));
+        assert_eq!(VideoServiceState::Failed.as_str(), "failed");
+        assert_eq!(VideoServiceState::Initializing.as_str(), "initializing");
     }
 
     #[test]
-    fn privileged_scopes_are_independently_mapped() {
-        let permissions = permissions_for_scopes(&[
-            "view".into(),
-            "app_launch".into(),
-            "theme".into(),
-            "system".into(),
-            "admin".into(),
-        ]);
-        assert!(permissions.view);
-        assert!(!permissions.input);
-        assert!(!permissions.files);
-        assert!(permissions.app_launch);
-        assert!(permissions.theme);
-        assert!(permissions.system);
-        assert!(permissions.admin);
+    fn capture_open_failures_report_stopped_state_without_retargeting() {
+        // Below the threshold the worker keeps initializing/retrying.
+        for failures in 0..CAPTURE_FAILURE_REPORT_AT {
+            assert_eq!(capture_open_failure_status(failures, 2, "no signal"), None);
+        }
+        // At and past the threshold the video service is stopped with the
+        // requested display and underlying error in the reason...
+        let status = capture_open_failure_status(CAPTURE_FAILURE_REPORT_AT, 2, "no signal")
+            .expect("stopped status");
+        assert_eq!(status.state, VideoServiceState::Failed);
+        let reason = status.reason.expect("reason");
+        assert!(
+            reason.contains("selected display unavailable"),
+            "unexpected reason: {reason}"
+        );
+        assert!(reason.contains("display 2"), "unexpected reason: {reason}");
+        assert!(reason.contains("no signal"), "unexpected reason: {reason}");
+        // ...and repeated failures keep reporting the SAME output identity
+        // (no silent substitution of another display can be expressed here).
+        let later = capture_open_failure_status(CAPTURE_FAILURE_REPORT_AT + 3, 2, "still down")
+            .expect("stopped status");
+        assert!(later.reason.expect("reason").contains("display 2"));
+    }
+
+    #[test]
+    fn capture_worker_exit_is_always_a_failure_with_reason() {
+        // A clean return from the never-ending encode loop is still a dead
+        // worker and must not leave videoState at ready/initializing.
+        let unexpected = capture_worker_exit_status(Ok(Ok(())));
+        assert_eq!(unexpected.state, VideoServiceState::Failed);
+        assert_eq!(
+            unexpected.reason.as_deref(),
+            Some("capture worker exited unexpectedly")
+        );
+
+        let startup = capture_worker_exit_status(Ok(Err("encoder failed at startup".to_owned())));
+        assert_eq!(startup.reason.as_deref(), Some("encoder failed at startup"));
+
+        let panicked = capture_worker_exit_status(Err(
+            Box::new("encoder exploded") as Box<dyn std::any::Any + Send>
+        ));
+        assert_eq!(
+            panicked.reason.as_deref(),
+            Some("capture worker panicked: encoder exploded")
+        );
+
+        let panicked_string = capture_worker_exit_status(Err(
+            Box::new("boom".to_owned()) as Box<dyn std::any::Any + Send>
+        ));
+        assert_eq!(
+            panicked_string.reason.as_deref(),
+            Some("capture worker panicked: boom")
+        );
+
+        let opaque =
+            capture_worker_exit_status(Err(Box::new(42u8) as Box<dyn std::any::Any + Send>));
+        assert_eq!(
+            opaque.reason.as_deref(),
+            Some("capture worker panicked: unknown panic payload")
+        );
+    }
+
+    #[test]
+    fn sharing_state_publishes_honest_video_fields() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-sharing-state-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("state.json");
+
+        let state = SharingState::new(
+            Some(path.clone()),
+            serde_json::json!({"nearbyReady": false, "pid": 4242, "port": 9000, "fingerprint": "abc"}),
+        );
+        let initial: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // Existing fields stay for compatibility; the new readiness split is
+        // published before video is proven.
+        assert_eq!(initial["nearbyReady"], serde_json::json!(false));
+        assert_eq!(initial["pid"], serde_json::json!(4242));
+        assert_eq!(initial["port"], serde_json::json!(9000));
+        assert_eq!(initial["serviceRunning"], serde_json::json!(true));
+        assert_eq!(initial["controlReady"], serde_json::json!(true));
+        assert_eq!(initial["videoState"], serde_json::json!("initializing"));
+        assert!(initial.get("videoFailReason").is_none());
+        // Video is offered while initializing (subscribers wait for frames).
+        assert!(state.video_offered());
+        assert!(!state.video_ready());
+
+        // init -> ready clears any reason field.
+        state.set_video(VideoServiceStatus::ready());
+        let ready: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(ready["videoState"], serde_json::json!("ready"));
+        assert!(ready.get("videoFailReason").is_none());
+        assert!(state.video_offered());
+        assert!(state.video_ready());
+
+        // ready -> failed(reason) surfaces why video stopped.
+        state.set_video(VideoServiceStatus::failed(
+            "selected display unavailable (display 2: no signal)",
+        ));
+        let failed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(failed["videoState"], serde_json::json!("failed"));
+        assert_eq!(
+            failed["videoFailReason"],
+            serde_json::json!("selected display unavailable (display 2: no signal)")
+        );
+        // Failed withholds video; control-only remains.
+        assert!(!state.video_offered());
+        assert!(!state.video_ready());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn revoked_device_is_detected_between_auth_and_next_tick() {
+        // Simulates the session loop's decision fn: a session authenticated
+        // before the revocation must observe it on its next trust tick.
+        let root = std::env::temp_dir().join(format!(
+            "lumina-live-trust-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store =
+            trust_store::DeviceTrustStore::load_or_migrate(&path, b"host-certificate", None)
+                .unwrap();
+        store
+            .enroll(
+                "phone-a",
+                "A",
+                "secret-a",
+                &["view".to_owned(), "input".to_owned()],
+            )
+            .unwrap();
+        let live = Arc::new(trust_store::LiveTrustState::new(store, None));
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        // The CLI revokes while the session is streaming.
+        let mut cli =
+            trust_store::DeviceTrustStore::load_or_migrate(&path, b"host-certificate", None)
+                .unwrap();
+        cli.revoke("phone-a").unwrap();
+
+        // Next tick: refresh + check => the loop closes the connection (and
+        // the control loop's input injector drop releases held input).
+        live.refresh().unwrap();
+        assert!(live.session_revoked("phone-a"));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

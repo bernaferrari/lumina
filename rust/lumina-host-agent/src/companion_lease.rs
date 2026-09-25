@@ -286,7 +286,7 @@ mod tests {
 
         assert!(registry.release_session("viewer-a", 102));
         assert!(!registry.can_mutate("viewer-a", 103));
-        assert!(registry.can_mutate("viewer-b", 104) == false);
+        assert!(!registry.can_mutate("viewer-b", 104));
         registry.acquire("viewer-b", 5_000, 104).unwrap();
         assert!(registry.can_mutate("viewer-b", 105));
     }

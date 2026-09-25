@@ -2,6 +2,8 @@ use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Se
 use std::io::{self, ErrorKind};
 use tracing::warn;
 
+use super::InputBackend;
+
 pub(super) struct InputInjector {
     enigo: Option<Enigo>,
     held_keys: Vec<u32>,
@@ -21,64 +23,8 @@ impl InputInjector {
         })
     }
 
-    pub(super) fn move_mouse(&mut self, x: i32, y: i32, _w: u32, _h: u32) {
-        if let Some(enigo) = self.enigo.as_mut() {
-            if let Err(error) = enigo.move_mouse(x, y, Coordinate::Abs) {
-                warn!("native mouse move failed: {error}");
-            }
-        }
-    }
-
-    pub(super) fn button(&mut self, button: u32, pressed: bool) {
-        let btn = match button {
-            1 => Button::Right,
-            2 => Button::Middle,
-            _ => Button::Left,
-        };
-        if let Some(enigo) = self.enigo.as_mut() {
-            if let Err(error) = enigo.button(
-                btn,
-                if pressed {
-                    Direction::Press
-                } else {
-                    Direction::Release
-                },
-            ) {
-                warn!("native mouse button failed: {error}");
-            } else if pressed {
-                if !self.held_buttons.contains(&button) {
-                    self.held_buttons.push(button);
-                }
-            } else {
-                self.held_buttons.retain(|held| *held != button);
-            }
-        }
-    }
-
-    pub(super) fn scroll(&mut self, dx: i32, dy: i32) {
-        if let Some(enigo) = self.enigo.as_mut() {
-            if dx != 0 {
-                if let Err(error) = enigo.scroll(dx, Axis::Horizontal) {
-                    warn!("native horizontal scroll failed: {error}");
-                }
-            }
-            if dy != 0 {
-                if let Err(error) = enigo.scroll(dy, Axis::Vertical) {
-                    warn!("native vertical scroll failed: {error}");
-                }
-            }
-        }
-    }
-
-    pub(super) fn text(&mut self, text: &str) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        if set_host_clipboard(text).is_ok() {
-            if self.paste_shortcut().is_ok() {
-                return Ok(());
-            }
-            warn!("native clipboard shortcut failed; trying layout text fallback");
-        }
-        self.type_text(text)
+    pub(super) fn remote_navigation_available() -> bool {
+        false
     }
 
     fn type_text(&mut self, text: &str) -> io::Result<()> {
@@ -106,16 +52,6 @@ impl InputInjector {
         last_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
     }
 
-    pub(super) fn paste_text(&mut self, text: &str) -> io::Result<()> {
-        match set_host_clipboard(text).and_then(|_| self.paste_shortcut()) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                warn!("native clipboard paste failed: {error}");
-                self.type_text(text)
-            }
-        }
-    }
-
     fn paste_shortcut(&mut self) -> io::Result<()> {
         let Some(enigo) = self.enigo.as_mut() else {
             return Err(io::Error::new(
@@ -139,32 +75,97 @@ impl InputInjector {
         }
         error.map_or(Ok(()), |value| Err(io::Error::other(value)))
     }
+}
 
-    pub(super) fn key(&mut self, code: u32, pressed: bool) {
-        let Some(key) = map_key_code(code) else {
-            return;
+impl InputBackend for InputInjector {
+    fn move_mouse(&mut self, x: i32, y: i32, _w: u32, _h: u32) -> io::Result<()> {
+        let Some(enigo) = self.enigo.as_mut() else {
+            return Err(io::Error::other("native mouse backend unavailable"));
         };
-        if let Some(enigo) = self.enigo.as_mut() {
-            if let Err(error) = enigo.key(
+        enigo
+            .move_mouse(x, y, Coordinate::Abs)
+            .map_err(|error| io::Error::other(error.to_string()))
+    }
+
+    fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
+        let btn = match button {
+            1 => Button::Right,
+            2 => Button::Middle,
+            _ => Button::Left,
+        };
+        let Some(enigo) = self.enigo.as_mut() else {
+            return Err(io::Error::other("native mouse backend unavailable"));
+        };
+        enigo
+            .button(
+                btn,
+                if pressed {
+                    Direction::Press
+                } else {
+                    Direction::Release
+                },
+            )
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        if pressed {
+            if !self.held_buttons.contains(&button) {
+                self.held_buttons.push(button);
+            }
+        } else {
+            self.held_buttons.retain(|held| *held != button);
+        }
+        Ok(())
+    }
+
+    fn scroll(&mut self, dx: i32, dy: i32) -> io::Result<()> {
+        let Some(enigo) = self.enigo.as_mut() else {
+            return Err(io::Error::other("native mouse backend unavailable"));
+        };
+        if dx != 0 {
+            enigo
+                .scroll(dx, Axis::Horizontal)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        if dy != 0 {
+            enigo
+                .scroll(dy, Axis::Vertical)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn key(&mut self, code: u32, pressed: bool) -> io::Result<()> {
+        let Some(key) = map_key_code(code) else {
+            // Unrepresentable on this backend: droppable, not a device
+            // failure.
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("unmapped key code {code}"),
+            ));
+        };
+        let Some(enigo) = self.enigo.as_mut() else {
+            return Err(io::Error::other("native keyboard backend unavailable"));
+        };
+        enigo
+            .key(
                 key,
                 if pressed {
                     Direction::Press
                 } else {
                     Direction::Release
                 },
-            ) {
-                warn!("native key event failed: {error}");
-            } else if pressed {
-                if !self.held_keys.contains(&code) {
-                    self.held_keys.push(code);
-                }
-            } else {
-                self.held_keys.retain(|held| *held != code);
+            )
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        if pressed {
+            if !self.held_keys.contains(&code) {
+                self.held_keys.push(code);
             }
+        } else {
+            self.held_keys.retain(|held| *held != code);
         }
+        Ok(())
     }
 
-    pub(super) fn key_click(&mut self, code: u32) -> io::Result<()> {
+    fn key_click(&mut self, code: u32) -> io::Result<()> {
         let Some(key) = map_key_code(code) else {
             return Err(io::Error::new(
                 ErrorKind::Unsupported,
@@ -185,8 +186,25 @@ impl InputInjector {
             .map_err(|error| io::Error::other(error.to_string()))
     }
 
-    pub(super) fn remote_navigation_available() -> bool {
-        false
+    fn text(&mut self, text: &str) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if set_host_clipboard(text).is_ok() {
+            if self.paste_shortcut().is_ok() {
+                return Ok(());
+            }
+            warn!("native clipboard shortcut failed; trying layout text fallback");
+        }
+        self.type_text(text)
+    }
+
+    fn paste_text(&mut self, text: &str) -> io::Result<()> {
+        match set_host_clipboard(text).and_then(|_| self.paste_shortcut()) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                warn!("native clipboard paste failed: {error}");
+                self.type_text(text)
+            }
+        }
     }
 }
 
@@ -195,10 +213,10 @@ impl Drop for InputInjector {
         let keys = std::mem::take(&mut self.held_keys);
         let buttons = std::mem::take(&mut self.held_buttons);
         for code in keys {
-            self.key(code, false);
+            let _ = self.key(code, false);
         }
         for button in buttons {
-            self.button(button, false);
+            let _ = self.button(button, false);
         }
     }
 }

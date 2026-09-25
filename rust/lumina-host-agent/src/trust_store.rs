@@ -4,6 +4,10 @@
 //! pairing exports can create independent credentials. The store is replaced
 //! atomically and binds records to the existing host certificate so a damaged
 //! or unexpectedly replaced identity fails closed.
+//!
+//! [`LiveTrustState`] shares the current store state with admission and
+//! authenticated sessions so revocations applied by the CLI (a separate
+//! process editing this file) take effect on a running host.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -13,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine;
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 pub const LEGACY_DEVICE_ID: &str = "legacy";
@@ -280,6 +285,164 @@ impl DeviceTrustStore {
     }
 }
 
+/// Live, refreshable view of the device trust store.
+///
+/// The revoke/delete/rotate CLI runs as a separate process and only edits
+/// the store file; this view re-reads it (skipping unchanged files by
+/// modification time and size) so that:
+///
+/// - new connections consult the CURRENT store — handshakes from revoked
+///   devices fail immediately at admission;
+/// - authenticated sessions re-check [`LiveTrustState::session_revoked`] on
+///   their control tick and are torn down on the next check.
+///
+/// Documented residual window: a session can outlive a revocation by at
+/// most one check interval, and an unreadable or corrupt store delays
+/// revocation (the last good snapshot stays in effect) instead of
+/// disconnecting every session on a transient filesystem error — admission
+/// still fails closed in that case. Rotating a credential does not
+/// terminate sessions authenticated with the previous credential; revoke
+/// or delete do.
+pub struct LiveTrustState {
+    path: PathBuf,
+    host_certificate_b64: String,
+    /// Synthetic development credential for anonymous (loopback-only,
+    /// unconfigured store) mode. Dropped permanently once the store holds a
+    /// real device so a later emptied store fails closed instead of
+    /// re-enabling anonymous admission.
+    anonymous_seed: Option<TrustedCredential>,
+    snapshot: RwLock<LiveSnapshot>,
+}
+
+#[derive(Clone)]
+struct LiveSnapshot {
+    active: Vec<TrustedCredential>,
+    /// Current status of every known device; a missing id counts as revoked.
+    statuses: BTreeMap<String, TrustStatus>,
+    /// Whether the store has ever held a device since startup.
+    ever_configured: bool,
+    /// (mtime, len) of the file the snapshot was read from, to skip
+    /// unchanged re-reads on the session tick.
+    observed: Option<(SystemTime, u64)>,
+}
+
+impl LiveTrustState {
+    /// Build the live view from the store loaded at startup. When the host
+    /// runs in anonymous development mode, `anonymous_seed` carries the
+    /// synthetic credential admitted by that mode.
+    pub fn new(store: DeviceTrustStore, anonymous_seed: Option<TrustedCredential>) -> Self {
+        let ever_configured = !store.state.devices.is_empty();
+        let (active, statuses) = resolve_active(
+            &store.state.devices,
+            anonymous_seed.as_ref(),
+            ever_configured,
+        );
+        Self {
+            path: store.path,
+            host_certificate_b64: store.state.host_certificate_b64,
+            anonymous_seed,
+            snapshot: RwLock::new(LiveSnapshot {
+                active,
+                statuses,
+                ever_configured,
+                observed: None,
+            }),
+        }
+    }
+
+    /// Re-read the store file if it changed.
+    ///
+    /// Returns `Ok(())` when the file is absent or unchanged (the current
+    /// snapshot stays in effect) and `Err` only when the file exists but
+    /// cannot be honored; admission treats that error as fail-closed while
+    /// the session tick keeps the last good snapshot.
+    pub fn refresh(&self) -> Result<()> {
+        let Ok(metadata) = fs::metadata(&self.path) else {
+            return Ok(());
+        };
+        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+        let length = metadata.len();
+        {
+            let snapshot = self.snapshot.read();
+            if let Some(observed) = snapshot.observed {
+                if observed == (modified, length) {
+                    return Ok(());
+                }
+            }
+        }
+        let Some(state) = read_state_with_recovery(&self.path)? else {
+            return Ok(());
+        };
+        validate_state(&state)?;
+        if !state.host_certificate_b64.is_empty()
+            && state.host_certificate_b64 != self.host_certificate_b64
+        {
+            bail!("device trust store is bound to a different host identity");
+        }
+        let previously_configured = self.snapshot.read().ever_configured;
+        let ever_configured = previously_configured || !state.devices.is_empty();
+        let (active, statuses) = resolve_active(
+            &state.devices,
+            self.anonymous_seed.as_ref(),
+            ever_configured,
+        );
+        *self.snapshot.write() = LiveSnapshot {
+            active,
+            statuses,
+            ever_configured,
+            observed: Some((modified, length)),
+        };
+        Ok(())
+    }
+
+    /// Active credentials offered as E2EE handshake candidates.
+    pub fn active_credentials(&self) -> Vec<TrustedCredential> {
+        self.snapshot.read().active.clone()
+    }
+
+    /// Whether an authenticated session's device is still trusted. Deleted
+    /// or unknown device ids count as revoked.
+    pub fn session_revoked(&self, device_id: &str) -> bool {
+        self.snapshot
+            .read()
+            .statuses
+            .get(device_id)
+            .is_none_or(|status| *status != TrustStatus::Active)
+    }
+}
+
+/// Resolve the active credential list and per-device statuses for a store
+/// state. The anonymous seed applies only while the store has never been
+/// configured, so a later emptied store fails closed instead of re-enabling
+/// anonymous admission.
+fn resolve_active(
+    devices: &BTreeMap<String, TrustedDevice>,
+    anonymous_seed: Option<&TrustedCredential>,
+    ever_configured: bool,
+) -> (Vec<TrustedCredential>, BTreeMap<String, TrustStatus>) {
+    let mut statuses: BTreeMap<String, TrustStatus> = devices
+        .values()
+        .map(|device| (device.device_id.clone(), device.status))
+        .collect();
+    let active = if ever_configured {
+        devices
+            .values()
+            .filter(|device| device.status == TrustStatus::Active)
+            .map(|device| TrustedCredential {
+                device_id: device.device_id.clone(),
+                credential: device.credential.as_bytes().to_vec(),
+                scopes: device.scopes.clone(),
+            })
+            .collect()
+    } else if let Some(seed) = anonymous_seed {
+        statuses.insert(seed.device_id.clone(), TrustStatus::Active);
+        vec![seed.clone()]
+    } else {
+        Vec::new()
+    };
+    (active, statuses)
+}
+
 fn legacy_device(credential: String) -> TrustedDevice {
     let now = now_ms();
     TrustedDevice {
@@ -482,6 +645,130 @@ mod tests {
         let recovered = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
         assert_eq!(recovered.active_credentials()[0].credential, b"secret-a");
         assert!(!recovery_path(&path).exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn live_view_sees_revocation_between_auth_and_next_tick() {
+        let root = std::env::temp_dir().join(format!("lumina-trust-live-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+
+        // Admission snapshot: the device is trusted.
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+        assert_eq!(live.active_credentials().len(), 1);
+
+        // A separate CLI process revokes the device; the session's next
+        // tick refreshes and must observe the revocation.
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        cli.revoke("phone-a").unwrap();
+        live.refresh().unwrap();
+        assert!(live.session_revoked("phone-a"));
+        assert!(live.active_credentials().is_empty());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn live_view_treats_deleted_devices_as_revoked() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-delete-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert!(cli.delete("phone-a").unwrap());
+        live.refresh().unwrap();
+        assert!(live.session_revoked("phone-a"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn anonymous_seed_survives_while_store_stays_unconfigured() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-anon-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        // Anonymous mode: the store file was never written (no password,
+        // no devices), so refresh keeps the synthetic credential.
+        let path = root.join("device-trust.json");
+        let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let seed = TrustedCredential {
+            device_id: "anonymous".to_owned(),
+            credential: Vec::new(),
+            scopes: scopes(),
+        };
+        let live = LiveTrustState::new(store, Some(seed));
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("anonymous"));
+        assert_eq!(live.active_credentials().len(), 1);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn configuring_the_store_retires_the_anonymous_seed_permanently() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let seed = TrustedCredential {
+            device_id: "anonymous".to_owned(),
+            credential: Vec::new(),
+            scopes: scopes(),
+        };
+        let live = LiveTrustState::new(store, Some(seed));
+
+        // Enroll a real device from a separate CLI process.
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        cli.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        live.refresh().unwrap();
+        assert!(live.session_revoked("anonymous"));
+        assert_eq!(live.active_credentials()[0].device_id, "phone-a");
+
+        // Deleting the last device must NOT re-enable anonymous admission.
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert!(cli.delete("phone-a").unwrap());
+        live.refresh().unwrap();
+        assert!(live.session_revoked("anonymous"));
+        assert!(live.active_credentials().is_empty());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unreadable_store_keeps_last_good_snapshot_for_sessions() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        // A corrupt store (no recovery copy) delays revocation decisions
+        // instead of disconnecting every session on a transient error.
+        fs::write(&path, b"{bad").unwrap();
+        assert!(live.refresh().is_err());
+        assert!(!live.session_revoked("phone-a"));
+
         let _ = fs::remove_dir_all(root);
     }
 }
