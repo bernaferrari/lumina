@@ -238,7 +238,7 @@ pub fn dispatch() -> Result<bool> {
                     .unwrap_or(false);
             println!(
                 "{}",
-                serde_json::json!({"running": running, "nearbyEnabled": config.nearby, "nearbyReady": ready, "port": state.as_ref().and_then(|v| v["port"].as_u64())})
+                serde_json::json!({"running": running, "nearbyEnabled": config.nearby, "nearbyReady": ready, "port": state.as_ref().and_then(|v| v["port"].as_u64()), "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str())})
             );
         }
         Action::Stop => {

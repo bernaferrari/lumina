@@ -214,9 +214,7 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
             },
         ) {
             com.lumina.ui.components.LuminaDialogText(stringResource(Res.string.session_trust_body, pending.displayName))
-            com.lumina.ui.components.home.MonoBlock(
-                pending.fingerprint.uppercase().chunked(4).chunked(8).joinToString("\n") { it.joinToString(" ") },
-            )
+            com.lumina.ui.components.home.MonoBlock(com.lumina.ui.components.home.formatFingerprint(pending.fingerprint))
         }
     }
 }

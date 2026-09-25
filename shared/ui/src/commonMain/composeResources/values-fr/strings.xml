@@ -136,7 +136,7 @@
 
     <!-- Session screen -->
     <string name="session_trust_host">Approuver cet hôte ?</string>
-    <string name="session_trust_body">Vous vous connectez à %1$s. Vérifiez que cette empreinte de certificat correspond à l’hôte avant de continuer.</string>
+    <string name="session_trust_body">Lumina ne s’est jamais connecté à %1$s. Si possible, vérifiez que cette empreinte correspond à celle affichée dans Partager cet ordinateur sur cet ordinateur.</string>
     <string name="session_trust_connect">Approuver et se connecter</string>
     <string name="session_watch_only">Observation seule</string>
     <string name="session_privacy_on">Confidentialité activée</string>

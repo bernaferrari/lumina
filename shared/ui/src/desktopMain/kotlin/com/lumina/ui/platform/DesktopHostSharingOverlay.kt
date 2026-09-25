@@ -33,6 +33,7 @@ fun DesktopHostSharingOverlay() {
     val nearbyReady by DesktopHostLauncher.nearbyReady.collectAsState()
     val nearbyEnabled by DesktopHostLauncher.nearbyEnabled.collectAsState()
     val hostStatus by DesktopHostLauncher.statusMessage.collectAsState()
+    val fingerprint by DesktopHostLauncher.fingerprint.collectAsState()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     if (!visible) return
@@ -91,6 +92,7 @@ fun DesktopHostSharingOverlay() {
         permissionNote = hostOnboardingPermissionStep()?.body,
         accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
         continuesInBackground = DesktopHostLauncher.continuesInBackground,
+        fingerprint = fingerprint,
         onPairDevice = {
             if (running) {
                 showPairing = true

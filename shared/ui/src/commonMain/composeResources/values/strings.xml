@@ -139,7 +139,7 @@
 
     <!-- Session screen -->
     <string name="session_trust_host">Check this computer</string>
-    <string name="session_trust_body">Lumina hasn’t connected to %1$s before. If you can, check that this fingerprint matches the one shown on that computer.</string>
+    <string name="session_trust_body">Lumina hasn’t connected to %1$s before. If you can, check that this fingerprint matches the one in Share this computer on that computer.</string>
     <string name="session_trust_connect">Trust and connect</string>
     <string name="session_watch_only">Watch only</string>
     <string name="session_privacy_on">Privacy on</string>
@@ -415,7 +415,7 @@
     <string name="ux_confirm_computer">Confirm computer</string>
     <string name="ux_pairing_trust">Only continue if you recognize this computer and received the link directly from its owner.</string>
     <string name="ux_identity_details">Verify computer identity</string>
-    <string name="ux_fingerprint_help">Compare this fingerprint with the one shown on the computer before trusting it.</string>
+    <string name="ux_fingerprint_help">Compare this fingerprint with the one in Share this computer on that computer before trusting it.</string>
     <string name="ux_add_open">Add and open</string>
     <string name="ux_adding">Adding computer…</string>
     <string name="ux_paste">Paste link</string>

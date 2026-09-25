@@ -44,6 +44,9 @@ object DesktopHostLauncher : KoinComponent {
     val nearbyReady = _nearbyReady.asStateFlow()
     private val _port = MutableStateFlow(4433)
     val port = _port.asStateFlow()
+    private val _fingerprint = MutableStateFlow<String?>(null)
+    /** SHA-256 of the sharing certificate while sharing runs; viewers compare it on first connect. */
+    val fingerprint = _fingerprint.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage = _statusMessage.asStateFlow()
     init { scope.launch { while (isActive) { refreshStatus(); delay(2000) } } }
@@ -76,6 +79,7 @@ object DesktopHostLauncher : KoinComponent {
                 _isRunning.value = state["running"]?.jsonPrimitive?.booleanOrNull == true
                 _nearbyEnabled.value = state["nearbyEnabled"]?.jsonPrimitive?.booleanOrNull != false
                 _nearbyReady.value = state["nearbyReady"]?.jsonPrimitive?.booleanOrNull == true
+                _fingerprint.value = state["fingerprint"]?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
             } else {
                 val process = hostProcess
                 val stateFile = File(runtime, "state.json")
@@ -87,8 +91,9 @@ object DesktopHostLauncher : KoinComponent {
                 _isRunning.value = process?.isAlive == true && state?.get("pid")?.jsonPrimitive?.longOrNull == process.pid()
                 _nearbyReady.value = _isRunning.value && state?.get("nearbyReady")?.jsonPrimitive?.booleanOrNull == true
                 if (_isRunning.value) _port.value = state?.get("port")?.jsonPrimitive?.intOrNull ?: 4433
+                _fingerprint.value = state?.get("fingerprint")?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
             }
-        }.onFailure { _isRunning.value = false; _nearbyReady.value = false; _statusMessage.value = it.message }
+        }.onFailure { _isRunning.value = false; _nearbyReady.value = false; _fingerprint.value = null; _statusMessage.value = it.message }
     }
     suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) { mutex.withLock {
         check(!_isRunning.value && hostProcess?.isAlive != true) { "Stop sharing before changing nearby visibility." }

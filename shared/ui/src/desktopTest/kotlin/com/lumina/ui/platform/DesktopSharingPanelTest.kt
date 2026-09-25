@@ -70,7 +70,9 @@ class DesktopSharingPanelTest {
                             tailscaleStatus = "100.74.12.5", tailscaleAddress = "100.74.12.5",
                             connectionCode = null, relayStatus = null, busy = false, error = null, permissionNote = null,
                             accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
-                            continuesInBackground = true, onPairDevice = {}, onDismiss = {}, onNearbyChange = {},
+                            continuesInBackground = true,
+                            fingerprint = "9f2c41aa07be3d11c4e8905f6ad27b3c11e0f4a98d2c7b6e5f1a0c3d9e8b7a6f",
+                            onPairDevice = {}, onDismiss = {}, onNearbyChange = {},
                             onCopyAddress = {}, onCopyCode = {}, onStartStop = { actionCount++ },
                         )
                     }
@@ -94,6 +96,8 @@ class DesktopSharingPanelTest {
                         File(path, "gruvbox-sharing-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                     }
+                    val fingerprintShown = nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.startsWith("9F2C 41AA") } == true }
+                    assertEquals(running, fingerprintShown, "The fingerprint shows only while sharing, in the trust prompt's format")
                     if (!running) assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Copy address" } == true })
                     val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true }
                     assertEquals(running, toggle.config.contains(SemanticsProperties.Disabled), "Visibility is locked while sharing")
