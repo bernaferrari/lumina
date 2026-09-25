@@ -20,19 +20,19 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 image = { workspace = true }
 anyhow = { workspace = true, optional = true }
-screencapturekit = { version = "7.0.1", optional = true }
+screencapturekit = { version = "11.0.0", optional = true }
 parking_lot = { version = "0.12", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 scrap = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-xcap = "0.9.6"
-libwayshot-xcap = "0.3.2"
-pipewire = "0.9"
-rand = "0.9"
+xcap = "0.9.8"
+libwayshot-xcap = "0.3.3"
+pipewire = "0.10"
+rand = "0.10"
 serde = { workspace = true }
-zbus = "5.16"
+zbus = "5.19"
 
 [build-dependencies]
-cc = "1.2"
+cc = "1.5"

@@ -33,13 +33,13 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 anyhow = { workspace = true }
 parking_lot = "0.12"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 arboard = "3.6"
 image = { workspace = true }
-base64 = "0.22"
-dirs = "6.0"
-ipnet = "2.11"
+base64 = "0.23"
+dirs = "7.0"
+ipnet = "2.12"
 url = "2.5"
 enigo = "0.6"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

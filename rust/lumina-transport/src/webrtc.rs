@@ -1,24 +1,20 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bytes::Bytes;
+use async_trait::async_trait;
+use bytes::BytesMut;
 use lumina_core::error::{LuminaError, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, Mutex};
-use webrtc::api::interceptor_registry::register_default_interceptors;
-use webrtc::api::media_engine::MediaEngine;
-use webrtc::api::APIBuilder;
-use webrtc::data_channel::data_channel_message::DataChannelMessage;
-use webrtc::data_channel::RTCDataChannel;
-use webrtc::ice_transport::ice_server::RTCIceServer;
-use webrtc::interceptor::registry::Registry;
-use webrtc::peer_connection::configuration::RTCConfiguration;
-use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
-use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
-use webrtc::peer_connection::RTCPeerConnection;
-use webrtc::stats::StatsReportType;
+use tokio::sync::{mpsc, watch, Mutex};
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::peer_connection::{
+    register_default_interceptors, MediaEngine, PeerConnection, PeerConnectionBuilder,
+    PeerConnectionEventHandler, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer,
+    RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, Registry,
+    StatsSelector,
+};
 
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
@@ -108,15 +104,15 @@ struct SignalEnvelope {
 }
 
 pub struct WebRtcConnection {
-    _peer: Arc<RTCPeerConnection>,
+    _peer: Arc<dyn PeerConnection>,
     /// Inbound video packets, handed to exactly one consumer via
     /// [`WebRtcConnection::take_video_receiver`]. `Option` + synchronous
     /// `parking_lot` mutex: taking is instantaneous, and a second pump start
     /// fails with a clear error instead of interleaving two decode chains.
     video_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
-    video_tx: Option<Arc<RTCDataChannel>>,
+    video_tx: Option<Arc<dyn DataChannel>>,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
-    control_tx: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+    control_tx: Arc<Mutex<Option<Arc<dyn DataChannel>>>>,
     rtt_ms: Arc<AtomicU64>,
 }
 
@@ -139,7 +135,7 @@ impl WebRtcConnection {
             .as_ref()
             .ok_or_else(|| LuminaError::Transport("webrtc video channel not ready".into()))?;
         channel
-            .send(&Bytes::copy_from_slice(payload))
+            .send(BytesMut::from(payload))
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(())
@@ -178,50 +174,84 @@ impl WebRtcConnection {
             .as_ref()
             .ok_or_else(|| LuminaError::Transport("webrtc control channel not ready".into()))?;
         channel
-            .send(&Bytes::copy_from_slice(payload))
+            .send(BytesMut::from(payload))
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(())
     }
 }
 
-fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, config: WebRtcConfig) {
-    peer.on_ice_candidate(Box::new(move |candidate| {
-        let client = client.clone();
-        let config = config.clone();
-        Box::pin(async move {
-            let Some(candidate) = candidate else { return };
-            let Ok(init) = candidate.to_json() else {
-                return;
-            };
-            let _ = post_signal(
-                &client,
-                &config,
-                SignalEnvelope {
-                    session_id: config.session_id.clone(),
-                    role: "ice".into(),
-                    token: signal_token(&config),
-                    sdp: None,
-                    candidate: Some(init.candidate),
-                    sdp_mid: init.sdp_mid,
-                    sdp_mline_index: init.sdp_mline_index,
-                },
-            )
-            .await;
-        })
-    }));
+/// Peer-connection event fan-out installed at build time: local ICE
+/// candidates are posted to the signaling relay, remote-created data channels
+/// are handed to the viewer's connect flow, and connection-state changes are
+/// published on a watch channel for the wait/RTT loops.
+struct ConnectionEvents {
+    client: Client,
+    config: WebRtcConfig,
+    /// Viewer only: the host creates its own channels, so `None` there.
+    incoming_tx: Option<mpsc::Sender<Arc<dyn DataChannel>>>,
+    state_tx: watch::Sender<RTCPeerConnectionState>,
+}
+
+#[async_trait]
+impl PeerConnectionEventHandler for ConnectionEvents {
+    async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        let Ok(init) = event.candidate.to_json() else {
+            return;
+        };
+        let _ = post_signal(
+            &self.client,
+            &self.config,
+            SignalEnvelope {
+                session_id: self.config.session_id.clone(),
+                role: "ice".into(),
+                token: signal_token(&self.config),
+                sdp: None,
+                candidate: Some(init.candidate),
+                sdp_mid: init.sdp_mid,
+                sdp_mline_index: init.sdp_mline_index,
+            },
+        )
+        .await;
+    }
+
+    async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
+        if let Some(incoming_tx) = &self.incoming_tx {
+            let _ = incoming_tx.send(channel).await;
+        }
+    }
+
+    async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        let _ = self.state_tx.send(state);
+    }
 }
 
 async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     require_https_signaling(&config)?;
     let client = Client::new();
-    let peer = build_peer_connection(&parse_ice_servers(config.stun_url.as_deref())).await?;
-    wire_local_ice_candidates(&peer, client.clone(), config.clone());
-
     let (video_tx, video_rx) = mpsc::channel(8);
     let (control_in_tx, control_rx) = mpsc::channel(32);
-    let control_out = Arc::new(Mutex::new(None::<Arc<RTCDataChannel>>));
-    let mut host_video_out = None::<Arc<RTCDataChannel>>;
+    let control_out = Arc::new(Mutex::new(None::<Arc<dyn DataChannel>>));
+    let mut host_video_out = None::<Arc<dyn DataChannel>>;
+    let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Unspecified);
+    let (incoming_tx, incoming_rx) = mpsc::channel::<Arc<dyn DataChannel>>(8);
+
+    if role != "host" {
+        spawn_incoming_channels(
+            incoming_rx,
+            video_tx.clone(),
+            control_in_tx.clone(),
+            Arc::clone(&control_out),
+        );
+    }
+    let events = Arc::new(ConnectionEvents {
+        client: client.clone(),
+        config: config.clone(),
+        incoming_tx: (role != "host").then_some(incoming_tx),
+        state_tx,
+    });
+    let peer =
+        build_peer_connection(&parse_ice_servers(config.stun_url.as_deref()), events).await?;
 
     if role == "host" {
         let video = peer
@@ -233,23 +263,16 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             .await
             .map_err(transport_err)?;
         host_video_out = Some(Arc::clone(&video));
-        wire_channel(&video, VIDEO_LABEL, video_tx.clone(), control_in_tx.clone());
-        wire_channel(
-            &control,
-            CONTROL_LABEL,
-            video_tx.clone(),
-            control_in_tx.clone(),
-        );
         {
             let mut guard = control_out.lock().await;
             *guard = Some(Arc::clone(&control));
         }
-    } else {
-        wire_incoming_channels(
-            &peer,
-            video_tx,
+        spawn_channel_pump(video, VIDEO_LABEL, video_tx.clone(), control_in_tx.clone());
+        spawn_channel_pump(
+            control,
+            CONTROL_LABEL,
+            video_tx.clone(),
             control_in_tx.clone(),
-            Arc::clone(&control_out),
         );
     }
 
@@ -303,11 +326,11 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         .await?;
     }
 
-    collect_remote_ice(&client, &config, &peer).await?;
-    wait_until_connected(&peer).await?;
+    collect_remote_ice(&client, &config, &peer, &state_rx).await?;
+    wait_until_connected(&state_rx).await?;
 
     let rtt_ms = Arc::new(AtomicU64::new(0));
-    spawn_rtt_sampler(Arc::clone(&peer), Arc::clone(&rtt_ms));
+    spawn_rtt_sampler(Arc::clone(&peer), state_rx.clone(), Arc::clone(&rtt_ms));
 
     Ok(WebRtcConnection {
         _peer: peer,
@@ -319,20 +342,22 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     })
 }
 
-fn spawn_rtt_sampler(peer: Arc<RTCPeerConnection>, rtt_ms: Arc<AtomicU64>) {
+fn spawn_rtt_sampler(
+    peer: Arc<dyn PeerConnection>,
+    state_rx: watch::Receiver<RTCPeerConnectionState>,
+    rtt_ms: Arc<AtomicU64>,
+) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            if peer.connection_state() != RTCPeerConnectionState::Connected {
+            if *state_rx.borrow() != RTCPeerConnectionState::Connected {
                 continue;
             }
-            let report = peer.get_stats().await;
+            let report = peer.get_stats(Instant::now(), StatsSelector::None).await;
             let mut best_rtt = 0.0f64;
-            for stat in report.reports.values() {
-                if let StatsReportType::CandidatePair(pair) = stat {
-                    if pair.current_round_trip_time > 0.0 {
-                        best_rtt = best_rtt.max(pair.current_round_trip_time * 1000.0);
-                    }
+            for pair in report.candidate_pairs() {
+                if pair.current_round_trip_time > 0.0 {
+                    best_rtt = best_rtt.max(pair.current_round_trip_time * 1000.0);
                 }
             }
             if best_rtt > 0.0 {
@@ -342,17 +367,17 @@ fn spawn_rtt_sampler(peer: Arc<RTCPeerConnection>, rtt_ms: Arc<AtomicU64>) {
     });
 }
 
-async fn build_peer_connection(ice_servers: &[IceServer]) -> Result<Arc<RTCPeerConnection>> {
+async fn build_peer_connection(
+    ice_servers: &[IceServer],
+    events: Arc<ConnectionEvents>,
+) -> Result<Arc<dyn PeerConnection>> {
     let mut media_engine = MediaEngine::default();
     media_engine
         .register_default_codecs()
         .map_err(transport_err)?;
-    let mut registry = Registry::new();
-    registry = register_default_interceptors(registry, &mut media_engine).map_err(transport_err)?;
-    let api = APIBuilder::new()
-        .with_media_engine(media_engine)
-        .with_interceptor_registry(registry)
-        .build();
+    let registry = Registry::new();
+    let registry =
+        register_default_interceptors(registry, &mut media_engine).map_err(transport_err)?;
     let servers = if ice_servers.is_empty() {
         default_ice_servers()
     } else {
@@ -366,48 +391,59 @@ async fn build_peer_connection(ice_servers: &[IceServer]) -> Result<Arc<RTCPeerC
             credential: server.credential.unwrap_or_default(),
         })
         .collect();
-    let config = RTCConfiguration {
-        ice_servers: rtc_ice_servers,
-        ..Default::default()
-    };
-    api.new_peer_connection(config)
-        .await
-        .map_err(transport_err)
-        .map(Arc::new)
+    let config = RTCConfigurationBuilder::new()
+        .with_ice_servers(rtc_ice_servers)
+        .build();
+    let peer: Arc<dyn PeerConnection> = Arc::new(
+        PeerConnectionBuilder::new()
+            .with_configuration(config)
+            .with_media_engine(media_engine)
+            .with_interceptor_registry(registry)
+            .with_handler(events)
+            .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+            .build()
+            .await
+            .map_err(transport_err)?,
+    );
+    Ok(peer)
 }
 
-fn wire_channel(
-    channel: &Arc<RTCDataChannel>,
+/// Pump one data channel's inbound messages into the video/control queues
+/// until the channel closes. Replaces the old per-channel `on_message`
+/// callback, which the event-driven 0.21 API dropped in favor of `poll`.
+fn spawn_channel_pump(
+    channel: Arc<dyn DataChannel>,
     label: &'static str,
     video_tx: mpsc::Sender<Vec<u8>>,
     control_tx: mpsc::Sender<Vec<u8>>,
 ) {
-    channel.on_message(Box::new(move |msg: DataChannelMessage| {
-        let bytes = msg.data.to_vec();
-        let video_tx = video_tx.clone();
-        let control_tx = control_tx.clone();
-        Box::pin(async move {
-            if label == VIDEO_LABEL {
-                let _ = video_tx.send(bytes).await;
-            } else if label == CONTROL_LABEL {
-                let _ = control_tx.send(bytes).await;
+    tokio::spawn(async move {
+        while let Some(event) = channel.poll().await {
+            if let DataChannelEvent::OnMessage(message) = event {
+                let bytes = message.data.to_vec();
+                if label == VIDEO_LABEL {
+                    let _ = video_tx.send(bytes).await;
+                } else if label == CONTROL_LABEL {
+                    let _ = control_tx.send(bytes).await;
+                }
             }
-        })
-    }));
+        }
+    });
 }
 
-fn wire_incoming_channels(
-    peer: &Arc<RTCPeerConnection>,
+/// Register and pump data channels created by the remote (viewer) peer as
+/// they arrive, mirroring the old `on_data_channel` callback registration.
+fn spawn_incoming_channels(
+    mut incoming_rx: mpsc::Receiver<Arc<dyn DataChannel>>,
     video_tx: mpsc::Sender<Vec<u8>>,
     control_tx: mpsc::Sender<Vec<u8>>,
-    control_out: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+    control_out: Arc<Mutex<Option<Arc<dyn DataChannel>>>>,
 ) {
-    peer.on_data_channel(Box::new(move |channel: Arc<RTCDataChannel>| {
-        let label = channel.label().to_string();
-        let video_tx = video_tx.clone();
-        let control_tx = control_tx.clone();
-        let control_out = Arc::clone(&control_out);
-        Box::pin(async move {
+    tokio::spawn(async move {
+        while let Some(channel) = incoming_rx.recv().await {
+            let Ok(label) = channel.label().await else {
+                continue;
+            };
             if label == CONTROL_LABEL {
                 let mut guard = control_out.lock().await;
                 *guard = Some(Arc::clone(&channel));
@@ -417,15 +453,15 @@ fn wire_incoming_channels(
             } else {
                 CONTROL_LABEL
             };
-            wire_channel(&channel, static_label, video_tx, control_tx);
-        })
-    }));
+            spawn_channel_pump(channel, static_label, video_tx.clone(), control_tx.clone());
+        }
+    });
 }
 
-async fn wait_until_connected(peer: &Arc<RTCPeerConnection>) -> Result<()> {
+async fn wait_until_connected(state_rx: &watch::Receiver<RTCPeerConnectionState>) -> Result<()> {
     // 30s: TURNS-over-WAN (DTLS/TCP/TLS) routinely exceeds the old 10s budget.
     for _ in 0..600 {
-        if peer.connection_state() == RTCPeerConnectionState::Connected {
+        if *state_rx.borrow() == RTCPeerConnectionState::Connected {
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -494,7 +530,7 @@ async fn wait_for_sdp(
     client: &Client,
     config: &WebRtcConfig,
     role: &str,
-    parse: fn(String) -> std::result::Result<RTCSessionDescription, webrtc::Error>,
+    parse: fn(String) -> std::result::Result<RTCSessionDescription, webrtc::error::Error>,
 ) -> Result<RTCSessionDescription> {
     for _ in 0..120 {
         if let Some(body) = poll_signal(client, config, role).await? {
@@ -512,7 +548,8 @@ async fn wait_for_sdp(
 async fn collect_remote_ice(
     client: &Client,
     config: &WebRtcConfig,
-    peer: &Arc<RTCPeerConnection>,
+    peer: &Arc<dyn PeerConnection>,
+    state_rx: &watch::Receiver<RTCPeerConnectionState>,
 ) -> Result<()> {
     for _ in 0..50 {
         if let Some(body) = poll_signal(client, config, "ice").await? {
@@ -523,7 +560,7 @@ async fn collect_remote_ice(
                         entry.get("sdpMid").and_then(|v| v.as_str()),
                         entry.get("sdpMLineIndex").and_then(|v| v.as_u64()),
                     ) {
-                        let init = webrtc::ice_transport::ice_candidate::RTCIceCandidateInit {
+                        let init = RTCIceCandidateInit {
                             candidate: candidate.to_string(),
                             sdp_mid: mid.map(str::to_string),
                             sdp_mline_index: index.map(|v| v as u16),
@@ -534,7 +571,7 @@ async fn collect_remote_ice(
                 }
             }
         }
-        if peer.connection_state() == RTCPeerConnectionState::Connected {
+        if *state_rx.borrow() == RTCPeerConnectionState::Connected {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -542,7 +579,7 @@ async fn collect_remote_ice(
     Ok(())
 }
 
-fn transport_err(error: webrtc::Error) -> LuminaError {
+fn transport_err(error: webrtc::error::Error) -> LuminaError {
     LuminaError::Transport(error.to_string())
 }
 /// Reject non-HTTPS signaling URLs except loopback HTTP (local demo relay).

@@ -30,7 +30,7 @@ authors = ["Lumina Contributors"]
 
 [workspace.dependencies]
 # Async runtime
-tokio = { version = "1.52", features = ["full"] }
+tokio = { version = "1.53", features = ["full"] }
 async-trait = "0.1"
 
 # Serialization
@@ -43,7 +43,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 # Crypto
 ring = "0.17"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 rand = "0.10"
 
 # Logging
@@ -55,7 +55,7 @@ thiserror = "2.0"
 anyhow = "1.0"
 
 # UniFFI
-uniffi = "0.31"
+uniffi = "0.32"
 
 # Screen capture (platform-specific stubs)
 scrap = "0.5"

@@ -15,7 +15,7 @@
 
 use crate::errors::LuminaFfiError;
 use chacha20poly1305::{
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit},
     ChaCha20Poly1305, Key, Nonce,
 };
 
@@ -36,9 +36,9 @@ pub fn secret_seal(key: Vec<u8>, plaintext: Vec<u8>) -> Result<Vec<u8>, LuminaFf
     if key.len() != KEY_LEN {
         return Err(LuminaFfiError::Crypto);
     }
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-    // generate_nonce samples OsRng — a unique 96-bit nonce per record.
-    let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let cipher = ChaCha20Poly1305::new(&Key::try_from(&key).expect("key length checked"));
+    // Nonce::generate samples the ambient OS RNG — a unique 96-bit nonce per record.
+    let nonce = Nonce::generate();
     let sealed = cipher
         .encrypt(&nonce, plaintext.as_ref())
         .map_err(|_| LuminaFfiError::Crypto)?;
@@ -58,10 +58,10 @@ pub fn secret_open(key: Vec<u8>, ciphertext: Vec<u8>) -> Result<Vec<u8>, LuminaF
     if key.len() != KEY_LEN || ciphertext.len() < NONCE_LEN + TAG_LEN {
         return Err(LuminaFfiError::Crypto);
     }
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
-    let nonce = Nonce::from_slice(&ciphertext[..NONCE_LEN]);
+    let cipher = ChaCha20Poly1305::new(&Key::try_from(&key).expect("key length checked"));
+    let nonce = Nonce::try_from(&ciphertext[..NONCE_LEN]).expect("nonce length checked");
     cipher
-        .decrypt(nonce, &ciphertext[NONCE_LEN..])
+        .decrypt(&nonce, &ciphertext[NONCE_LEN..])
         .map_err(|_| LuminaFfiError::Crypto)
 }
 

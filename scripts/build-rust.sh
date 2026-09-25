@@ -10,7 +10,7 @@ cd "$ROOT/rust"
 LUMINA_SOURCE_REVISION="${LUMINA_SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || printf '%s' source-unknown)}"
 LUMINA_BUILD_ID="${LUMINA_BUILD_ID:-$(sed -n 's/^lumina\.version=//p' "$ROOT/gradle.properties" | sed 's/-SNAPSHOT$//' | head -n 1)}"
 LUMINA_BUILD_ID="${LUMINA_BUILD_ID:-source-build}"
-LUMINA_ABI_ID="${LUMINA_ABI_ID:-uniffi-0.31}"
+LUMINA_ABI_ID="${LUMINA_ABI_ID:-uniffi-0.32}"
 export LUMINA_SOURCE_REVISION LUMINA_BUILD_ID LUMINA_ABI_ID
 
 TARGET="${1:-release}"

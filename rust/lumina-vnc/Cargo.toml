@@ -8,11 +8,10 @@ license.workspace = true
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 image = { workspace = true }
-des = "0.8"
-generic-array = "0.14"
+des = "0.9"
 flate2 = "1.1"
-getrandom = "0.2"
-md5 = "0.7"
+getrandom = "0.4"
+md5 = "0.8"
 ssh2 = { version = "0.9", optional = true }
 rustls = { workspace = true }
 ring = { workspace = true }

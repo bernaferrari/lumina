@@ -15,7 +15,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use chacha20poly1305::{
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit},
     ChaCha20Poly1305, Key, Nonce,
 };
 use r2d2::{Pool, PooledConnection};
@@ -81,7 +81,7 @@ struct SecretCipher {
 
 impl SecretCipher {
     fn random() -> Self {
-        let key = ChaCha20Poly1305::generate_key(&mut OsRng);
+        let key = Key::generate();
         Self {
             cipher: ChaCha20Poly1305::new(&key),
         }
@@ -100,7 +100,7 @@ impl SecretCipher {
             Ok(encoded) => Self::from_encoded(encoded.trim())
                 .with_context(|| format!("reading relay state key at {}", key_path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let key = ChaCha20Poly1305::generate_key(&mut OsRng);
+                let key = Key::generate();
                 let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
                 let mut options = OpenOptions::new();
                 options.write(true).create_new(true);
@@ -141,12 +141,12 @@ impl SecretCipher {
             key.len()
         );
         Ok(Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
+            cipher: ChaCha20Poly1305::new(&Key::try_from(&key[..])?),
         })
     }
 
     fn seal(&self, plaintext: &str) -> Result<String> {
-        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let nonce = Nonce::generate();
         let ciphertext = self
             .cipher
             .encrypt(&nonce, plaintext.as_bytes())
@@ -174,7 +174,7 @@ impl SecretCipher {
         let plaintext = self
             .cipher
             .decrypt(
-                Nonce::from_slice(&record[..SECRET_NONCE_LEN]),
+                &Nonce::try_from(&record[..SECRET_NONCE_LEN])?,
                 &record[SECRET_NONCE_LEN..],
             )
             .map_err(|_| anyhow::anyhow!("relay secret authentication failed"))?;

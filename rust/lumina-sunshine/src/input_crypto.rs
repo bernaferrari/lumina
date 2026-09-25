@@ -2,7 +2,7 @@
 //! Wire contract: Sunshine src/stream.cpp IDX_INPUT_DATA handler, src/crypto.cpp
 //! gcm_t, and src/nvhttp.cpp make_launch_session. No client implementation copied.
 use crate::Error;
-use aes_gcm::{aead::consts::U16, aes::Aes128, AeadInPlace, AesGcm, KeyInit};
+use aes_gcm::{aead::consts::U16, aes::Aes128, AeadInOut, AesGcm, KeyInit};
 
 type InputGcm = AesGcm<Aes128, U16>;
 
@@ -31,7 +31,7 @@ impl InputCipher {
         let mut ciphertext = input[2..].to_vec();
         let tag = self
             .cipher
-            .encrypt_in_place_detached((&self.iv).into(), b"", &mut ciphertext)
+            .encrypt_inout_detached((&self.iv).into(), b"", ciphertext.as_mut_slice().into())
             .map_err(|_| Error::Protocol("input encryption failed".into()))?;
         let tagged_len = tag.len() + ciphertext.len();
         let mut packet = Vec::with_capacity(6 + tagged_len);
@@ -72,12 +72,13 @@ mod tests {
                 wire.len() - 6
             );
             let mut decrypted = wire[22..].to_vec();
+            let tag = <aes_gcm::aead::Tag<AesGcm<Aes128, U16>>>::try_from(&wire[6..22]).unwrap();
             cipher
-                .decrypt_in_place_detached(
+                .decrypt_inout_detached(
                     (&host_iv).into(),
                     b"",
-                    &mut decrypted,
-                    wire[6..22].into(),
+                    decrypted.as_mut_slice().into(),
+                    &tag,
                 )
                 .unwrap();
             assert_eq!(decrypted, plain[2..]);

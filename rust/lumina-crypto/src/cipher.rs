@@ -12,10 +12,7 @@
 //! strictly-increasing sequence (anti-replay) which is correct for the ordered,
 //! reliable QUIC bi-streams used here.
 
-use chacha20poly1305::{
-    aead::{Aead, KeyInit},
-    ChaCha20Poly1305, Key, Nonce as ChachaNonce,
-};
+use chacha20poly1305::{aead::Aead, ChaCha20Poly1305, KeyInit};
 use lumina_core::error::{LuminaError, Result};
 
 pub type Nonce = [u8; 12];
@@ -31,7 +28,7 @@ pub struct Encryptor {
 impl Encryptor {
     pub fn new(key: &[u8; 32]) -> Self {
         Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(key)),
+            cipher: ChaCha20Poly1305::new(key.into()),
             counter: 0,
         }
     }
@@ -41,7 +38,7 @@ impl Encryptor {
         let nonce = self.next_nonce()?;
         let ciphertext = self
             .cipher
-            .encrypt(ChachaNonce::from_slice(&nonce), plaintext.as_ref())
+            .encrypt((&nonce).into(), plaintext.as_ref())
             .map_err(|e| LuminaError::Crypto(e.to_string()))?;
         let mut out = Vec::with_capacity(nonce.len() + ciphertext.len());
         out.extend_from_slice(&nonce);
@@ -76,7 +73,7 @@ pub struct Decryptor {
 impl Decryptor {
     pub fn new(key: &[u8; 32]) -> Self {
         Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(key)),
+            cipher: ChaCha20Poly1305::new(key.into()),
             highest_seen: None,
         }
     }
@@ -91,7 +88,7 @@ impl Decryptor {
         }
         let plaintext = self
             .cipher
-            .decrypt(ChachaNonce::from_slice(nonce), ciphertext.as_ref())
+            .decrypt(nonce.into(), ciphertext.as_ref())
             .map_err(|e| LuminaError::Crypto(e.to_string()))?;
         self.highest_seen = Some(seq);
         Ok(plaintext)
@@ -122,7 +119,7 @@ impl Decryptor {
         let mut nonce = [0u8; 12];
         nonce.copy_from_slice(nonce_bytes);
         self.cipher
-            .decrypt(ChachaNonce::from_slice(&nonce), ciphertext.as_ref())
+            .decrypt((&nonce).into(), ciphertext.as_ref())
             .map_err(|e| LuminaError::Crypto(e.to_string()))
     }
 }

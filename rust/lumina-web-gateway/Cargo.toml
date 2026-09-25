@@ -9,7 +9,7 @@ description = "WebSocket bridge from browsers to Lumina QUIC hosts"
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive", "env"] }
 futures-util = "0.3"
-base64 = "0.22"
+base64 = "0.23"
 lumina-core = { path = "../lumina-core" }
 lumina-encode = { path = "../lumina-encode", default-features = false, features = ["audio"] }
 lumina-crypto = { path = "../lumina-crypto" }
@@ -17,7 +17,7 @@ lumina-transport = { path = "../lumina-transport" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 tracing.workspace = true
 tracing-subscriber = { workspace = true }
 parking_lot = "0.12"

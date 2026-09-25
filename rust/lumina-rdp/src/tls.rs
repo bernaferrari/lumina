@@ -55,8 +55,8 @@ pub fn upgrade_with_fingerprint(
 fn extract_tls_server_public_key(cert: &[u8]) -> anyhow::Result<Vec<u8>> {
     let cert = x509_cert::Certificate::from_der(cert)?;
     let server_public_key = cert
-        .tbs_certificate
-        .subject_public_key_info
+        .tbs_certificate()
+        .subject_public_key_info()
         .subject_public_key
         .as_bytes()
         .context("subject public key BIT STRING is not aligned")?

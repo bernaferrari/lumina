@@ -158,7 +158,7 @@ struct SsoSessions {
 #[derive(Clone)]
 pub struct OidcProvider {
     config: OidcConfig,
-    http: reqwest::Client,
+    http: reqwest_oidc::Client,
     cache: Arc<RwLock<Option<CachedDiscovery>>>,
     sessions: Arc<RwLock<SsoSessions>>,
 }
@@ -169,8 +169,8 @@ impl OidcProvider {
         // endpoint) comes from trusted operator configuration, so following
         // redirects would only widen the SSRF surface if an IdP URL is ever
         // misconfigured or hijacked.
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+        let http = reqwest_oidc::Client::builder()
+            .redirect(reqwest_oidc::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .build()
             .expect("OIDC HTTP client must build");
