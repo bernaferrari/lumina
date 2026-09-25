@@ -41,6 +41,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
@@ -89,64 +97,75 @@ internal fun SessionHeaderBar(
     companionAvailable: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(3.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val colors = MaterialTheme.colorScheme
+    val connected = connectionStatus == ConnectionStatus.CONNECTED
+    // A slim edge-to-edge bar, like a window title bar: identity on the left, tools on the right.
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .background(colors.surface.copy(alpha = 0.94f))
+            .drawBehind { drawLine(colors.outlineVariant, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f) }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(Res.string.session_leave_cd),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, stringResource(Res.string.session_leave_cd), onBack)
+        Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    Modifier.size(6.dp).background(
+                        when {
+                            connected -> colors.primary
+                            connectionStatus == ConnectionStatus.ERROR -> colors.error
+                            else -> colors.tertiary
+                        },
+                        CircleShape,
+                    ),
                 )
                 Text(
                     text = if (awaitingAuthentication) "Sign-in required" else pathLabel ?: sessionStatusHint(connectionStatus),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onConnectionDetails) {
-                Icon(Icons.Rounded.Info, contentDescription = "Connection details")
-            }
-            if (connectionStatus == ConnectionStatus.CONNECTED) {
-                if (companionAvailable) {
-                    IconButton(onClick = onToggleCompanionDeck) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = if (companionDeckVisible) "Hide control deck" else "Show control deck",
-                        )
-                    }
-                }
-                IconButton(onClick = onToggleToolbar) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = if (toolbarVisible) {
-                            stringResource(Res.string.session_hide_controls_cd)
-                        } else {
-                            stringResource(Res.string.session_show_controls_cd)
-                        },
-                    )
-                }
-            }
         }
+        SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, "Connection details", onConnectionDetails)
+        if (connected) {
+            if (companionAvailable) {
+                SessionHeaderIcon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
+                    if (companionDeckVisible) "Hide control deck" else "Show control deck",
+                    onToggleCompanionDeck,
+                    selected = companionDeckVisible,
+                )
+            }
+            SessionHeaderIcon(
+                com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
+                if (toolbarVisible) stringResource(Res.string.session_hide_controls_cd) else stringResource(Res.string.session_show_controls_cd),
+                onToggleToolbar,
+                selected = !toolbarVisible,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, selected: Boolean = false) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(
+            icon,
+            contentDescription = label,
+            modifier = Modifier.size(19.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

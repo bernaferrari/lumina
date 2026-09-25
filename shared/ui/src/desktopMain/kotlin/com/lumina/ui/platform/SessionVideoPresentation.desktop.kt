@@ -6,3 +6,5 @@ import com.lumina.engine.decode.DesktopNativePresent
 actual val usesGpuVideoSurface: Boolean = DesktopNativePresent.available
 
 actual val supportsTabletViewportGestures: Boolean = false
+
+actual val supportsPinchZoomViewport: Boolean = false

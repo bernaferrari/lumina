@@ -53,6 +53,7 @@ import com.lumina.ui.platform.LuminaHapticType
 import com.lumina.ui.platform.NoOpLuminaHaptics
 import com.lumina.ui.platform.rememberLuminaHaptics
 import com.lumina.ui.platform.sessionHardwareInput
+import com.lumina.ui.platform.supportsPinchZoomViewport
 import com.lumina.ui.platform.supportsTabletViewportGestures
 import com.lumina.ui.platform.usesGpuVideoSurface
 import com.lumina.ui.render.GpuVideoSurface
@@ -114,7 +115,7 @@ internal fun RemoteDesktopCanvas(
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
     val transformModifier =
-        if (supportsTabletViewportGestures && viewportZoom > 1f) {
+        if (supportsPinchZoomViewport && viewportZoom > 1f) {
             Modifier.graphicsLayer {
                 scaleX = viewportZoom
                 scaleY = viewportZoom
@@ -430,12 +431,16 @@ private fun VideoFrameCanvas(
                 onRightClick = onRightClick,
                 onMouseScroll = onMouseScroll,
             ).luminaSpringViewportGestures(
-                enabled = supportsTabletViewportGestures && remoteInputEnabled,
+                enabled = supportsPinchZoomViewport && remoteInputEnabled,
                 initialZoom = viewportZoom,
                 initialPanX = viewportPanX,
                 initialPanY = viewportPanY,
                 haptics = haptics,
                 onViewportTransform = onViewportTransform,
+                // In trackpad mode the camera follows the remote cursor while zoomed.
+                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
             ),
     ) {
         val scale = minOf(size.width / frameWidth, size.height / frameHeight)
