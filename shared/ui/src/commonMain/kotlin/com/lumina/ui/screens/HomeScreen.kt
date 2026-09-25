@@ -107,13 +107,11 @@ fun HomeScreen(
     var showComputerSearch by remember { mutableStateOf(false) }
     var startWithNearby by remember { mutableStateOf(false) }
     var startWithServices by remember { mutableStateOf(false) }
-    var startWithSetup by remember { mutableStateOf(false) }
 
-    fun openAddComputer(nearby: Boolean = false, services: Boolean = false, setup: Boolean = false) {
+    fun openAddComputer(nearby: Boolean = false, services: Boolean = false) {
         viewModel.completeOnboarding()
         startWithNearby = nearby
         startWithServices = services
-        startWithSetup = setup
         showOmarchySetup = true
     }
     val shareThisComputer = { if (!requestHostOnboarding()) showAndroidShareOnboarding = true }
@@ -255,7 +253,6 @@ fun HomeScreen(
         OmarchySetupSheet(
             startWithNearby = startWithNearby,
             startWithServices = startWithServices,
-            startWithSetup = startWithSetup,
             preview = state.pairingPreview,
             error = state.pairingError,
             busy = state.pairingBusy,
@@ -362,7 +359,6 @@ fun HomeScreen(
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
                             onAdd = { openAddComputer() },
-                            onSetup = { openAddComputer(setup = true) },
                             onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                             onConnect = { host -> viewModel.connectToHost(host.id) },
                             onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },

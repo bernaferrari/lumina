@@ -85,7 +85,6 @@ internal fun OmarchyHome(
     onAdd: () -> Unit,
     onConnect: (RemoteHost) -> Unit,
     modifier: Modifier = Modifier,
-    onSetup: () -> Unit = onAdd,
     onRename: (RemoteHost) -> Unit = {},
     onRemove: (RemoteHost) -> Unit = {},
     reachability: Map<String, HostOnlineStatus> = emptyMap(),
@@ -113,7 +112,7 @@ internal fun OmarchyHome(
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (isEmpty) {
-            item(key = "empty") { EmptyHome(onAdd = onAdd, onSetup = onSetup) }
+            item(key = "empty") { EmptyHome(onAdd = onAdd) }
             return@LazyColumn
         }
         item(key = "heading") {
@@ -247,9 +246,9 @@ private fun AddComputerButton(onAdd: () -> Unit, label: String) {
     }
 }
 
-/** First run: one clear action, and a way forward when the other computer isn't ready yet. */
+/** First run: one clear action. Add computer covers nearby, an address, and setting one up. */
 @Composable
-private fun EmptyHome(onAdd: () -> Unit, onSetup: () -> Unit) {
+private fun EmptyHome(onAdd: () -> Unit) {
     Column(
         Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 40.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -278,10 +277,6 @@ private fun EmptyHome(onAdd: () -> Unit, onSetup: () -> Unit) {
         )
         Spacer(Modifier.height(28.dp))
         AddComputerButton(onAdd, label = stringResource(Res.string.ux_add_computer))
-        Spacer(Modifier.height(6.dp))
-        OmarchyTextButton(onClick = onSetup, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text(stringResource(Res.string.ux_setup_other_computer), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
-        }
     }
 }
 
