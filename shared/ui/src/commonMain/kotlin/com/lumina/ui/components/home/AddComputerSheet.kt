@@ -2,6 +2,7 @@ package com.lumina.ui.components.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -317,19 +318,25 @@ private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     val setupCommand = stringResource(Res.string.ux_setup_command)
     val guide = "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md"
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column {
         SetupStep(1, stringResource(Res.string.add_setup_step1_title), stringResource(Res.string.add_setup_step1_body)) {
-            OmarchyTextButton(
-                onClick = { uriHandler.openUri(guide) },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
+            Row(
+                Modifier.padding(top = 6.dp).clip(RoundedCornerShape(3.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                    uriHandler.openUri(guide)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(Res.string.add_setup_guide), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
-                Icon(OmarchyHomeIcons.Forward, null, Modifier.padding(start = 4.dp).size(14.dp))
+                Text(
+                    stringResource(Res.string.add_setup_guide),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Icon(OmarchyHomeIcons.Forward, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
             }
         }
         SetupStep(2, stringResource(Res.string.add_setup_step2_title), stringResource(Res.string.add_setup_step2_body))
-        SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body))
+        SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body), last = true)
     }
     LuminaChoiceGroup {
         if (supportsMdnsDiscovery) {
@@ -362,25 +369,51 @@ private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
     }
 }
 
-/** A numbered step: plain text, never styled like a button. */
+/**
+ * One step of a vertical stepper. The number sits on the title's line, a hairline joins it
+ * to the next step, and every step has the same rhythm. Plain text; never styled like a button.
+ */
 @Composable
-private fun SetupStep(number: Int, title: String, body: String, action: (@Composable () -> Unit)? = null) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(
-            number.toString(),
-            Modifier.size(22.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
-                .padding(top = 2.dp),
-            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+private fun SetupStep(
+    number: Int,
+    title: String,
+    body: String,
+    last: Boolean = false,
+    action: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.width(20.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(20.dp)
+                    .border(1.dp, colors.primary.copy(alpha = 0.55f), RoundedCornerShape(3.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    number.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 11.sp,
+                    ),
+                    color = colors.primary,
+                )
+            }
+            if (!last) {
+                Box(Modifier.padding(vertical = 4.dp).width(1.dp).weight(1f).background(colors.outlineVariant))
+            }
+        }
+        Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 18.dp)) {
+            // 20sp line height matches the number box, so both share one center line.
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
             Text(
                 body,
+                Modifier.padding(top = 2.dp),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
             )
             action?.invoke()
         }
