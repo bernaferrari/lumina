@@ -39,6 +39,11 @@ pub enum CompanionActionKind {
     Scratchpad,
     Theme,
     MenuAction,
+    /// Create or resize a headless Hyprland output sized to the client (`WIDTHxHEIGHT@SCALE`).
+    VirtualDisplay,
+    VirtualDisplayOff,
+    /// Move one window onto the client-sized output and make it fill it.
+    AppMode,
     Unknown,
 }
 
@@ -205,6 +210,9 @@ impl CompanionActionKind {
             "scratchpad" => Self::Scratchpad,
             "theme" => Self::Theme,
             "menu_action" => Self::MenuAction,
+            "virtual_display" => Self::VirtualDisplay,
+            "virtual_display_off" => Self::VirtualDisplayOff,
+            "app_mode" => Self::AppMode,
             _ => Self::Unknown,
         }
     }
@@ -285,6 +293,10 @@ impl CompanionActionKind {
             MenuAction => CompanionActionPolicy {
                 capability: CompanionCapability::MenuAction,
                 permission: CompanionPermission::AppLaunch,
+            },
+            VirtualDisplay | VirtualDisplayOff | AppMode => CompanionActionPolicy {
+                capability: CompanionCapability::SemanticControl,
+                permission: CompanionPermission::Input,
             },
             Unknown => CompanionActionPolicy {
                 capability: CompanionCapability::Snapshot,
@@ -495,6 +507,9 @@ pub struct DesktopCompanionSnapshot {
     /// client to press as a key chord. Never dispatched by the host from this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keybinds: Vec<CompanionKeybind>,
+    /// The client-sized headless output, while one exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_display: Option<CompanionVirtualDisplay>,
     /// True while the host's lock screen (hyprlock) is up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
@@ -629,6 +644,16 @@ pub struct CompanionWindow {
     pub floating: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<CompanionAsset>,
+}
+
+/// A headless output Lumina created to match the client's screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionVirtualDisplay {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Scale in hundredths: 200 is 2x.
+    pub scale_percent: u32,
 }
 
 /// A desktop notification on the host.
@@ -918,6 +943,7 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
                 menu: vec![CompanionMenuItem {
@@ -1037,6 +1063,7 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
                 menu: vec![],
@@ -1086,6 +1113,7 @@ mod tests {
                 windows: vec![],
                 shortcuts: vec![],
                 keybinds: Vec::new(),
+                virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
                 menu: vec![],

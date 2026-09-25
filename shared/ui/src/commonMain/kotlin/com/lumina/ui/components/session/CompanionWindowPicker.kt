@@ -338,6 +338,13 @@ private fun PickerWindowRow(
                     options = false
                     onSelect()
                 })
+                val displayTarget = LocalClientDisplayTarget.current
+                if (enabled && snapshot.supported) {
+                    DropdownMenuItem(text = { Text("Open on this device") }, onClick = {
+                        options = false
+                        invoke(appModeAction(snapshot, window.address, displayTarget).scopedTo(snapshot))
+                    })
+                }
                 if ("move_window_to_workspace" in snapshot.capabilities) {
                     snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
                         DropdownMenuItem(text = { Text("Move to ${workspace.name.ifBlank { "Workspace ${workspace.id}" }}") }, onClick = {

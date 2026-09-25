@@ -119,3 +119,21 @@ class HyprlandSessionTest {
         assertTrue(swipe(20f, 120f).none { it is SunshineGestureEvent.WorkspaceSwipe }, "A vertical swipe is not a workspace change")
     }
 }
+
+class DeviceScreenTest {
+    @Test fun deviceScreensAreEvenPixelSizesWithQuarterScales() {
+        assertEquals("1170x2532@3", clientDisplayTarget(1170, 2532, 3f))
+        assertEquals("2560x1600@2", clientDisplayTarget(2560, 1601, 2f))
+        assertEquals("1920x1080@1.25", clientDisplayTarget(1920, 1080, 1.3f))
+        assertEquals("320x7680@1", clientDisplayTarget(100, 9000, 0.5f))
+    }
+
+    @Test fun appModeCarriesTheSizeOnlyWhenTheScreenIsMissing() {
+        val base = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
+        assertEquals(DesktopCompanionAction("app_mode", "0x1 1170x2532@3"), appModeAction(base, "0x1", "1170x2532@3"))
+        val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
+        assertEquals(DesktopCompanionAction("app_mode", "0x1"), appModeAction(withScreen, "0x1", "1170x2532@3"))
+        assertEquals("Back to the computer’s screen", companionPaletteEntries(withScreen).first().title)
+        assertEquals("Make a screen for this device", companionPaletteEntries(base, "1170x2532@3").first().title)
+    }
+}
