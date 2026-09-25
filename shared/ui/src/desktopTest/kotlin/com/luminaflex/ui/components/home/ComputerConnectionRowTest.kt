@@ -28,7 +28,8 @@ class ComputerConnectionRowTest {
                         ComputerConnectionRow(
                             title = "Studio workstation",
                             subtitle = "192.0.2.10:4433",
-                            status = "Nearby",
+                            tone = ComputerRowTone.Ready,
+                            desktopLayout = width >= 840,
                             onConnect = { connections++ },
                             onEdit = {},
                             onRemove = {},
@@ -43,12 +44,10 @@ class ComputerConnectionRowTest {
                     File(directory).mkdirs()
                     File(directory, "computer-row-$width-$scale.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
-                val status = scene.nodes().single { it.hasText("Nearby") }.boundsInRoot
                 val address = scene.nodes().single { it.hasText("192.0.2.10:4433") }.boundsInRoot
-                assertTrue(status.left >= 0 && status.right <= width)
-                assertTrue(status.top >= address.bottom, "Status stays with the identity, separate from the Connect action")
-                val connect = scene.nodes().single { it.hasText("Connect") }.boundsInRoot
-                assertTrue(connect.right <= width && connect.left > status.left)
+                assertTrue(address.left >= 0 && address.right <= width)
+                // Desktop reveals a Connect hint on hover; touch rows connect on tap without extra chrome.
+                assertEquals(width >= 840, scene.nodes().any { it.hasText("Connect") })
                 val options = scene.nodes().filter { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(node).any {

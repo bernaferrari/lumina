@@ -1,50 +1,61 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luminaflex.connectivity.pairing.PairingPreview
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.ui.components.ConnectionFormField
+import com.luminaflex.ui.components.LuminaChoiceDivider
+import com.luminaflex.ui.components.LuminaChoiceGroup
+import com.luminaflex.ui.components.LuminaChoiceRow
 import com.luminaflex.ui.components.LuminaConnectionDialog
-import com.luminaflex.ui.components.LuminaManualConnectCard
+import com.luminaflex.ui.components.LuminaDialogText
 import com.luminaflex.ui.components.LuminaRelayConnectCard
 import com.luminaflex.ui.components.LuminaSupportCodeConnectCard
 import com.luminaflex.ui.components.OmarchyButton
 import com.luminaflex.ui.components.OmarchyOutlinedButton
 import com.luminaflex.ui.components.OmarchyTextButton
-import com.luminaflex.ui.platform.readClipboardText
 import com.luminaflex.ui.platform.prefersOnScreenKeyboard
+import com.luminaflex.ui.platform.readClipboardText
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
-private enum class AddComputerPage { Choices, Nearby, Address, Pairing, Setup, Other, Code, Support }
+private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Code, Support }
 
-/** One intent-first entry point on phone and desktop; no transport is started until chosen. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A pairing invitation, as opposed to a plain address; both go in the same field. */
+internal fun isPairingInvitation(value: String) = value.trim().startsWith("lumina://", ignoreCase = true)
+
+/**
+ * One intent-first entry point on phone and desktop. Nothing connects or enrolls until
+ * the person picks a computer or reviews its identity.
+ */
 @Composable
 internal fun OmarchySetupSheet(
     preview: PairingPreview?,
@@ -62,312 +73,155 @@ internal fun OmarchySetupSheet(
     relayEnabled: Boolean,
     startWithNearby: Boolean = false,
     startWithServices: Boolean = false,
+    startWithSetup: Boolean = false,
     nearbyHosts: List<RemoteHost> = emptyList(),
     discovering: Boolean = false,
     discoveryError: String? = null,
     onSelectHost: (String) -> Unit = {},
 ) {
-    var page by rememberSaveable {
-        mutableStateOf(
-            when {
-                startWithNearby -> AddComputerPage.Nearby
-                startWithServices -> AddComputerPage.Other
-                else -> AddComputerPage.Choices
-            },
-        )
+    val startPage = when {
+        startWithNearby -> AddComputerPage.Nearby
+        startWithServices -> AddComputerPage.Other
+        startWithSetup -> AddComputerPage.Setup
+        else -> AddComputerPage.Choices
     }
-    var link by remember { mutableStateOf("") }
-    var clipboardEmpty by remember { mutableStateOf(false) }
-    var showIdentity by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
-    var technicalSetup by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(startPage) }
+    val history = remember { mutableStateListOf<AddComputerPage>() }
+    fun go(to: AddComputerPage) {
+        history.add(page)
+        page = to
+    }
     var pairingErrorDismissed by remember(error) { mutableStateOf(false) }
     val visibleError = error.takeUnless {
-        pairingErrorDismissed || busy || (page != AddComputerPage.Pairing && preview == null)
+        pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
     }
-    val uriHandler = LocalUriHandler.current
-    val pairingLinkFocus = remember { FocusRequester() }
-    val inputMode = LocalInputModeManager.current
-    LaunchedEffect(page, preview) {
-        if (page == AddComputerPage.Pairing && preview == null &&
-            (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard)
-        ) pairingLinkFocus.requestFocus()
+    fun openNearby() {
+        go(AddComputerPage.Nearby)
+        onDiscover()
     }
-    val setupCommand = stringResource(Res.string.ux_setup_command)
     LuminaConnectionDialog(
         title = when {
-            preview != null -> stringResource(Res.string.ux_confirm_computer)
+            preview != null -> stringResource(Res.string.add_confirm_title)
             page == AddComputerPage.Nearby -> stringResource(Res.string.ux_nearby)
-            page == AddComputerPage.Address -> stringResource(Res.string.ux_connect_by_address)
-            page == AddComputerPage.Pairing -> stringResource(Res.string.ux_pairing_link)
-            page == AddComputerPage.Other -> stringResource(Res.string.ux_more_ways_to_connect)
+            page == AddComputerPage.Connect -> stringResource(Res.string.add_address_or_invite)
+            page == AddComputerPage.Other -> stringResource(Res.string.add_other_title)
             page == AddComputerPage.Code -> stringResource(Res.string.ux_connection_code_title)
             page == AddComputerPage.Support -> stringResource(Res.string.ux_support_code_title)
-            page == AddComputerPage.Setup -> stringResource(Res.string.ux_setup_computer_title)
+            page == AddComputerPage.Setup -> stringResource(Res.string.add_setup_title)
             else -> stringResource(Res.string.ux_add_computer)
         },
         onDismiss = onDismiss,
         busy = busy,
-        maxPanelWidth = 450.dp,
+        maxPanelWidth = 460.dp,
         scrollKey = page to (preview != null),
-        onBack = if (page == AddComputerPage.Nearby && startWithNearby && preview == null) {
-            onDismiss
-        } else if (page != AddComputerPage.Choices && preview == null) {
-            {
-                page = when (page) {
-                    AddComputerPage.Code, AddComputerPage.Support -> AddComputerPage.Other
-                    else -> AddComputerPage.Choices
-                }
-            }
-        } else if (preview == null) {
-            null
-        } else {
-            null
+        // Back retraces the pages visited; a page opened directly from home closes the sheet.
+        onBack = when {
+            preview != null -> null
+            history.isNotEmpty() -> ({ page = history.removeAt(history.lastIndex) })
+            page != AddComputerPage.Choices -> onDismiss
+            else -> null
         },
     ) {
         if (preview != null) {
-            Text(preview.name, style = MaterialTheme.typography.titleLarge)
-            Text(preview.address, style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(Res.string.ux_pairing_trust), style = MaterialTheme.typography.bodyLarge)
-            OmarchyTextButton(onClick = { showIdentity = !showIdentity }) { Text(stringResource(Res.string.ux_identity_details)) }
-            if (showIdentity) {
-                Text(stringResource(Res.string.ux_fingerprint_help), style = MaterialTheme.typography.bodyMedium)
-                SelectionContainer { Text(preview.certificateFingerprint.chunked(4).joinToString(" ")) }
-            }
-            OmarchyButton(
-                onClick = onConfirm,
-                shape = RoundedCornerShape(4.dp),
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) {
-                Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
-            }
+            ConfirmComputer(preview, busy, onConfirm)
         } else {
             when (page) {
                 AddComputerPage.Choices -> {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column {
-                            if (supportsMdnsDiscovery) {
-                                SetupChoice(
-                                    OmarchyHomeIcons.Nearby,
-                                    stringResource(Res.string.ux_nearby),
-                                    stringResource(Res.string.ux_nearby_short),
-                                    {
-                                        page = AddComputerPage.Nearby
-                                        onDiscover()
-                                    },
-                                    grouped = true,
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
-                            }
-                            SetupChoice(
-                                Icons.Rounded.Link,
-                                stringResource(Res.string.ux_pairing_link),
-                                stringResource(Res.string.ux_pairing_short),
-                                { page = AddComputerPage.Pairing },
-                                grouped = true,
+                    LuminaChoiceGroup {
+                        if (supportsMdnsDiscovery) {
+                            LuminaChoiceRow(
+                                stringResource(Res.string.ux_nearby),
+                                ::openNearby,
+                                icon = OmarchyHomeIcons.Nearby,
+                                detail = stringResource(Res.string.ux_nearby_short),
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
-                            SetupChoice(
-                                OmarchyHomeIcons.Computer,
-                                stringResource(Res.string.ux_computer_address),
-                                stringResource(Res.string.ux_computer_address_short),
-                                { page = AddComputerPage.Address },
-                                grouped = true,
-                            )
+                            LuminaChoiceDivider()
                         }
-                    }
-                    OmarchyTextButton(onClick = { page = AddComputerPage.Setup }, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(stringResource(Res.string.ux_setup_other_computer))
-                    }
-                    OmarchyTextButton(onClick = { page = AddComputerPage.Other }, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(stringResource(Res.string.ux_more_options))
-                    }
-                }
-                AddComputerPage.Nearby -> {
-                    NearbyComputerResults(
-                        nearbyHosts,
-                        discovering,
-                        discoveryError,
-                        onDiscover,
-                        onSelectHost,
-                        onAddress = { page = AddComputerPage.Address },
-                    )
-                }
-                AddComputerPage.Pairing -> {
-                    Text(stringResource(Res.string.ux_pairing_help), style = MaterialTheme.typography.bodyLarge)
-                    ConnectionFormField(
-                        value = link,
-                        onValueChange = {
-                            link = it
-                            clipboardEmpty = false
-                            pairingErrorDismissed = true
-                        },
-                        label = stringResource(Res.string.ux_pairing_link),
-                        placeholder = { Text(stringResource(Res.string.ux_pairing_link_placeholder)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        focusRequester = pairingLinkFocus,
-                        singleLine = false,
-                        minLines = 2,
-                        maxLines = 4,
-                        enabled = !busy,
-                    )
-                    OmarchyOutlinedButton(onClick = {
-                        val text = readClipboardText()
-                        clipboardEmpty = text.isNullOrBlank()
-                        if (!text.isNullOrBlank()) {
-                            link = text
-                            pairingErrorDismissed = true
-                        }
-                    }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(Res.string.ux_paste))
-                    }
-                    if (clipboardEmpty) {
-                        Text(
-                            stringResource(Res.string.ux_clipboard_empty),
-                            color = MaterialTheme.colorScheme.error,
+                        LuminaChoiceRow(
+                            stringResource(Res.string.add_address_or_invite),
+                            { go(AddComputerPage.Connect) },
+                            icon = OmarchyHomeIcons.Link,
+                            detail = stringResource(Res.string.add_address_or_invite_detail),
+                        )
+                        LuminaChoiceDivider()
+                        LuminaChoiceRow(
+                            stringResource(Res.string.add_setup),
+                            { go(AddComputerPage.Setup) },
+                            icon = OmarchyHomeIcons.Computer,
+                            detail = stringResource(Res.string.add_setup_detail),
                         )
                     }
-                    OmarchyButton(
-                        onClick = {
-                            pairingErrorDismissed = false
-                            onPreview(link.trim())
-                        },
-                        shape = RoundedCornerShape(
-                            8.dp,
-                        ),
-                        enabled = link.isNotBlank() && !busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) {
-                        Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_review_computer))
+                    OmarchyTextButton(onClick = { go(AddComputerPage.Other) }, modifier = Modifier.heightIn(min = 44.dp)) {
+                        Text(stringResource(Res.string.add_other), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
                     }
                 }
-                AddComputerPage.Setup -> {
-                    Text(stringResource(Res.string.ux_setup_start), style = MaterialTheme.typography.bodyMedium)
-                    SetupStep(
-                        "1",
-                        stringResource(Res.string.ux_setup_ready_title),
-                        stringResource(Res.string.ux_setup_ready_body),
-                    )
-                    SetupStep(
-                        "2",
-                        stringResource(Res.string.ux_setup_link_title),
-                        stringResource(Res.string.ux_setup_link_body),
-                    )
-                    SetupStep(
-                        "3",
-                        stringResource(Res.string.ux_setup_network_title),
-                        stringResource(Res.string.ux_setup_network_body),
-                    )
-                    OmarchyButton(
-                        onClick = { page = AddComputerPage.Pairing },
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(Res.string.ux_have_link)) }
-                    OmarchyTextButton(
-                        onClick = { technicalSetup = !technicalSetup },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            stringResource(
-                                if (technicalSetup) {
-                                    Res.string.ux_hide_technical_setup
-                                } else {
-                                    Res.string.ux_show_technical_setup
-                                },
-                            ),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(if (technicalSetup) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                    }
-                    if (technicalSetup) {
-                        HorizontalDivider()
-                        Text(stringResource(Res.string.ux_setup_beta), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(Res.string.ux_setup_beta_body), style = MaterialTheme.typography.bodyMedium)
-                        OmarchyOutlinedButton(onClick = {
-                            uriHandler.openUri("https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md")
-                        }) { Text(stringResource(Res.string.ux_host_guide)) }
-                        Text(stringResource(Res.string.ux_setup_omarchy), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(Res.string.ux_setup_omarchy_body), style = MaterialTheme.typography.bodyMedium)
-                        SelectionContainer { Text(setupCommand, style = MaterialTheme.typography.bodyMedium) }
-                        OmarchyTextButton(onClick = {
-                            writeClipboardText(setupCommand)
-                            copied = true
-                        }) { Text(stringResource(if (copied) Res.string.ux_copied else Res.string.ux_copy_command)) }
-                    }
-                }
-                AddComputerPage.Address -> {
-                    LuminaManualConnectCard(onAddress, enabled = !busy)
-                }
+                AddComputerPage.Nearby -> NearbyComputerResults(
+                    nearbyHosts,
+                    discovering,
+                    discoveryError,
+                    onDiscover,
+                    onSelectHost,
+                    onAddress = { go(AddComputerPage.Connect) },
+                )
+                AddComputerPage.Connect -> AddressOrInvitation(
+                    busy = busy,
+                    onChanged = { pairingErrorDismissed = true },
+                    onSubmit = { value ->
+                        pairingErrorDismissed = false
+                        if (isPairingInvitation(value)) onPreview(value) else onAddress(value)
+                    },
+                )
+                AddComputerPage.Setup -> SetupOtherComputer(
+                    onFind = ::openNearby,
+                    onLink = { go(AddComputerPage.Connect) },
+                )
                 AddComputerPage.Other -> {
-                    Text(
-                        stringResource(Res.string.ux_existing_service_help),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    SetupChoice(
-                        Icons.Rounded.DesktopWindows,
-                        stringResource(Res.string.ux_windows_remote_desktop),
-                        stringResource(Res.string.ux_windows_remote_desktop_body),
-                        onRdp,
-                    )
-                    SetupChoice(
-                        Icons.AutoMirrored.Rounded.ScreenShare,
-                        stringResource(Res.string.ux_vnc),
-                        stringResource(Res.string.ux_vnc_body),
-                        onVnc,
-                    )
-                    SetupChoice(
-                        Icons.Rounded.Pin,
-                        stringResource(
-                            Res.string.ux_connection_code_title,
-                        ),
-                        stringResource(Res.string.ux_connection_code_body),
-                        {
-                            page =
-                                AddComputerPage.Code
-                        },
-                    )
-                    if (relayEnabled) {
-                        SetupChoice(
-                            Icons.Rounded.SupportAgent,
-                            stringResource(
-                                Res.string.ux_support_code_title,
-                            ),
-                            stringResource(Res.string.ux_support_code_body),
-                            {
-                                page =
-                                    AddComputerPage.Support
-                            },
+                    LuminaDialogText(stringResource(Res.string.ux_existing_service_help))
+                    LuminaChoiceGroup {
+                        LuminaChoiceRow(
+                            stringResource(Res.string.ux_windows_remote_desktop),
+                            onRdp,
+                            icon = Icons.Rounded.DesktopWindows,
+                            detail = stringResource(Res.string.ux_windows_remote_desktop_body),
                         )
+                        LuminaChoiceDivider()
+                        LuminaChoiceRow(
+                            stringResource(Res.string.ux_vnc),
+                            onVnc,
+                            icon = Icons.AutoMirrored.Rounded.ScreenShare,
+                            detail = stringResource(Res.string.ux_vnc_body),
+                        )
+                        LuminaChoiceDivider()
+                        LuminaChoiceRow(
+                            stringResource(Res.string.ux_connection_code_title),
+                            { go(AddComputerPage.Code) },
+                            icon = Icons.Rounded.Pin,
+                            detail = stringResource(Res.string.ux_connection_code_body),
+                        )
+                        if (relayEnabled) {
+                            LuminaChoiceDivider()
+                            LuminaChoiceRow(
+                                stringResource(Res.string.ux_support_code_title),
+                                { go(AddComputerPage.Support) },
+                                icon = Icons.Rounded.SupportAgent,
+                                detail = stringResource(Res.string.ux_support_code_body),
+                            )
+                        }
                     }
                 }
                 AddComputerPage.Code -> {
                     if (relayEnabled) {
                         LuminaRelayConnectCard(false, null, null, onCode, embedded = true)
                     } else {
-                        Icon(
-                            Icons.Rounded.Link,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp),
-                        )
                         Text(
                             stringResource(Res.string.ux_setup_connection_codes),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp),
                         )
-                        Text(
-                            stringResource(Res.string.ux_setup_connection_codes_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        OmarchyButton(onClick = {
-                            page = AddComputerPage.Address
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        LuminaDialogText(stringResource(Res.string.ux_setup_connection_codes_body))
+                        OmarchyButton(
+                            onClick = { go(AddComputerPage.Connect) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        ) {
                             Text(stringResource(Res.string.ux_manual_address))
                         }
                     }
@@ -376,49 +230,206 @@ internal fun OmarchySetupSheet(
             }
         }
         if (visibleError != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                Text(visibleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
+                Text(visibleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp))
             }
         }
     }
 }
 
+/** One field for both a plain address and a `lumina://` invitation; the button says which it will do. */
 @Composable
-private fun SetupChoice(icon: ImageVector, title: String, body: String, onClick: () -> Unit, grouped: Boolean = false) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.semantics { role = Role.Button },
-        shape = RoundedCornerShape(4.dp),
-        color = if (grouped) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (grouped) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = if (grouped) 66.dp else 72.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+private fun AddressOrInvitation(busy: Boolean, onChanged: () -> Unit, onSubmit: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf("") }
+    var clipboardEmpty by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) focus.requestFocus()
+    }
+    val invitation = isPairingInvitation(value)
+    fun submit() {
+        if (!busy) value.trim().takeIf { it.isNotEmpty() }?.let(onSubmit)
+    }
+    LuminaDialogText(stringResource(Res.string.add_address_help))
+    ConnectionFormField(
+        value = value,
+        onValueChange = {
+            value = it
+            clipboardEmpty = false
+            onChanged()
+        },
+        label = stringResource(Res.string.add_address_or_invite),
+        placeholder = { Text(stringResource(Res.string.add_address_placeholder)) },
+        modifier = Modifier.fillMaxWidth(),
+        focusRequester = focus,
+        singleLine = !invitation,
+        maxLines = 4,
+        enabled = !busy,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+        onSubmit = ::submit,
+        supportingText = {
+            Text(
+                stringResource(if (clipboardEmpty) Res.string.ux_clipboard_empty else Res.string.add_address_hint),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = if (clipboardEmpty) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OmarchyOutlinedButton(
+            onClick = {
+                val text = readClipboardText()
+                clipboardEmpty = text.isNullOrBlank()
+                if (!text.isNullOrBlank()) {
+                    value = text.trim()
+                    onChanged()
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.heightIn(min = 44.dp),
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium))
-                Text(body, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Text(stringResource(Res.string.add_paste))
+        }
+        OmarchyButton(
+            onClick = ::submit,
+            enabled = value.isNotBlank() && !busy,
+            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+        ) {
+            Text(
+                stringResource(
+                    when {
+                        busy -> Res.string.ux_adding
+                        invitation -> Res.string.ux_review_computer
+                        else -> Res.string.connect
+                    },
+                ),
+            )
         }
     }
 }
 
 @Composable
-private fun SetupStep(number: String, title: String, body: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)) {
-            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                Text(number, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SetupOtherComputer(onFind: () -> Unit, onLink: () -> Unit) {
+    var technicalSetup by rememberSaveable { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val setupCommand = stringResource(Res.string.ux_setup_command)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(Res.string.add_setup_step_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
+            Text(
+                stringResource(Res.string.add_setup_step_body),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
+    LuminaDialogText(stringResource(Res.string.add_setup_awake))
+    LuminaChoiceGroup {
+        if (supportsMdnsDiscovery) {
+            LuminaChoiceRow(
+                stringResource(Res.string.add_setup_find),
+                onFind,
+                icon = OmarchyHomeIcons.Nearby,
+                detail = stringResource(Res.string.add_setup_find_detail),
+            )
+            LuminaChoiceDivider()
+        }
+        LuminaChoiceRow(
+            stringResource(Res.string.add_setup_link),
+            onLink,
+            icon = OmarchyHomeIcons.Link,
+            detail = stringResource(Res.string.add_setup_link_detail),
+        )
+    }
+    OmarchyTextButton(onClick = { technicalSetup = !technicalSetup }, modifier = Modifier.heightIn(min = 44.dp)) {
+        Text(
+            stringResource(if (technicalSetup) Res.string.ux_hide_technical_setup else Res.string.ux_show_technical_setup),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+        )
+    }
+    if (technicalSetup) {
+        Text(stringResource(Res.string.ux_setup_beta), style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp))
+        LuminaDialogText(stringResource(Res.string.ux_setup_beta_body))
+        Text(stringResource(Res.string.ux_setup_omarchy), style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp))
+        LuminaDialogText(stringResource(Res.string.ux_setup_omarchy_body))
+        SelectionContainer { MonoBlock(setupCommand) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OmarchyOutlinedButton(onClick = {
+                writeClipboardText(setupCommand)
+                copied = true
+            }) { Text(stringResource(if (copied) Res.string.ux_copied else Res.string.ux_copy_command)) }
+            OmarchyTextButton(onClick = {
+                uriHandler.openUri("https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md")
+            }) { Text(stringResource(Res.string.ux_host_guide)) }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmComputer(preview: PairingPreview, busy: Boolean, onConfirm: () -> Unit) {
+    var showIdentity by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(44.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.4f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(preview.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+            Text(
+                preview.address,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    LuminaDialogText(stringResource(Res.string.add_confirm_body))
+    OmarchyTextButton(onClick = { showIdentity = !showIdentity }, modifier = Modifier.heightIn(min = 40.dp)) {
+        Text(stringResource(Res.string.ux_identity_details), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+    }
+    if (showIdentity) {
+        LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
+        SelectionContainer { MonoBlock(preview.certificateFingerprint.chunked(4).joinToString(" ")) }
+    }
+    OmarchyButton(
+        onClick = onConfirm,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
+    }
+}
+
+/** Monospace text in a recessed box: commands, fingerprints, and other exact strings. */
+@Composable
+internal fun MonoBlock(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(12.dp),
+        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 18.sp),
+        color = MaterialTheme.colorScheme.onSurface,
+    )
 }
