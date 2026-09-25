@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -85,7 +83,7 @@ fun LuminaViewportPresetBar(
                 }
                 IconButton(onClick = onCycle) {
                     Icon(
-                        imageVector = Icons.Rounded.SwapHoriz,
+                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Swap,
                         contentDescription = "Cycle viewport",
                         tint = MaterialTheme.colorScheme.primary,
                     )

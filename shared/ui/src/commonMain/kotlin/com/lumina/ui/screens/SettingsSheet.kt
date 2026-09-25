@@ -22,20 +22,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.AutoMode
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -939,7 +925,7 @@ private fun TrustedDevicesSettings(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -1161,14 +1147,14 @@ private fun <T> SettingsDropdown(
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, optionLabel) ->
                     DropdownMenuItem(
                         text = { Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp)) },
                         trailingIcon = if (value == selected) {
-                            { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
+                            { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
                         } else {
                             null
                         },
@@ -1199,9 +1185,9 @@ private fun ThemePicker(
     }
     val modes =
         listOf(
-            Triple("light", "Light", Icons.Rounded.LightMode),
-            Triple("dark", "Dark", Icons.Rounded.DarkMode),
-            Triple("system", "Auto", Icons.Rounded.AutoMode),
+            Triple("light", "Light", com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
+            Triple("dark", "Dark", com.lumina.ui.components.home.OmarchyHomeIcons.Moon),
+            Triple("system", "Auto", com.lumina.ui.components.home.OmarchyHomeIcons.Theme),
         )
     val dynamicAccentAvailable = supportsDynamicAccent()
     val accents =

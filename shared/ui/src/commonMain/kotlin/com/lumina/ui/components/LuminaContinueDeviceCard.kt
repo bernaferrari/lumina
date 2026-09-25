@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +38,7 @@ fun LuminaContinueDeviceCard(deviceName: String, onContinue: () -> Unit, modifie
             ) {
                 Text("Continue with $deviceName")
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.ArrowRight,
                     contentDescription = null,
                     modifier = Modifier.padding(start = 8.dp),
                 )

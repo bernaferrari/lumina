@@ -1,15 +1,5 @@
 package com.lumina.ui.components
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeMute
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.BrightnessHigh
-import androidx.compose.material.icons.rounded.BrightnessLow
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -105,27 +95,27 @@ val remoteFunctionKeys =
 /** Mac Touch Bar media / system controls (brightness, volume, playback). */
 val touchBarMediaKeys =
     listOf(
-        RemoteSpecialKey("Bright −", 0, VncKeySym.BRIGHTNESS_DOWN, Icons.Rounded.BrightnessLow),
-        RemoteSpecialKey("Bright +", 0, VncKeySym.BRIGHTNESS_UP, Icons.Rounded.BrightnessHigh),
-        RemoteSpecialKey("Vol −", 0, VncKeySym.VOLUME_DOWN, Icons.AutoMirrored.Rounded.VolumeDown),
-        RemoteSpecialKey("Vol +", 0, VncKeySym.VOLUME_UP, Icons.AutoMirrored.Rounded.VolumeUp),
-        RemoteSpecialKey("Mute", 0, VncKeySym.VOLUME_MUTE, Icons.AutoMirrored.Rounded.VolumeMute),
-        RemoteSpecialKey("Play", 0, VncKeySym.MEDIA_PLAY, Icons.Rounded.PlayArrow),
-        RemoteSpecialKey("Pause", 0, VncKeySym.MEDIA_PAUSE, Icons.Rounded.Pause),
-        RemoteSpecialKey("Prev", 0, VncKeySym.MEDIA_PREV, Icons.Rounded.SkipPrevious),
-        RemoteSpecialKey("Next", 0, VncKeySym.MEDIA_NEXT, Icons.Rounded.SkipNext),
+        RemoteSpecialKey("Bright −", 0, VncKeySym.BRIGHTNESS_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.Dim),
+        RemoteSpecialKey("Bright +", 0, VncKeySym.BRIGHTNESS_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
+        RemoteSpecialKey("Vol −", 0, VncKeySym.VOLUME_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.VolumeDown),
+        RemoteSpecialKey("Vol +", 0, VncKeySym.VOLUME_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Volume),
+        RemoteSpecialKey("Mute", 0, VncKeySym.VOLUME_MUTE, com.lumina.ui.components.home.OmarchyHomeIcons.Mute),
+        RemoteSpecialKey("Play", 0, VncKeySym.MEDIA_PLAY, com.lumina.ui.components.home.OmarchyHomeIcons.Play),
+        RemoteSpecialKey("Pause", 0, VncKeySym.MEDIA_PAUSE, com.lumina.ui.components.home.OmarchyHomeIcons.Pause),
+        RemoteSpecialKey("Prev", 0, VncKeySym.MEDIA_PREV, com.lumina.ui.components.home.OmarchyHomeIcons.SkipPrevious),
+        RemoteSpecialKey("Next", 0, VncKeySym.MEDIA_NEXT, com.lumina.ui.components.home.OmarchyHomeIcons.SkipNext),
     )
 
 /** Touch Bar function row — F1–F12 with Mac-style icons where applicable. */
 val touchBarFunctionKeys =
     listOf(
-        RemoteSpecialKey("F1", 112, VncKeySym.F1, Icons.Rounded.BrightnessLow),
-        RemoteSpecialKey("F2", 113, VncKeySym.F1 + 1, Icons.Rounded.BrightnessHigh),
+        RemoteSpecialKey("F1", 112, VncKeySym.F1, com.lumina.ui.components.home.OmarchyHomeIcons.Dim),
+        RemoteSpecialKey("F2", 113, VncKeySym.F1 + 1, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
         RemoteSpecialKey("F3", 114, VncKeySym.F1 + 2),
         RemoteSpecialKey("F4", 115, VncKeySym.F1 + 3),
-        RemoteSpecialKey("F5", 116, VncKeySym.F1 + 4, Icons.AutoMirrored.Rounded.VolumeDown),
-        RemoteSpecialKey("F6", 117, VncKeySym.F1 + 5, Icons.AutoMirrored.Rounded.VolumeUp),
-        RemoteSpecialKey("F7", 118, VncKeySym.F1 + 6, Icons.AutoMirrored.Rounded.VolumeMute),
+        RemoteSpecialKey("F5", 116, VncKeySym.F1 + 4, com.lumina.ui.components.home.OmarchyHomeIcons.VolumeDown),
+        RemoteSpecialKey("F6", 117, VncKeySym.F1 + 5, com.lumina.ui.components.home.OmarchyHomeIcons.Volume),
+        RemoteSpecialKey("F7", 118, VncKeySym.F1 + 6, com.lumina.ui.components.home.OmarchyHomeIcons.Mute),
         RemoteSpecialKey("F8", 119, VncKeySym.F1 + 7),
         RemoteSpecialKey("F9", 120, VncKeySym.F1 + 8),
         RemoteSpecialKey("F10", 121, VncKeySym.F1 + 9),

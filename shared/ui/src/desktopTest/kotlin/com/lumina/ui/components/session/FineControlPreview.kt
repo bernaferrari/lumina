@@ -74,10 +74,10 @@ fun main() = application {
                         )
                     }
                     Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("UI fixture · no live host", Modifier.weight(1f), style = FineControlTypography.labelSmall)
+                        Text("UI fixture · no live host", Modifier.weight(1f), style = fineControlTypography().labelSmall)
                         TextButton(onClick = {
                             keyboard = !keyboard
-                        }) { Text(if (keyboard) "Session" else "Test keyboard", style = FineControlTypography.labelSmall) }
+                        }) { Text(if (keyboard) "Session" else "Test keyboard", style = fineControlTypography().labelSmall) }
                     }
                 }
             }
@@ -102,7 +102,7 @@ internal fun FineControlReviewFrame() {
             Text("Desktop preview · no live host", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Surface(Modifier.align(Alignment.TopStart).padding(8.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .95f)) {
-            Text("REFERENCE FRAME · NO LIVE HOST", Modifier.padding(6.dp), style = FineControlTypography.labelSmall)
+            Text("REFERENCE FRAME · NO LIVE HOST", Modifier.padding(6.dp), style = fineControlTypography().labelSmall)
         }
     }
 }

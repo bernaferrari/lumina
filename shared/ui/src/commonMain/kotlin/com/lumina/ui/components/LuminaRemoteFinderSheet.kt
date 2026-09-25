@@ -14,13 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -76,7 +69,7 @@ fun LuminaRemoteFinderSheet(
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (!listing?.parentPath.isNullOrBlank()) {
                         IconButton(onClick = onNavigateUp) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Go up")
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, contentDescription = "Go up")
                         }
                     }
                     Column {
@@ -95,10 +88,10 @@ fun LuminaRemoteFinderSheet(
                 }
                 Row {
                     IconButton(onClick = onRefresh, enabled = !loading) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = "Refresh")
                     }
                     IconButton(onClick = onUploadHere, enabled = !loading && listing != null && listing.error == null) {
-                        Icon(Icons.Rounded.Upload, contentDescription = "Upload here")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Upload, contentDescription = "Upload here")
                     }
                 }
             }
@@ -113,7 +106,7 @@ fun LuminaRemoteFinderSheet(
                             label = { Text(shortcut.label) },
                             leadingIcon = {
                                 Icon(
-                                    Icons.Rounded.FolderOpen,
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Folder,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -208,7 +201,7 @@ private fun RemoteFinderRow(entry: RemoteFileEntry, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
+            imageVector = if (entry.isDirectory) com.lumina.ui.components.home.OmarchyHomeIcons.Folder else com.lumina.ui.components.home.OmarchyHomeIcons.File,
             contentDescription = null,
             tint =
             if (entry.isDirectory) {

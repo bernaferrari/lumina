@@ -22,12 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -104,12 +98,12 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 title = { Text(stringResource(Res.string.ux_manage_computers)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(Res.string.ab_back_cd))
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, contentDescription = stringResource(Res.string.ab_back_cd))
                     }
                 },
                 actions = {
                     OmarchyTextButton(onClick = { showAddDialog = true }) {
-                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Add, contentDescription = null)
                         Text(stringResource(Res.string.add))
                     }
                 },
@@ -125,7 +119,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
-                    Icons.Rounded.Lan,
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Route,
                     contentDescription = null,
                     modifier = Modifier.size(56.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -284,7 +278,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
                 }
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "Options for ${host.displayName}") }
+                IconButton(onClick = { menuOpen = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Edit computer") }, onClick = {
                         menuOpen = false

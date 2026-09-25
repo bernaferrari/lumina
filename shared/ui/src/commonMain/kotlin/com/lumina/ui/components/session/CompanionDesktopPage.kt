@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -248,10 +247,10 @@ internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier)
     } else {
         Icon(
             when {
-                window.app.contains("foot", true) || window.app.contains("terminal", true) -> Icons.Rounded.Terminal
-                window.app.contains("chrom", true) || window.app.contains("firefox", true) -> Icons.Rounded.Language
-                window.app.contains("code", true) -> Icons.Rounded.Code
-                else -> Icons.Rounded.Apps
+                window.app.contains("foot", true) || window.app.contains("terminal", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Terminal
+                window.app.contains("chrom", true) || window.app.contains("firefox", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Globe
+                window.app.contains("code", true) -> com.lumina.ui.components.home.OmarchyHomeIcons.Code
+                else -> com.lumina.ui.components.home.OmarchyHomeIcons.Apps
             },
             null,
             modifier,
@@ -267,7 +266,7 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
     Box {
         OmarchyTextButton(onClick = { expanded = true }) {
             Text(active?.let(::workspaceLabel) ?: "Workspaces", style = MaterialTheme.typography.labelMedium)
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, null, Modifier.size(18.dp))
         }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
@@ -306,7 +305,7 @@ private fun WindowStoryActions(
 ) {
     var expanded by remember(window.address) { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
+        IconButton(onClick = { expanded = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Window actions") }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(text = {
                 Text("Refresh preview")

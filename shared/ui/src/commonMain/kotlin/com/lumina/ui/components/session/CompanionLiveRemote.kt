@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -262,7 +261,7 @@ internal fun CompanionLiveRemote(
                             val failure = error ?: stream.error
                             when {
                                 !videoWanted -> {
-                                    Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(28.dp))
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
                                     Text("Video is off", style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         "You can still switch windows and use desktop actions.",
@@ -276,7 +275,7 @@ internal fun CompanionLiveRemote(
                                     Text("Waiting for pairing…")
                                 }
                                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
-                                    Icon(Icons.Rounded.WifiOff, null, Modifier.size(28.dp))
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
                                     Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                                     Text(
                                         failure ?: "The stream stopped.",
@@ -294,7 +293,7 @@ internal fun CompanionLiveRemote(
                                     }
                                 }
                                 !paired -> {
-                                    Icon(Icons.Rounded.ScreenShare, null, Modifier.size(28.dp))
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
                                     Text(stringResource(Res.string.ux_screen_setup), style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         stringResource(Res.string.ux_screen_setup_body),
@@ -321,7 +320,7 @@ internal fun CompanionLiveRemote(
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
-                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
+                    ) { Box(contentAlignment = Alignment.Center) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
                         onClick = {
                             controlsExpanded = true
@@ -334,7 +333,7 @@ internal fun CompanionLiveRemote(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                if (immersive) Icons.Rounded.FullscreenExit else Icons.Rounded.KeyboardArrowUp,
+                                if (immersive) com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit else com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
                                 if (immersive) "Exit full screen" else "Show window controls",
                                 Modifier.size(22.dp),
                             )
@@ -362,14 +361,14 @@ internal fun CompanionLiveRemote(
                 ) {
                     FineControlDockButton(
                         "Windows",
-                        Icons.Rounded.Dashboard,
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
                         onOverview,
                         Modifier.weight(1f).semantics { contentDescription = "Windows" },
                         compact = compactDock,
                     )
                     FineControlDockButton(
                         "Keyboard",
-                        Icons.Rounded.Keyboard,
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
                         { keyboard = true },
                         Modifier.weight(1f).semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
@@ -380,7 +379,7 @@ internal fun CompanionLiveRemote(
                     Box(Modifier.weight(1f)) {
                         FineControlDockButton(
                             "Tools",
-                            Icons.Rounded.Tune,
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
                             { toolsMenu = true },
                             Modifier.fillMaxWidth(),
                             compact = compactDock,
@@ -388,7 +387,7 @@ internal fun CompanionLiveRemote(
                         OmarchyDropdownMenu(toolsMenu, { toolsMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Apps & commands") },
-                                leadingIcon = { Icon(Icons.Rounded.Apps, null) },
+                                leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Apps, null) },
                                 onClick = {
                                     toolsMenu = false
                                     onMenu()
@@ -396,7 +395,7 @@ internal fun CompanionLiveRemote(
                             )
                             DropdownMenuItem(
                                 text = { Text("Computer controls") },
-                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null) },
                                 onClick = {
                                     toolsMenu = false
                                     onTools()

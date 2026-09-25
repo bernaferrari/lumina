@@ -11,18 +11,24 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** Sans for window identities; monospace only for compact operational metadata. */
-internal val FineControlTypography = Typography(
-    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
-    titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
-    titleSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 17.sp),
-    labelLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp),
-    labelSmall = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 15.sp),
-)
+/** The app's monospace type at compact sizes, so the companion reads as part of Lumina. */
+@androidx.compose.runtime.Composable
+internal fun fineControlTypography(): Typography {
+    val mono = com.lumina.ui.theme.omarchyFontFamily()
+    fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
+        TextStyle(fontFamily = mono, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
+    return Typography(
+        titleLarge = style(22, 28),
+        titleMedium = style(15, 20),
+        titleSmall = style(13, 18),
+        bodyLarge = style(15, 22),
+        bodyMedium = style(13, 19),
+        bodySmall = style(12, 17),
+        labelLarge = style(12, 17),
+        labelMedium = style(11, 16),
+        labelSmall = style(10, 15),
+    )
+}
 
 /** Host colors remain recognizable while chrome, canvas and controls have clear depth. */
 internal fun fineControlColorScheme(theme: CompanionThemeColors): androidx.compose.material3.ColorScheme {

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -261,7 +260,7 @@ internal fun CompanionRemotePad(
                             },
                             enabled = previousWorkspaceAction != null && workspaceIndex > 0,
                         ) {
-                            Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
                         }
                         if (workspaces.isEmpty()) {
                             Text(
@@ -294,7 +293,7 @@ internal fun CompanionRemotePad(
                             },
                             enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
                         ) {
-                            Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
                         }
                     }
                     if (workspaces.size > 1) {
@@ -339,7 +338,7 @@ internal fun CompanionRemotePad(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 OmarchyTextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Grid, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(Res.string.companion_remote_pad_windows))
                 }
@@ -349,15 +348,15 @@ internal fun CompanionRemotePad(
                     modifier = Modifier.semantics {
                         if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                     },
-                ) { Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_remote_pad_keyboard_cd)) }
+                ) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, stringResource(Res.string.companion_remote_pad_keyboard_cd)) }
                 if (live) {
                     IconButton(onClick = {
                         pointerControls = true
-                    }) { Icon(Icons.Rounded.TouchApp, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
+                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Pointer, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
                 }
                 Box {
                     OmarchyTextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.MoreHoriz, stringResource(Res.string.companion_remote_pad_more_controls_cd))
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, stringResource(Res.string.companion_remote_pad_more_controls_cd))
                     }
                     OmarchyDropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                         if (splitLayout && hasPreview) {

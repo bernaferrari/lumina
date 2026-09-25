@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -162,7 +161,7 @@ internal fun CompanionPreviewViewport(
                 )
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = colors.primary)
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(24.dp), tint = colors.primary)
                     Text(
                         when {
                             loading -> "Loading preview…"
@@ -211,7 +210,7 @@ internal fun CompanionPreviewViewport(
                     enabled = if (live) true else !loading && sunshineState.phase != SunshineStreamPhase.CONNECTING,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Icon(if (live) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                    Icon(if (live) com.lumina.ui.components.home.OmarchyHomeIcons.Stop else com.lumina.ui.components.home.OmarchyHomeIcons.Play, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
                 }
@@ -227,7 +226,7 @@ internal fun CompanionPreviewViewport(
                 Box {
                     IconButton(onClick = {
                         previewOptions = true
-                    }) { Icon(Icons.Rounded.MoreHoriz, "Preview options", Modifier.size(20.dp)) }
+                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Preview options", Modifier.size(20.dp)) }
                     OmarchyDropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
                         if (!live) {
                             DropdownMenuItem(
@@ -279,7 +278,7 @@ internal fun CompanionPreviewViewport(
         var showStreamError by remember { mutableStateOf(false) }
         if (streamErrors.isNotEmpty()) {
             OmarchyTextButton(onClick = { showStreamError = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Rounded.Info, null, Modifier.size(16.dp))
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Screen sharing unavailable", style = MaterialTheme.typography.labelMedium)
             }

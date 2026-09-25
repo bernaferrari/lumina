@@ -2,7 +2,6 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -67,7 +66,7 @@ internal fun CompanionStreamControls(
                     OmarchyTextButton(onClick = { modes = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(pointerModeLabel(mode), style = MaterialTheme.typography.labelLarge)
                         Icon(
-                            Icons.Rounded.KeyboardArrowDown,
+                            com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
                             stringResource(Res.string.companion_pointer_mode_change_cd),
                             Modifier.size(18.dp),
                         )
@@ -80,16 +79,16 @@ internal fun CompanionStreamControls(
                                     onMode(item)
                                     modes = false
                                 },
-                                trailingIcon = { if (mode == item) Icon(Icons.Rounded.Check, null) },
+                                trailingIcon = { if (mode == item) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null) },
                                 modifier = Modifier.semantics { selected = mode == item },
                             )
                         }
                     }
                 }
-                CompanionLabeledButton(Icons.Rounded.Keyboard, stringResource(Res.string.ux_keyboard), { keyboard = true }, enabled)
-                CompanionLabeledButton(Icons.Rounded.Window, stringResource(Res.string.ux_windows), onOmarchy)
+                CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, stringResource(Res.string.ux_keyboard), { keyboard = true }, enabled)
+                CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.Window, stringResource(Res.string.ux_windows), onOmarchy)
                 Box {
-                    CompanionLabeledButton(Icons.Rounded.MoreHoriz, stringResource(Res.string.ux_more), { options = true })
+                    CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.More, stringResource(Res.string.ux_more), { options = true })
                     OmarchyDropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.companion_fit_desktop)) },

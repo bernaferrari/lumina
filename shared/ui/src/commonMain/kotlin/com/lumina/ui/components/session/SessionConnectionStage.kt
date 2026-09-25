@@ -1,8 +1,6 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,7 +28,7 @@ internal fun SessionConnectionStage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 when {
                     awaitingAuthentication -> "Waiting for sign-in"

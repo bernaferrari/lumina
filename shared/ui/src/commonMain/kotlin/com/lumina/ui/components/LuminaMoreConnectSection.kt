@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +76,7 @@ fun LuminaMoreConnectSection(
                     )
                 }
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (expanded) com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp else com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
                     contentDescription = if (expanded) "Hide options" else "Show options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
