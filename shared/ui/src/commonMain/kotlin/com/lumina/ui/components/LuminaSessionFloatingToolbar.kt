@@ -290,6 +290,9 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
             } else {
                 groups.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
             }
+            if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
+                LuminaDialogText("Ctrl+Alt+Enter toggles full screen. Ctrl+Alt+End sends Ctrl+Alt+Delete. Every other key goes to the remote computer.")
+            }
         }
     }
 }
@@ -298,12 +301,7 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
 private fun SessionToolGroupSection(group: SessionToolGroup, items: List<SessionOverflowAction>, onDismiss: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (group.title.isNotEmpty()) {
-            Text(
-                group.title.uppercase(),
-                Modifier.padding(start = 2.dp),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            LuminaSectionLabel(group.title, Modifier.padding(start = 2.dp))
         }
         LuminaChoiceGroup {
             items.forEachIndexed { index, action ->

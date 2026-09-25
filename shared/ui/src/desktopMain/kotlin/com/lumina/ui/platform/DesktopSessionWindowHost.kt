@@ -3,6 +3,7 @@ package com.lumina.ui.platform
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import com.lumina.domain.model.ViewportPreset
 import java.awt.Window
@@ -39,6 +40,14 @@ class DesktopSessionWindowHost(
 
     override fun resetToDefault() {
         windowState.size = defaultSize
+    }
+
+    override val supportsFullscreen: Boolean get() = true
+
+    override val isFullscreen: Boolean get() = windowState.placement == WindowPlacement.Fullscreen
+
+    override fun toggleFullscreen() {
+        windowState.placement = if (isFullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
     }
 
     override fun setFileDropHandler(enabled: Boolean, onFilesDropped: ((List<String>) -> Unit)?) {

@@ -10,6 +10,14 @@ interface SessionWindowHost {
     fun resetToDefault()
 
     fun setFileDropHandler(enabled: Boolean, onFilesDropped: ((List<String>) -> Unit)?) = Unit
+
+    /** Whether the session can take the whole screen (desktop windows). Observable. */
+    val supportsFullscreen: Boolean get() = false
+
+    /** Whether the window currently fills the screen. Observable from composition. */
+    val isFullscreen: Boolean get() = false
+
+    fun toggleFullscreen() = Unit
 }
 
 object NoOpSessionWindowHost : SessionWindowHost {
