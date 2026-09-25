@@ -45,6 +45,15 @@ internal class SessionEngineObserver(
     private var lastRemoteImageHash: Int? = null
     private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
 
+    /**
+     * Preset-list cache for the frame collector. The available presets depend
+     * only on the stream preset, but the collector runs per frame (up to 60fps);
+     * skipping [buildAvailablePresets] while the stream preset is unchanged
+     * avoids a buildList + distinctBy allocation on every frame.
+     */
+    private var lastStreamPreset: ViewportPreset? = null
+    private var lastPresets: List<ViewportPreset>? = null
+
     fun observe(protocolEngine: ProtocolEngine, currentViewportPreset: () -> ViewportPreset) {
         stopObserving()
         val parent = SupervisorJob(scope.coroutineContext[Job])
@@ -65,7 +74,15 @@ internal class SessionEngineObserver(
                     } else {
                         null
                     }
-                val presets = buildAvailablePresets(streamPreset)
+                val presets =
+                    if (streamPreset == lastStreamPreset && lastPresets != null) {
+                        lastPresets!!
+                    } else {
+                        buildAvailablePresets(streamPreset).also {
+                            lastStreamPreset = streamPreset
+                            lastPresets = it
+                        }
+                    }
                 val resolved = resolveActivePreset(currentViewportPreset(), streamPreset)
                 onFrame(frame, presets, resolved)
                 onFrameCaptured(frame.width, frame.height)

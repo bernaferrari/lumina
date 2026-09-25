@@ -104,6 +104,10 @@ actual object PlatformRust {
         UniffiBridgeCore.vncFileChannelStartProgressPump(onProgress)
     }
 
+    actual fun vncStopFileProgressPump(sessionId: String) {
+        UniffiBridgeCore.vncStopFileProgressPump(sessionId)
+    }
+
     actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
         UniffiBridgeCore.vncFileChannelStartTransfer(path, direction)
 

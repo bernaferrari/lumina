@@ -510,6 +510,10 @@ internal object UniffiBridgeCore {
         )
     }
 
+    fun vncStopFileProgressPump(sessionId: String) {
+        uniffi.lumina_ffi.vncStopFileProgressPump(sessionId)
+    }
+
     fun vncFileChannelStartTransfer(path: String, direction: String): String =
         ffiJvmCall { uniffi.lumina_ffi.vncFileChannelStartTransfer(path, direction) }
 
@@ -591,6 +595,14 @@ internal object UniffiBridgeCore {
 
     fun webrtcDisconnect() {
         uniffi.lumina_ffi.webrtcDisconnect()
+    }
+
+    fun webrtcStopEncodedFramePump(sessionId: String) {
+        uniffi.lumina_ffi.webrtcStopEncodedFramePump(sessionId)
+    }
+
+    fun webrtcStopControlPump(sessionId: String) {
+        uniffi.lumina_ffi.webrtcStopControlPump(sessionId)
     }
 
     fun webrtcIsConnected(): Boolean = uniffi.lumina_ffi.webrtcIsConnected()

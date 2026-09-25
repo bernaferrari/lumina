@@ -33,8 +33,19 @@ trap cleanup EXIT INT TERM
 
 HOST_EXTRA=()
 if [[ -n "$DEVICE_PASSWORD" ]]; then
-  HOST_EXTRA+=(--device-password "$DEVICE_PASSWORD")
-  echo "==> Native FS E2EE enabled (DEVICE_PASSWORD set)"
+  # E2EE device password — never passed on argv (visible in `ps` output). It is
+  # persisted in a 0600 file and read by the host via --device-password-file;
+  # the gateway gets the same secret via LUMINA_DEVICE_PASSWORD env.
+  LUMINA_DIR="${HOME}/.lumina"
+  PASSWORD_FILE="${LUMINA_DIR}/demo-web-password"
+  mkdir -p "$LUMINA_DIR"
+  chmod 700 "$LUMINA_DIR"
+  umask 077
+  printf '%s\n' "$DEVICE_PASSWORD" > "$PASSWORD_FILE"
+  chmod 600 "$PASSWORD_FILE"
+  HOST_EXTRA+=(--device-password-file "$PASSWORD_FILE")
+  export LUMINA_DEVICE_PASSWORD="$DEVICE_PASSWORD"
+  echo "==> Native FS E2EE enabled (DEVICE_PASSWORD set; stored at ${PASSWORD_FILE})"
 else
   echo "==> DEVICE_PASSWORD unset — browser uses password-derived E2EE (no FS)."
   echo "    Tip: DEVICE_PASSWORD=demo ./scripts/demo-web.sh for gateway-native-fs"
@@ -45,11 +56,8 @@ echo "==> Starting host agent on ${HOST_BIND}"
 sleep 1
 
 echo "==> Starting web gateway (WS ${WS_BIND} -> QUIC ${HOST_BIND})"
-GW_EXTRA=()
-if [[ -n "$DEVICE_PASSWORD" ]]; then
-  GW_EXTRA+=(--device-password "$DEVICE_PASSWORD")
-fi
-"$GATEWAY_BIN" --host "$HOST_BIND" --cert "$CERT_PATH" --ws-bind "$WS_BIND" "${GW_EXTRA[@]}" &
+# Gateway reads LUMINA_DEVICE_PASSWORD (exported above when set), never argv.
+"$GATEWAY_BIN" --host "$HOST_BIND" --cert "$CERT_PATH" --ws-bind "$WS_BIND" &
 sleep 1
 
 echo "==> Serving web UI on http://127.0.0.1:${RELAY_PORT}"

@@ -184,6 +184,19 @@ internal object IosPlatformRustBridge {
         )
     }
 
+    fun vncStopFileProgressPump(sessionId: String) {
+        // The vendored iOS framework predates vnc_stop_file_progress_pump, so
+        // unregistering uses the supported re-registration API instead: swapping
+        // the delegate for a no-op reaches the same observable state (no further
+        // on_progress reaches the host app) and stays idempotent.
+        bridge.vncFileChannelStartProgressPumpWithDelegate(
+            object : NSObject(), LuminaFileTransferDelegateProtocol {
+                override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
+                }
+            },
+        )
+    }
+
     fun vncFileChannelStartTransfer(path: String, direction: String): String =
         IosFfiInterop.runResult("vncFileChannelStartTransfer") { errorPtr ->
             bridge.vncFileChannelStartTransferWithPath(path, direction, errorPtr)

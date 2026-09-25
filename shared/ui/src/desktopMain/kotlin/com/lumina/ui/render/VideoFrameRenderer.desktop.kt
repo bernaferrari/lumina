@@ -28,6 +28,10 @@ import org.jetbrains.skia.ImageInfo
  * facade. BGRA sampling and backing-store reuse remove the avoidable CPU work;
  * the remaining native upload is measured by the normal frame/latency gates.
  *
+ * [render] is invoked from the canvas's draw lambda (draw-phase invalidation),
+ * so it runs on the UI thread at most once per draw pass and must stay
+ * allocation-stable apart from the per-frame [Image] wrap.
+ *
  * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
  * concurrent sessions and multi-window viewers from aliasing the same buffer.
  */

@@ -61,6 +61,12 @@ kotlin {
                 implementation(libs.sqldelight.jvm)
             }
         }
+        // Ship the repo's config/default.yaml (the same defaults desktop reads) as an
+        // iOS bundle resource; LuminaBundledConfig.ios.kt loads it from NSBundle.mainBundle.
+        // The directory holds only default.yaml, so nothing else leaks into the bundle.
+        iosMain {
+            resources.srcDir("$rootDir/config")
+        }
         iosMain.dependencies {
             implementation(libs.sqldelight.native)
         }

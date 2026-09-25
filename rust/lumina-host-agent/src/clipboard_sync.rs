@@ -119,3 +119,78 @@ fn decode_image_for_clipboard(mime_type: &str, bytes: &[u8]) -> Option<ImageData
         bytes: Cow::Owned(rgba.into_raw()),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deterministic RGBA fixture: distinct channels per pixel with alpha
+    /// sweeping the full 0..=255 range, at odd (non-power-of-two) sizes.
+    fn sample_image(width: usize, height: usize) -> ImageData<'static> {
+        let mut bytes = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let index = (y * width + x) * 4;
+                bytes.extend_from_slice(&[
+                    (x * 37 + 1) as u8,
+                    (y * 53 + 2) as u8,
+                    ((x + y) * 11 + 3) as u8,
+                    (index % 256) as u8,
+                ]);
+            }
+        }
+        ImageData {
+            width,
+            height,
+            bytes: Cow::Owned(bytes),
+        }
+    }
+
+    #[test]
+    fn rgba_to_png_round_trips_pixel_exact() {
+        let image = sample_image(7, 5);
+        let png = rgba_to_png(&image).expect("rgba encodes to png");
+
+        // Real PNG bytes: magic header, then decodable back to identical RGBA.
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let decoded = image::load_from_memory(&png)
+            .expect("png decodes")
+            .to_rgba8();
+        assert_eq!(decoded.width() as usize, image.width);
+        assert_eq!(decoded.height() as usize, image.height);
+        assert_eq!(decoded.into_raw().as_slice(), image.bytes.as_ref());
+    }
+
+    #[test]
+    fn clipboard_decode_restores_the_host_png() {
+        let image = sample_image(3, 4);
+        let png = rgba_to_png(&image).expect("rgba encodes to png");
+
+        // Viewer side: set_host_clipboard_image decodes by mime type.
+        let restored = decode_image_for_clipboard("image/png", &png).expect("png decodes");
+        assert_eq!(restored.width, image.width);
+        assert_eq!(restored.height, image.height);
+        assert_eq!(restored.bytes.as_ref(), image.bytes.as_ref());
+
+        // Unknown mimes fall back to format sniffing, which still finds the PNG.
+        let sniffed =
+            decode_image_for_clipboard("application/octet-stream", &png).expect("sniffed png");
+        assert_eq!(sniffed.bytes.as_ref(), image.bytes.as_ref());
+    }
+
+    #[test]
+    fn rgba_to_png_rejects_mismatched_buffers() {
+        // Buffer shorter than width*height*4 cannot form an image.
+        let image = ImageData {
+            width: 2,
+            height: 2,
+            bytes: Cow::Owned(vec![0u8; 3]),
+        };
+        assert!(rgba_to_png(&image).is_none());
+    }
+
+    #[test]
+    fn clipboard_decode_rejects_garbage_bytes() {
+        assert!(decode_image_for_clipboard("image/png", b"definitely not a png").is_none());
+    }
+}

@@ -13,7 +13,7 @@ import java.io.File
 private fun previewFile(hostId: String): File {
     val dir = File(System.getProperty("user.home"), ".lumina/previews")
     dir.mkdirs()
-    return File(dir, "${hostId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.jpg")
+    return File(dir, previewFileName(hostId))
 }
 
 internal actual suspend fun encodePreviewToFile(hostId: String, frame: VideoFrame): String? {
@@ -36,4 +36,10 @@ internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
 internal actual suspend fun readStoredPath(hostId: String): String? {
     val file = previewFile(hostId)
     return file.absolutePath.takeIf { file.exists() }
+}
+
+/** One directory listing instead of one existence probe per host. */
+internal actual suspend fun listStoredPreviews(): Map<String, String> {
+    val files = File(System.getProperty("user.home"), ".lumina/previews").listFiles() ?: return emptyMap()
+    return files.associate { it.name to it.absolutePath }
 }

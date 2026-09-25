@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">Lumina</string>
-    <string name="lumina_remote_input_service_label">Control remoto de Lumina</string>
-    <string name="lumina_remote_input_description">Permite que los visores de Lumina controlen este dispositivo mientras la compartición de pantalla está activa.</string>
-</resources>

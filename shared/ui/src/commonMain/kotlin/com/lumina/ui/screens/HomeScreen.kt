@@ -86,7 +86,15 @@ fun HomeScreen(
     previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
-    val hasSearchableComputers = homeComputers(state).isNotEmpty() ||
+    // homeComputers() rebuilds sets over every host/saved host/machine on each
+    // call, and the screen called it three times per recomposition. Remember it
+    // on exactly the state slices it reads so unrelated state changes
+    // (reachability ticks, discovery status) skip the recompute.
+    val computers = remember(state.hosts, state.savedHosts, state.vncMachines, state.rdpMachines) {
+        homeComputers(state)
+    }
+
+    val hasSearchableComputers = computers.isNotEmpty() ||
         state.vncMachines.isNotEmpty() ||
         state.rdpMachines.isNotEmpty()
     val hostReachability by viewModel.hostReachability.collectAsState()
@@ -113,7 +121,7 @@ fun HomeScreen(
     val editingRdp = editingRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
     val pendingDeleteVnc = pendingDeleteVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
     val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
-    val pendingDeleteHost = pendingDeleteHostId?.let { id -> homeComputers(state).firstOrNull { it.id == id } }
+    val pendingDeleteHost = pendingDeleteHostId?.let { id -> computers.firstOrNull { it.id == id } }
 
     fun openAddComputer(nearby: Boolean = false, services: Boolean = false) {
         viewModel.completeOnboarding()
@@ -316,7 +324,7 @@ fun HomeScreen(
     }
 
     if (showComputerSearch) {
-        val entries = homeComputers(state).map { host ->
+        val entries = computers.map { host ->
             ComputerSearchEntry(
                 "lumina:${host.id}",
                 host.displayName,
@@ -360,7 +368,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         OmarchyHome(
-                            hosts = homeComputers(state).sortedByDescending { it.online },
+                            hosts = computers.sortedByDescending { it.online },
                             reachability = hostReachability,
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
@@ -377,24 +385,43 @@ fun HomeScreen(
                             otherComputers = { divider ->
                                 state.vncMachines.forEachIndexed { index, machine ->
                                     if (index > 0) divider()
+                                    // Per-row handlers are remembered so the rows stay
+                                    // skippable when an unrelated recomposition recreates
+                                    // this slot's lambdas.
+                                    // Handlers typed () -> Unit: the viewmodel calls
+                                    // return Job, and only the expected type coerces
+                                    // the lambda body (a bare remember{} would infer
+                                    // () -> Job, which is not a () -> Unit).
+                                    val onConnectVnc: () -> Unit =
+                                        remember(machine) { { viewModel.connectToVncMachine(machine) } }
+                                    val onWakeVnc: (() -> Unit)? =
+                                        remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } } }
+                                    val onEditVnc = remember(machine.id) { { editingVncId = machine.id } }
+                                    val onRemoveVnc = remember(machine.id) { { pendingDeleteVncId = machine.id } }
                                     VncMachineRow(
                                         machine = machine,
-                                        onConnect = { viewModel.connectToVncMachine(machine) },
-                                        onWake = machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } },
-                                        onEdit = { editingVncId = machine.id },
-                                        onRemove = { pendingDeleteVncId = machine.id },
+                                        onConnect = onConnectVnc,
+                                        onWake = onWakeVnc,
+                                        onEdit = onEditVnc,
+                                        onRemove = onRemoveVnc,
                                         desktopLayout = desktopLayout,
                                     )
                                 }
                                 if (state.vncMachines.isNotEmpty() && state.rdpMachines.isNotEmpty()) divider()
                                 state.rdpMachines.forEachIndexed { index, machine ->
                                     if (index > 0) divider()
+                                    val onConnectRdp: () -> Unit =
+                                        remember(machine) { { viewModel.connectToRdpMachine(machine) } }
+                                    val onWakeRdp: (() -> Unit)? =
+                                        remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } } }
+                                    val onEditRdp = remember(machine.id) { { editingRdpId = machine.id } }
+                                    val onRemoveRdp = remember(machine.id) { { pendingDeleteRdpId = machine.id } }
                                     RdpMachineRow(
                                         machine = machine,
-                                        onConnect = { viewModel.connectToRdpMachine(machine) },
-                                        onWake = machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } },
-                                        onEdit = { editingRdpId = machine.id },
-                                        onRemove = { pendingDeleteRdpId = machine.id },
+                                        onConnect = onConnectRdp,
+                                        onWake = onWakeRdp,
+                                        onEdit = onEditRdp,
+                                        onRemove = onRemoveRdp,
                                         desktopLayout = desktopLayout,
                                     )
                                 }

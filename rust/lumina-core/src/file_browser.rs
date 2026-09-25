@@ -283,3 +283,255 @@ pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf>
     }
     Ok(dest)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    /// Unique scratch directory under the system temp dir (the crate keeps a
+    /// zero-dev-dependency policy, so there is no tempfile helper).
+    fn scratch_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lumina-file-browser-{label}-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    /// Best-effort recursive cleanup, even when an assertion fails.
+    struct RemoveOnDrop(PathBuf);
+
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_transport_error<T: std::fmt::Debug>(result: Result<T>, needle: &str) {
+        match result {
+            Err(LuminaError::Transport(message)) => assert!(
+                message.contains(needle),
+                "expected {needle:?} in transport error, got {message:?}"
+            ),
+            other => panic!("expected transport error {needle:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_safe_path_accepts_relative_and_absolute_paths_inside_home() {
+        let scratch = scratch_dir("resolve");
+        let _guard = RemoveOnDrop(scratch.clone());
+        let home = scratch.canonicalize().expect("canonical home");
+        fs::create_dir_all(home.join("sub")).unwrap();
+        fs::write(home.join("sub/file.txt"), b"data").unwrap();
+
+        // Relative paths resolve against home.
+        assert_eq!(
+            resolve_safe_path("sub/file.txt", &home).unwrap(),
+            home.join("sub/file.txt")
+        );
+        assert_eq!(resolve_safe_path("sub", &home).unwrap(), home.join("sub"));
+        // The empty path is home itself (list_directory's default target).
+        assert_eq!(resolve_safe_path("", &home).unwrap(), home);
+        // Dot components are harmless.
+        assert_eq!(
+            resolve_safe_path("sub/./file.txt", &home).unwrap(),
+            home.join("sub/file.txt")
+        );
+        // Absolute paths inside home are canonicalized and accepted.
+        assert_eq!(
+            resolve_safe_path(home.join("sub/file.txt").to_str().unwrap(), &home).unwrap(),
+            home.join("sub/file.txt")
+        );
+    }
+
+    #[test]
+    fn resolve_safe_path_rejects_parent_components_even_when_they_stay_inside_home() {
+        let scratch = scratch_dir("traversal");
+        let _guard = RemoveOnDrop(scratch.clone());
+        let home = scratch.canonicalize().unwrap();
+        fs::create_dir_all(home.join("a/b")).unwrap();
+
+        // "a/../b" would land inside home, but any `..` is denied outright.
+        assert_transport_error(
+            resolve_safe_path("a/../b", &home),
+            "path traversal denied",
+        );
+        assert_transport_error(
+            resolve_safe_path("../../etc", &home),
+            "path traversal denied",
+        );
+    }
+
+    #[test]
+    fn resolve_safe_path_rejects_absolute_paths_outside_home() {
+        let home_scratch = scratch_dir("inside");
+        let _home_guard = RemoveOnDrop(home_scratch.clone());
+        let outside_scratch = scratch_dir("outside");
+        let _outside_guard = RemoveOnDrop(outside_scratch.clone());
+        let home = home_scratch.canonicalize().unwrap();
+        fs::write(outside_scratch.join("secret.txt"), b"x").unwrap();
+        let outside = outside_scratch.join("secret.txt").canonicalize().unwrap();
+
+        assert_transport_error(
+            resolve_safe_path(outside.to_str().unwrap(), &home),
+            "path outside home directory",
+        );
+    }
+
+    #[test]
+    fn resolve_safe_path_errors_on_missing_targets() {
+        let scratch = scratch_dir("missing");
+        let _guard = RemoveOnDrop(scratch.clone());
+        let home = scratch.canonicalize().unwrap();
+
+        // canonicalize() fails on nonexistent paths (relative or absolute).
+        assert!(matches!(
+            resolve_safe_path("missing/file.txt", &home),
+            Err(LuminaError::Io(_))
+        ));
+        assert!(matches!(
+            resolve_safe_path(home.join("missing.txt").to_str().unwrap(), &home),
+            Err(LuminaError::Io(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_safe_path_judges_symlinks_by_canonical_target() {
+        use std::os::unix::fs::symlink;
+
+        let home_scratch = scratch_dir("symlink-home");
+        let _home_guard = RemoveOnDrop(home_scratch.clone());
+        let outside_scratch = scratch_dir("symlink-outside");
+        let _outside_guard = RemoveOnDrop(outside_scratch.clone());
+        let home = home_scratch.canonicalize().unwrap();
+        let outside = outside_scratch.canonicalize().unwrap();
+
+        fs::write(home.join("target.txt"), b"inside").unwrap();
+        fs::write(outside.join("secret.txt"), b"outside").unwrap();
+        symlink("target.txt", home.join("link.txt")).unwrap();
+        symlink(&outside.join("secret.txt"), home.join("escape.txt")).unwrap();
+
+        // A symlink whose target lives under home resolves to that target.
+        assert_eq!(
+            resolve_safe_path("link.txt", &home).unwrap(),
+            home.join("target.txt")
+        );
+        // A symlink escaping home is rejected after canonicalization.
+        assert_transport_error(
+            resolve_safe_path("escape.txt", &home),
+            "path outside home directory",
+        );
+    }
+
+    /// `open_download_file` resolves against the *real* user home, so scratch
+    /// files live in a hidden directory there and are removed on drop.
+    fn home_scratch(label: &str) -> Option<(PathBuf, RemoveOnDrop)> {
+        home_directory().map(|home| {
+            let dir = home.join(format!(
+                ".lumina-file-browser-test-{label}-{}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).expect("create home scratch dir");
+            let guard = RemoveOnDrop(dir.clone());
+            (dir, guard)
+        })
+    }
+
+    #[test]
+    fn open_download_file_returns_readable_handle_name_and_size() {
+        let Some((dir, _guard)) = home_scratch("open") else {
+            eprintln!("no home directory; skipping");
+            return;
+        };
+        fs::write(dir.join("notes.txt"), b"hello download").unwrap();
+
+        // Absolute path under the real home.
+        let (mut file, name, size) =
+            open_download_file(dir.join("notes.txt").to_str().unwrap())
+                .expect("open download");
+        assert_eq!(name, "notes.txt");
+        assert_eq!(size, b"hello download".len() as u64);
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "hello download");
+
+        // Relative paths resolve against the real home too.
+        let relative = dir
+            .strip_prefix(home_directory().unwrap())
+            .unwrap()
+            .join("notes.txt");
+        let (_, name, _) = open_download_file(relative.to_str().unwrap())
+            .expect("relative open");
+        assert_eq!(name, "notes.txt");
+    }
+
+    #[test]
+    fn open_download_file_rejects_directories() {
+        let Some((dir, _guard)) = home_scratch("dir") else {
+            eprintln!("no home directory; skipping");
+            return;
+        };
+        assert_transport_error(
+            open_download_file(dir.to_str().unwrap()),
+            "cannot download a folder",
+        );
+    }
+
+    #[test]
+    fn open_download_file_rejects_traversal_and_missing_paths() {
+        let Some((_dir, _guard)) = home_scratch("reject") else {
+            eprintln!("no home directory; skipping");
+            return;
+        };
+        assert_transport_error(
+            open_download_file("../../../etc/passwd"),
+            "path traversal denied",
+        );
+        assert!(matches!(
+            open_download_file("no/such/file.txt"),
+            Err(LuminaError::Io(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_download_file_follows_home_symlinks_and_rejects_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let Some((dir, _guard)) = home_scratch("symlink") else {
+            eprintln!("no home directory; skipping");
+            return;
+        };
+        let outside_dir = scratch_dir("symlink-open-outside");
+        let _outside_guard = RemoveOnDrop(outside_dir.clone());
+        fs::write(dir.join("target.txt"), b"via link").unwrap();
+        fs::write(outside_dir.join("secret.txt"), b"outside").unwrap();
+        symlink("target.txt", dir.join("link.txt")).unwrap();
+        symlink(&outside_dir.join("secret.txt"), dir.join("escape.txt")).unwrap();
+
+        // Downloading through an in-home symlink yields the target's name,
+        // size, and readable contents.
+        let (mut file, name, size) =
+            open_download_file(dir.join("link.txt").to_str().unwrap())
+                .expect("symlink under home downloads");
+        assert_eq!(name, "target.txt");
+        assert_eq!(size, b"via link".len() as u64);
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "via link");
+
+        // A symlink pointing out of home is refused.
+        assert_transport_error(
+            open_download_file(dir.join("escape.txt").to_str().unwrap()),
+            "path outside home directory",
+        );
+    }
+}

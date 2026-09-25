@@ -3,32 +3,49 @@ package com.lumina.ui.components.session
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /** Renders the Hyprland control deck at desktop and phone sizes for visual review. */
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionDeckGalleryTest {
-    @Test fun deckRendersAtDesktopAndPhoneSizes() {
-        for ((width, height) in listOf(1280 to 800, 390 to 800)) {
-            val scene = ImageComposeScene(width, height, Density(1f)) {
-                LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:tokyo-night")!!.colorScheme()) {
-                    SessionControlDeckPreview()
-                }
-            }
-            try {
-                Snapshot.sendApplyNotifications()
-                scene.render(System.nanoTime())
-                System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { dir ->
-                    File(dir).mkdirs()
-                    File(dir, "deck-$width-$height.png").writeBytes(scene.render(System.nanoTime() + 1_000_000_000).encodeToData()!!.bytes)
-                }
-            } finally {
-                scene.close()
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+
+    private fun render(name: String, vararg expected: String, width: Int, height: Int) {
+        val scene = ImageComposeScene(width, height, Density(1f)) {
+            LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:tokyo-night")!!.colorScheme()) {
+                SessionControlDeckPreview()
             }
         }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+            val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+            expected.forEach { assertTrue(it in texts, "$name ($width×$height) shows $it — got $texts") }
+            System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { dir ->
+                File(dir).mkdirs()
+                File(dir, "deck-$width-$height.png").writeBytes(scene.render(System.nanoTime() + 1_000_000_000).encodeToData()!!.bytes)
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun deckRendersAtDesktopAndPhoneSizes() {
+        for ((width, height) in listOf(1280 to 800, 390 to 800)) {
+            // Header identity and the window switcher stay labelled at both
+            // desktop and phone sizes.
+            render("deck", "Omarchy", "Windows", width = width, height = height)
+        }
+        // The live-remote window strip (focused window titles) is a desktop-width affordance.
+        render("deck-wide", "Remote session", "main.kt", width = 1280, height = 800)
     }
 }

@@ -103,6 +103,74 @@ class RelayOnboardingIntegrationTest {
     }
 
     @Test
+    fun supportHandoffWithinTheTtlIsClaimableExactlyOnce() = runBlocking {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/devices/support-connect") { exchange ->
+            // The support code is single-use at the relay: only the first connect succeeds.
+            val valid = requests.incrementAndGet() == 1
+            val bytes =
+                if (valid) {
+                    """{"deviceId":"123456789","sessionId":"ttl-session","token":"ttl-token",
+                    "relayEndpoint":"ws://127.0.0.1/signal"}""".toByteArray()
+                } else {
+                    """{"error":"invalid code"}""".toByteArray()
+                }
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(if (valid) 200 else 401, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val registry = KtorRelayDeviceRegistry(TestConfig(LuminaConfig()), supportHandoffTtlSeconds = 300)
+            val authorized = registry.connectWithSupportCode(url, "123456")
+            val claimed = registry.takeSupportConnection(url, authorized.deviceId)
+            assertNotNull(claimed, "A fresh handoff within the TTL is claimable")
+            assertEquals(authorized.sessionId, claimed.sessionId)
+            // The pending handoff is one-time, and the consumed code can no longer
+            // re-mint one — nothing further can be claimed for the device.
+            assertNull(registry.takeSupportConnection(url, authorized.deviceId))
+            assertEquals(2, requests.get())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun expiredSupportHandoffIsNotClaimableAfterTheTtl() = runBlocking {
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/devices/support-connect") { exchange ->
+            val valid = requests.incrementAndGet() == 1
+            val bytes =
+                if (valid) {
+                    """{"deviceId":"123456789","sessionId":"expired-session","token":"expired-token",
+                    "relayEndpoint":"ws://127.0.0.1/signal"}""".toByteArray()
+                } else {
+                    """{"error":"invalid code"}""".toByteArray()
+                }
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(if (valid) 200 else 401, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            // Smallest injectable TTL: the pending handoff ages out the moment it is stored.
+            val registry = KtorRelayDeviceRegistry(TestConfig(LuminaConfig()), supportHandoffTtlSeconds = 0)
+            val authorized = registry.connectWithSupportCode(url, "123456")
+            assertNull(
+                registry.takeSupportConnection(url, authorized.deviceId),
+                "An expired handoff must not be claimable",
+            )
+            assertEquals(2, requests.get(), "Expiry falls back to exactly one re-mint attempt, which the relay refuses")
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun devicePasswordReachesTheRealRelayRequestAndReturnedSession() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var requestBody = ""

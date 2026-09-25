@@ -45,7 +45,18 @@ fi
 
 HOST_EXTRA=()
 if [[ -n "$DEVICE_PASSWORD" ]]; then
-  HOST_EXTRA+=(--device-password "$DEVICE_PASSWORD")
+  # E2EE device password — never passed on argv (visible in `ps` output). It is
+  # persisted in a 0600 file and read by the host via --device-password-file;
+  # the gateway gets the same secret via LUMINA_DEVICE_PASSWORD env.
+  LUMINA_DIR="${HOME}/.lumina"
+  PASSWORD_FILE="${LUMINA_DIR}/start-host-password"
+  mkdir -p "$LUMINA_DIR"
+  chmod 700 "$LUMINA_DIR"
+  umask 077
+  printf '%s\n' "$DEVICE_PASSWORD" > "$PASSWORD_FILE"
+  chmod 600 "$PASSWORD_FILE"
+  HOST_EXTRA+=(--device-password-file "$PASSWORD_FILE")
+  export LUMINA_DEVICE_PASSWORD="$DEVICE_PASSWORD"
   echo "==> Host E2EE credential set (native FS for gateway viewers)"
 fi
 
@@ -62,16 +73,12 @@ sleep 1
 if [[ "$WITH_GATEWAY" == "1" ]]; then
   echo "==> Building web gateway"
   cargo build --release -p lumina-web-gateway --manifest-path rust/Cargo.toml
-  GW_EXTRA=()
-  if [[ -n "$DEVICE_PASSWORD" ]]; then
-    GW_EXTRA+=(--device-password "$DEVICE_PASSWORD")
-  fi
+  # Gateway reads LUMINA_DEVICE_PASSWORD (exported above when set), never argv.
   echo "==> Starting web gateway (WS ${WS_BIND} -> QUIC ${HOST_BIND})"
   "$GATEWAY_BIN" \
     --host "127.0.0.1:${HOST_BIND##*:}" \
     --cert "$CERT_PATH" \
     --ws-bind "$WS_BIND" \
-    "${GW_EXTRA[@]}" &
   sleep 1
 fi
 

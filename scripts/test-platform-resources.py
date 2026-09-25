@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate local Android accessibility metadata and Compose locale parity."""
+"""Validate local Android accessibility metadata and Compose resource hygiene."""
 import json
 from pathlib import Path
 import re
@@ -21,18 +21,16 @@ def resource_names(path):
 
 
 base_compose = resource_names(compose / "values/strings.xml")
-for locale in ("de", "es", "fr", "pt"):
-    localized = resource_names(compose / f"values-{locale}/strings.xml")
-    assert localized == base_compose, f"Compose {locale} resource IDs drift"
 
+# Localization is descoped (ARCH-09): English-only resources. The default files
+# must stay duplicate-free; locale parity directories were removed wholesale.
 required_android = {
     "app_name",
     "lumina_remote_input_service_label",
     "lumina_remote_input_description",
 }
-for locale in ("", "-de", "-es", "-fr", "-pt"):
-    localized = resource_names(android / f"res/values{locale}/strings.xml")
-    assert required_android <= localized, f"Android {locale or 'default'} strings are incomplete"
+localized = resource_names(android / "res/values/strings.xml")
+assert required_android <= localized, "Android default strings are incomplete"
 
 manifest = (android / "AndroidManifest.xml").read_text(encoding="utf-8")
 assert 'android:label="@string/app_name"' in manifest
@@ -46,10 +44,10 @@ for path in sorted((android / "res").glob("values*/strings.xml")):
     ET.parse(path)
 
 report = {
-    "schema": 1,
+    "schema": 2,
     "compose_base_string_count": len(base_compose),
-    "compose_locales": ["de", "es", "fr", "pt"],
-    "android_locales": ["default", "de", "es", "fr", "pt"],
+    "compose_locales": [],
+    "android_locales": ["default"],
     "android_accessibility_resources": sorted(required_android),
     "physical_screen_reader_verification": "unknown",
     "dynamic_font_scale_verification": "unknown",

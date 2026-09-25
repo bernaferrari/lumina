@@ -17,16 +17,18 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.SavedHost
 import com.lumina.domain.model.SessionInvitation
 import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.VncMachine
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
+import com.lumina.domain.repository.MachineLifecycleRepository
+import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
-import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -60,11 +62,13 @@ class HomeConnectCoordinatorTest {
             configRepository = configRepository,
             hostRepository = RecordingHostRepository(),
             sessionRepository = sessionRepository,
+            machineLifecycleRepository = sessionRepository,
+            savedHostsRepository = NoOpSavedHostRepository(),
             credentialVault = vault,
             relayDeviceRegistry = ThrowingRelayRegistry,
             relayBootstrapClient = RelayBootstrapClient(configRepository),
-            vncMachineStore = VncMachineStore(sessionRepository, NoOpHostRepository()),
-            rdpMachineStore = RdpMachineStore(sessionRepository, NoOpHostRepository()),
+            vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
+            rdpMachineStore = RdpMachineStore(sessionRepository, sessionRepository),
         )
     }
 
@@ -205,8 +209,10 @@ private object ThrowingRelayRegistry : RelayDeviceRegistry {
     override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? = null
 }
 
-/** Minimal in-memory [SessionRepository]; machine stores read profiles through it. */
-private class FakeSessionRepository : SessionRepository {
+/** Minimal in-memory [SessionRepository] + [MachineLifecycleRepository]; machine stores go through both. */
+private class FakeSessionRepository :
+    SessionRepository,
+    MachineLifecycleRepository {
     private val profiles = mutableListOf<ConnectionProfile>()
 
     override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
@@ -223,6 +229,20 @@ private class FakeSessionRepository : SessionRepository {
     override suspend fun deleteProfile(id: String) {
         profiles.removeAll { it.id == id }
     }
+
+    override suspend fun saveMachineAtomic(
+        profile: ConnectionProfile,
+        host: RemoteHost?,
+        vncPassword: String?,
+        sshPassword: String?,
+    ): Unit = saveProfile(profile)
+
+    override suspend fun deleteMachineCascade(hostId: String) {
+        profiles.removeAll { it.hostId == hostId || it.id == hostId }
+    }
+
+    override suspend fun profileForHostId(hostId: String): ConnectionProfile? =
+        profiles.find { it.hostId == hostId } ?: profiles.find { it.id == hostId }
 }
 
 /** In-memory [HostRepository] recording upserts; assertions stay on vault/config state. */
@@ -238,4 +258,21 @@ private class RecordingHostRepository : HostRepository {
     override suspend fun discoverLocalHosts(): List<RemoteHost> = emptyList()
 
     override suspend fun publishDiscovered(hosts: List<RemoteHost>) = Unit
+}
+
+/** No-op [SavedHostRepository]; removeSavedHost is not under test here. */
+private class NoOpSavedHostRepository : SavedHostRepository {
+    override fun observeSavedHosts(): Flow<List<SavedHost>> = MutableStateFlow(emptyList())
+
+    override suspend fun getAll(): List<SavedHost> = emptyList()
+
+    override suspend fun getById(id: String): SavedHost? = null
+
+    override suspend fun getByHostId(hostId: String): SavedHost? = null
+
+    override suspend fun upsert(host: SavedHost) = Unit
+
+    override suspend fun delete(id: String) = Unit
+
+    override suspend fun deleteByHostId(hostId: String) = Unit
 }

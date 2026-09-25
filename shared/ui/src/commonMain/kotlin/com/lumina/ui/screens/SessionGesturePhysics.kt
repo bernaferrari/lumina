@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import com.lumina.ui.components.session.ViewportMath
 import com.lumina.ui.platform.LuminaHapticFeedback
 import com.lumina.ui.platform.LuminaHapticType
 import kotlinx.coroutines.Job
@@ -44,12 +45,17 @@ private const val FOLLOW_MARGIN = 0.18f
 private fun nearestSnap(value: Float): Float = ZoomSnapPoints.minByOrNull { abs(it - value) } ?: value
 
 /** Where a pan may go at [zoom]: the scaled picture always covers the viewport. */
-internal fun clampPan(pan: Offset, zoom: Float, size: IntSize): Offset {
-    val maxX = size.width * (zoom - 1f) / 2f
-    val maxY = size.height * (zoom - 1f) / 2f
-    // "+ 0f" folds -0.0 into 0.0 so a centred picture compares equal to Offset.Zero.
-    return Offset(pan.x.coerceIn(-maxX, maxX) + 0f, pan.y.coerceIn(-maxY, maxY) + 0f)
-}
+internal fun clampPan(pan: Offset, zoom: Float, size: IntSize): Offset =
+    // The session viewport scales its frame to cover the surface, so the content the pan
+    // travels within is the viewport itself — video == display in ViewportMath's terms.
+    ViewportMath.clampPan(
+        displayWidth = size.width.toFloat(),
+        displayHeight = size.height.toFloat(),
+        videoWidth = size.width.toFloat(),
+        videoHeight = size.height.toFloat(),
+        zoom = zoom,
+        pan = pan,
+    )
 
 /**
  * The pan that keeps [point] (unscaled local coordinates) inside the viewport's inner area

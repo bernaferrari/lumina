@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove host + gateway start with matching --device-password (native FS path)
+# Prove host + gateway start with a matching device password (native FS path)
 # and advertise e2ee_mode=gateway-native-fs over WebSocket.
 set -euo pipefail
 
@@ -10,6 +10,16 @@ HOST_BIND="${HOST_BIND:-127.0.0.1:14433}"
 WS_BIND="${WS_BIND:-127.0.0.1:18090}"
 CERT_PATH="${CERT_PATH:-/tmp/lumina-fs-smoke-cert.der}"
 PASSWORD="${DEVICE_PASSWORD:-lumina-fs-smoke}"
+# Never pass the secret on argv (visible in `ps` output): persist it in a 0600
+# file for the host's --device-password-file; the gateway reads
+# LUMINA_DEVICE_PASSWORD from the environment.
+LUMINA_DIR="${HOME}/.lumina"
+PASSWORD_FILE="${LUMINA_DIR}/gateway-fs-smoke-password"
+mkdir -p "$LUMINA_DIR"
+chmod 700 "$LUMINA_DIR"
+umask 077
+printf '%s\n' "$PASSWORD" > "$PASSWORD_FILE"
+chmod 600 "$PASSWORD_FILE"
 WS_HOST="${WS_BIND%:*}"
 WS_PORT="${WS_BIND##*:}"
 
@@ -56,11 +66,11 @@ wait_tcp() {
   return 1
 }
 
-echo "==> Start host with --device-password on ${HOST_BIND}"
+echo "==> Start host with --device-password-file on ${HOST_BIND}"
 rm -f "$CERT_PATH"
 RUST_LOG=info "$HOST_BIN" \
   --bind "$HOST_BIND" \
-  --device-password "$PASSWORD" \
+  --device-password-file "$PASSWORD_FILE" \
   --cert-out "$CERT_PATH" \
   --fps 15 \
   --bitrate-kbps 2000 &
@@ -72,11 +82,10 @@ if ! kill -0 "$HOST_PID" 2>/dev/null; then
 fi
 
 echo "==> Start gateway with matching password on ${WS_BIND}"
-RUST_LOG=info "$GATEWAY_BIN" \
+RUST_LOG=info LUMINA_DEVICE_PASSWORD="$PASSWORD" "$GATEWAY_BIN" \
   --host "$HOST_BIND" \
   --cert "$CERT_PATH" \
   --ws-bind "$WS_BIND" \
-  --device-password "$PASSWORD" &
 GW_PID=$!
 wait_tcp 127.0.0.1 "$WS_PORT" "web gateway" 40
 

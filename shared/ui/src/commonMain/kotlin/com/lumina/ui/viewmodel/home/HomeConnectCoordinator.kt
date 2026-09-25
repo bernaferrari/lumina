@@ -15,6 +15,8 @@ import com.lumina.domain.model.VncMachine
 import com.lumina.domain.model.userLabel
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
+import com.lumina.domain.repository.MachineLifecycleRepository
+import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.InvitationLinks
@@ -29,6 +31,8 @@ class HomeConnectCoordinator(
     private val configRepository: ConfigRepository,
     private val hostRepository: HostRepository,
     private val sessionRepository: SessionRepository,
+    private val machineLifecycleRepository: MachineLifecycleRepository,
+    private val savedHostsRepository: SavedHostRepository,
     private val credentialVault: CredentialVault,
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val relayBootstrapClient: RelayBootstrapClient,
@@ -156,8 +160,9 @@ class HomeConnectCoordinator(
             )
         }
         hostRegistry?.remove(hostId)
-        hostRepository.removeHost(hostId)
-        credentialVault.remove(hostId)
+        machineLifecycleRepository.deleteMachineCascade(hostId)
+        credentialVault.removeForHost(hostId)
+        savedHostsRepository.deleteByHostId(hostId)
     }
 
     suspend fun renameSavedHost(hostId: String, displayName: String) {

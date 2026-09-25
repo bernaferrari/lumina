@@ -8,31 +8,35 @@ import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.VncMachine
-import com.lumina.domain.repository.HostRepository
+import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SessionRepository
 import org.koin.core.annotation.Factory
 
 @Factory
-class VncMachineStore(private val sessionRepository: SessionRepository, private val hostRepository: HostRepository) {
+class VncMachineStore(
+    private val sessionRepository: SessionRepository,
+    private val machineLifecycleRepository: MachineLifecycleRepository,
+) {
     suspend fun loadMachines(): List<VncMachine> = sessionRepository
         .getProfiles()
         .mapNotNull { it.toVncMachine() }
         .sortedBy { it.name.lowercase() }
 
     suspend fun saveMachine(machine: VncMachine) {
-        val profile = machine.toConnectionProfile().withoutInlineSshPassword()
-        sessionRepository.saveProfile(profile)
-        hostRepository.upsertHost(machine.toRemoteHost())
+        machineLifecycleRepository.saveMachineAtomic(
+            profile = machine.toConnectionProfile().withoutInlineSshPassword(),
+            host = machine.toRemoteHost(),
+        )
     }
 
     suspend fun deleteMachine(id: String) {
-        val profile = sessionRepository.getProfiles().find { it.id == id }
-        sessionRepository.deleteProfile(id)
-        profile?.hostId?.let { hostRepository.removeHost(it) }
+        // Machine ids are profile ids; the cascade is keyed by the profile's host
+        // endpoint, so resolve first and fall back to the raw id for stragglers.
+        val hostId = machineLifecycleRepository.profileForHostId(id)?.hostId ?: id
+        machineLifecycleRepository.deleteMachineCascade(hostId)
     }
 
-    suspend fun profileForHostId(hostId: String): ConnectionProfile? = sessionRepository.getProfiles().find { it.hostId == hostId }
-        ?: sessionRepository.getProfiles().find { it.id == hostId }
+    suspend fun profileForHostId(hostId: String): ConnectionProfile? = machineLifecycleRepository.profileForHostId(hostId)
 }
 
 private fun ConnectionProfile.withoutInlineSshPassword(): ConnectionProfile = copy(sshTunnel = sshTunnel?.copy(password = null))

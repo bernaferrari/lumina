@@ -121,3 +121,176 @@ pub async fn stream_moq_control_only(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod control_framing_tests {
+    //! A MOQ control-only session carries every desktop-control exchange
+    //! (input, clipboard, file transfer, display/codec control) as
+    //! `ControlMessage` frames over the QUIC bidi stream. These tests pin the
+    //! framing end to end: construct → wire encode → decode → typed parse,
+    //! plus rejection of corrupt and hostile frames, and the glue from a
+    //! decoded stream-config message into the shared runtime config.
+
+    use lumina_core::control::{
+        ClipboardPayload, ControlMessage, StreamConfigPayload, MAX_CONTROL_PAYLOAD_BYTES,
+        MSG_CLIPBOARD, MSG_FILE_CHUNK, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
+        MSG_STREAM_CONFIG,
+    };
+    use lumina_encode::yuv::ColorMatrix;
+
+    use crate::stream_runtime::StreamRuntimeConfig;
+
+    fn tiny_png() -> Vec<u8> {
+        let rgba = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 18, 27, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode png");
+        png
+    }
+
+    fn roundtrip(message: &ControlMessage) -> ControlMessage {
+        ControlMessage::decode(&message.encode()).expect("framing round-trip")
+    }
+
+    #[test]
+    fn moq_control_messages_roundtrip_through_the_wire_framing() {
+        let png = tiny_png();
+        let image_payload = ClipboardPayload::image("image/png", &png).expect("image payload");
+        let stream_config = StreamConfigPayload {
+            max_width: 1920,
+            max_height: 1080,
+            bitrate_kbps: 8000,
+            max_fps: 60,
+            color_space: "display_p3".to_owned(),
+        };
+
+        let cases = vec![
+            ControlMessage::clipboard_payload(&ClipboardPayload::text_only(
+                "hello from the control-only viewer",
+            )),
+            ControlMessage::clipboard_payload(&image_payload),
+            ControlMessage::stream_config(&stream_config),
+            ControlMessage::select_display(1),
+            ControlMessage::input(r#"{"type":"mouse_move","x":10,"y":20}"#),
+            ControlMessage::list_displays(),
+            // Binary framing: non-UTF-8 payload bytes must survive verbatim.
+            ControlMessage::file_chunk("transfer-1", 65_536, &[0x00, 0x80, 0xFF, 0x7F], true),
+        ];
+
+        for message in &cases {
+            let encoded = message.encode();
+            // Byte layout: "LMNC" magic, kind byte, little-endian u32 length.
+            assert_eq!(&encoded[..4], b"LMNC");
+            assert_eq!(encoded[4], message.kind);
+            assert_eq!(
+                encoded[5..9],
+                u32::try_from(message.payload.len())
+                    .expect("test payloads fit u32")
+                    .to_le_bytes()
+            );
+            assert_eq!(&encoded[9..], &message.payload[..]);
+
+            assert_eq!(roundtrip(message), *message);
+        }
+
+        // Typed parsers see the exact input again after the wire round-trip.
+        let clipboard = roundtrip(&ControlMessage::clipboard_payload(&ClipboardPayload::text_only(
+            "hi",
+        )));
+        assert_eq!(clipboard.kind, MSG_CLIPBOARD);
+        assert_eq!(
+            clipboard.parse_clipboard().unwrap(),
+            ClipboardPayload::text_only("hi")
+        );
+
+        let image_clipboard = roundtrip(&ControlMessage::clipboard_payload(&image_payload));
+        assert_eq!(
+            image_clipboard.parse_clipboard().unwrap().image_bytes().unwrap(),
+            png
+        );
+
+        let config_message = roundtrip(&ControlMessage::stream_config(&stream_config));
+        assert_eq!(config_message.kind, MSG_STREAM_CONFIG);
+        assert_eq!(config_message.parse_stream_config().unwrap(), stream_config);
+
+        let display = roundtrip(&ControlMessage::select_display(1));
+        assert_eq!(display.kind, MSG_SELECT_DISPLAY);
+        assert_eq!(display.parse_select_display_index().unwrap(), 1);
+
+        let input = roundtrip(&ControlMessage::input(r#"{"type":"key","key":"A"}"#));
+        assert_eq!(input.kind, MSG_INPUT);
+        assert_eq!(
+            input.parse_input_json().unwrap(),
+            r#"{"type":"key","key":"A"}"#
+        );
+
+        let listing = roundtrip(&ControlMessage::list_displays());
+        assert_eq!(listing.kind, MSG_LIST_DISPLAYS);
+        assert!(listing.payload.is_empty());
+        assert_eq!(listing.encode().len(), 9, "empty payload is a bare header");
+
+        let chunk = roundtrip(&ControlMessage::file_chunk("transfer-1", 65_536, &[0x00, 0x80, 0xFF, 0x7F], true));
+        assert_eq!(chunk.kind, MSG_FILE_CHUNK);
+        assert_eq!(
+            chunk.parse_file_chunk().unwrap(),
+            (
+                "transfer-1".to_owned(),
+                65_536,
+                true,
+                vec![0x00, 0x80, 0xFF, 0x7F]
+            )
+        );
+    }
+
+    #[test]
+    fn framing_rejects_corrupt_and_hostile_frames() {
+        let encoded = ControlMessage::clipboard("x").encode();
+
+        // Truncated header.
+        assert!(ControlMessage::decode(&encoded[..8]).is_err());
+        // Wrong magic.
+        let mut bad_magic = encoded.clone();
+        bad_magic[0] = b'X';
+        assert!(ControlMessage::decode(&bad_magic).is_err());
+        // Truncated payload and trailing garbage.
+        assert!(ControlMessage::decode(&encoded[..encoded.len() - 1]).is_err());
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(ControlMessage::decode(&trailing).is_err());
+        // Declared length over the payload cap is refused before allocating.
+        let mut oversize = Vec::new();
+        oversize.extend_from_slice(b"LMNC");
+        oversize.push(MSG_CLIPBOARD);
+        oversize.extend_from_slice(
+            &u32::try_from(MAX_CONTROL_PAYLOAD_BYTES + 1)
+                .expect("cap fits u32")
+                .to_le_bytes(),
+        );
+        assert!(ControlMessage::decode(&oversize).is_err());
+    }
+
+    #[test]
+    fn decoded_stream_config_drives_the_shared_runtime_config() {
+        let payload = StreamConfigPayload {
+            max_width: 100,
+            max_height: 50,
+            bitrate_kbps: 500,
+            max_fps: 0,
+            color_space: "DISPLAY_P3".to_owned(),
+        };
+        let decoded = roundtrip(&ControlMessage::stream_config(&payload));
+        let parsed = decoded.parse_stream_config().unwrap();
+
+        let runtime = StreamRuntimeConfig::new(640, 360, 1000, 30, "bt709");
+        runtime.apply(
+            parsed.max_width,
+            parsed.max_height,
+            parsed.bitrate_kbps,
+            parsed.max_fps,
+            &parsed.color_space,
+        );
+        // Floors clamp the hostile-low values; the color space sticks.
+        assert_eq!(runtime.snapshot(), (320, 240, 1000, 1, ColorMatrix::DisplayP3));
+    }
+}

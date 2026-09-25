@@ -83,6 +83,10 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncFileChannelStartProgressPump(onProgress)
     }
 
+    actual fun vncStopFileProgressPump(sessionId: String) {
+        IosPlatformRustBridge.vncStopFileProgressPump(sessionId)
+    }
+
     actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
         IosPlatformRustBridge.vncFileChannelStartTransfer(path, direction)
 

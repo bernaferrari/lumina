@@ -8,6 +8,12 @@ import VideoToolbox
     @objc public let width: UInt32
     @objc public let height: UInt32
     @objc public let timestampUs: UInt64
+    /// Decoded RGBA pixels. On the CPU readback path this is a `Data(bytesNoCopy:)`
+    /// VIEW over decoder-owned staging: it is not copied, and it stays valid only
+    /// until the frame after next permutes into the same staging buffer (the
+    /// decoder rotates two buffers). Receivers must finish with the bytes — copy
+    /// or render — before then; the Kotlin frame pump in RustEngineBridge.ios.kt
+    /// owns that copy. The hardware-present path emits an empty `Data` instead.
     @objc public let rgba: Data
 
     @objc public init(width: UInt32, height: UInt32, timestampUs: UInt64, rgba: Data) {
@@ -61,12 +67,48 @@ private enum LuminaVideoCodecKind: String {
     private var height: Int32 = 0
     private var activeCodec: LuminaVideoCodecKind = .av1
     private var hardwareCodec: LuminaVideoCodecKind?
-    private var rgbaScratch = Data()
+    // Double-buffered RGBA staging owned by the decoder. vImage permutes each
+    // decoded BGRA frame into one of the two buffers and the emitted
+    // LuminaDecodedFrame wraps that memory with `Data(bytesNoCopy:)` — no copy
+    // at handoff. Buffers alternate per frame so frame N's view is still
+    // readable while frame N+1 permutes into the other buffer; a view is stale
+    // after two more decodes. The Kotlin frame pump mirrors this rotation with
+    // its own two buffers, and downstream only ever consumes the newest frame,
+    // which is what makes a two-deep rotation sufficient. Never wrap these
+    // buffers in a copying `Data(...)`: that reintroduces the per-frame copy
+    // this layout exists to avoid.
+    private var rgbaBufferA: UnsafeMutablePointer<UInt8>?
+    private var rgbaBufferB: UnsafeMutablePointer<UInt8>?
+    private var rgbaCapacityA = 0
+    private var rgbaCapacityB = 0
+    private var useBufferA = true
     private var currentTimestampUs: UInt64 = 0
     private var pending: [UInt64: DispatchSemaphore] = [:]
     private var latestFrame: LuminaDecodedFrame?
     private let lock = NSLock()
     private let decodeQueue = DispatchQueue(label: "com.lumina.video-decode", qos: .userInteractive)
+
+    /// Returns the staging buffer for this frame, growing it when the frame
+    /// dimensions changed, and rotates to the other buffer for the next call.
+    private func rgbaStagingBuffer(byteCount: Int) -> UnsafeMutablePointer<UInt8>? {
+        guard byteCount > 0 else { return nil }
+        if useBufferA {
+            if rgbaCapacityA < byteCount {
+                rgbaBufferA?.deallocate()
+                rgbaBufferA = UnsafeMutablePointer<UInt8>.allocate(capacity: byteCount)
+                rgbaCapacityA = byteCount
+            }
+            useBufferA = false
+            return rgbaBufferA
+        }
+        if rgbaCapacityB < byteCount {
+            rgbaBufferB?.deallocate()
+            rgbaBufferB = UnsafeMutablePointer<UInt8>.allocate(capacity: byteCount)
+            rgbaCapacityB = byteCount
+        }
+        useBufferA = true
+        return rgbaBufferB
+    }
 
     @objc public func configure(capabilitiesJson: String) {
         activeCodec = LuminaVideoCodecKind(capabilitiesJson: capabilitiesJson)
@@ -108,7 +150,12 @@ private enum LuminaVideoCodecKind: String {
             width = 0
             height = 0
             hardwareCodec = nil
-            rgbaScratch.removeAll(keepingCapacity: true)
+            rgbaBufferA?.deallocate()
+            rgbaBufferA = nil
+            rgbaCapacityA = 0
+            rgbaBufferB?.deallocate()
+            rgbaBufferB = nil
+            rgbaCapacityB = 0
             LuminaFfi.releaseVpxDecoder()
         }
     }
@@ -356,33 +403,32 @@ private enum LuminaVideoCodecKind: String {
         let bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer)
         let rgbaSize = rgbaWidth * rgbaHeight * 4
 
-        if rgbaScratch.count != rgbaSize {
-            rgbaScratch.count = rgbaSize
-        }
+        // Permute straight into the rotated staging buffer — the one unavoidable
+        // copy on this path (BGRA→RGBA) — and hand the bytes out as a zero-copy
+        // view. The Kotlin pump's synchronous copy in the frame delegate is the
+        // only remaining per-frame copy after it.
+        guard let staging = rgbaStagingBuffer(byteCount: rgbaSize) else { return }
 
-        rgbaScratch.withUnsafeMutableBytes { destRaw in
-            guard let destBase = destRaw.baseAddress else { return }
-            var srcBuffer = vImage_Buffer(
-                data: base,
-                height: vImagePixelCount(rgbaHeight),
-                width: vImagePixelCount(rgbaWidth),
-                rowBytes: bytesPerRow
+        var srcBuffer = vImage_Buffer(
+            data: base,
+            height: vImagePixelCount(rgbaHeight),
+            width: vImagePixelCount(rgbaWidth),
+            rowBytes: bytesPerRow
+        )
+        var destBuffer = vImage_Buffer(
+            data: staging,
+            height: vImagePixelCount(rgbaHeight),
+            width: vImagePixelCount(rgbaWidth),
+            rowBytes: rgbaWidth * 4
+        )
+        var map: [UInt8] = [2, 1, 0, 3]
+        map.withUnsafeMutableBufferPointer { pointer in
+            vImagePermuteChannels_ARGB8888(
+                &srcBuffer,
+                &destBuffer,
+                pointer.baseAddress!,
+                vImage_Flags(kvImageNoFlags)
             )
-            var destBuffer = vImage_Buffer(
-                data: destBase,
-                height: vImagePixelCount(rgbaHeight),
-                width: vImagePixelCount(rgbaWidth),
-                rowBytes: rgbaWidth * 4
-            )
-            var map: [UInt8] = [2, 1, 0, 3]
-            map.withUnsafeMutableBufferPointer { pointer in
-                vImagePermuteChannels_ARGB8888(
-                    &srcBuffer,
-                    &destBuffer,
-                    pointer.baseAddress!,
-                    vImage_Flags(kvImageNoFlags)
-                )
-            }
         }
 
         lock.lock()
@@ -391,7 +437,7 @@ private enum LuminaVideoCodecKind: String {
             width: UInt32(rgbaWidth),
             height: UInt32(rgbaHeight),
             timestampUs: rgbaTimestampUs,
-            rgba: Data(rgbaScratch)
+            rgba: Data(bytesNoCopy: staging, count: rgbaSize, deallocator: .none)
         )
         latestFrame = frame
         for semaphore in pending.values {

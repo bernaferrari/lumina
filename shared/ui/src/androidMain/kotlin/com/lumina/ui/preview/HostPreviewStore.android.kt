@@ -17,7 +17,7 @@ internal actual suspend fun encodePreviewToFile(hostId: String, frame: VideoFram
     val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
     bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(frame.data))
     val dir = java.io.File(ctx.filesDir, "previews").apply { mkdirs() }
-    val file = java.io.File(dir, "${hostId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.jpg")
+    val file = java.io.File(dir, previewFileName(hostId))
     file.outputStream().use { out ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
     }
@@ -35,6 +35,13 @@ internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
 
 internal actual suspend fun readStoredPath(hostId: String): String? {
     val ctx = runCatching { context }.getOrNull() ?: return null
-    val file = java.io.File(ctx.filesDir, "previews/${hostId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.jpg")
+    val file = java.io.File(ctx.filesDir, "previews/${previewFileName(hostId)}")
     return file.absolutePath.takeIf { file.exists() }
+}
+
+/** One directory listing instead of one existence probe per host. */
+internal actual suspend fun listStoredPreviews(): Map<String, String> {
+    val ctx = runCatching { context }.getOrNull() ?: return emptyMap()
+    val files = java.io.File(ctx.filesDir, "previews").listFiles() ?: return emptyMap()
+    return files.associate { it.name to it.absolutePath }
 }
