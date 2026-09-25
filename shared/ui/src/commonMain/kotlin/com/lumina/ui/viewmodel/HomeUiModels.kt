@@ -78,7 +78,8 @@ data class HomeState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
     val tailscaleActive: Boolean = false,
-    val error: String? = null,
+    /** Why this device couldn't register with the connection server, shown in Settings. */
+    val relayError: String? = null,
     val settingsVisible: Boolean = false,
     val settings: HomeSettingsState = HomeSettingsState(),
     val statusMessage: String = "Find your computers and phones on this network.",

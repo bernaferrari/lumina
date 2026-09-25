@@ -72,10 +72,8 @@ class UnifiedHomeLayoutTest {
             val scene = scene(width, height) { desktopLayout ->
                 OmarchyHome(
                     hosts = listOf(studio, laptop),
-                    error = null,
                     onAdd = { calls.add("add") },
                     onConnect = { calls.add(it.id) },
-                    onDismissError = {},
                     onSearch = { calls.add("search") },
                     reachability = mapOf("field" to HostOnlineStatus("field", online = false, lastSeenEpochMs = System.currentTimeMillis() - 26 * 3_600_000L)),
                     hasOtherComputers = true,
@@ -126,8 +124,8 @@ class UnifiedHomeLayoutTest {
             var setup = 0
             val scene = scene(width, height, theme = "omarchy:gruvbox", scale = if (height == 700) 1.6f else 1f) { desktopLayout ->
                 OmarchyHome(
-                    hosts = emptyList(), error = null,
-                    onAdd = { added++ }, onSetup = { setup++ }, onConnect = {}, onDismissError = {},
+                    hosts = emptyList(),
+                    onAdd = { added++ }, onSetup = { setup++ }, onConnect = {},
                     desktopLayout = desktopLayout,
                 )
             }
@@ -150,29 +148,4 @@ class UnifiedHomeLayoutTest {
         }
     }
 
-    @Test fun connectionErrorsAreDismissibleAndExplainTheNextStep() {
-        var dismissed = false
-        val scene = scene(390, 800) { desktopLayout ->
-            OmarchyHome(
-                hosts = listOf(studio), error = "QUIC handshake timed out",
-                onAdd = {}, onConnect = {}, onDismissError = { dismissed = true },
-                desktopLayout = desktopLayout,
-            )
-        }
-        try {
-            Snapshot.sendApplyNotifications()
-            scene.render(System.nanoTime())
-            scene.saveAs("home-error-390-800")
-            assertTrue(scene.nodes().any { it.hasText("Couldn’t connect") })
-            assertFalse(scene.nodes().any { it.hasText("QUIC handshake timed out") }, "Technical detail is on demand")
-            scene.click("Details")
-            Snapshot.sendApplyNotifications()
-            scene.render(System.nanoTime())
-            assertTrue(scene.nodes().any { it.hasText("QUIC handshake timed out") })
-            scene.click("Dismiss")
-            assertTrue(dismissed)
-        } finally {
-            scene.close()
-        }
-    }
 }

@@ -115,22 +115,27 @@ internal val LuminaExpressiveTypography =
         ),
     )
 
+/**
+ * Omarchy's type: one monospace family for every role, like omarchy.org. Letter spacing
+ * is zeroed because monospace glyphs already carry their own rhythm.
+ */
 internal fun omarchyTypography(family: androidx.compose.ui.text.font.FontFamily) = LuminaExpressiveTypography.run {
+    fun TextStyle.mono() = copy(fontFamily = family, letterSpacing = 0.sp)
     copy(
-        displayLarge = displayLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        displayMedium = displayMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        displaySmall = displaySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        headlineLarge = headlineLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        headlineMedium = headlineMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        headlineSmall = headlineSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        titleLarge = titleLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        titleMedium = titleMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        titleSmall = titleSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        bodyLarge = bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        bodyMedium = bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        bodySmall = bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        labelLarge = labelLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        labelMedium = labelMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif),
-        labelSmall = labelSmall.copy(fontFamily = family),
+        displayLarge = displayLarge.mono(),
+        displayMedium = displayMedium.mono(),
+        displaySmall = displaySmall.mono(),
+        headlineLarge = headlineLarge.mono(),
+        headlineMedium = headlineMedium.mono(),
+        headlineSmall = headlineSmall.mono(),
+        titleLarge = titleLarge.mono(),
+        titleMedium = titleMedium.mono(),
+        titleSmall = titleSmall.mono(),
+        bodyLarge = bodyLarge.mono(),
+        bodyMedium = bodyMedium.mono(),
+        bodySmall = bodySmall.mono(),
+        labelLarge = labelLarge.mono(),
+        labelMedium = labelMedium.mono(),
+        labelSmall = labelSmall.mono(),
     )
 }

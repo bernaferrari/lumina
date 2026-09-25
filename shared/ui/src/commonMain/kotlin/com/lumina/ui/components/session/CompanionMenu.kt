@@ -124,7 +124,7 @@ internal fun CompanionMenu(
                 placeholder = { Text(if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…") },
                 shape = RectangleShape,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily),
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
                 trailingIcon = if (query.isNotEmpty()) {
                     { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear menu search") } }
@@ -215,7 +215,7 @@ internal fun CompanionMenu(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 item.label,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )

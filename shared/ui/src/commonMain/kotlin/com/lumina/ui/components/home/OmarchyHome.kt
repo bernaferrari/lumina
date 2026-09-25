@@ -82,10 +82,8 @@ internal fun Modifier.homeSearchShortcut(onSearch: (() -> Unit)?): Modifier = co
 @Composable
 internal fun OmarchyHome(
     hosts: List<RemoteHost>,
-    error: String?,
     onAdd: () -> Unit,
     onConnect: (RemoteHost) -> Unit,
-    onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     onSetup: () -> Unit = onAdd,
     onRename: (RemoteHost) -> Unit = {},
@@ -111,18 +109,9 @@ internal fun OmarchyHome(
             top = if (desktopLayout) 48.dp else 20.dp,
             bottom = if (desktopLayout) 40.dp else 32.dp,
         ),
-        verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
+        verticalArrangement = if (isEmpty) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        if (error != null) {
-            item(key = "error") {
-                ConnectionIssue(
-                    error,
-                    onDismissError,
-                    Modifier.padding(bottom = 20.dp).then(if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier),
-                )
-            }
-        }
         if (isEmpty) {
             item(key = "empty") { EmptyHome(onAdd = onAdd, onSetup = onSetup) }
             return@LazyColumn
@@ -292,54 +281,6 @@ private fun EmptyHome(onAdd: () -> Unit, onSetup: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         OmarchyTextButton(onClick = onSetup, modifier = Modifier.heightIn(min = 44.dp)) {
             Text(stringResource(Res.string.ux_setup_other_computer), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
-        }
-    }
-}
-
-/** A quiet notice: neutral surface, a thin error accent, one line, and details on demand. */
-@Composable
-private fun ConnectionIssue(error: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    var details by remember(error) { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier.fillMaxWidth()
-            .clip(HomeGroupShape)
-            .background(colors.surfaceContainerLow.copy(alpha = 0.7f))
-            .border(1.dp, colors.outlineVariant.copy(alpha = 0.7f), HomeGroupShape)
-            .height(IntrinsicSize.Min),
-    ) {
-        Box(Modifier.width(2.dp).fillMaxHeight().background(colors.error))
-        Row(
-            Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(OmarchyHomeIcons.Warning, null, Modifier.size(16.dp), tint = colors.error)
-            Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    stringResource(Res.string.ux_connection_issue),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-                )
-                Text(
-                    if (details) error else stringResource(Res.string.ux_connection_help),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        letterSpacing = 0.sp,
-                        fontFamily = if (details) androidx.compose.ui.text.font.FontFamily.Monospace else null,
-                    ),
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            Text(
-                stringResource(if (details) Res.string.ux_hide_details else Res.string.ux_details_short),
-                Modifier.clip(HomeGroupShape).clickable(role = androidx.compose.ui.semantics.Role.Button) { details = !details }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
-                color = colors.primary,
-            )
-            IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.dismiss), Modifier.size(14.dp), tint = colors.onSurfaceVariant)
-            }
         }
     }
 }

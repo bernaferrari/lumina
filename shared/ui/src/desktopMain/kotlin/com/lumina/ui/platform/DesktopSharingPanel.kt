@@ -184,7 +184,7 @@ private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
         Modifier.padding(top = 4.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.1.sp),
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 10.sp, letterSpacing = 1.1.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -198,7 +198,7 @@ private fun RowText(title: String, detail: String, modifier: Modifier = Modifier
             style = MaterialTheme.typography.bodySmall.copy(
                 fontSize = 12.sp,
                 letterSpacing = 0.sp,
-                fontFamily = if (monospace) FontFamily.Monospace else null,
+                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
             ),
             color = if (monospace) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )

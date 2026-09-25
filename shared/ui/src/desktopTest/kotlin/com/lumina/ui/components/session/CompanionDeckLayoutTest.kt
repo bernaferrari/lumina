@@ -150,7 +150,7 @@ class CompanionDeckLayoutTest {
                     return onFrame(nanos)
                 }
             }
-            val consumed = runBlocking(scrollClock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 260f)) }
+            val consumed = runBlocking(scrollClock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 420f)) }
             assertTrue(consumed.y > 0f, "The editor must consume vertical scroll with the keyboard open")
             scene.draw("editor-landscape-scrolled")
             val visibleRows = scene.nodes().filter {

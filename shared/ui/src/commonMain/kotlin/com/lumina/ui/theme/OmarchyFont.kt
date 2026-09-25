@@ -17,5 +17,8 @@ import org.jetbrains.compose.resources.Font
 @Composable
 fun omarchyFontFamily(): FontFamily = FontFamily(
     Font(Res.font.jetbrains_mono_regular, FontWeight.Normal),
+    // Only two weights ship; Medium reads as Regular and SemiBold as Bold, never synthesized.
+    Font(Res.font.jetbrains_mono_regular, FontWeight.Medium),
+    Font(Res.font.jetbrains_mono_bold, FontWeight.SemiBold),
     Font(Res.font.jetbrains_mono_bold, FontWeight.Bold),
 )

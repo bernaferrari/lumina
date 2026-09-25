@@ -76,8 +76,7 @@ class ComputerSearchDialogTest {
         val scene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
                 OmarchyHome(
-                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
-                    error = null, onAdd = {}, onConnect = {}, onDismissError = {},
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)), onAdd = {}, onConnect = {},
                     onSearch = { opened = true },
                 )
             }
@@ -95,8 +94,7 @@ class ComputerSearchDialogTest {
         val noSearchScene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
                 OmarchyHome(
-                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
-                    error = null, onAdd = {}, onConnect = {}, onDismissError = {},
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)), onAdd = {}, onConnect = {},
                     onSearch = null,
                 )
             }

@@ -20,8 +20,6 @@ import com.lumina.ui.platform.SessionWindowHost
 import com.lumina.ui.platform.interactionLogPlatformId
 import com.lumina.ui.security.AppLockGate
 import com.lumina.ui.theme.LuminaTheme
-import com.lumina.ui.theme.LocalOmarchyWallpaper
-import com.lumina.ui.theme.omarchyWallpaperForAccent
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
@@ -72,7 +70,6 @@ fun LuminaApp(
 
     CompositionLocalProvider(
         LocalSessionWindowHost provides sessionWindowHost,
-        LocalOmarchyWallpaper provides omarchyWallpaperForAccent(config.app.accent),
     ) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
             RelayBootstrapOnLaunch()

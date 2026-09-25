@@ -137,7 +137,7 @@ class HomeViewModel(
                 }
                 relayPresence.ensureRegistered()
                     .onFailure { error ->
-                        intent { reduce { state.copy(error = error.message) } }
+                        intent { reduce { state.copy(relayError = error.message ?: "Couldn’t reach the connection server.") } }
                     }
                 relayPresence.startHostStatusPolling(config)
                 relayPresence.refreshStatusPollHostIds(relayHostIds())
@@ -192,7 +192,7 @@ class HomeViewModel(
     fun discoverHosts(showErrors: Boolean = true, localOnly: Boolean = false) = intent {
         if (state.isDiscovering) return@intent
         interactionLogger.action("screen.home", "hosts.discover")
-        reduce { state.copy(isDiscovering = true, discoveryError = null, error = null, statusMessage = "Looking for your computers…") }
+        reduce { state.copy(isDiscovering = true, discoveryError = null, statusMessage = "Looking for your computers…") }
         try {
             state.relayUrl?.takeUnless { localOnly }?.let { url ->
                 runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
@@ -216,7 +216,6 @@ class HomeViewModel(
             reduce {
                 state.copy(
                     isDiscovering = false,
-                    error = e.message,
                     discoveryError = e.message ?: "Nearby search is unavailable. Try again.",
                     statusMessage = "Couldn't find devices. Try again in a moment.",
                 )
@@ -254,9 +253,6 @@ class HomeViewModel(
             }
     }
 
-    fun clearError() = intent {
-        reduce { state.copy(error = null) }
-    }
 
     fun onReturnedFromSession() = intent {
         interactionLogger.lifecycle("returned_from_session")
@@ -277,7 +273,6 @@ class HomeViewModel(
         reduce {
             state.copy(
                 relayUrl = applied,
-                error = null,
                 settings = state.settings.copy(relayUrl = applied),
             )
         }
@@ -307,7 +302,6 @@ class HomeViewModel(
                 reduce {
                     state.copy(
                         relayUrl = applied,
-                        error = null,
                         settings = state.settings.copy(relayUrl = applied),
                     )
                 }
