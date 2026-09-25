@@ -32,6 +32,7 @@ class AddComputerJourneyTest {
             pairing = FakePairingGateway(),
             prerequisites = AddComputerPrerequisiteProbe { AddComputerPrerequisiteResult.Ready },
             actions = actions,
+            classifier = SunshineAddComputerFailureClassifier(),
             scope = scope,
         )
 
@@ -57,6 +58,7 @@ class AddComputerJourneyTest {
                 )
             },
             actions = FakeActions(),
+            classifier = SunshineAddComputerFailureClassifier(),
             scope = scope,
         )
 
@@ -82,6 +84,7 @@ class AddComputerJourneyTest {
             pairing = FakePairingGateway(),
             prerequisites = AddComputerPrerequisiteProbe { AddComputerPrerequisiteResult.Ready },
             actions = actions,
+            classifier = SunshineAddComputerFailureClassifier(),
             scope = scope,
         )
 
@@ -107,6 +110,7 @@ class AddComputerJourneyTest {
             pairing = FakePairingGateway(),
             prerequisites = AddComputerPrerequisiteProbe { AddComputerPrerequisiteResult.Ready },
             actions = actions,
+            classifier = SunshineAddComputerFailureClassifier(),
             scope = scope,
         )
 
@@ -133,6 +137,7 @@ class AddComputerJourneyTest {
             ),
             prerequisites = AddComputerPrerequisiteProbe { AddComputerPrerequisiteResult.Ready },
             actions = FakeActions(),
+            classifier = SunshineAddComputerFailureClassifier(),
             scope = scope,
         )
 

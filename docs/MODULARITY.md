@@ -13,6 +13,11 @@ This document describes the intended layering after the maintainability pass. Pr
 :shared:plugins       Session plugins
 ```
 
+Boundary seams:
+
+- `:host-agent` is a dependency of `:app:desktop` only; `shared/ui` consumes it through the `DesktopHostLauncher` interface, installed by the desktop entry point at startup.
+- `shared:connectivity` business logic (discovery scans, onboarding journeys) is engine-free; only its `Rust*` FFI adapters and `SunshineAddComputerFailureClassifier` may import `com.lumina.engine`.
+
 ### Session surface (`:shared:ui` viewmodel/session/)
 
 | Type | Responsibility |

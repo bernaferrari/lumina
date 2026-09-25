@@ -4,6 +4,7 @@ import com.lumina.connectivity.DefaultConnectivityManager
 import com.lumina.connectivity.NearbyDiscoveryException
 import com.lumina.connectivity.discovery.DiscoveredHost
 import com.lumina.connectivity.discovery.MdnsDiscovery
+import com.lumina.connectivity.discovery.VncDiscovery
 import com.lumina.connectivity.registry.HostRegistry
 import com.lumina.connectivity.registry.HostRouteState
 import com.lumina.connectivity.registry.PresenceSource
@@ -39,6 +40,9 @@ import kotlin.test.assertTrue
 
 /** Real loopback HTTP and production resolver/negotiator, without a remote video peer. */
 class RelayOnboardingIntegrationTest {
+    /** The scan under test is mDNS; VNC stays a failing backend, like a headless run without the FFI library. */
+    private val vncDiscovery = VncDiscovery { error("VNC scan unavailable in tests") }
+
     @Test
     fun supportAuthorizationReachesTheSessionWithoutAMissingPasswordOrSecondMint() = runBlocking {
         val requests = AtomicInteger()
@@ -243,6 +247,7 @@ class RelayOnboardingIntegrationTest {
             DefaultConnectivityManager(
                 config,
                 discovery,
+                vncDiscovery,
                 KtorRelayClient(config, registry),
                 registry,
                 HostRegistry(),
@@ -317,7 +322,16 @@ class RelayOnboardingIntegrationTest {
             }
         }
         val connectivity =
-            DefaultConnectivityManager(config, discovery, KtorRelayClient(config, registry), registry, cache, TailscaleProbe(), hosts)
+            DefaultConnectivityManager(
+                config,
+                discovery,
+                vncDiscovery,
+                KtorRelayClient(config, registry),
+                registry,
+                cache,
+                TailscaleProbe(),
+                hosts,
+            )
         val found = connectivity.discoverHosts(localOnly = true)
         assertEquals(1, scans)
         assertEquals(0, relayRequests)
@@ -368,6 +382,7 @@ class RelayOnboardingIntegrationTest {
             DefaultConnectivityManager(
                 config,
                 discovery,
+                vncDiscovery,
                 KtorRelayClient(config, registry),
                 registry,
                 HostRegistry(),

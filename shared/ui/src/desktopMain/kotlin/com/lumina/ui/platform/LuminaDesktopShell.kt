@@ -20,7 +20,7 @@ import org.koin.compose.koinInject
 fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: DpSize = DpSize(1280.dp, 800.dp), onQuit: () -> Unit) {
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
-    val hostSharing by DesktopHostLauncher.isRunning.collectAsState()
+    val hostSharing by DesktopHostLauncher.current.isRunning.collectAsState()
     val showTray = shouldShowDesktopTray(config.app, hostSharing)
 
     LaunchedEffect(
@@ -43,7 +43,7 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
                 // Synchronous: the process dies with the JVM, so the agent
                 // must be torn down before exitApplication runs or it is
                 // orphaned (the fire-and-forget stop() raced the exit).
-                DesktopHostLauncher.stopSharingAndWait()
+                DesktopHostLauncher.current.stopSharingAndWait()
                 onQuit()
             },
         )
@@ -57,7 +57,7 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
                 // Covers close-during-startup too: an in-flight start holds
                 // the sharing mutex, and stopSharingAndWait waits it out and
                 // destroys the freshly launched agent instead of orphaning it.
-                DesktopHostLauncher.stopSharingAndWait()
+                DesktopHostLauncher.current.stopSharingAndWait()
                 onQuit()
             }
         },

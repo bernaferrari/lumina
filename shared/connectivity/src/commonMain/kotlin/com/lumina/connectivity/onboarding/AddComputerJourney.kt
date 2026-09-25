@@ -3,10 +3,6 @@ package com.lumina.connectivity.onboarding
 import com.lumina.connectivity.pairing.AddComputerPairingGateway
 import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.RemoteHost
-import com.lumina.engine.sunshine.SunshineFailureContext
-import com.lumina.engine.sunshine.SunshineSessionDiagnostic
-import com.lumina.engine.sunshine.SunshineSessionDiagnosticCode
-import com.lumina.engine.sunshine.sunshineSessionDiagnostic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -39,6 +35,15 @@ sealed interface AddComputerPrerequisiteResult {
 
 fun interface AddComputerPrerequisiteProbe {
     suspend fun check(): AddComputerPrerequisiteResult
+}
+
+/**
+ * Classifies a journey failure into a stable diagnostic. Returns null when the
+ * error carries no stable classification, so the journey's step fallbacks apply.
+ * Implemented outside this file so the journey itself never imports engine types.
+ */
+fun interface AddComputerFailureClassifier {
+    fun classify(error: Throwable, optionalVideo: Boolean): AddComputerDiagnostic?
 }
 
 /**
@@ -214,6 +219,7 @@ class AddComputerJourney(
     private val pairing: AddComputerPairingGateway,
     private val prerequisites: AddComputerPrerequisiteProbe,
     private val actions: AddComputerJourneyActions,
+    private val classifier: AddComputerFailureClassifier,
     private val scope: CoroutineScope,
 ) {
     private val mutableState = MutableStateFlow<AddComputerJourneyState>(AddComputerJourneyState.Idle)
@@ -313,59 +319,25 @@ class AddComputerJourney(
     private fun fail(step: AddComputerJourneyStep, diagnostic: AddComputerDiagnostic) {
         mutableState.value = AddComputerJourneyState.Failed(step, normalizeDiagnostic(step, diagnostic))
     }
+
+    private fun diagnosticFor(error: Throwable, step: AddComputerJourneyStep): AddComputerDiagnostic {
+        if (error is AddComputerJourneyFailure) return normalizeDiagnostic(step, error.diagnostic)
+        val classified = classifier.classify(error, step == AddComputerJourneyStep.OPTIONAL_VIDEO)
+        return when {
+            classified != null ->
+                normalizeDiagnostic(step, classified)
+            step == AddComputerJourneyStep.IDENTITY -> AddComputerDiagnostic(AddComputerDiagnosticCode.INVITATION_INVALID)
+            step == AddComputerJourneyStep.SCOPE -> AddComputerDiagnostic(AddComputerDiagnosticCode.SCOPE_UNAVAILABLE)
+            step == AddComputerJourneyStep.FIRST_ACTION -> AddComputerDiagnostic(AddComputerDiagnosticCode.FIRST_ACTION_FAILED)
+            step == AddComputerJourneyStep.OPTIONAL_VIDEO -> AddComputerDiagnostic(AddComputerDiagnosticCode.VIDEO_PAIRING_FAILED)
+            step == AddComputerJourneyStep.PREREQUISITE -> AddComputerDiagnostic(AddComputerDiagnosticCode.PREREQUISITE_UNAVAILABLE)
+            else -> AddComputerDiagnostic(AddComputerDiagnosticCode.UNKNOWN)
+        }
+    }
 }
 
 private fun throwIfCancellation(error: Throwable) {
     if (error is CancellationException) throw error
-}
-
-/** Converts an existing safe Sunshine diagnostic at the current journey step. */
-fun addComputerDiagnosticFromSunshine(diagnostic: SunshineSessionDiagnostic): AddComputerDiagnostic = when (diagnostic.code) {
-    SunshineSessionDiagnosticCode.ROUTE_UNREACHABLE,
-    SunshineSessionDiagnosticCode.ROUTE_REFUSED,
-    SunshineSessionDiagnosticCode.ROUTE_FAILURE,
-    -> AddComputerDiagnostic(AddComputerDiagnosticCode.ROUTE_UNREACHABLE)
-
-    SunshineSessionDiagnosticCode.IDENTITY_UNTRUSTED,
-    SunshineSessionDiagnosticCode.IDENTITY_INVALID,
-    -> AddComputerDiagnostic(AddComputerDiagnosticCode.IDENTITY_PAIRING_REQUIRED)
-
-    SunshineSessionDiagnosticCode.PERMISSION_REQUIRED ->
-        AddComputerDiagnostic(AddComputerDiagnosticCode.PERMISSION_REQUIRED)
-
-    SunshineSessionDiagnosticCode.DECODER_UNSUPPORTED,
-    SunshineSessionDiagnosticCode.DECODER_FAILURE,
-    SunshineSessionDiagnosticCode.UNSUPPORTED_CAPABILITY,
-    -> AddComputerDiagnostic(AddComputerDiagnosticCode.VIDEO_UNAVAILABLE)
-
-    SunshineSessionDiagnosticCode.TIMEOUT,
-    SunshineSessionDiagnosticCode.HOST_BUSY,
-    -> AddComputerDiagnostic(AddComputerDiagnosticCode.TIMEOUT)
-
-    SunshineSessionDiagnosticCode.INPUT_FAILURE ->
-        AddComputerDiagnostic(AddComputerDiagnosticCode.FIRST_ACTION_FAILED)
-
-    SunshineSessionDiagnosticCode.UNKNOWN -> AddComputerDiagnostic(AddComputerDiagnosticCode.UNKNOWN)
-}
-
-private fun diagnosticFor(error: Throwable, step: AddComputerJourneyStep): AddComputerDiagnostic {
-    if (error is AddComputerJourneyFailure) return normalizeDiagnostic(step, error.diagnostic)
-    val context = if (step == AddComputerJourneyStep.OPTIONAL_VIDEO) {
-        SunshineFailureContext.STREAM
-    } else {
-        SunshineFailureContext.CONNECTION
-    }
-    val sunshine = sunshineSessionDiagnostic(error, context)
-    return when {
-        sunshine.code != SunshineSessionDiagnosticCode.UNKNOWN ->
-            normalizeDiagnostic(step, addComputerDiagnosticFromSunshine(sunshine))
-        step == AddComputerJourneyStep.IDENTITY -> AddComputerDiagnostic(AddComputerDiagnosticCode.INVITATION_INVALID)
-        step == AddComputerJourneyStep.SCOPE -> AddComputerDiagnostic(AddComputerDiagnosticCode.SCOPE_UNAVAILABLE)
-        step == AddComputerJourneyStep.FIRST_ACTION -> AddComputerDiagnostic(AddComputerDiagnosticCode.FIRST_ACTION_FAILED)
-        step == AddComputerJourneyStep.OPTIONAL_VIDEO -> AddComputerDiagnostic(AddComputerDiagnosticCode.VIDEO_PAIRING_FAILED)
-        step == AddComputerJourneyStep.PREREQUISITE -> AddComputerDiagnostic(AddComputerDiagnosticCode.PREREQUISITE_UNAVAILABLE)
-        else -> AddComputerDiagnostic(AddComputerDiagnosticCode.UNKNOWN)
-    }
 }
 
 private fun normalizeDiagnostic(step: AddComputerJourneyStep, diagnostic: AddComputerDiagnostic): AddComputerDiagnostic =

@@ -39,7 +39,6 @@ kotlin {
     sourceSets {
         getByName("desktopMain") {
             dependencies {
-                implementation(project.dependencies.project(":host-agent"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.ktor.client.cio)
             }

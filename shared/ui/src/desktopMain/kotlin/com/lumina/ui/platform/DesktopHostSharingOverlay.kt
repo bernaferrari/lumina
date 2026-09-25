@@ -28,12 +28,12 @@ fun DesktopHostSharingOverlay() {
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
-    val sharingPort by DesktopHostLauncher.port.collectAsState()
-    val running by DesktopHostLauncher.isRunning.collectAsState()
-    val nearbyReady by DesktopHostLauncher.nearbyReady.collectAsState()
-    val nearbyEnabled by DesktopHostLauncher.nearbyEnabled.collectAsState()
-    val hostStatus by DesktopHostLauncher.statusMessage.collectAsState()
-    val fingerprint by DesktopHostLauncher.fingerprint.collectAsState()
+    val sharingPort by DesktopHostLauncher.current.port.collectAsState()
+    val running by DesktopHostLauncher.current.isRunning.collectAsState()
+    val nearbyReady by DesktopHostLauncher.current.nearbyReady.collectAsState()
+    val nearbyEnabled by DesktopHostLauncher.current.nearbyEnabled.collectAsState()
+    val hostStatus by DesktopHostLauncher.current.statusMessage.collectAsState()
+    val fingerprint by DesktopHostLauncher.current.fingerprint.collectAsState()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     if (!visible) return
@@ -80,7 +80,7 @@ fun DesktopHostSharingOverlay() {
                     error = null
                     try {
                         homeViewModel.ensureHostReady().getOrThrow()
-                        DesktopHostLauncher.startFromSettings(appConfig.streaming)
+                        DesktopHostLauncher.current.startFromSettings(appConfig.streaming)
                         showPairing = true
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -111,7 +111,7 @@ fun DesktopHostSharingOverlay() {
                 busy = true
                 error = null
                 try {
-                    DesktopHostLauncher.setNearbyEnabled(enabled)
+                    DesktopHostLauncher.current.setNearbyEnabled(enabled)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -136,10 +136,10 @@ fun DesktopHostSharingOverlay() {
                 error = null
                 try {
                     if (running) {
-                        DesktopHostLauncher.stopSharing()
+                        DesktopHostLauncher.current.stopSharing()
                     } else {
                         homeViewModel.ensureHostReady().getOrThrow()
-                        DesktopHostLauncher.startFromSettings(appConfig.streaming)
+                        DesktopHostLauncher.current.startFromSettings(appConfig.streaming)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

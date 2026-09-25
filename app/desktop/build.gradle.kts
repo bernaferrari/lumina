@@ -22,10 +22,12 @@ kotlin {
                 implementation(project.dependencies.project(":shared:domain"))
                 implementation(project.dependencies.project(":shared:connectivity"))
                 implementation(project.dependencies.project(":shared:plugins"))
+                implementation(project.dependencies.project(":host-agent"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.koin.core)
                 implementation(libs.koin.annotations)
                 implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.kotlinx.serialization.json)
             }
         }
         getByName("desktopTest") {

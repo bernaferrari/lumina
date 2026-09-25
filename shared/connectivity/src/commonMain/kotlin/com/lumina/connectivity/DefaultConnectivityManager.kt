@@ -1,6 +1,7 @@
 package com.lumina.connectivity
 
 import com.lumina.connectivity.discovery.MdnsDiscovery
+import com.lumina.connectivity.discovery.VncDiscovery
 import com.lumina.connectivity.platform.localIpv4Addresses
 import com.lumina.connectivity.platform.platformSupportsMdnsDiscovery
 import com.lumina.connectivity.registry.HostRegistry
@@ -22,9 +23,7 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
-import com.lumina.engine.platform.PlatformRust
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +31,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Singleton
 import kotlin.concurrent.Volatile
 
@@ -40,6 +38,7 @@ import kotlin.concurrent.Volatile
 class DefaultConnectivityManager(
     private val configRepository: ConfigRepository,
     private val mdns: MdnsDiscovery,
+    private val vnc: VncDiscovery,
     private val relay: RelayClient,
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val hostRegistry: HostRegistry,
@@ -88,11 +87,7 @@ class DefaultConnectivityManager(
             val mdnsResult = if (localScan) async { runDiscovery { mdns.discover() } } else null
             val vncResult =
                 if (localScan) {
-                    async {
-                        runDiscovery {
-                            withContext(Dispatchers.Default) { PlatformRust.vncDiscoverHosts(timeoutMs = 2_500) }
-                        }
-                    }
+                    async { runDiscovery { vnc.discover() } }
                 } else {
                     null
                 }
@@ -141,9 +136,7 @@ class DefaultConnectivityManager(
                                 displayName = host.name,
                                 address = host.address,
                                 port = host.port,
-                                platform =
-                                runCatching { Platform.valueOf(host.platform.uppercase()) }
-                                    .getOrDefault(Platform.MACOS),
+                                platform = host.platform,
                                 path = ConnectivityPath.MDNS,
                                 transport = TransportType.VNC,
                                 routeState = HostRouteState.observed(PresenceSource.MDNS),
@@ -296,7 +289,7 @@ class DefaultConnectivityManager(
     }
 
     /**
-     * Resolves the target endpoint for a P2P session. QUIC is opened by [com.lumina.engine.protocol.ProtocolEngine]
+     * Resolves the target endpoint for a P2P session. QUIC is opened by the engine's protocol layer
      * via Rust — not here.
      */
     override suspend fun connectP2P(hostId: String): P2PSession {
