@@ -91,7 +91,28 @@ fun DesktopHostSharingOverlay() {
         permissionNote = hostOnboardingPermissionStep()?.body,
         accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
         continuesInBackground = DesktopHostLauncher.continuesInBackground,
-        onPairDevice = { showPairing = true },
+        onPairDevice = {
+            if (running) {
+                showPairing = true
+            } else {
+                // Pairing needs a running host; start it for the person instead of disabling the row.
+                scope.launch {
+                    busy = true
+                    error = null
+                    try {
+                        homeViewModel.ensureHostReady().getOrThrow()
+                        DesktopHostLauncher.startFromSettings(appConfig.streaming)
+                        showPairing = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "Couldn’t start sharing."
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        },
         onSetupTailscale = if (tailscale?.setupState in setOf(
             TailscaleSetupState.NOT_INSTALLED, TailscaleSetupState.SIGN_IN_REQUIRED, TailscaleSetupState.STOPPED,
         )) {

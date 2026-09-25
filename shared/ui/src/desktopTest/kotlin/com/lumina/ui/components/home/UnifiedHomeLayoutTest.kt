@@ -134,7 +134,7 @@ class UnifiedHomeLayoutTest {
                 scene.render(System.nanoTime())
                 scene.saveAs("home-empty-$width-$height")
                 val add = scene.nodes().single { it.hasText("Add computer") }
-                val title = scene.nodes().single { it.hasText("Add your computer.") }
+                val title = scene.nodes().single { it.hasText("No computers yet.") }
                 assertTrue(title.boundsInRoot.bottom <= add.boundsInRoot.top)
                 assertTrue(add.boundsInRoot.bottom < height, "The first action stays visible")
                 assertTrue(kotlin.math.abs(add.boundsInRoot.center.x - width / 2f) < 2f, "The first action is centered")

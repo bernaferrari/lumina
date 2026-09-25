@@ -75,12 +75,12 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                         }
                     }
                 }, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (busy) "Preparing…" else "Copy pairing details") }
+            ) { Text(if (busy) "Preparing…" else "Copy invitation") }
         },
     ) {
-        Text("On your other device, choose Add computer → Use a pairing link, then paste these details.", style = MaterialTheme.typography.bodyMedium)
+        com.lumina.ui.components.LuminaDialogText("On the other device, choose Add computer → Address or invitation, then paste the invitation.")
         ConnectionFormField(address, { address = it; saved = false }, "Computer address", enabled = !busy)
-        Text("These details grant access to this computer. Send them privately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        com.lumina.ui.components.LuminaDialogText("Anyone with this invitation can connect. Send it privately.")
         OmarchyTextButton(onClick = {
             scope.launch {
                 busy = true
@@ -94,7 +94,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                 } finally { busy = false }
             }
         }, enabled = !busy && address.isNotBlank()) { Text("Save as file…") }
-        if (saved) Text("Pairing details copied", color = MaterialTheme.colorScheme.primary)
+        if (saved) Text("Invitation copied", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

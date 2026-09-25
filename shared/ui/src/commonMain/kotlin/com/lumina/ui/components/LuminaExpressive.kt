@@ -52,8 +52,9 @@ fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable 
 @Composable
 fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     // Flat theme background with the Omarchy pixel field, like omarchy.org.
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        OmarchyPixelField(Modifier.fillMaxSize())
+    val input = androidx.compose.runtime.remember { PixelFieldInput() }
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pixelFieldInput(input)) {
+        OmarchyPixelField(Modifier.fillMaxSize(), input)
         content()
     }
 }
