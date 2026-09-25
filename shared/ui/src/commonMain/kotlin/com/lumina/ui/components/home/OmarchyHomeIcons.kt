@@ -39,6 +39,7 @@ internal object OmarchyHomeIcons {
     val Eye = svg("OmarchyEye", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6")
     val Upload = svg("OmarchyUpload", "M12 16V4 M7 9l5-5 5 5 M4 20h16")
     val Download = svg("OmarchyDownload", "M12 4v12 M7 11l5 5 5-5 M4 20h16")
+    val Bell = svg("OmarchyBell", "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z M10 20a2 2 0 0 0 4 0")
     val Folder = svg("OmarchyFolder", "M3 6h6l2 2h10v11H3z")
     val Camera = svg("OmarchyCamera", "M4 8h4l2-3h4l2 3h4v11H4z M12 11a3 3 0 1 0 0 6 3 3 0 0 0 0-6")
     val Chat = svg("OmarchyChat", "M4 5h16v11H9l-5 4z")

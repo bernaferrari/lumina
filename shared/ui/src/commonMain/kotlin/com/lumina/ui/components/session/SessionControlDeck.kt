@@ -198,6 +198,24 @@ internal fun SessionControlDeck(
                 val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                 val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
                 Box(Modifier.fillMaxSize()) {
+                    CompanionNotificationToasts(
+                        snapshot?.notifications,
+                        Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
+                    )
+                    if (snapshot?.locked == true) {
+                        val live = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING && !watchOnly
+                        Box(
+                            Modifier.fillMaxSize().zIndex(4f).background(bg.copy(alpha = 0.72f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CompanionLockScreen(
+                                hostName = hostName ?: "This computer",
+                                onUnlock = sunshineController?.takeIf { live }?.let { controller ->
+                                    { password -> controller.sendInputs(streamTextSubmission(password) + streamKeyChord(0x0D)) }
+                                },
+                            )
+                        }
+                    }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = superHeld && snapshot?.supported == true,
                         enter = androidx.compose.animation.fadeIn(),
