@@ -23,6 +23,7 @@ class CompanionLiveRemoteTest {
             LuminaTheme(darkTheme = true) {
                 CompanionLiveRemote(
                     snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true), enabled = true,
+                    literalInputEnabled = true,
                     invoke = {}, controller = null,
                     stream = SunshineStreamState(phase = SunshineStreamPhase.FAILED),
                     videoWanted = true, paired = false, pairing = false, pairingPin = null,
@@ -41,6 +42,31 @@ class CompanionLiveRemoteTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, pairingRequests)
             assertFalse(scene.nodes().any { it.hasText("Go live") || it.hasText("Preview") })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun videoOffNeverPromisesCompanionActionsASunshineOnlyHostCannotTake() {
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionLiveRemote(
+                    snapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true), enabled = false,
+                    literalInputEnabled = true,
+                    invoke = {}, controller = null,
+                    stream = SunshineStreamState(),
+                    videoWanted = false, paired = true, pairing = false, pairingPin = null,
+                    host = "computer.local", error = null,
+                    onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Trackpad, fitRequest = 0,
+                    videoOnly = true,
+                )
+            }
+        }
+        try {
+            scene.render()
+            assertTrue(scene.nodes().any { it.hasText("Video is off") })
+            assertTrue(scene.nodes().any { it.hasText("Turn video back on to see and control this computer.") })
+            assertFalse(scene.nodes().any { it.hasText("You can still switch windows and use desktop actions.") })
         } finally {
             scene.close()
         }

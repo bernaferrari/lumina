@@ -22,6 +22,7 @@ import com.lumina.domain.model.CompanionFavorite
 import com.lumina.domain.model.SessionDiagnosticReport
 import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.SunshineStreamController
+import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
@@ -145,7 +146,19 @@ internal fun SessionControlDeck(
     val fg = scheme.onSurface
     val accent = scheme.primary
     val bg = scheme.background
-    val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null
+    val capabilities = sessionControlCapabilities(
+        snapshot = snapshot,
+        watchOnly = watchOnly,
+        errorMessage = errorMessage,
+        sunshineControllerAvailable = sunshineController != null,
+        sunshineStreamLive = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
+        sunshineIdentityAvailable = sunshineIdentityAvailable,
+        sunshineError = sunshineError,
+    )
+    // Companion-API actions (windows, workspaces, shortcuts); needs snapshot.supported.
+    val enabled = capabilities.semanticActionsEnabled
+    // Raw keyboard/pointer input; rides the Sunshine connection, not the companion API.
+    val literalInputEnabled = capabilities.literalInputEnabled
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
         screenshotBusy -> "A screenshot is already being captured."
@@ -290,6 +303,23 @@ internal fun SessionControlDeck(
                                             onSelect = ::goToWorkspace,
                                             modifier = Modifier.weight(1f, fill = false),
                                         )
+                                        // A Sunshine-only session is CONNECTED before its video exists;
+                                        // the header must not claim more than the stream knows.
+                                        sunshineDeckSubstate(
+                                            videoOnly = videoOnly,
+                                            videoEnabled = sunshineVideoEnabled,
+                                            identityAvailable = sunshineIdentityAvailable,
+                                            phase = sunshineState.phase,
+                                            error = sunshineError,
+                                        )?.let { substate ->
+                                            Text(
+                                                substate,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                     if (snapshot?.supported == true) {
                                         com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
@@ -575,6 +605,7 @@ internal fun SessionControlDeck(
                                         CompanionLiveRemote(
                                             snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
                                             sunshineVideoEnabled,
+                                            literalInputEnabled,
                                             sunshineIdentityAvailable,
                                             sunshinePairing,
                                             sunshinePairingPin,
@@ -696,6 +727,72 @@ internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapsh
         !snapshot.supported -> "Desktop controls aren’t supported on this computer."
         else -> null
     }
+
+/** What a person can do in the session deck, split by how the control reaches the computer. */
+internal data class SessionControlCapabilities(
+    /** Raw keyboard/pointer input over the live connection. Never a video setting. */
+    val literalInputEnabled: Boolean,
+    /** Companion-API actions: window focus, workspaces, shortcuts. Needs snapshot.supported. */
+    val semanticActionsEnabled: Boolean,
+)
+
+/**
+ * The deck's split capability gate (RVW-A). The old single `enabled` conflated three
+ * capabilities, so a Sunshine-only session (snapshot.supported = false) could show
+ * video but never type or click.
+ *
+ * Literal input rides the Sunshine connection in every session kind — companion
+ * sessions carry their raw input on that same stream — so the input path is ready
+ * when the stream is live, or when it can still be started (controller present,
+ * paired, error-free). Video presentation is deliberately absent from this
+ * predicate: turning video off never removes the input capability (RVW-DD). A
+ * Sunshine-only session has no companion API to fall back on, so its input
+ * requires its own stream; the remote still checks stream liveness at the
+ * moment a key or gesture is delivered.
+ *
+ * Semantic actions need the desktop companion API (snapshot.supported) and keep
+ * the former `enabled` semantics exactly.
+ */
+internal fun sessionControlCapabilities(
+    snapshot: DesktopCompanionSnapshot?,
+    watchOnly: Boolean,
+    errorMessage: String?,
+    sunshineControllerAvailable: Boolean,
+    sunshineStreamLive: Boolean,
+    sunshineIdentityAvailable: Boolean,
+    sunshineError: String? = null,
+): SessionControlCapabilities {
+    val semanticActionsEnabled = snapshot?.supported == true && !watchOnly && errorMessage == null
+    val sunshineInputPathReady = sunshineControllerAvailable &&
+        (sunshineStreamLive || (sunshineIdentityAvailable && sunshineError == null))
+    val literalInputEnabled = !watchOnly &&
+        errorMessage == null &&
+        (sunshineInputPathReady || semanticActionsEnabled)
+    return SessionControlCapabilities(
+        literalInputEnabled = literalInputEnabled,
+        semanticActionsEnabled = semanticActionsEnabled,
+    )
+}
+
+/**
+ * Header sub-state for a Sunshine-only deck (RVW-BB): the session is CONNECTED
+ * before any video exists, so the header says what the stream — not the
+ * connection — is doing. Null when the sub-state would claim nothing (other
+ * session kinds, or video already streaming).
+ */
+internal fun sunshineDeckSubstate(
+    videoOnly: Boolean,
+    videoEnabled: Boolean,
+    identityAvailable: Boolean,
+    phase: SunshineStreamPhase,
+    error: String?,
+): String? = when {
+    !videoOnly || phase == SunshineStreamPhase.STREAMING -> null
+    !videoEnabled -> "Controls connected · Video is turned off"
+    error != null || phase == SunshineStreamPhase.FAILED -> "Controls connected · Video unavailable"
+    !identityAvailable -> "Controls connected · Pairing required to start video"
+    else -> "Controls connected · Video not started"
+}
 
 @Composable
 internal fun CompanionSection(title: String, trailing: @Composable () -> Unit = {}) {

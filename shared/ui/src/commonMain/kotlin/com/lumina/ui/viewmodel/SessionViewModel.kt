@@ -445,6 +445,7 @@ class SessionViewModel(
             credentialVault = credentialVault,
             streamController = sunshineStreamController,
             companionSessionProvider = { companionSession },
+            streamQualityProvider = { StreamQualityProfiles.resolve(configRepository.getConfig().streaming) },
         )
 
     fun connect(
@@ -492,6 +493,16 @@ class SessionViewModel(
             return@intent
         }
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
+        // Video defaults on only for a genuinely new session; a reconnect attempt
+        // or retry of the same session keeps the person's explicit choice (RVW-D).
+        val sunshineVideoOnConnect = nextSunshineVideoEnabled(
+            previousValue = state.sunshineVideoEnabled,
+            previousHostId = state.hostId,
+            nextHostId = hostId,
+            previousCompanionMode = state.companionMode,
+            nextCompanionMode = companionSession,
+            reconnecting = state.connectionStatus == ConnectionStatus.RECONNECTING,
+        )
 
         val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
         lastProfile = resolvedProfile
@@ -547,7 +558,7 @@ class SessionViewModel(
                 sunshinePairingPin = null,
                 sunshineErrorMessage = null,
                 sunshineSelectedCodec = null,
-                sunshineVideoEnabled = true,
+                sunshineVideoEnabled = sunshineVideoOnConnect,
             )
         }
         sunshineOrchestrator.resetAutoStartAttempt()
@@ -2173,4 +2184,24 @@ internal fun plainSunshineCandidate(hostId: String): String? {
         1 -> value.substringBefore(':').takeIf { value.substringAfter(':') in setOf("47984", "47989", "47990", "48010") }
         else -> null
     }
+}
+
+/**
+ * Video starts ON only for a genuinely new session — a different host, or the
+ * session kind flipping between companion and full (RVW-D). Reconnect attempts
+ * and retries of the same session keep the person's explicit choice, so video
+ * turned off stays off across a reconnect until they turn it back on (the
+ * stream start path no-ops while sunshineVideoEnabled is false).
+ */
+internal fun nextSunshineVideoEnabled(
+    previousValue: Boolean,
+    previousHostId: String,
+    nextHostId: String,
+    previousCompanionMode: Boolean,
+    nextCompanionMode: Boolean,
+    reconnecting: Boolean,
+): Boolean = if (reconnecting || (previousHostId == nextHostId && previousCompanionMode == nextCompanionMode)) {
+    previousValue
+} else {
+    true
 }

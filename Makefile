@@ -38,7 +38,7 @@ smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
 	./scripts/check-docs.sh
-	for test_file in app/web/test/*.test.mjs; do node "$$test_file"; done
+	for test_file in app/web/test/*.test.mjs; do node "$$test_file" || exit $$?; done
 	./scripts/check-android-jni.sh
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
