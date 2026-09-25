@@ -801,6 +801,11 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(theme = theme)) }
     }
 
+    fun setMatchHostTheme(enabled: Boolean) = intent {
+        homeSettings.setMatchHostTheme(enabled)
+        reduce { state.copy(settings = state.settings.copy(matchHostTheme = enabled)) }
+    }
+
     fun setAccent(accent: String) = intent {
         homeSettings.setAccent(accent)
         reduce { state.copy(settings = state.settings.copy(accent = accent)) }

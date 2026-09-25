@@ -30,6 +30,8 @@ class HomeSettingsCoordinator(private val configRepository: ConfigRepository) {
 
     suspend fun setAccent(accent: String) = update { it.copy(app = it.app.copy(accent = accent)) }
 
+    suspend fun setMatchHostTheme(enabled: Boolean) = update { it.copy(app = it.app.copy(matchHostTheme = enabled)) }
+
     suspend fun setFrameRateLock(enabled: Boolean) = update { it.copy(streaming = it.streaming.copy(frameRateLock = enabled)) }
 
     suspend fun setBiometricUnlock(enabled: Boolean) = update { it.copy(security = it.security.copy(biometricUnlock = enabled)) }

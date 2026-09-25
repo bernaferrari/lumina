@@ -251,6 +251,7 @@ fun SettingsScreen(
                     onHostNotificationChanged = viewModel::setHostLiveNotification,
                     onThemeChanged = viewModel::setTheme,
                     onAccentChanged = viewModel::setAccent,
+                    onMatchHostThemeChanged = viewModel::setMatchHostTheme,
                     onStreamQualityChanged = viewModel::setStreamQualityPreset,
                     onHighQualityColorChanged = viewModel::setHighQualityColor,
                     onSmoothScalingChanged = viewModel::setSmoothScaling,
@@ -320,6 +321,7 @@ internal fun SettingsBody(
     onHostNotificationChanged: (Boolean) -> Unit,
     onThemeChanged: (String) -> Unit,
     onAccentChanged: (String) -> Unit,
+    onMatchHostThemeChanged: (Boolean) -> Unit = {},
     onStreamQualityChanged: (StreamQualityPreset) -> Unit,
     onHighQualityColorChanged: (Boolean) -> Unit,
     onSmoothScalingChanged: (Boolean) -> Unit,
@@ -571,6 +573,14 @@ internal fun SettingsBody(
                 onSelected = onThemeChanged,
                 onAccentSelected = onAccentChanged,
             )
+            SettingsGroup {
+                SettingsToggle(
+                    title = "Match the computer’s theme",
+                    description = "In a session with an Omarchy computer, Lumina takes on its theme.",
+                    checked = settings.matchHostTheme,
+                    onCheckedChange = onMatchHostThemeChanged,
+                )
+            }
         }
 
         if (page == SettingsPage.Security) {
