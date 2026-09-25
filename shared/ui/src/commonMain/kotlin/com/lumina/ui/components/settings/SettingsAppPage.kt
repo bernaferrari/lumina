@@ -1,0 +1,239 @@
+package com.lumina.ui.components.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.platform.hideDockWhenBackgroundedDescription
+import com.lumina.ui.platform.menuBarIconSettingDescription
+import com.lumina.ui.platform.menuBarIconSettingTitle
+import com.lumina.ui.platform.supportsHideDockWhenBackgrounded
+import com.lumina.ui.platform.supportsHostNotificationSetting
+import com.lumina.ui.platform.supportsMenuBarIconSetting
+import com.lumina.ui.platform.supportsPhoneViewportSetting
+import com.lumina.ui.res.*
+import com.lumina.ui.screens.OmarchyThemePicker
+import com.lumina.ui.theme.luminaAccentSeed
+import com.lumina.ui.theme.supportsDynamicAccent
+import com.lumina.ui.viewmodel.HomeSettingsState
+import org.jetbrains.compose.resources.stringResource
+
+/** Appearance page: themes, accents, background behavior, and default app habits. */
+@Composable
+internal fun SettingsAppPage(
+    settings: HomeSettingsState,
+    updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
+    showHostNotificationToggle: Boolean = supportsHostNotificationSetting,
+) {
+    OmarchyThemePicker(
+        selectedAccent = settings.accent,
+        onAccentSelected = { accent ->
+            updateSetting { it.copy(app = it.app.copy(accent = accent)) }
+        },
+        onModeSelected = { theme ->
+            updateSetting { it.copy(app = it.app.copy(theme = theme)) }
+        },
+    )
+    ThemePicker(
+        selected = settings.theme,
+        selectedAccent = settings.accent,
+        onSelected = { theme ->
+            updateSetting { it.copy(app = it.app.copy(theme = theme)) }
+        },
+        onAccentSelected = { accent ->
+            updateSetting { it.copy(app = it.app.copy(accent = accent)) }
+        },
+    )
+    SettingsGroup {
+        SettingsToggle(
+            title = "Match the computer’s theme",
+            description = "In a session with an Omarchy computer, Lumina takes on its theme.",
+            checked = settings.matchHostTheme,
+            onCheckedChange = { enabled ->
+                updateSetting { it.copy(app = it.app.copy(matchHostTheme = enabled)) }
+            },
+        )
+    }
+
+    if (supportsMenuBarIconSetting) {
+        SettingsSectionHeader(
+            title = stringResource(Res.string.settings_background),
+            subtitle = "Keep Lumina available without cluttering your desktop.",
+        )
+        SettingsGroup {
+            SettingsToggle(
+                title = menuBarIconSettingTitle(),
+                description = menuBarIconSettingDescription(),
+                checked = settings.menuBarIconEnabled,
+                onCheckedChange = { enabled ->
+                    updateSetting { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
+                },
+                shape = settingsGroupShape(index = 0, count = if (supportsHideDockWhenBackgrounded) 2 else 1),
+            )
+            if (supportsHideDockWhenBackgrounded) {
+                SettingsToggle(
+                    title = "Hide Dock icon in background",
+                    description = hideDockWhenBackgroundedDescription(),
+                    checked = settings.hideDockWhenBackgrounded,
+                    enabled = settings.menuBarIconEnabled,
+                    onCheckedChange = { enabled ->
+                        updateSetting { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
+                    },
+                    shape = settingsGroupShape(index = 1, count = 2),
+                )
+            }
+        }
+    }
+
+    if (supportsPhoneViewportSetting || showHostNotificationToggle) {
+        SettingsSectionHeader(
+            title = "App behavior",
+            subtitle = null,
+        )
+        SettingsGroup {
+            if (supportsPhoneViewportSetting) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_phone_viewport),
+                    description = "Open sessions in a compact, phone-sized window.",
+                    checked = settings.phoneViewportDefault,
+                    onCheckedChange = { enabled ->
+                        val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
+                        updateSetting { it.copy(viewer = it.viewer.copy(lastViewportPresetId = presetId)) }
+                    },
+                    shape = settingsGroupShape(index = 0, count = if (showHostNotificationToggle) 2 else 1),
+                )
+            }
+            if (showHostNotificationToggle) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_host_notif),
+                    description = stringResource(Res.string.settings_host_notif_desc),
+                    checked = settings.hostLiveNotification,
+                    onCheckedChange = { enabled ->
+                        updateSetting { it.copy(app = it.app.copy(hostLiveNotification = enabled)) }
+                    },
+                    shape = settingsGroupShape(
+                        index = if (supportsPhoneViewportSetting) 1 else 0,
+                        count = if (supportsPhoneViewportSetting) 2 else 1,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (String) -> Unit, onAccentSelected: (String) -> Unit) {
+    fun selectMode(mode: String) {
+        // A named website palette owns its light/dark mode. Returning to an
+        // explicit mode makes that choice clear and restores the base Omarchy accent.
+        if (selectedAccent.startsWith("omarchy:")) onAccentSelected("omarchy")
+        onSelected(mode)
+    }
+    val modes =
+        listOf(
+            Triple("light", "Light", com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
+            Triple("dark", "Dark", com.lumina.ui.components.home.OmarchyHomeIcons.Moon),
+            Triple("system", "Auto", com.lumina.ui.components.home.OmarchyHomeIcons.Theme),
+        )
+    val dynamicAccentAvailable = supportsDynamicAccent()
+    val accents =
+        buildList {
+            if (dynamicAccentAvailable) add("dynamic")
+            addAll(listOf("omarchy", "cobalt", "cyan", "teal", "green", "amber", "orange", "rose", "violet"))
+        }
+    val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
+
+    SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
+    SettingsGroup {
+        SettingsSegmentedRow(
+            title = "Display mode",
+            description = null,
+            options = modes.map { (value, label, _) -> value to label },
+            // A named Omarchy theme owns its mode, so no mode is selected while one is active.
+            selected = if (selectedAccent.startsWith("omarchy:")) "theme" else selected,
+            onSelected = ::selectMode,
+        )
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsRowText("Accent", null)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                accents.forEach { accent ->
+                    ThemeSwatch(
+                        theme = accent,
+                        seedColor = when (accent) {
+                            "dynamic" -> null
+                            "omarchy" -> com.lumina.ui.theme.defaultOmarchyWebsiteTheme(
+                                dark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+                            ).colorScheme().primary
+                            else -> luminaAccentSeed(accent)
+                        },
+                        isSelected = effectiveSelectedAccent == accent,
+                        dynamicColor = MaterialTheme.colorScheme.primary,
+                        onClick = { onAccentSelected(accent) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
+    val displayColor = seedColor ?: dynamicColor
+    Column(
+        modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(4.dp))
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { stateDescription = if (isSelected) "Selected" else "Not selected" }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Surface(shape = RoundedCornerShape(4.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isSelected) {
+                    Icon(
+                        OmarchyHomeIcons.Check,
+                        contentDescription = null,
+                        tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            theme.replaceFirstChar { it.uppercase() },
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, letterSpacing = 0.sp),
+            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

@@ -26,12 +26,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.home.OmarchyHomeIcons
 
 // ── Layout ──────────────────────────────────────────────────────────────────
@@ -541,5 +544,87 @@ internal fun SettingsRowAction(label: String, onClick: () -> Unit, destructive: 
             destructive -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.primary
         },
+    )
+}
+
+/** A dropdown setting as one row: the label on the left and the current value inline. */
+@Composable
+internal fun <T> SettingsDropdown(
+    label: String,
+    selected: T,
+    options: List<Pair<T, String>>,
+    shape: Shape = settingsGroupShape(index = 0, count = 1),
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
+    Row(
+        Modifier.fillMaxWidth().settingsContainer().heightIn(min = 60.dp)
+            .clickable(role = Role.DropdownList) { expanded = true }
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsRowText(label, null, Modifier.weight(1f))
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    selectedLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, optionLabel) ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                        },
+                        trailingIcon = if (value == selected) {
+                            {
+                                Icon(
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Check,
+                                    null,
+                                    Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onSelected(value)
+                            expanded = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A labeled text field row; errors are only shown while [isError] is set. */
+@Composable
+internal fun SettingsTextField(
+    value: String,
+    label: String,
+    placeholder: String = "",
+    isError: Boolean = false,
+    errorText: String? = null,
+    reserveSupportingSpace: Boolean = false,
+    shape: Shape = settingsGroupShape(index = 0, count = 1),
+    onValueChange: (String) -> Unit,
+) {
+    SettingsInputRow(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        error = errorText?.takeIf { isError && it.isNotBlank() },
     )
 }

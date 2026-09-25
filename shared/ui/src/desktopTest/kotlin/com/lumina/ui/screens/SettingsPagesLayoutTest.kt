@@ -1,10 +1,17 @@
 package com.lumina.ui.screens
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -15,6 +22,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.components.settings.SettingsAdvancedPage
+import com.lumina.ui.components.settings.SettingsAppPage
+import com.lumina.ui.components.settings.SettingsNetworkPage
+import com.lumina.ui.components.settings.SettingsOverviewPage
+import com.lumina.ui.components.settings.SettingsSecurityPage
+import com.lumina.ui.components.settings.SettingsStreamingPage
+import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.viewmodel.HomeSettingsState
@@ -39,19 +53,13 @@ class SettingsPagesLayoutTest {
                             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            SettingsBody(
-                                page = page, onPageChanged = {}, settings = settings, showHostNotificationToggle = true,
-                                onAutoFindDevicesChanged = {}, onAutoConnectChanged = {}, onTailscaleChanged = {},
-                                onPhoneViewportChanged = {}, onHostNotificationChanged = {}, onThemeChanged = {}, onAccentChanged = {},
-                                onStreamQualityChanged = {}, onHighQualityColorChanged = {}, onSmoothScalingChanged = {},
-                                onFrameRateLockChanged = {}, onTargetFpsChanged = {}, onRequirePinChanged = {}, onSetPinRequested = {},
-                                onBiometricUnlockChanged = {}, onAuditLoggingChanged = {}, onDeveloperModeChanged = {},
-                                onMenuBarIconChanged = {}, onHideDockWhenBackgroundedChanged = {}, onTurnUrlChanged = {},
-                                onTurnUsernameChanged = {}, onTurnCredentialChanged = {}, onCollaborationChanged = {},
-                                onAiAssistChanged = {}, onPrintingChanged = {}, onHotCornersChanged = {},
-                                onOnDisconnectActionChanged = {}, onTrustLastConnectedHost = {}, onRemoveTrustedHost = {},
-                                modifier = Modifier.widthIn(max = 680.dp),
-                            )
+                            Column(
+                                Modifier.widthIn(max = 680.dp).fillMaxHeight().verticalScroll(ScrollState(0))
+                                    .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 40.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                settingsPage(page, settings)
+                            }
                         }
                     }
                 }
@@ -75,6 +83,67 @@ class SettingsPagesLayoutTest {
                     scene.close()
                 }
             }
+        }
+    }
+
+    /** The router itself needs the live view model, so the layout pin renders each page directly. */
+    @Composable
+    private fun settingsPage(page: SettingsPage, settings: HomeSettingsState) {
+        when (page) {
+            SettingsPage.Overview -> SettingsOverviewPage(
+                settings = settings,
+                onPageChanged = {},
+                onOpenSavedComputers = null,
+                onAutoFindDevicesChanged = {},
+                updateSetting = {},
+            )
+
+            SettingsPage.Streaming -> SettingsStreamingPage(
+                settings = settings,
+                updateSetting = {},
+                onStreamQualityChanged = {},
+                onHighQualityColorChanged = {},
+                onSmoothScalingChanged = {},
+            )
+
+            SettingsPage.Network -> SettingsNetworkPage(
+                settings = settings,
+                savedRelayUrl = settings.relayUrl,
+                relayError = null,
+                onRelayUrlChanged = {},
+                onRelayUrlApplied = {},
+                onRelayUrlRemoved = {},
+                onTailscaleChanged = {},
+                onTransportPreferenceChanged = {},
+                updateSetting = {},
+            )
+
+            SettingsPage.Security -> SettingsSecurityPage(
+                settings = settings,
+                updateSetting = {},
+                onAllowCidrListChanged = {},
+                onAllowCidrListApplied = {},
+                onRequirePinChanged = {},
+                onSetPinRequested = {},
+            )
+
+            SettingsPage.TrustedDevices -> SettingsTrustedDevicesPage(
+                settings = settings,
+                onTrustLastConnectedHost = {},
+                onRemoveTrustedHost = {},
+            )
+
+            SettingsPage.App -> SettingsAppPage(
+                settings = settings,
+                updateSetting = {},
+                showHostNotificationToggle = true,
+            )
+
+            SettingsPage.Advanced -> SettingsAdvancedPage(
+                settings = settings,
+                updateSetting = {},
+                onExportConfigYaml = {},
+            )
         }
     }
 }
