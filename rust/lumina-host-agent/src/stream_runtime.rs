@@ -177,7 +177,8 @@ mod tests {
         let config = Arc::new(StreamRuntimeConfig::new(1280, 720, 4000, 30, "bt709"));
         let requests = Arc::new(AtomicUsize::new(0));
         let granted = Arc::new(AtomicUsize::new(0));
-        let applied: Arc<Mutex<Vec<(u32, u32, u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
+        type AppliedSnapshots = Arc<Mutex<Vec<(u32, u32, u32, u32)>>>;
+        let applied: AppliedSnapshots = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
 
         let mut threads = Vec::new();

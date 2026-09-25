@@ -33,7 +33,7 @@ use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
 use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HostPermissions {
     pub view: bool,
     pub input: bool,
@@ -44,6 +44,54 @@ pub(crate) struct HostPermissions {
     pub system: bool,
     pub admin: bool,
 }
+
+/// Map a paired device's scopes to the permission set it requests.
+///
+/// Private to this module on purpose: it is only ever called through
+/// [`effective_permissions`], so no caller can turn device scopes into
+/// session permissions without intersecting them with host policy.
+fn permissions_for_scopes(scopes: &[String]) -> HostPermissions {
+    HostPermissions {
+        view: scopes.iter().any(|scope| scope == "view"),
+        input: scopes.iter().any(|scope| scope == "input"),
+        clipboard: scopes.iter().any(|scope| scope == "clipboard"),
+        files: scopes
+            .iter()
+            .any(|scope| matches!(scope.as_str(), "file_transfer" | "files" | "file_access")),
+        app_launch: scopes.iter().any(|scope| scope == "app_launch"),
+        theme: scopes.iter().any(|scope| scope == "theme"),
+        system: scopes.iter().any(|scope| scope == "system"),
+        admin: scopes.iter().any(|scope| scope == "admin"),
+    }
+}
+
+/// The only constructor of per-session permissions: the bitwise AND of what
+/// the host was started with (CLI flags), what the paired device's scopes
+/// grant, and what the host can currently provide.
+///
+/// A matched device's scopes can never widen a host restriction, and a host
+/// restriction can never silently grant a scope the device was not paired
+/// with. Callers that authenticate without device scopes (anonymous mode,
+/// relay/MOQ sessions) use the host permission set directly, which already
+/// reflects host policy.
+pub(crate) fn effective_permissions(
+    host: &HostPermissions,
+    device_scopes: &[String],
+    available: &HostPermissions,
+) -> HostPermissions {
+    let device = permissions_for_scopes(device_scopes);
+    HostPermissions {
+        view: host.view && device.view && available.view,
+        input: host.input && device.input && available.input,
+        clipboard: host.clipboard && device.clipboard && available.clipboard,
+        files: host.files && device.files && available.files,
+        app_launch: host.app_launch && device.app_launch && available.app_launch,
+        theme: host.theme && device.theme && available.theme,
+        system: host.system && device.system && available.system,
+        admin: host.admin && device.admin && available.admin,
+    }
+}
+
 use lumina_core::error::Result;
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::quic::ControlStream;
@@ -918,5 +966,135 @@ mod lease_tests {
             "input_failed code=queue_overflow recoverable=true message=Remote input stopped: the host input queue overflowed. Reconnect to resume control."
         );
         assert!(take_input_failure_message(&mut input).is_none());
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    fn all() -> HostPermissions {
+        HostPermissions {
+            view: true,
+            input: true,
+            clipboard: true,
+            files: true,
+            app_launch: true,
+            theme: true,
+            system: true,
+            admin: true,
+        }
+    }
+
+    fn none() -> HostPermissions {
+        HostPermissions {
+            view: false,
+            input: false,
+            clipboard: false,
+            files: false,
+            app_launch: false,
+            theme: false,
+            system: false,
+            admin: false,
+        }
+    }
+
+    fn scopes(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn legacy_scopes_do_not_gain_new_privileged_permissions() {
+        let permissions =
+            permissions_for_scopes(&scopes(&["view", "input", "clipboard", "file_transfer"]));
+        assert!(permissions.view);
+        assert!(permissions.input);
+        assert!(permissions.clipboard);
+        assert!(permissions.files);
+        assert!(!permissions.app_launch);
+        assert!(!permissions.theme);
+        assert!(!permissions.system);
+        assert!(!permissions.admin);
+    }
+
+    #[test]
+    fn privileged_scopes_are_independently_mapped() {
+        let permissions =
+            permissions_for_scopes(&scopes(&["view", "app_launch", "theme", "system", "admin"]));
+        assert!(permissions.view);
+        assert!(!permissions.input);
+        assert!(!permissions.files);
+        assert!(permissions.app_launch);
+        assert!(permissions.theme);
+        assert!(permissions.system);
+        assert!(permissions.admin);
+    }
+
+    #[test]
+    fn watch_only_host_denies_input_despite_device_scope() {
+        // Host started with --watch-only; the paired device was granted
+        // [view, input]. The intersection must keep input denied.
+        let mut host = all();
+        host.input = false;
+        let permissions = effective_permissions(&host, &scopes(&["view", "input"]), &all());
+        assert!(permissions.view);
+        assert!(!permissions.input);
+    }
+
+    #[test]
+    fn view_only_device_denies_input_on_broad_host() {
+        // Broad host policy, but the device was only paired for viewing.
+        let permissions = effective_permissions(&all(), &scopes(&["view"]), &all());
+        assert!(permissions.view);
+        assert!(!permissions.input);
+        assert!(!permissions.clipboard);
+        assert!(!permissions.files);
+    }
+
+    #[test]
+    fn broad_host_and_device_grant_full_permissions() {
+        let permissions = effective_permissions(
+            &all(),
+            &scopes(&[
+                "view",
+                "input",
+                "clipboard",
+                "file_transfer",
+                "app_launch",
+                "theme",
+                "system",
+                "admin",
+            ]),
+            &all(),
+        );
+        assert_eq!(permissions, all());
+    }
+
+    #[test]
+    fn capability_constraint_narrows_the_intersection() {
+        // The third input must be able to revoke what both host and device
+        // granted (runtime capability availability).
+        let mut available = all();
+        available.input = false;
+        available.view = false;
+        let permissions = effective_permissions(&all(), &scopes(&["view", "input"]), &available);
+        assert!(!permissions.view);
+        assert!(!permissions.input);
+    }
+
+    #[test]
+    fn host_admin_flag_bounds_device_admin_scope() {
+        // Default CLI flags leave admin off; an enrolled admin scope must
+        // not promote the session (the pre-fix escalation path).
+        let mut host = all();
+        host.admin = false;
+        let permissions = effective_permissions(&host, &scopes(&["view", "admin"]), &all());
+        assert!(permissions.view);
+        assert!(!permissions.admin);
+    }
+
+    #[test]
+    fn no_scope_grants_nothing_even_on_an_all_host() {
+        assert_eq!(effective_permissions(&all(), &scopes(&[]), &all()), none());
     }
 }

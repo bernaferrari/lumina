@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{sync_channel, SyncSender},
     Arc, Condvar, Mutex,
 };
@@ -306,8 +306,108 @@ impl InputQueue {
     }
 }
 
+/// Contract shared by every platform input backend.
+///
+/// Raw event writes return `io::Result` so the session-owned worker can
+/// classify failures: [`std::io::ErrorKind::Unsupported`] marks an event the
+/// backend cannot represent (droppable — the input stream stays alive),
+/// while any other error is a device write failure that must stop the
+/// session's input owner.
+trait InputBackend {
+    fn move_mouse(&mut self, x: i32, y: i32, width: u32, height: u32) -> std::io::Result<()>;
+    fn button(&mut self, button: u32, pressed: bool) -> std::io::Result<()>;
+    fn scroll(&mut self, dx: i32, dy: i32) -> std::io::Result<()>;
+    fn key(&mut self, code: u32, pressed: bool) -> std::io::Result<()>;
+    fn key_click(&mut self, code: u32) -> std::io::Result<()>;
+    fn text(&mut self, text: &str) -> std::io::Result<()>;
+    fn paste_text(&mut self, text: &str) -> std::io::Result<()>;
+}
+
+/// Classify one raw event write for the worker loop.
+///
+/// Unsupported events are dropped without failing the owner; every other
+/// write error is terminal for the session's input (the worker then stops
+/// accepting input and the backend's destructor releases held state on the
+/// owner thread).
+fn event_write_outcome(
+    unsupported_events: &AtomicU64,
+    result: std::io::Result<()>,
+) -> Result<(), InputStatus> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            let dropped = unsupported_events.fetch_add(1, Ordering::Relaxed);
+            if dropped == 0 {
+                warn!(
+                    "native input backend cannot represent an input event ({error}); \
+                     later unsupported events are counted silently"
+                );
+            }
+            Ok(())
+        }
+        Err(error) => {
+            warn!("native input device write failed: {error}");
+            Err(InputStatus::BackendStopped)
+        }
+    }
+}
+
+/// Dispatch one command against a platform backend, classifying write
+/// failures through [`event_write_outcome`].
+fn dispatch_backend_event<B: InputBackend>(
+    backend: &mut B,
+    command: InputCommand,
+    unsupported_events: &AtomicU64,
+) -> Result<(), InputStatus> {
+    match command {
+        InputCommand::Move(x, y, w, h) => {
+            event_write_outcome(unsupported_events, backend.move_mouse(x, y, w, h))
+        }
+        InputCommand::Button(button, pressed) => {
+            event_write_outcome(unsupported_events, backend.button(button, pressed))
+        }
+        InputCommand::Scroll(dx, dy) => {
+            event_write_outcome(unsupported_events, backend.scroll(dx, dy))
+        }
+        InputCommand::Key(code, pressed) => {
+            event_write_outcome(unsupported_events, backend.key(code, pressed))
+        }
+        InputCommand::KeyClick { code, reply } => {
+            // Unsupported navigation keys are dropped, not fatal: an X11
+            // session without uinput simply cannot serve this click.
+            let result = backend.key_click(code).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::Unsupported {
+                    InputStatus::Ignored
+                } else {
+                    InputStatus::BackendStopped
+                }
+            });
+            let _ = reply.send(result);
+            result
+        }
+        InputCommand::Text { text, reply } => {
+            let result = backend.text(&text).map_err(map_text_error);
+            if let Some(reply) = reply {
+                let _ = reply.send(result);
+            }
+            result
+        }
+        InputCommand::Paste { text, reply } => {
+            let result = backend.paste_text(&text).map_err(map_text_error);
+            if let Some(reply) = reply {
+                let _ = reply.send(result);
+            }
+            result
+        }
+    }
+}
+
 impl NativeOwner {
     fn start() -> Result<Self, InputStatus> {
+        // Counts droppable unsupported events for this owner: the first is
+        // logged, later ones only counted.
+        let unsupported_events = Arc::new(AtomicU64::new(0));
+        let worker_unsupported = Arc::clone(&unsupported_events);
         Self::start_with_result(
             256,
             || {
@@ -316,45 +416,7 @@ impl NativeOwner {
                     InputStatus::BackendUnavailable
                 })
             },
-            |backend, command| match command {
-                InputCommand::Move(x, y, w, h) => {
-                    backend.move_mouse(x, y, w, h);
-                    Ok(())
-                }
-                InputCommand::Button(button, pressed) => {
-                    backend.button(button, pressed);
-                    Ok(())
-                }
-                InputCommand::Scroll(dx, dy) => {
-                    backend.scroll(dx, dy);
-                    Ok(())
-                }
-                InputCommand::Key(code, pressed) => {
-                    backend.key(code, pressed);
-                    Ok(())
-                }
-                InputCommand::KeyClick { code, reply } => {
-                    let result = backend
-                        .key_click(code)
-                        .map_err(|_| InputStatus::BackendStopped);
-                    let _ = reply.send(result);
-                    result
-                }
-                InputCommand::Text { text, reply } => {
-                    let result = backend.text(&text).map_err(map_text_error);
-                    if let Some(reply) = reply {
-                        let _ = reply.send(result);
-                    }
-                    result
-                }
-                InputCommand::Paste { text, reply } => {
-                    let result = backend.paste_text(&text).map_err(map_text_error);
-                    if let Some(reply) = reply {
-                        let _ = reply.send(result);
-                    }
-                    result
-                }
-            },
+            move |backend, command| dispatch_backend_event(backend, command, &worker_unsupported),
         )
     }
 
@@ -443,6 +505,9 @@ impl NativeOwner {
                         Ok(Err(InputStatus::TextBackendUnavailable)) => {
                             warn!("native Unicode text backend is unavailable for this input");
                         }
+                        // Unsupported (unrepresentable) events were dropped
+                        // and counted by the dispatcher; the owner survives.
+                        Ok(Err(InputStatus::Ignored)) => {}
                         Ok(Err(status)) => {
                             worker_queue.fail(status);
                             warn!("native input backend rejected an input event: {status:?}");
@@ -978,28 +1043,38 @@ mod platform;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod platform {
     pub(super) struct InputInjector;
-    impl InputInjector {
-        pub(super) fn new() -> std::io::Result<Self> {
-            Ok(Self)
+    impl super::InputBackend for InputInjector {
+        fn move_mouse(&mut self, _x: i32, _y: i32, _w: u32, _h: u32) -> std::io::Result<()> {
+            Ok(())
         }
-        pub(super) fn move_mouse(&mut self, _x: i32, _y: i32, _w: u32, _h: u32) {}
-        pub(super) fn button(&mut self, _button: u32, _pressed: bool) {}
-        pub(super) fn scroll(&mut self, _dx: i32, _dy: i32) {}
-        pub(super) fn key(&mut self, _code: u32, _pressed: bool) {}
-        pub(super) fn key_click(&mut self, _code: u32) -> std::io::Result<()> {
+        fn button(&mut self, _button: u32, _pressed: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn scroll(&mut self, _dx: i32, _dy: i32) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn key(&mut self, _code: u32, _pressed: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn key_click(&mut self, _code: u32) -> std::io::Result<()> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
                 "remote navigation is unavailable",
             ))
         }
+        fn text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn paste_text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl InputInjector {
+        pub(super) fn new() -> std::io::Result<Self> {
+            Ok(Self)
+        }
         pub(super) fn remote_navigation_available() -> bool {
             false
-        }
-        pub(super) fn text(&mut self, _text: &str) -> std::io::Result<()> {
-            Ok(())
-        }
-        pub(super) fn paste_text(&mut self, _text: &str) -> std::io::Result<()> {
-            Ok(())
         }
     }
 }
@@ -1592,5 +1667,288 @@ mod tests {
         let mut injector = InputInjector::new();
         assert!(!injector.release_owner());
         assert!(!injector.release_owner());
+    }
+
+    /// Fake platform backend exercising the real worker dispatch path.
+    /// Release writes fail like a dead device (BrokenPipe); presses either
+    /// succeed or come back Unsupported (unrepresentable event).
+    struct FakeDeviceBackend {
+        events: std::sync::mpsc::Sender<&'static str>,
+        held_keys: Vec<u32>,
+        fail_key_releases: bool,
+        unsupported_key_codes: Vec<u32>,
+    }
+
+    impl FakeDeviceBackend {
+        fn event(&self, event: &'static str) {
+            self.events.send(event).unwrap();
+        }
+    }
+
+    impl InputBackend for FakeDeviceBackend {
+        fn move_mouse(&mut self, _x: i32, _y: i32, _w: u32, _h: u32) -> std::io::Result<()> {
+            self.event("move");
+            Ok(())
+        }
+
+        fn button(&mut self, _button: u32, _pressed: bool) -> std::io::Result<()> {
+            self.event("button");
+            Ok(())
+        }
+
+        fn scroll(&mut self, _dx: i32, _dy: i32) -> std::io::Result<()> {
+            self.event("scroll");
+            Ok(())
+        }
+
+        fn key(&mut self, code: u32, pressed: bool) -> std::io::Result<()> {
+            if self.unsupported_key_codes.contains(&code) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    format!("unmapped key code {code}"),
+                ));
+            }
+            if pressed {
+                self.held_keys.push(code);
+                self.event("press");
+                Ok(())
+            } else if self.fail_key_releases {
+                // A failed release must leave the key held so the backend's
+                // destructor still releases it (mirrors enigo/uinput).
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "device write failed",
+                ))
+            } else {
+                self.held_keys.retain(|held| *held != code);
+                self.event("release");
+                Ok(())
+            }
+        }
+
+        fn key_click(&mut self, _code: u32) -> std::io::Result<()> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "no navigation on this fake",
+            ))
+        }
+
+        fn text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn paste_text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for FakeDeviceBackend {
+        fn drop(&mut self) {
+            for _ in std::mem::take(&mut self.held_keys) {
+                self.event("release");
+            }
+            self.event("drop");
+        }
+    }
+
+    fn dispatch_real(
+        backend: &mut FakeDeviceBackend,
+        command: InputCommand,
+    ) -> Result<(), InputStatus> {
+        // The exact closure NativeOwner::start() installs for platform
+        // backends, so these tests exercise the production dispatch path.
+        static UNSUPPORTED: AtomicU64 = AtomicU64::new(0);
+        dispatch_backend_event(backend, command, &UNSUPPORTED)
+    }
+
+    #[test]
+    fn event_write_outcome_classifies_droppable_vs_device_errors() {
+        let counter = AtomicU64::new(0);
+        assert_eq!(event_write_outcome(&counter, Ok(())), Ok(()));
+        // Unsupported events are dropped, not fatal, and counted.
+        assert_eq!(
+            event_write_outcome(
+                &counter,
+                Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "x"))
+            ),
+            Ok(())
+        );
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+        // Device write errors are terminal for the session's input owner.
+        assert_eq!(
+            event_write_outcome(
+                &counter,
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "dev"))
+            ),
+            Err(InputStatus::BackendStopped)
+        );
+        assert_eq!(counter.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn device_write_failure_reports_failure_releases_and_rejects_input() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with_result(
+            8,
+            move || {
+                Ok(FakeDeviceBackend {
+                    events,
+                    held_keys: Vec::new(),
+                    fail_key_releases: true,
+                    unsupported_key_codes: Vec::new(),
+                })
+            },
+            dispatch_real,
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+
+        // A key press succeeds and is held by the backend.
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":17,"pressed":true}"#,
+                100,
+                100,
+                100,
+                100
+            ),
+            InputStatus::Accepted
+        );
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "press"
+        );
+
+        // The key release write fails (device error): the worker fails the
+        // owner, the backend's destructor releases the still-held key, and
+        // the session stops accepting input.
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":17,"pressed":false}"#,
+                100,
+                100,
+                100,
+                100
+            ),
+            InputStatus::Accepted
+        );
+        // The write failure propagates asynchronously from the worker; wait
+        // for the terminal owner failure to surface.
+        let mut surfaced = None;
+        for _ in 0..250 {
+            if let Some(event) = injector.take_failure() {
+                surfaced = Some(event);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            surfaced,
+            Some(InputFailedEvent {
+                reason: InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
+        );
+        assert!(injector.owner.is_none());
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":17,"pressed":true}"#,
+                100,
+                100,
+                100,
+                100
+            ),
+            InputStatus::BackendStopped
+        );
+        assert_eq!(
+            injector.state(),
+            InputState::Failed(InputFailedEvent {
+                reason: InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
+        );
+        // Held input was released through the backend's release path.
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "release"
+        );
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "drop"
+        );
+    }
+
+    #[test]
+    fn unsupported_event_is_dropped_without_killing_input() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with_result(
+            8,
+            move || {
+                Ok(FakeDeviceBackend {
+                    events,
+                    held_keys: Vec::new(),
+                    fail_key_releases: false,
+                    unsupported_key_codes: vec![999],
+                })
+            },
+            dispatch_real,
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+
+        // The backend cannot represent key 999: dropped, counted, logged
+        // once — never a session input failure.
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":999,"pressed":true}"#,
+                100,
+                100,
+                100,
+                100
+            ),
+            InputStatus::Accepted
+        );
+        // A supported key still flows through the same owner.
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":65,"pressed":true}"#,
+                100,
+                100,
+                100,
+                100
+            ),
+            InputStatus::Accepted
+        );
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "press"
+        );
+        assert_eq!(injector.state(), InputState::Active);
+        assert_eq!(injector.take_failure(), None);
+        assert!(
+            observed.try_recv().is_err(),
+            "key 999 must not reach the device"
+        );
+
+        // Unsupported navigation clicks are dropped too, not fatal.
+        assert_eq!(
+            injector.inject_remote_navigation_key("up"),
+            InputStatus::Ignored
+        );
+        assert_eq!(injector.state(), InputState::Active);
     }
 }
