@@ -447,8 +447,7 @@ fun SessionScreen(
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
                                 .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }
-                                .luminaSafeDrawingPadding()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .luminaSafeDrawingPadding(),
                         )
                     }
 
