@@ -72,7 +72,7 @@ fun LuminaSessionFloatingToolbar(
     onToggleCurtain: () -> Unit,
     onCycleDisplay: () -> Unit,
     onToggleViewport: () -> Unit,
-    onCycleViewport: () -> Unit,
+    displayCount: Int = 1,
     onClipboard: () -> Unit,
     onRemoteFinder: () -> Unit,
     onFileTransfer: () -> Unit,
@@ -149,9 +149,9 @@ fun LuminaSessionFloatingToolbar(
             }
             add(SessionOverflowAction("Natural scrolling", icons.Scroll, reverseScroll, onToggleReverseScroll, group = SessionToolGroup.Input))
             // Screen
-            add(SessionOverflowAction("Other screen", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
-            add(SessionOverflowAction("Phone size", icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
-            add(SessionOverflowAction("Swap size", icons.Swap, onClick = onCycleViewport, group = SessionToolGroup.Screen))
+            // Only offer a display switch when there is another display to switch to.
+            if (displayCount > 1) add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
+            add(SessionOverflowAction("Screen size", icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
             if (curtainSupported) add(SessionOverflowAction("Privacy curtain", icons.Curtain, curtainEnabled, onToggleCurtain, group = SessionToolGroup.Screen))
             add(SessionOverflowAction("Screenshot", icons.Camera, onClick = onScreenshot, enabled = screenshotEnabled, disabledReason = screenshotDisabledReason, group = SessionToolGroup.Screen))
             if (recordingSupported && onToggleRecording != null) {
@@ -411,6 +411,23 @@ private fun SessionHeaderTool(
         selected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    if (!showLabel) {
+        LuminaTooltip(label) { SessionHeaderToolBody(label, icon, onClick, enabled, disabledReason, tint, showLabel = false) }
+    } else {
+        SessionHeaderToolBody(label, icon, onClick, enabled, disabledReason, tint, showLabel = true)
+    }
+}
+
+@Composable
+private fun SessionHeaderToolBody(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    disabledReason: String?,
+    tint: androidx.compose.ui.graphics.Color,
+    showLabel: Boolean,
+) {
     Row(
         Modifier.clip(RoundedCornerShape(3.dp))
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)

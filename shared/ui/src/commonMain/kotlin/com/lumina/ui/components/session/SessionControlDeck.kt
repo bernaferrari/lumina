@@ -182,27 +182,32 @@ internal fun SessionControlDeck(
                                         contentPadding = PaddingValues(horizontal = 10.dp),
                                         modifier = Modifier.widthIn(max = 280.dp).heightIn(min = 56.dp),
                                     ) {
-                                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                                        // Hug the text so the chevron sits right after the workspace name.
+                                        Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.Start) {
                                             Text(
                                                 hostName ?: "Computer",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            Text(
-                                                snapshot?.workspaces?.firstOrNull { it.active }?.name?.ifBlank { "Workspace" } ?: "Desktop",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = fg.copy(alpha = .8f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            val active = snapshot?.workspaces?.firstOrNull { it.active }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Box(Modifier.size(6.dp).background(accent))
+                                                Text(
+                                                    active?.let { "${it.id} · ${it.name.ifBlank { "Workspace" }}" } ?: "Desktop",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = fg.copy(alpha = .8f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
-                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, "Choose workspace", Modifier.size(18.dp))
+                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, "Choose workspace", Modifier.padding(start = 6.dp).size(16.dp), tint = fg.copy(alpha = .7f))
                                     }
                                     OmarchyDropdownMenu(workspaceMenu, { workspaceMenu = false }) {
                                         snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
                                             DropdownMenuItem(
-                                                text = { Text(workspace.name.ifBlank { "Workspace ${workspace.id}" }) },
+                                                text = { Text("${workspace.id}  ${workspace.name.ifBlank { "Workspace" }}") },
                                                 enabled = enabled,
                                                 trailingIcon = { if (workspace.active) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null) },
                                                 onClick = {

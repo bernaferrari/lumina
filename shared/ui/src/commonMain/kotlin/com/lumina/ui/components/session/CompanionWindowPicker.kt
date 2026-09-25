@@ -191,12 +191,19 @@ internal fun CompanionWindowPicker(
                         modifier = Modifier.fillMaxWidth().padding(
                             top = 12.dp,
                         ).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .025f))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant).heightIn(min = 48.dp),
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant).heightIn(min = 40.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                         contentPadding = PaddingValues(horizontal = 10.dp),
                     ) {
+                        // "01 Code": the workspace number in the accent, as Hyprland's bar shows it.
                         Text(
-                            if (group.name == group.workspaceId.toString()) "Workspace ${group.workspaceId}" else group.name,
+                            group.workspaceId.toString().padStart(2, '0'),
+                            Modifier.padding(end = 8.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            if (group.name == group.workspaceId.toString()) "Workspace" else group.name,
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
@@ -294,12 +301,7 @@ private fun PickerWindowRow(
                         Image(icon, null, Modifier.size(20.dp))
                     } else {
                         Icon(
-                            when (window.app.lowercase()) {
-                                "ghostty", "terminal", "kitty", "foot" -> com.lumina.ui.components.home.OmarchyHomeIcons.Terminal
-                                "neovim", "code" -> com.lumina.ui.components.home.OmarchyHomeIcons.Code
-                                "notes", "obsidian" -> com.lumina.ui.components.home.OmarchyHomeIcons.File
-                                else -> com.lumina.ui.components.home.OmarchyHomeIcons.Square
-                            },
+                            windowAppIcon(window.app),
                             null,
                             Modifier.size(18.dp),
                             tint = colors.primary,
@@ -353,5 +355,21 @@ private fun PickerWindowRow(
                 }
             }
         }
+    }
+}
+
+/** A line icon for a Hyprland window class, matched loosely ("com.mitchellh.ghostty", "Alacritty", "code-oss"). */
+internal fun windowAppIcon(app: String): androidx.compose.ui.graphics.vector.ImageVector {
+    val icons = com.lumina.ui.components.home.OmarchyHomeIcons
+    val name = app.lowercase()
+    fun has(vararg keys: String) = keys.any { it in name }
+    return when {
+        has("ghostty", "alacritty", "kitty", "foot", "wezterm", "terminal", "konsole") -> icons.Terminal
+        has("nvim", "neovim", "code", "zed", "idea", "jetbrains", "helix", "emacs") -> icons.Code
+        has("chrom", "firefox", "brave", "zen", "librewolf", "vivaldi", "browser") -> icons.Globe
+        has("nautilus", "thunar", "dolphin", "files", "yazi") -> icons.Folder
+        has("signal", "discord", "slack", "telegram", "whatsapp", "element") -> icons.Chat
+        has("obsidian", "typora", "notes", "libreoffice", "writer") -> icons.File
+        else -> icons.Square
     }
 }
