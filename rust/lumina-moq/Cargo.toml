@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 anyhow = { workspace = true }
 bytes = "1"
 futures = "0.3"
@@ -14,8 +14,8 @@ lumina-core = { path = "../lumina-core" }
 lumina-transport = { path = "../lumina-transport" }
 rustls = { workspace = true }
 tracing = { workspace = true }
-moq-native-ietf = "0.9"
-moq-transport = "0.14"
+moq-native-ietf = "0.10"
+moq-transport = "0.16"
 rustls-pemfile = "2"
 tokio = { workspace = true }
 url = "2"

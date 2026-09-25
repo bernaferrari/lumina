@@ -8,8 +8,7 @@ pub fn hash_password(plain: &str) -> String {
     let log_n = scrypt_log_n();
     // Params are fixed constants known to be valid for the scrypt crate; panic
     // rather than fall back to storing plaintext if construction ever fails.
-    let params =
-        scrypt::Params::new(log_n, 8, 1, 32).unwrap_or_else(|_| scrypt::Params::recommended());
+    let params = scrypt::Params::new(log_n, 8, 1).unwrap_or(scrypt::Params::RECOMMENDED);
     let mut derived = [0u8; 32];
     scrypt::scrypt(plain.as_bytes(), &salt, &params, &mut derived)
         .expect("scrypt with recommended params must succeed");
@@ -43,7 +42,7 @@ pub fn verify_password(plain: &str, stored: &str) -> bool {
     let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(digest_b64) else {
         return false;
     };
-    let Ok(params) = scrypt::Params::new(log_n, 8, 1, 32) else {
+    let Ok(params) = scrypt::Params::new(log_n, 8, 1) else {
         return false;
     };
     let mut actual = vec![0u8; expected.len()];

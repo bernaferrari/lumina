@@ -17,26 +17,30 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tower-http = { version = "0.7", features = ["fs", "cors"] }
-uuid = { version = "1.23", features = ["v4"] }
+uuid = { version = "1.26", features = ["v4"] }
 parking_lot = "0.12"
 anyhow = { workspace = true }
 rand = { workspace = true }
-base64 = "0.22"
-scrypt = "0.11"
+base64 = "0.23"
+scrypt = "0.12"
 ring = { workspace = true }
 chacha20poly1305 = { workspace = true }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
 r2d2 = "0.8"
-r2d2_sqlite = "0.25"
+r2d2_sqlite = "0.35"
 # SSO / OpenID Connect: relay acts as an OIDC Relying Party (env-gated, off by
 # default). openidconnect drives discovery/authorize/exchange/verify; reqwest is
 # the async HTTP client passed to it (redirects disabled for SSRF safety).
+# openidconnect 4 (via oauth2 5) only implements its async HTTP-client trait
+# against reqwest 0.12, so the OIDC client is pinned to that major while the
+# rest of the relay stays on reqwest 0.13.
 openidconnect = { version = "4.0", default-features = false, features = ["reqwest", "rustls-tls"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest-oidc = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 # HTTP client for the e2e integration test (plain HTTP to localhost only).
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }

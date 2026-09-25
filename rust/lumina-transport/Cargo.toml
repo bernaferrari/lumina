@@ -29,12 +29,12 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { workspace = true }
 rcgen = { workspace = true }
 rustls-pemfile = { workspace = true }
-webrtc = { version = "0.17.1", optional = true }
-str0m = { version = "0.20", default-features = false, features = ["rust-crypto"], optional = true }
-ipnet = { version = "2.11", optional = true }
+webrtc = { version = "0.21.0", optional = true }
+str0m = { version = "0.24", default-features = false, features = ["rust-crypto"], optional = true }
+ipnet = { version = "2.12", optional = true }
 ## Cross-platform TUN/TAP device access (Linux, macOS, Windows). The `async`
 ## feature gates the tokio-backed `AsyncDevice` used for non-blocking packet I/O.
-tun = { version = "0.7", default-features = false, features = ["async"], optional = true }
+tun = { version = "0.8", default-features = false, features = ["async"], optional = true }
 
 [[example]]
 name = "rtt_probe"

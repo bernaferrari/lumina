@@ -1,6 +1,5 @@
-use des::cipher::{BlockEncrypt, KeyInit};
+use des::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use des::Des;
-use generic_array::GenericArray;
 
 pub fn encrypt_challenge(password: &str, challenge: &[u8]) -> lumina_core::error::Result<[u8; 16]> {
     if challenge.len() != 16 {
@@ -12,10 +11,10 @@ pub fn encrypt_challenge(password: &str, challenge: &[u8]) -> lumina_core::error
     let cipher = Des::new_from_slice(&key)
         .map_err(|error| lumina_core::error::LuminaError::Crypto(error.to_string()))?;
     let mut output = [0u8; 16];
-    let mut block = GenericArray::from(challenge_first_block(challenge));
+    let mut block = Block::<Des>::from(challenge_first_block(challenge));
     cipher.encrypt_block(&mut block);
     output[..8].copy_from_slice(block.as_slice());
-    let mut block = GenericArray::from(challenge_second_block(challenge));
+    let mut block = Block::<Des>::from(challenge_second_block(challenge));
     cipher.encrypt_block(&mut block);
     output[8..].copy_from_slice(block.as_slice());
     Ok(output)

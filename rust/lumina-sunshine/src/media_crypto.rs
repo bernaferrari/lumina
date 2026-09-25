@@ -8,10 +8,10 @@
 
 use aes::Aes128;
 use aes_gcm::{
-    aead::{consts::U12, consts::U16, AeadInPlace, KeyInit},
-    AesGcm, Tag,
+    aead::{consts::U12, consts::U16, AeadInOut, KeyInit, Tag},
+    AesGcm,
 };
-use cbc::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
+use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
 use std::collections::{HashSet, VecDeque};
 
 use crate::Error;
@@ -57,7 +57,7 @@ impl ControlCipher {
         let mut ciphertext = plaintext.to_vec();
         let tag = self
             .cipher
-            .encrypt_in_place_detached((&nonce).into(), b"", &mut ciphertext)
+            .encrypt_inout_detached((&nonce).into(), b"", ciphertext.as_mut_slice().into())
             .map_err(|_| Error::Protocol("Sunshine control encryption failed".into()))?;
         let length = 4usize
             .checked_add(GCM_TAG_LEN)
@@ -110,9 +110,10 @@ impl ControlCipher {
         }
         let nonce = control_nonce(seq, b"HC");
         let mut plaintext = packet[8 + GCM_TAG_LEN..].to_vec();
-        let tag = Tag::from_slice(&packet[8..8 + GCM_TAG_LEN]);
+        let tag = Tag::<SunshineGcm>::try_from(&packet[8..8 + GCM_TAG_LEN])
+            .expect("control packet length checked above");
         self.cipher
-            .decrypt_in_place_detached((&nonce).into(), b"", &mut plaintext, tag)
+            .decrypt_inout_detached((&nonce).into(), b"", plaintext.as_mut_slice().into(), &tag)
             .map_err(|_| Error::Protocol("Sunshine control authentication failed".into()))?;
         validate_control_plaintext(&plaintext)?;
         self.highest_received_seq = Some(seq);
@@ -189,10 +190,11 @@ impl VideoDecryptor {
                 "encrypted Sunshine video replay rejected".into(),
             ));
         }
-        let tag = Tag::from_slice(&packet[16..VIDEO_PREFIX_LEN]);
+        let tag =
+            Tag::<SunshineGcm>::try_from(&packet[16..VIDEO_PREFIX_LEN]).expect("prefix length");
         let mut plaintext = packet[VIDEO_PREFIX_LEN..].to_vec();
         self.cipher
-            .decrypt_in_place_detached((&nonce).into(), b"", &mut plaintext, tag)
+            .decrypt_inout_detached((&nonce).into(), b"", plaintext.as_mut_slice().into(), &tag)
             .map_err(|_| {
                 Error::Protocol("encrypted Sunshine video authentication failed".into())
             })?;
@@ -238,7 +240,7 @@ impl AudioDecryptor {
         iv[..4].copy_from_slice(&counter.to_be_bytes());
         let mut plaintext = ciphertext.to_vec();
         let plaintext = Aes128CbcDec::new((&self.key).into(), (&iv).into())
-            .decrypt_padded_mut::<Pkcs7>(&mut plaintext)
+            .decrypt_padded::<Pkcs7>(&mut plaintext)
             .map_err(|_| {
                 Error::Protocol("encrypted Sunshine audio authentication failed".into())
             })?;
@@ -249,7 +251,7 @@ impl AudioDecryptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+    use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
     use starfire_core::input::{mouse_button, MouseButton};
 
     type Aes128CbcEnc = cbc::Encryptor<Aes128>;
@@ -268,7 +270,7 @@ mod tests {
         let cipher = SunshineGcm::new(key.into());
         let mut ciphertext = plaintext.to_vec();
         let tag = cipher
-            .encrypt_in_place_detached((&nonce).into(), b"", &mut ciphertext)
+            .encrypt_inout_detached((&nonce).into(), b"", ciphertext.as_mut_slice().into())
             .unwrap();
         let length = 4 + GCM_TAG_LEN + ciphertext.len();
         let mut packet = vec![1, 0, length as u8, (length >> 8) as u8];
@@ -336,7 +338,7 @@ mod tests {
         let cipher = SunshineGcm::new(key.into());
         let mut ciphertext = plaintext.to_vec();
         let tag = cipher
-            .encrypt_in_place_detached((&nonce).into(), b"", &mut ciphertext)
+            .encrypt_inout_detached((&nonce).into(), b"", ciphertext.as_mut_slice().into())
             .unwrap();
         let mut packet = Vec::new();
         packet.extend_from_slice(&nonce);
@@ -369,7 +371,7 @@ mod tests {
         let mut ciphertext = vec![0u8; 32];
         ciphertext[..5].copy_from_slice(b"opus!");
         let len = Aes128CbcEnc::new((&key).into(), (&iv).into())
-            .encrypt_padded_mut::<Pkcs7>(&mut ciphertext, 5)
+            .encrypt_padded::<Pkcs7>(&mut ciphertext, 5)
             .unwrap()
             .len();
         ciphertext.truncate(len);

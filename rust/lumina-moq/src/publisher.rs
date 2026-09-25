@@ -76,7 +76,7 @@ pub async fn run_moq_publisher(
     tokio::select! {
         res = moq_session.run() => res.context("moq session")?,
         res = publish_loop => res?,
-        res = publisher.announce(tracks_reader) => res.context("announce tracks")?,
+        res = publisher.publish_namespace(tracks_reader) => res.context("announce tracks")?,
     }
 
     Ok(())

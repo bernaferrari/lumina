@@ -1,8 +1,7 @@
 use std::io::{Read, Write};
 
-use des::cipher::{BlockEncrypt, KeyInit};
+use des::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use des::Des;
-use generic_array::GenericArray;
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -37,8 +36,7 @@ pub fn authenticate_ard(
     let key_bytes = key_length as usize / 8;
 
     let mut client_private = [0u8; 16];
-    getrandom::getrandom(&mut client_private)
-        .map_err(|error| LuminaError::Crypto(error.to_string()))?;
+    getrandom::fill(&mut client_private).map_err(|error| LuminaError::Crypto(error.to_string()))?;
     let client_public = mod_pow_u128(bytes_to_be_u128(&client_private), generator as u128);
 
     let mut request = Vec::with_capacity(8 + key_bytes);
@@ -89,7 +87,7 @@ fn send_encrypted_credential(
     let cipher =
         Des::new_from_slice(session_key).map_err(|error| LuminaError::Crypto(error.to_string()))?;
     for chunk in payload.chunks(8) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = Block::<Des>::try_from(chunk).expect("chunks are DES block-sized");
         cipher.encrypt_block(&mut block);
         encrypted.extend_from_slice(block.as_slice());
     }
