@@ -32,7 +32,7 @@ class SharingToPairingTest {
                     DesktopSharingPanel(
                         running = running, nearbyEnabled = true,
                         tailscaleAddress = "100.74.12.5", connectionCode = null,
-                        busy = false, error = null, permissionNote = null,
+                        busy = false, error = null,
                         onPairDevice = {
                             // The overlay starts sharing first, then shows pairing.
                             running = true

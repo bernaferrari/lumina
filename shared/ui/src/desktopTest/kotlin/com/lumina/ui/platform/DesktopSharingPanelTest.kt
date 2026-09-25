@@ -28,7 +28,7 @@ class DesktopSharingPanelTest {
                 DesktopSharingPanel(
                     running = false, nearbyEnabled = true,
                     tailscaleAddress = null,
-                    connectionCode = null, busy = false, error = null, permissionNote = null,
+                    connectionCode = null, busy = false, error = null,
                     onDismiss = {},
                     onNearbyChange = { nearbyValue = it }, onCopyAddress = {}, onCopyCode = {},
                     onStartStop = { startCount++ },
@@ -67,8 +67,7 @@ class DesktopSharingPanelTest {
                         DesktopSharingPanel(
                             running = running, nearbyEnabled = true,
                             tailscaleAddress = "100.74.12.5",
-                            connectionCode = null, busy = false, error = null, permissionNote = null,
-                            continuesInBackground = true,
+                            connectionCode = null, busy = false, error = null,
                             fingerprint = "9f2c41aa07be3d11c4e8905f6ad27b3c11e0f4a98d2c7b6e5f1a0c3d9e8b7a6f",
                             onPairDevice = {}, onDismiss = {}, onNearbyChange = {},
                             onCopyAddress = {}, onCopyCode = {}, onStartStop = { actionCount++ },
@@ -97,10 +96,11 @@ class DesktopSharingPanelTest {
                     fun texts() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                         .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
                     // Off: one setting and two ways to begin. On: copyable addresses and pairing.
-                    assertEquals(!running, texts().contains("Visible nearby"), "The nearby setting shows only while sharing is off")
-                    assertEquals(running, texts().contains("Tailscale address"), "Addresses show only while sharing is on")
+                    assertTrue(texts().contains("Visible nearby"))
+                    assertEquals(running, texts().contains("100.74.12.5"), "The address shows only while sharing is on")
                     assertTrue(texts().contains("Pair a device"))
-                    assertEquals(!running, texts().any { it.startsWith("Tailscale is connected") }, "Tailscale status shows as a quiet line before sharing")
+                    assertTrue(texts().contains(if (running) "100.74.12.5" else "Connected"), "Tailscale is always shown as a status")
+                    assertTrue(texts().none { it.length > 70 }, "No sentences to read: ${texts().filter { it.length > 70 }}")
                     if (running) {
                         assertFalse(texts().any { it.startsWith("9F2C 41AA") }, "The security code waits behind a link")
                         nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Show security code" } == true } }
