@@ -20,7 +20,12 @@ import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.model.VncMachine
 
-/** Immutable settings projected into the home surface. */
+/**
+ * Immutable settings projected into the home surface. Every field is derived from
+ * [LuminaConfig] by [toHomeSettingsState] — including the computed summary strings —
+ * so there is no hand-synced mirror to keep aligned: setters persist config and the
+ * projection is re-derived from the updated config.
+ */
 data class HomeSettingsState(
     val autoFindDevices: Boolean = true,
     val autoConnectEnabled: Boolean = false,
@@ -113,7 +118,7 @@ sealed interface HomeSideEffect {
     data class CopyConfigYaml(val yaml: String) : HomeSideEffect
 }
 
-internal fun LuminaConfig.toHomeSettings(): HomeSettingsState {
+internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
     val visibleQualityPreset =
         if (streaming.qualityPreset == StreamQualityPreset.WIDE_P3) {
             StreamQualityPreset.SHARP_4K

@@ -1,0 +1,148 @@
+package com.lumina.ui.components.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.platform.supportsMdnsDiscovery
+import com.lumina.ui.res.*
+import com.lumina.ui.screens.SettingsPage
+import com.lumina.ui.viewmodel.HomeSettingsState
+import org.jetbrains.compose.resources.stringResource
+
+/** Settings landing page: the directory of destination pages plus the open-behavior switches. */
+@Composable
+internal fun SettingsOverviewPage(
+    settings: HomeSettingsState,
+    onPageChanged: (SettingsPage) -> Unit,
+    onOpenSavedComputers: (() -> Unit)?,
+    onAutoFindDevicesChanged: (Boolean) -> Unit,
+    updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
+) {
+    SettingsDirectory(onOpenPage = onPageChanged, onOpenSavedComputers = onOpenSavedComputers)
+    SettingsSectionHeader(
+        title = "When Lumina opens",
+        subtitle = null,
+    )
+    SettingsGroup {
+        SettingsToggle(
+            title = stringResource(Res.string.settings_auto_find),
+            description =
+            if (supportsMdnsDiscovery) {
+                stringResource(Res.string.settings_auto_find_desc)
+            } else {
+                stringResource(Res.string.settings_auto_find_soon)
+            },
+            checked = settings.autoFindDevices,
+            enabled = supportsMdnsDiscovery,
+            onCheckedChange = onAutoFindDevicesChanged,
+            shape = settingsGroupShape(index = 0, count = 2),
+        )
+        SettingsToggle(
+            title = stringResource(Res.string.settings_auto_connect),
+            description = autoConnectDescription(settings),
+            checked = settings.autoConnectEnabled,
+            enabled = settings.lastConnectedHostName != null,
+            onCheckedChange = { enabled ->
+                updateSetting { it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }
+            },
+            shape = settingsGroupShape(index = 1, count = 2),
+        )
+    }
+}
+
+@Composable
+private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedComputers: (() -> Unit)?) {
+    val destinations = listOf(
+        SettingsPage.App,
+        SettingsPage.Network,
+        SettingsPage.Streaming,
+        SettingsPage.Security,
+        SettingsPage.TrustedDevices,
+        SettingsPage.Advanced,
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(4.dp)),
+    ) {
+        if (onOpenSavedComputers != null) {
+            SettingsDestinationRow(
+                icon = OmarchyHomeIcons.Computer,
+                title = "Saved computers",
+                summary = "Addresses, names, and colors.",
+                onClick = onOpenSavedComputers,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+        destinations.forEachIndexed { index, destination ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsDestinationRow(
+                icon = destination.icon,
+                title = destination.title,
+                summary = destination.summary,
+                onClick = { onOpenPage(destination) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            )
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            OmarchyHomeIcons.Forward,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun autoConnectDescription(settings: HomeSettingsState): String {
+    val host = settings.lastConnectedHostName
+    return when {
+        host != null -> "Reconnects to $host when you launch Lumina."
+        else -> "Connect to a computer once — then you can turn this on."
+    }
+}
