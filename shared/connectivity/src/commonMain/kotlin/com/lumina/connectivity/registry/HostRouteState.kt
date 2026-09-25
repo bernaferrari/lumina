@@ -1,7 +1,7 @@
 package com.lumina.connectivity.registry
 
-import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.AuthenticatedReachability
+import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.HostRouteKind

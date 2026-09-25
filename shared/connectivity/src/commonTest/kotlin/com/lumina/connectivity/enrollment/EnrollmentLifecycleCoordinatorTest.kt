@@ -10,8 +10,11 @@ class EnrollmentLifecycleCoordinatorTest {
     private var now = 1_000L
 
     private fun lifecycle() = EnrollmentLifecycle({ now }) { _, request ->
-        if (request.proof == "valid-proof") EnrollmentProofResult.VERIFIED
-        else EnrollmentProofResult.REJECTED
+        if (request.proof == "valid-proof") {
+            EnrollmentProofResult.VERIFIED
+        } else {
+            EnrollmentProofResult.REJECTED
+        }
     }
 
     private fun scope(id: String = "scope-view") = EnrollmentScopeRecord(
@@ -19,10 +22,7 @@ class EnrollmentLifecycleCoordinatorTest {
         permissions = setOf(EnrollmentPermission.VIEW),
     )
 
-    private fun invitation(
-        id: String = "invite-1",
-        expiresAt: Long = now + 10_000L,
-    ) = EnrollmentInvitation(
+    private fun invitation(id: String = "invite-1", expiresAt: Long = now + 10_000L) = EnrollmentInvitation(
         invitationId = id,
         hostId = "host-1",
         scopeId = "scope-view",
@@ -31,10 +31,7 @@ class EnrollmentLifecycleCoordinatorTest {
         opaquePayload = "opaque-presentation",
     )
 
-    private fun request(
-        invitationId: String = "invite-1",
-        deviceId: String = "device-1",
-    ) = EnrollmentRequest(
+    private fun request(invitationId: String = "invite-1", deviceId: String = "device-1") = EnrollmentRequest(
         invitationId = invitationId,
         requestedScopeId = "scope-view",
         device = EnrollmentDeviceIdentity(
@@ -141,9 +138,7 @@ class EnrollmentLifecycleCoordinatorTest {
     }
 }
 
-private class RecordingEnrollmentStateStore(
-    var latest: EnrollmentStateSnapshot? = null,
-) : EnrollmentStateStore {
+private class RecordingEnrollmentStateStore(var latest: EnrollmentStateSnapshot? = null) : EnrollmentStateStore {
     val saves = mutableListOf<EnrollmentStateSnapshot>()
     var failNextSave = false
 
@@ -160,8 +155,7 @@ private class RecordingEnrollmentStateStore(
 }
 
 private object CorruptEnrollmentStateStore : EnrollmentStateStore {
-    override suspend fun load(): EnrollmentStateSnapshot? =
-        throw EnrollmentStateCorruptionException("corrupt")
+    override suspend fun load(): EnrollmentStateSnapshot? = throw EnrollmentStateCorruptionException("corrupt")
 
     override suspend fun save(snapshot: EnrollmentStateSnapshot) = Unit
 }

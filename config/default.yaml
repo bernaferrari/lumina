@@ -31,9 +31,11 @@ connectivity:
   stunUrls:
     - "stun:127.0.0.1:3478"
     - "stun:stun.l.google.com:19302"
-  turnUrl: "turn:127.0.0.1:3478"
-  turnUsername: lumina
-  turnCredential: devturnsecret
+  # TURN credentials are never committed: they come from the relay bootstrap
+  # (GET /v1/bootstrap issues time-limited TURN REST credentials) or from
+  # deployment env (docker-compose TURN_SECRET / TURN_USERNAME). Set
+  # turnUrl/turnUsername/turnCredential here only for a self-managed coturn.
+  turnUrl: null
   selfHostRelay: false
   directP2P: true
   mdnsDiscovery: true

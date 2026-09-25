@@ -32,12 +32,7 @@ import org.jetbrains.compose.resources.stringResource
  * Everything about other computers lives in the list below, not up here.
  */
 @Composable
-internal fun LuminaHomeBar(
-    onShare: (() -> Unit)?,
-    onOpenSettings: () -> Unit,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
+internal fun LuminaHomeBar(onShare: (() -> Unit)?, onOpenSettings: () -> Unit, compact: Boolean, modifier: Modifier = Modifier) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)).statusBarsPadding()) {
         Row(
@@ -52,7 +47,12 @@ internal fun LuminaHomeBar(
             if (onShare != null) {
                 if (compact) {
                     IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
-                        Icon(OmarchyHomeIcons.ScreenShare, stringResource(Res.string.home_share_this_computer), Modifier.size(20.dp), tint = muted)
+                        Icon(
+                            OmarchyHomeIcons.ScreenShare,
+                            stringResource(Res.string.home_share_this_computer),
+                            Modifier.size(20.dp),
+                            tint = muted,
+                        )
                     }
                 } else {
                     OmarchyTextButton(

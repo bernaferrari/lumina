@@ -80,6 +80,7 @@ internal actual object SecretCipher {
             if (bytes.size == KEY_BYTES) {
                 return SecretKeySpec(bytes, "AES")
             }
+            quarantineCorruptKey(path, bytes.size)
         }
         val fresh = ByteArray(KEY_BYTES).also { secureRandom.nextBytes(it) }
         Files.createDirectories(path.parent)
@@ -89,6 +90,21 @@ internal actual object SecretCipher {
         Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         restrictOwnerOnly(path)
         return SecretKeySpec(fresh, "AES")
+    }
+
+    /**
+     * Never silently overwrite a malformed key file: move it aside first so the old
+     * ciphertext stays recoverable for manual re-sealing, then surface the loss loudly.
+     */
+    private fun quarantineCorruptKey(path: Path, actualBytes: Int) {
+        val quarantined = path.resolveSibling("${path.fileName}.corrupt-${System.currentTimeMillis()}")
+        val moved = runCatching { Files.move(path, quarantined) }.isSuccess
+        println(
+            "ERROR [SecretCipher] Credential key at $path is malformed (size=$actualBytes, expected " +
+                "$KEY_BYTES bytes). " +
+                (if (moved) "Renamed to $quarantined." else "Could not rename it aside.") +
+                " Generating a fresh key; previously sealed credentials will no longer decrypt.",
+        )
     }
 
     private fun credentialKeyPath(): Path {

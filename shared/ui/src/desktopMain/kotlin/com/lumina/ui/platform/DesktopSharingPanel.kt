@@ -3,7 +3,6 @@ package com.lumina.ui.platform
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,27 +15,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.LuminaChoiceDivider
 import com.lumina.ui.components.LuminaChoiceGroup
-import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.MonoBlock
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -120,7 +115,9 @@ internal fun DesktopSharingPanel(
             }
             LuminaChoiceDivider()
             when {
-                running && tailscaleAddress != null -> ValueRow("Tailscale", tailscaleAddress, mono = true) { SmallAction("Copy", onCopyAddress) }
+                running && tailscaleAddress != null -> ValueRow("Tailscale", tailscaleAddress, mono = true) {
+                    SmallAction("Copy", onCopyAddress)
+                }
                 tailscaleConnected -> ValueRow("Tailscale", "Connected")
                 onSetupTailscale != null -> ValueRow("Tailscale", "Off") { SmallAction("Set up", onSetupTailscale) }
                 else -> ValueRow("Tailscale", "Off")
@@ -141,7 +138,11 @@ internal fun DesktopSharingPanel(
         error?.let {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                 Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
-                Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp), color = MaterialTheme.colorScheme.error)
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
@@ -192,12 +193,14 @@ private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
         Modifier.padding(top = 4.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 10.sp, letterSpacing = 1.1.sp),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+            fontSize = 10.sp,
+            letterSpacing = 1.1.sp,
+        ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
-
-
 
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {

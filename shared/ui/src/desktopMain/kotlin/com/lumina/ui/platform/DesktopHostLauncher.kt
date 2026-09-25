@@ -4,11 +4,6 @@ import com.lumina.domain.model.StreamingSettings
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.hostagent.HostAgentLauncher
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
-import java.security.SecureRandom
-import java.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,19 +13,43 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.SecureRandom
+import java.util.Base64
 
 object DesktopHostLauncher : KoinComponent {
     private val configRepository: ConfigRepository by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+
+    @Volatile
     private var hostProcess: Process? = null
+
+    /** True between launching the agent and it reporting readiness (or dying). */
+    @Volatile
+    private var starting = false
     private val linux = System.getProperty("os.name").lowercase().contains("linux")
     val continuesInBackground: Boolean get() = linux
-    private val runtime = if (linux) File(System.getenv("XDG_CONFIG_HOME") ?: File(System.getProperty("user.home"), ".config").path, "lumina/sharing") else File(System.getProperty("user.home"), ".lumina/sharing")
+    private val runtime = if (linux) {
+        File(
+            System.getenv("XDG_CONFIG_HOME") ?: File(System.getProperty("user.home"), ".config").path,
+            "lumina/sharing",
+        )
+    } else {
+        File(System.getProperty("user.home"), ".lumina/sharing")
+    }
     private fun privateWrite(file: File, value: String) {
         file.parentFile.mkdirs()
         if (!file.exists()) {
-            if (File.separatorChar == '/') Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))) else Files.createFile(file.toPath())
+            if (File.separatorChar ==
+                '/'
+            ) {
+                Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            } else {
+                Files.createFile(file.toPath())
+            }
         }
         check(!Files.isSymbolicLink(file.toPath())) { "Sharing credentials cannot be symbolic links." }
         if (File.separatorChar == '/') Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
@@ -45,23 +64,43 @@ object DesktopHostLauncher : KoinComponent {
     private val _port = MutableStateFlow(4433)
     val port = _port.asStateFlow()
     private val _fingerprint = MutableStateFlow<String?>(null)
+
     /** SHA-256 of the sharing certificate while sharing runs; viewers compare it on first connect. */
     val fingerprint = _fingerprint.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage = _statusMessage.asStateFlow()
-    init { scope.launch { while (isActive) { refreshStatus(); delay(2000) } } }
+    init {
+        // JVM shutdown hook: quit paths tear the agent down synchronously, but
+        // a hard exit (exitApplication racing a start, abnormal termination)
+        // must never orphan the child process. Linux runs a system daemon
+        // rather than a child, so there is nothing to reap there.
+        Runtime.getRuntime().addShutdownHook(
+            Thread({ if (!linux) destroyHostProcessDirectly() }, "LuminaHostAgentShutdown"),
+        )
+        scope.launch {
+            while (isActive) {
+                refreshStatus()
+                delay(2000)
+            }
+        }
+    }
 
     private fun runCommand(arguments: List<String>): String {
         val process = ProcessBuilder(listOf(HostAgentLauncher.binaryPath().absolutePath) + arguments).redirectErrorStream(true).start()
         val outputBuffer = StringBuilder()
         val reader = Thread {
             process.inputStream.bufferedReader().use { input ->
-                input.forEachLine { line -> synchronized(outputBuffer) {
-                    outputBuffer.appendLine(line)
-                    if (outputBuffer.length > 16_384) outputBuffer.delete(0, outputBuffer.length - 16_384)
-                } }
+                input.forEachLine { line ->
+                    synchronized(outputBuffer) {
+                        outputBuffer.appendLine(line)
+                        if (outputBuffer.length > 16_384) outputBuffer.delete(0, outputBuffer.length - 16_384)
+                    }
+                }
             }
-        }.apply { isDaemon = true; start() }
+        }.apply {
+            isDaemon = true
+            start()
+        }
         if (!process.waitFor(12, java.util.concurrent.TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("Sharing command timed out. Try again.")
@@ -85,7 +124,9 @@ object DesktopHostLauncher : KoinComponent {
                 val stateFile = File(runtime, "state.json")
                 val state = if (process?.isAlive == true && stateFile.isFile) {
                     Json.parseToJsonElement(stateFile.readText()).jsonObject
-                } else null
+                } else {
+                    null
+                }
                 // This is listener readiness, not a guarantee that screen capture
                 // permissions have been granted or that a viewer can reach it.
                 _isRunning.value = process?.isAlive == true && state?.get("pid")?.jsonPrimitive?.longOrNull == process.pid()
@@ -93,67 +134,168 @@ object DesktopHostLauncher : KoinComponent {
                 if (_isRunning.value) _port.value = state?.get("port")?.jsonPrimitive?.intOrNull ?: 4433
                 _fingerprint.value = state?.get("fingerprint")?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
             }
-        }.onFailure { _isRunning.value = false; _nearbyReady.value = false; _fingerprint.value = null; _statusMessage.value = it.message }
-    }
-    suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) { mutex.withLock {
-        check(!_isRunning.value && hostProcess?.isAlive != true) { "Stop sharing before changing nearby visibility." }
-        if (linux) runCommand(listOf("sharing", "nearby", if (enabled) "on" else "off"))
-        _nearbyEnabled.value = enabled
-    } }
-    suspend fun startFromSettings(streaming: StreamingSettings) = withContext(Dispatchers.IO) { mutex.withLock {
-        if (_isRunning.value || hostProcess?.isAlive == true) return@withLock
-        _statusMessage.value = null
-        val app = configRepository.getConfig()
-        app.connectivity.relayDeviceToken?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "relay-token"), it) }
-        app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "password"), it) }
-        var config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
-            relayUrl = app.connectivity.relayUrl, relayDeviceId = app.connectivity.relayDeviceId,
-            relayDeviceTokenFile = app.connectivity.relayDeviceToken?.takeIf { it.isNotBlank() }?.let { File(runtime, "relay-token").path },
-            onDisconnect = app.security.onDisconnectAction, audio = app.features.sessionAudio,
-            idleTimeoutMinutes = app.security.idleTimeoutMinutes, maxSessionMinutes = app.security.maxSessionMinutes,
-            allowCidrs = app.security.allowCidrList,
-        )
-        if (linux) {
-            runCommand(listOf("sharing", "start", "--") + HostAgentLauncher.buildArguments(config))
-        } else {
-            runtime.mkdirs()
-            val password = File(runtime, "password")
-            if (!password.exists()) {
-                val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                val path = password.toPath()
-                if (File.separatorChar == '/') Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))) else Files.createFile(path)
-                password.writeText(Base64.getEncoder().encodeToString(bytes))
+        }.onFailure {
+            // A parse hiccup keeps the last-known state; only a confirmed-dead
+            // child (or an unreachable linux daemon) may clear running.
+            if (hostProcess?.isAlive != true) {
+                _isRunning.value = false
+                _nearbyReady.value = false
+                _fingerprint.value = null
+                starting = false
             }
-            File(runtime, "state.json").delete()
-            config = config.copy(nearbyEnabled = _nearbyEnabled.value, identityDir = File(runtime, "identity").path, trustStore = File(runtime, "identity/device-trust.json").path,
-                devicePasswordFile = password.path, sharingState = File(runtime, "state.json").path, certOut = resolveHostCertPath("host-cert.der"))
-            val process = HostAgentLauncher.start(config).start()
-            hostProcess = process
-            scope.launch { process.inputStream.bufferedReader().forEachLine { /* Drain without exposing credentials or user paths. */ }; process.waitFor(); refreshStatus() }
+            _statusMessage.value = it.message
         }
-        repeat(30) { refreshStatus(); if (_isRunning.value) return@withLock; delay(100) }
-        error("Sharing is still starting. Check sharing status in a moment.")
-    } }
-    suspend fun exportPairing(address: String, output: File) = withContext(Dispatchers.IO) {
-        check(_isRunning.value) { "Start sharing first." }
-        if (linux) runCommand(listOf("sharing", "pair", "--address", address, "--output", output.absolutePath))
-        else runCommand(listOf("--identity-dir", File(runtime, "identity").path, "--trust-store", File(runtime, "identity/device-trust.json").path,
-            "--device-password-file", File(runtime, "password").path, "--pairing-device-id", "viewer-${java.util.UUID.randomUUID()}", "--advertise-address", address, "--export-pairing", output.absolutePath))
-        Unit
+        // 'starting' ends once the agent reports readiness, the child died,
+        // or (linux) the daemon answered at all.
+        if (linux || _isRunning.value || hostProcess?.isAlive != true) starting = false
     }
-    suspend fun stopSharing() = withContext(Dispatchers.IO) { mutex.withLock {
-        if (linux) runCommand(listOf("sharing", "stop")) else {
-            hostProcess?.let { process ->
-                process.destroy()
-                if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
-                    process.destroyForcibly()
-                    check(process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { "Sharing could not stop. Try again." }
+    suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(!_isRunning.value && hostProcess?.isAlive != true) { "Stop sharing before changing nearby visibility." }
+            if (linux) runCommand(listOf("sharing", "nearby", if (enabled) "on" else "off"))
+            _nearbyEnabled.value = enabled
+        }
+    }
+    suspend fun startFromSettings(streaming: StreamingSettings) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (_isRunning.value || hostProcess?.isAlive == true || starting) {
+                _statusMessage.value = "Sharing is already starting…"
+                return@withLock
+            }
+            _statusMessage.value = null
+            val app = configRepository.getConfig()
+            app.connectivity.relayDeviceToken?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "relay-token"), it) }
+            app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "password"), it) }
+            var config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
+                relayUrl = app.connectivity.relayUrl,
+                relayDeviceId = app.connectivity.relayDeviceId,
+                relayDeviceTokenFile = app.connectivity.relayDeviceToken?.takeIf {
+                    it.isNotBlank()
+                }?.let { File(runtime, "relay-token").path },
+                onDisconnect = app.security.onDisconnectAction,
+                audio = app.features.sessionAudio,
+                idleTimeoutMinutes = app.security.idleTimeoutMinutes,
+                maxSessionMinutes = app.security.maxSessionMinutes,
+                allowCidrs = app.security.allowCidrList,
+            )
+            starting = true
+            if (linux) {
+                try {
+                    runCommand(listOf("sharing", "start", "--") + HostAgentLauncher.buildArguments(config))
+                } catch (failure: Throwable) {
+                    starting = false
+                    throw failure
+                }
+            } else {
+                runtime.mkdirs()
+                val password = File(runtime, "password")
+                if (!password.exists()) {
+                    val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                    val path = password.toPath()
+                    if (File.separatorChar ==
+                        '/'
+                    ) {
+                        Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                    } else {
+                        Files.createFile(path)
+                    }
+                    password.writeText(Base64.getEncoder().encodeToString(bytes))
+                }
+                File(runtime, "state.json").delete()
+                config =
+                    config.copy(
+                        nearbyEnabled = _nearbyEnabled.value,
+                        identityDir = File(runtime, "identity").path,
+                        trustStore = File(runtime, "identity/device-trust.json").path,
+                        devicePasswordFile = password.path,
+                        sharingState = File(runtime, "state.json").path,
+                        certOut = resolveHostCertPath("host-cert.der"),
+                    )
+                val process = HostAgentLauncher.start(config).start()
+                hostProcess = process
+                scope.launch {
+                    process.inputStream.bufferedReader().forEachLine { /* Drain without exposing credentials or user paths. */ }
+                    process.waitFor()
+                    refreshStatus()
                 }
             }
-            hostProcess = null
+            repeat(30) {
+                refreshStatus()
+                if (_isRunning.value) return@withLock
+                delay(100)
+            }
+            error("Sharing is still starting. Check sharing status in a moment.")
         }
-        _isRunning.value = false; _nearbyReady.value = false; _statusMessage.value = null
-    } }
-    fun stop() { scope.launch { runCatching { stopSharing() }.onFailure { _statusMessage.value = it.message } } }
-    fun shutdown() { if (!linux) hostProcess?.destroy(); scope.cancel() }
+    }
+    suspend fun exportPairing(address: String, output: File) = withContext(Dispatchers.IO) {
+        check(_isRunning.value) { "Start sharing first." }
+        if (linux) {
+            runCommand(listOf("sharing", "pair", "--address", address, "--output", output.absolutePath))
+        } else {
+            runCommand(
+                listOf(
+                    "--identity-dir", File(runtime, "identity").path, "--trust-store", File(runtime, "identity/device-trust.json").path,
+                    "--device-password-file",
+                    File(
+                        runtime,
+                        "password",
+                    ).path,
+                    "--pairing-device-id",
+                    "viewer-${java.util.UUID.randomUUID()}",
+                    "--advertise-address",
+                    address,
+                    "--export-pairing",
+                    output.absolutePath,
+                ),
+            )
+        }
+        Unit
+    }
+    suspend fun stopSharing() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (linux) {
+                runCommand(listOf("sharing", "stop"))
+            } else {
+                hostProcess?.let { process ->
+                    process.destroy()
+                    if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        process.destroyForcibly()
+                        check(process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { "Sharing could not stop. Try again." }
+                    }
+                }
+                hostProcess = null
+            }
+            _isRunning.value = false
+            _nearbyReady.value = false
+            starting = false
+            _statusMessage.value = null
+        }
+    }
+    fun stop() {
+        scope.launch { runCatching { stopSharing() }.onFailure { _statusMessage.value = it.message } }
+    }
+
+    /**
+     * Synchronous teardown for quit paths: waits (up to [timeoutMs]) for an
+     * in-flight start to release the sharing mutex so the freshly launched
+     * agent is destroyed too, then destroys it. Must complete before
+     * exitApplication runs, or the agent is orphaned.
+     */
+    fun stopSharingAndWait(timeoutMs: Long = 5_000L) {
+        // Timeout or a failed graceful stop still owes the caller a dead child.
+        runBlocking { withTimeoutOrNull(timeoutMs) { runCatching { stopSharing() }.getOrNull() } } ?: destroyHostProcessDirectly()
+    }
+
+    /** Mutex-free destroy path shared with the JVM shutdown hook. */
+    private fun destroyHostProcessDirectly() {
+        val process = hostProcess ?: return
+        runCatching {
+            process.destroy()
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        hostProcess = null
+    }
 }

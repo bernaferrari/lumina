@@ -1,13 +1,22 @@
-//! WebRTC signaling exchange handlers (offer/answer/ICE trickle).
+//! WebRTC signaling exchange handlers (offer/answer/ICE trickle) plus the
+//! authenticated ICE-server list used by signaling peers.
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
-use serde_json::json;
+use serde_json::{json, Value};
 
-use crate::state::{AppState, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES};
-use crate::util::{bearer_token, now_epoch, validate_session_token};
+use crate::state::{
+    AppState, AuthQuery, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES,
+    RATE_MAX_DEFAULT,
+};
+use crate::util::{
+    bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, resolve_authed_device,
+    validate_session_token,
+};
+
+use super::PeerAddr;
 
 /// `GET /v1/webrtc/signal` — read the current offer/answer/ICE-candidates for a
 /// session's signaling room.
@@ -41,7 +50,29 @@ pub(in crate::routes) async fn webrtc_signal_get(
     let payload = match query.role.as_str() {
         "offer" => room.offer,
         "answer" => room.answer,
-        "ice" => Some(json!({ "candidates": room.ice })),
+        "ice" => {
+            // Cursor-based trickle: each entry carries the sender's `role` and
+            // its epoch-seconds `ts`; `?since=<ts>` returns only strictly newer
+            // entries plus `latestTs` to feed the next poll. Without a cursor
+            // the full list comes back (backward compatible with in-flight
+            // clients that drain everything on each poll).
+            let since = query.since;
+            let entries: Vec<Value> = room
+                .ice
+                .iter()
+                .filter(|entry| {
+                    since.is_none_or(|floor| {
+                        entry.get("ts").and_then(Value::as_f64).is_some_and(|ts| ts > floor)
+                    })
+                })
+                .cloned()
+                .collect();
+            let latest_ts = entries
+                .iter()
+                .filter_map(|entry| entry.get("ts").and_then(Value::as_f64))
+                .fold(since.unwrap_or(0.0), f64::max);
+            Some(json!({ "candidates": entries, "latestTs": latest_ts }))
+        }
         _ => None,
     };
     match payload {
@@ -56,6 +87,10 @@ pub(in crate::routes) async fn webrtc_signal_get(
 
 /// `POST /v1/webrtc/signal` — write an offer/answer or append an ICE candidate
 /// to a session's signaling room.
+///
+/// The first SDP or ICE post also flips the session's `signaled` flag, which
+/// is what distinguishes a live session from a "ghost" for activity-refresh
+/// and eviction purposes (see `touch_session_unless_ghost` / `evict_state`).
 pub(in crate::routes) async fn webrtc_signal_post(
     State(state): State<AppState>,
     Json(body): Json<WebRtcSignalPost>,
@@ -74,9 +109,11 @@ pub(in crate::routes) async fn webrtc_signal_post(
         )
             .into_response();
     }
+    let session_id = body.session_id.clone();
     let mut e = state.ephemeral.write();
-    let room = e.webrtc_signals.entry(body.session_id.clone()).or_default();
-    room.last_activity = now_epoch();
+    let room = e.webrtc_signals.entry(session_id.clone()).or_default();
+    let now = now_epoch();
+    room.last_activity = now;
     match body.role.as_str() {
         "offer" | "answer" => {
             let payload = json!({
@@ -89,6 +126,7 @@ pub(in crate::routes) async fn webrtc_signal_post(
             } else {
                 room.answer = Some(payload);
             }
+            e.signaled_sessions.insert(session_id.clone());
         }
         "ice" if body.candidate.is_some() => {
             // Bound memory: drop the oldest candidate(s) when the room is full.
@@ -97,12 +135,55 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 room.ice.drain(0..overflow);
             }
             room.ice.push(json!({
+                "role": body.peer_role.clone().unwrap_or_else(|| "unknown".into()),
                 "candidate": body.candidate,
                 "sdpMid": body.sdp_mid,
                 "sdpMLineIndex": body.sdp_mline_index,
+                "ts": now,
             }));
+            e.signaled_sessions.insert(session_id.clone());
         }
         _ => {}
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+/// `GET /v1/webrtc/ice` — the `RTCIceServer` list for signaling peers.
+///
+/// Auth-gated exactly like `/v1/bootstrap`: a device bearer token (with
+/// `?deviceId=`) or a session token (with `?sessionId=`) in
+/// `Authorization: Bearer`. Returns `{"iceServers": [...]}` minted with the
+/// same time-limited TURN REST credential scheme as bootstrap, so a client
+/// whose connect-time credentials expired mid-session can re-fetch them
+/// without opening a new session.
+pub(in crate::routes) async fn webrtc_ice(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<AuthQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
+    }
+    let Some(authed_device) = resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        bearer_token(&headers),
+    ) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
+    };
+    (
+        StatusCode::OK,
+        Json(json!({ "iceServers": ice_servers_for_user(&authed_device) })),
+    )
+        .into_response()
 }

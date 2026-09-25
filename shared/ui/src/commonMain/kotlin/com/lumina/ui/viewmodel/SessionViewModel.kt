@@ -1,7 +1,5 @@
 package com.lumina.ui.viewmodel
 
-import com.lumina.ui.viewmodel.session.sunshineHostId
-import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.vnc.isMacOsVncTarget
@@ -41,7 +39,6 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.quality.AdaptiveQualityController
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
-import com.lumina.engine.rust.FfiException
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineEndpoint
 import com.lumina.engine.sunshine.SunshineProbe
@@ -79,8 +76,11 @@ import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.companionActionFeedback
+import com.lumina.ui.viewmodel.session.sunshineAddressOf
+import com.lumina.ui.viewmodel.session.sunshineHostId
 import com.lumina.ui.viewmodel.session.validUndo
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
@@ -115,6 +115,13 @@ class SessionViewModel(
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
+
+    /**
+     * Native teardown lane on Default. [close] cancels [lifecycleJob] once the
+     * engine snapshot is captured but before engine/media teardown runs, so that
+     * blocking work must live outside the cancelled tree.
+     */
+    private val teardownScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Default)
     override val container: Container<SessionUiState, SessionSideEffect> =
         scope.container(SessionUiState())
 
@@ -130,7 +137,10 @@ class SessionViewModel(
     val frameFlow: StateFlow<VideoFrame?> = frameSink.asStateFlow()
 
     /** Last viewport presets/preset delivered with a frame, used to skip no-op reduces. */
+    @Volatile
     private var lastFramePresets: List<ViewportPreset>? = null
+
+    @Volatile
     private var lastFrameViewport: ViewportPreset? = null
 
     init {
@@ -163,6 +173,10 @@ class SessionViewModel(
     /** Prevents a failed automatic start from being retried by recomposition. */
     private var sunshineAutoStartSession: String? = null
 
+    /** Whether a Sunshine stream was actually live when the app backgrounded; consumed by resume. */
+    @Volatile
+    private var sunshineWasLiveOnBackground = false
+
     /** Invalidates a probe that is suspended while the app/session is being stopped. */
     @Volatile
     private var sunshineStartGeneration = 0L
@@ -176,13 +190,22 @@ class SessionViewModel(
     private var companionSession = false
 
     /** 0-based count of auto-reconnect attempts used this session. */
+    @Volatile
     private var autoReconnectAttempts = 0
 
     /** Config snapshot used by the in-flight auto-reconnect decision chain. */
+    @Volatile
     private var lastAutoReconnectConfig: LuminaConfig? = null
 
     /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
     private var autoReconnectJob: Job? = null
+
+    /**
+     * Bumped by [disconnect] so an auto-reconnect chain whose completing intent
+     * already sits in the serialized queue cannot resurrect the session.
+     */
+    @Volatile
+    private var reconnectGeneration = 0L
 
     /** Current Orbit connection intent, cancellable immediately by the user. */
     @Volatile
@@ -360,7 +383,9 @@ class SessionViewModel(
         profile: ConnectionProfile? = null,
         companionMode: Boolean = false,
         launchCredential: SessionLaunchCredential.Value? = null,
+        allowFromDisconnected: Boolean = false,
     ) = intent {
+        if (closed) return@intent
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -369,6 +394,15 @@ class SessionViewModel(
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
             state.connectionStatus == ConnectionStatus.NEGOTIATING ||
             state.connectionStatus == ConnectionStatus.CONNECTED
+        ) {
+            return@intent
+        }
+        // A finished session stays finished: only the explicit retry path and the
+        // auto-reconnect chain may reconnect from DISCONNECTED. A blank stored
+        // host or a different host is a new session, not a resurrection.
+        if (state.connectionStatus == ConnectionStatus.DISCONNECTED &&
+            !allowFromDisconnected &&
+            state.hostId == hostId
         ) {
             return@intent
         }
@@ -936,6 +970,10 @@ class SessionViewModel(
                             protocolEngine = protocolEngine,
                             currentViewportPreset = { state.viewportPreset },
                         )
+                    } else {
+                        // Companion sessions still need lifecycle events (Reconnecting,
+                        // UnrecoverableError); media/clipboard flows stay unsubscribed.
+                        engineObserver.observeConnectionEvents(protocolEngine)
                     }
                     // A manual preset freezes the stream at its fixed level; apply it on connect so
                     // it takes effect immediately. AUTO adapts up/down from the negotiated config.
@@ -1085,47 +1123,53 @@ class SessionViewModel(
     }
 
     private fun scheduleAutoReconnect(message: String) {
-        scope.launch {
-            val config = configRepository.getConfig()
-            val attempt = autoReconnectAttempts
-            lastAutoReconnectConfig = config
-            // Pre-delay consult: config/transient gate + attempt-budget exhaustion.
-            when (
-                SessionLifecyclePolicy.autoReconnectDecision(
-                    attemptIndex = attempt,
-                    config = config,
-                    message = message,
-                    currentStatus = ConnectionStatus.RECONNECTING,
-                )
-            ) {
-                AutoReconnectDecision.SKIP -> return@launch
-                AutoReconnectDecision.EXHAUSTED -> {
-                    intent {
-                        reduce {
-                            state.copy(
-                                connectionStatus = ConnectionStatus.ERROR,
-                                errorMessage = exhaustedReconnectMessage(),
+        // Cancel-and-replace: a second transient failure while a chain waits
+        // restarts one backoff instead of racing two chains.
+        autoReconnectJob?.cancel()
+        autoReconnectJob =
+            scope.launch {
+                if (closed) return@launch
+                val generation = reconnectGeneration
+                val config = configRepository.getConfig()
+                val attempt = autoReconnectAttempts
+                lastAutoReconnectConfig = config
+                // Pre-delay consult: config/transient gate + attempt-budget exhaustion.
+                when (
+                    SessionLifecyclePolicy.autoReconnectDecision(
+                        attemptIndex = attempt,
+                        config = config,
+                        message = message,
+                        currentStatus = ConnectionStatus.RECONNECTING,
+                    )
+                ) {
+                    AutoReconnectDecision.SKIP -> return@launch
+                    AutoReconnectDecision.EXHAUSTED -> {
+                        intent {
+                            reduce {
+                                state.copy(
+                                    connectionStatus = ConnectionStatus.ERROR,
+                                    errorMessage = exhaustedReconnectMessage(),
+                                )
+                            }
+                            postSideEffect(
+                                SessionSideEffect.ShowToast(
+                                    "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                                ),
                             )
                         }
-                        postSideEffect(
-                            SessionSideEffect.ShowToast(
-                                "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
-                            ),
-                        )
+                        return@launch
                     }
-                    return@launch
+                    AutoReconnectDecision.WAIT -> Unit
                 }
-                AutoReconnectDecision.WAIT -> Unit
+                val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
+                intent { beginAutoReconnectAttempt(attempt, delayMs) }
+                kotlinx.coroutines.delay(delayMs)
+                autoReconnectJob = null
+                // The engine teardown + reconnect below must run as an intent: Orbit
+                // serializes intents on its event loop, so this cannot interleave with
+                // connect/retryConnect/disconnect mutating [engine] concurrently.
+                completeAutoReconnect(attempt, generation)
             }
-            val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
-            intent { beginAutoReconnectAttempt(attempt, delayMs) }
-            kotlinx.coroutines.delay(delayMs)
-            autoReconnectJob = null
-            // The engine teardown + reconnect below must run as an intent: Orbit
-            // serializes intents on its event loop, so this cannot interleave with
-            // connect/retryConnect/disconnect mutating [engine] concurrently.
-            intent { completeAutoReconnect(attempt) }
-        }.also { autoReconnectJob = it }
     }
 
     private fun exhaustedReconnectMessage(): String = "Couldn't reconnect after " +
@@ -1152,41 +1196,49 @@ class SessionViewModel(
     }
 
     /**
-     * Runs inside an intent after the backoff delay. Post-delay consult of the same
-     * policy decision point: the user-cancel bail ([currentStatus] no longer
-     * RECONNECTING) can only be evaluated once the wait has elapsed.
+     * The post-delay half of the auto-reconnect chain, collapsed into ONE intent:
+     * every input is re-read inside the intent, so a disconnect()/close() that
+     * landed during the backoff — or while this intent sat queued behind it —
+     * shows up as [reconnectGeneration] having moved or the live status having
+     * left RECONNECTING, and aborts instead of resurrecting the session.
      */
-    private fun completeAutoReconnect(attempt: Int) {
-        if (autoReconnectAttempts != attempt + 1) return
-        val stateNow = container.stateFlow.value
-        val profile = lastProfile ?: return
-        // The config/transient half of the gate was already checked pre-delay; only
-        // the user-cancel bail (status left RECONNECTING) can change during the wait,
-        // so re-consult the decision with the pre-checked inputs held constant.
+    private fun completeAutoReconnect(attempt: Int, generation: Long) = intent {
+        if (closed) return@intent
+        if (reconnectGeneration != generation) return@intent
+        if (autoReconnectAttempts != attempt + 1) return@intent
+        val profile = lastProfile ?: return@intent
+        // Post-delay consult of the same policy decision point: the user-cancel
+        // bail (status left RECONNECTING) can only be evaluated once the wait
+        // has elapsed, so re-consult with the live state read here.
         if (SessionLifecyclePolicy.autoReconnectDecision(
                 attemptIndex = attempt,
-                config = lastAutoReconnectConfig ?: return,
-                message = stateNow.errorMessage.orEmpty(),
-                currentStatus = stateNow.connectionStatus,
+                config = lastAutoReconnectConfig ?: return@intent,
+                message = state.errorMessage.orEmpty(),
+                currentStatus = state.connectionStatus,
             ) == AutoReconnectDecision.SKIP
         ) {
             autoReconnectAttempts = 0
-            return
+            return@intent
         }
-        intent {
-            engineObserver.stopObserving()
-            engine?.disconnect()
-            engine = null
-            trackConnectJob(connectInternal(stateNow.hostId, profile))
+        engineObserver.stopObserving()
+        val previousEngine = engine
+        engine = null
+        if (previousEngine != null) {
+            // Native teardown off the intent loop; the engine field is nulled
+            // above, so no later intent can act on the old engine.
+            teardownScope.launch { runCatching { previousEngine.disconnect() } }
         }
+        trackConnectJob(connectInternal(state.hostId, profile, allowFromDisconnected = true))
     }
 
     private fun isVncAuthFailure(error: Throwable): Boolean {
-        if (error is FfiException && error.code == "ConnectionFailed") return true
+        // Only positively auth-classified failures re-prompt for credentials.
+        // Bare transport classifications (FfiException "ConnectionFailed", a
+        // plain "connection failed") stay transient and go to auto-reconnect.
         val message = error.message?.lowercase().orEmpty()
         return message.contains("auth") ||
-            message.contains("password") ||
-            message.contains("connection failed")
+            message.contains("credential") ||
+            message.contains("password")
     }
 
     fun retryConnect() = intent {
@@ -1196,7 +1248,7 @@ class SessionViewModel(
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
         engineObserver.stopObserving()
-        engine?.disconnect()
+        val previousEngine = engine
         engine = null
         frameSink.value = null
         lastFramePresets = null
@@ -1207,7 +1259,12 @@ class SessionViewModel(
                 errorMessage = null,
             )
         }
-        trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession))
+        if (previousEngine != null) {
+            // Native teardown off the intent loop; the engine field is nulled
+            // above, so no later intent can act on the old engine.
+            teardownScope.launch { runCatching { previousEngine.disconnect() } }
+        }
+        trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession, allowFromDisconnected = true))
     }
 
     fun disconnect(): Job {
@@ -1216,7 +1273,15 @@ class SessionViewModel(
         // keep running and potentially open a late engine.
         activeConnectJob?.cancel()
         activeConnectJob = null
+        // Invalidate any auto-reconnect chain whose completing intent already
+        // sits in the serialized queue: cancelling its job cannot recall it.
+        reconnectGeneration++
         return intent {
+            // A second back press must not run a second cleanup pass or emit a
+            // second Disconnected side effect.
+            if (state.connectionStatus == ConnectionStatus.DISCONNECTED && engine == null) {
+                return@intent
+            }
             val hostId = state.hostId
             val frame = frameSink.value
             frameSink.value = null
@@ -1227,27 +1292,19 @@ class SessionViewModel(
             sunshinePairingJob = null
             sunshineAutoStartSession = null
             sunshineStartGeneration++
+            sunshineWasLiveOnBackground = false
             sunshineStreamController.stop()
             autoReconnectJob?.cancel()
             autoReconnectJob = null
             autoReconnectAttempts = 0
             engineObserver.stopObserving()
-            if (sessionMedia.sessionRecordingActive) {
-                val stop = sessionMedia.stopRecording()
-                when {
-                    stop.exportedPath != null ->
-                        postSideEffect(SessionSideEffect.ShowToast("Session exported to ${stop.exportedPath}"))
-                    stop.path != null ->
-                        postSideEffect(SessionSideEffect.ShowToast("Session saved to ${stop.path}"))
-                }
-            }
-            sessionMedia.stopAll(engine)
+            val wasRecording = sessionMedia.sessionRecordingActive
+            val engineToTeardown = engine
+            engine = null
             adaptiveQualityLevelJob?.cancel()
             adaptiveQualityLevelJob = null
             adaptiveQuality = null
             _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
-            engine?.disconnect()
-            engine = null
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.DISCONNECTED,
@@ -1267,6 +1324,25 @@ class SessionViewModel(
             }
             interactionLogger.clearSessionContext()
             postSideEffect(SessionSideEffect.Disconnected)
+            if (wasRecording || engineToTeardown != null) {
+                // Blocking native teardown off the intent loop. The engine
+                // field is nulled above, so no later intent can act on the old
+                // engine; recording toasts are posted from the teardown lane.
+                teardownScope.launch {
+                    if (wasRecording) {
+                        val stop = runCatching { sessionMedia.stopRecording() }.getOrNull()
+                        val exported = stop?.exportedPath
+                        val saved = stop?.path
+                        if (exported != null) {
+                            intent { postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported")) }
+                        } else if (saved != null) {
+                            intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $saved")) }
+                        }
+                    }
+                    runCatching { sessionMedia.stopAll(engineToTeardown) }
+                    runCatching { engineToTeardown?.disconnect() }
+                }
+            }
         }
     }
 
@@ -1279,8 +1355,10 @@ class SessionViewModel(
      * loop, so the engine snapshot is taken inside an intent first: intents are
      * serialized, meaning once this cleanup intent has drained no in-flight or
      * queued intent can assign [engine] afterwards, and [closed] makes later
-     * reconnect paths no-op. The captured engine is torn down outside the
-     * intent, since disconnect() may block and must not stall the event loop.
+     * reconnect paths no-op. The snapshot intent is awaited asynchronously on
+     * the teardown lane — Main never blocks — and [lifecycleJob] is cancelled
+     * after the capture but before teardown, so the teardown below still runs
+     * to completion outside the cancelled tree.
      */
     fun close() {
         if (closed) return
@@ -1289,30 +1367,27 @@ class SessionViewModel(
         activeConnectJob = null
         sunshinePairingJob?.cancel()
         sunshineStreamController.close()
-        val activeEngine =
-            runCatching {
-                var snapshot: ProtocolEngine? = null
-                kotlinx.coroutines.runBlocking {
-                    withTimeoutOrNull(2_000) {
-                        intent {
-                            if (!closed) return@intent
-                            engineObserver.stopObserving()
-                            autoReconnectJob?.cancel()
-                            autoReconnectJob = null
-                            adaptiveQualityLevelJob?.cancel()
-                            adaptiveQualityLevelJob = null
-                            snapshot = engine
-                            engine = null
-                        }
-                    }
-                }
-                snapshot
-            }.getOrNull()
-        scope.launch {
-            runCatching { sessionMedia.stopAll(activeEngine) }
-            runCatching { activeEngine?.disconnect() }
-            sessionMedia.close()
+        teardownScope.launch {
+            var snapshot: ProtocolEngine? = null
+            val captured =
+                withTimeoutOrNull(2_000) {
+                    intent {
+                        if (!closed) return@intent
+                        engineObserver.stopObserving()
+                        autoReconnectJob?.cancel()
+                        autoReconnectJob = null
+                        adaptiveQualityLevelJob?.cancel()
+                        adaptiveQualityLevelJob = null
+                        snapshot = engine
+                        engine = null
+                    }.join()
+                    true
+                } == true
+            if (!captured) println("engine teardown snapshot timed out")
             lifecycleJob.cancel()
+            runCatching { sessionMedia.stopAll(snapshot) }
+            runCatching { snapshot?.disconnect() }
+            sessionMedia.close()
         }
     }
 
@@ -1787,8 +1862,20 @@ class SessionViewModel(
     }
 
     /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
+    /**
+     * Enters the current pairing PIN on Sunshine's page for the person, with the Sunshine
+     * account they typed. The waiting pairing then completes by itself.
+     */
+    fun submitSunshinePin(username: String, password: String) = intent {
+        val pin = state.sunshinePairingPin ?: return@intent
+        val host = sunshineHost(state.resolvedEndpoint) ?: return@intent
+        reduce { state.copy(sunshineErrorMessage = null) }
+        com.lumina.engine.sunshine.sunshineSubmitPin(host, username, password, pin, "Lumina").onFailure { failure ->
+            reduce { state.copy(sunshineErrorMessage = failure.message ?: "Couldn’t enter the PIN.") }
+        }
+    }
+
     fun beginSunshinePairing() = intent {
-        if (state.sunshinePairing || sunshinePairingJob?.isCompleted == false) return@intent
         val host = sunshineHost(state.resolvedEndpoint)
         if (host == null) {
             reduce {
@@ -1801,7 +1888,8 @@ class SessionViewModel(
         }
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
-        val displayName = state.hostDisplayName.ifBlank { "Lumina phone" }
+        // The name Sunshine lists this device under; the computer's own name would read backwards.
+        val displayName = "Lumina"
         val pin = sunshineGeneratePairingPin()
         val sequence = ++sunshinePairingSequence
         reduce {
@@ -1878,11 +1966,14 @@ class SessionViewModel(
     }
 
     fun cancelSunshinePairing() {
-        if (sunshinePairingJob?.isCompleted == false) {
-            sunshinePairingJob?.cancel()
-            intent { reduce { state.copy(sunshinePairingPin = null, sunshineErrorMessage = "Stopping the current Sunshine pairing…") } }
-        } else {
-            intent { reduce { state.copy(sunshinePairing = false, sunshinePairingPin = null) } }
+        // Bump the sequence so a stale success/error/finally intent from the
+        // cancelled job cannot touch pairing state, then clear both flags in a
+        // single reduce — no spinner-without-PIN window.
+        sunshinePairingSequence++
+        sunshinePairingJob?.cancel()
+        sunshinePairingJob = null
+        intent {
+            reduce { state.copy(sunshinePairing = false, sunshinePairingPin = null) }
         }
     }
 
@@ -1992,6 +2083,17 @@ class SessionViewModel(
         sunshineStartGeneration++
         intent {
             reduce { state.copy(sunshineSelectedCodec = null) }
+            // Remember whether a stream was actually live so the foreground
+            // resume can restart exactly what backgrounding stopped.
+            sunshineWasLiveOnBackground =
+                when (sunshineStreamController.state.value.phase) {
+                    SunshineStreamPhase.WAITING_FOR_SURFACE,
+                    SunshineStreamPhase.CONNECTING,
+                    SunshineStreamPhase.STREAMING,
+                    -> true
+
+                    else -> false
+                }
             sunshineStreamController.stop()
         }
     }
@@ -1999,13 +2101,24 @@ class SessionViewModel(
     /** Resume once after app foregrounding; a failed stream gets one explicit lifecycle retry. */
     fun resumeSunshineStream() {
         if (!container.stateFlow.value.sunshineVideoEnabled) return
+        val resumeWasLive = sunshineWasLiveOnBackground
+        sunshineWasLiveOnBackground = false
         sunshineAutoStartSession = null
         sunshineStartGeneration++
-        startSunshineStream(autoStart = true)
+        if (resumeWasLive) {
+            // The stop came from ObserveAppBackground: take the manual path so a
+            // live non-companion stream resumes past the companion-only autostart gate.
+            startSunshineStream(autoStart = false)
+        } else {
+            startSunshineStream(autoStart = true)
+        }
     }
 
     /** Opens the deck on a Sunshine-only computer: its stream, pairing and input, without desktop controls. */
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.startSunshineOnly(address: String, knownName: String?) {
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.startSunshineOnly(
+        address: String,
+        knownName: String?,
+    ) {
         companionSession = true
         val name = knownName ?: probeSunshineHost(address).getOrNull()?.name?.takeIf { it.isNotBlank() } ?: address
         reduce {

@@ -4,8 +4,8 @@ import com.lumina.domain.db.LuminaDatabase
 import kotlin.time.Clock
 
 class CredentialVault(private val database: LuminaDatabase) {
-    private fun sshCredentialId(hostId: String): String = "$hostId#ssh"
-    private fun sunshineCredentialId(hostId: String): String = "$hostId#sunshine"
+    private fun sshCredentialId(hostId: String): String = hostId + SSH_CREDENTIAL_SUFFIX
+    private fun sunshineCredentialId(hostId: String): String = hostId + SUNSHINE_CREDENTIAL_SUFFIX
 
     /** Stores the encrypted Sunshine client identity separately from other host credentials. */
     suspend fun saveSunshineIdentity(hostId: String, displayName: String, identityJson: String) {
@@ -28,7 +28,23 @@ class CredentialVault(private val database: LuminaDatabase) {
         savePassword(sshCredentialId(hostId), displayName, "SSH", password, vnc = false)
     }
 
-    private suspend fun savePassword(hostId: String, displayName: String, protocol: String, password: String, vnc: Boolean) {
+    /**
+     * Transaction-body variant of [saveVncPassword]: non-suspending so it can run inside a
+     * `database.transactionWithResult { }` block. The caller owns the transaction.
+     */
+    internal fun storeVncPassword(hostId: String, displayName: String, password: String) {
+        savePassword(hostId, displayName, "VNC", password, vnc = true)
+    }
+
+    /**
+     * Transaction-body variant of [saveSshPassword]: non-suspending so it can run inside a
+     * `database.transactionWithResult { }` block. The caller owns the transaction.
+     */
+    internal fun storeSshPassword(hostId: String, displayName: String, password: String) {
+        savePassword(sshCredentialId(hostId), displayName, "SSH", password, vnc = false)
+    }
+
+    private fun savePassword(hostId: String, displayName: String, protocol: String, password: String, vnc: Boolean) {
         val encrypted = SecretCipher.encrypt(password)
         database.credentialsQueries.upsert(
             host_id = hostId,
@@ -58,11 +74,31 @@ class CredentialVault(private val database: LuminaDatabase) {
         database.credentialsQueries.deleteByHostId(hostId)
     }
 
+    /**
+     * Removes every credential row owned by [hostId]: the main row plus the namespaced
+     * SSH and Sunshine rows. Use when deleting a machine; [remove] alone leaves the
+     * namespaced rows behind. Non-suspending so it can run inside a
+     * `database.transactionWithResult { }` block.
+     */
+    fun removeForHost(hostId: String) {
+        database.credentialsQueries.deleteByHostId(hostId)
+        database.credentialsQueries.deleteByHostId(sshCredentialId(hostId))
+        database.credentialsQueries.deleteByHostId(sunshineCredentialId(hostId))
+    }
+
     suspend fun removeSshPassword(hostId: String) {
         remove(sshCredentialId(hostId))
     }
 
     suspend fun removeSunshineIdentity(hostId: String) {
         remove(sunshineCredentialId(hostId))
+    }
+
+    companion object {
+        /** Credential row suffix namespacing the per-host SSH password (see [saveSshPassword]). */
+        const val SSH_CREDENTIAL_SUFFIX = "#ssh"
+
+        /** Credential row suffix namespacing the Sunshine client identity (see [saveSunshineIdentity]). */
+        const val SUNSHINE_CREDENTIAL_SUFFIX = "#sunshine"
     }
 }

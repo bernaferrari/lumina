@@ -24,7 +24,10 @@ class DialogAutoFocusTest {
         try {
             repeat(4) { scene.render(it * 16_000_000L) }
             return scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .firstOrNull { it.config.getOrNull(SemanticsActions.SetText) != null && it.config.getOrNull(SemanticsProperties.Focused) == true }
+                .firstOrNull {
+                    it.config.getOrNull(SemanticsActions.SetText) != null &&
+                        it.config.getOrNull(SemanticsProperties.Focused) == true
+                }
                 ?.config?.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
         } finally {
             scene.close()
@@ -33,8 +36,12 @@ class DialogAutoFocusTest {
 
     @Test fun pinDialogFocusesThePin() = assertEquals("PIN", focusedField { SetPinDialog(true, {}, {}) })
 
-    @Test fun transferDialogFocusesTheDevice() =
-        assertEquals("Device ID", focusedField { SessionTransferDialog({}, { _, _ -> }) }?.let { if (it.contains("device", true)) "Device ID" else it })
+    @Test fun transferDialogFocusesTheDevice() = assertEquals(
+        "Device ID",
+        focusedField {
+            SessionTransferDialog({}, { _, _ -> })
+        }?.let { if (it.contains("device", true)) "Device ID" else it },
+    )
 
     @Test fun addVncFocusesTheAddress() = assertEquals("Computer address", focusedField { LuminaAddVncMachineSheet(true, {}, {}) })
 }

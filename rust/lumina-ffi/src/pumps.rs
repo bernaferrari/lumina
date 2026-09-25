@@ -195,9 +195,15 @@ pub(crate) fn start_encoded_frame_pump_for(
                     return Err(LuminaFfiError::NotInitialized);
                 }
                 let source = if state.moq_active {
+                    // Single-consumer: take (not clone) the receiver. A
+                    // second pump start finds `None` and fails with a clear
+                    // NotInitialized error instead of interleaving two
+                    // consumers on one encoded packet stream; the transport
+                    // lease captured below is the generation check that
+                    // retires this pump when the session is replaced.
                     let packet_rx = state
                         .moq_packet_rx
-                        .clone()
+                        .take()
                         .ok_or(LuminaFfiError::NotInitialized)?;
                     let transport = state
                         .transport_lease(NativeTransportKind::Moq)
@@ -301,9 +307,10 @@ pub(crate) fn start_frame_pump_for(
                 }
                 let negotiated_codec = state.negotiated_caps.video_codec;
                 if state.moq_active {
+                    // Single-consumer take; see start_encoded_frame_pump_for.
                     let packet_rx = state
                         .moq_packet_rx
-                        .clone()
+                        .take()
                         .ok_or(LuminaFfiError::NotInitialized)?;
                     let transport = state
                         .transport_lease(NativeTransportKind::Moq)

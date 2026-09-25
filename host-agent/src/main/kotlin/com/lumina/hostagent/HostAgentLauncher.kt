@@ -178,8 +178,17 @@ object HostAgentLauncher {
             add(token)
         }
         if (!config.nearbyEnabled) add("--no-nearby")
-        listOf("--relay-device-token-file" to config.relayDeviceTokenFile, "--identity-dir" to config.identityDir, "--trust-store" to config.trustStore, "--device-password-file" to config.devicePasswordFile, "--sharing-state" to config.sharingState).forEach { (flag, value) ->
-            if (value != null) { add(flag); add(value) }
+        listOf(
+            "--relay-device-token-file" to config.relayDeviceTokenFile,
+            "--identity-dir" to config.identityDir,
+            "--trust-store" to config.trustStore,
+            "--device-password-file" to config.devicePasswordFile,
+            "--sharing-state" to config.sharingState,
+        ).forEach { (flag, value) ->
+            if (value != null) {
+                add(flag)
+                add(value)
+            }
         }
         if (config.audio) {
             add("--audio")

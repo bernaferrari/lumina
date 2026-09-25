@@ -40,8 +40,10 @@ internal fun isSafeSunshineHost(value: String): Boolean {
         return host.removePrefix("[").removeSuffix("]").matches(Regex("[0-9a-fA-F:.]{2,45}"))
     }
     return host.split('.').all { label ->
-        label.isNotEmpty() && label.length <= 63 &&
-            label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+        label.isNotEmpty() &&
+            label.length <= 63 &&
+            label.first().isLetterOrDigit() &&
+            label.last().isLetterOrDigit() &&
             label.all { it.isLetterOrDigit() || it == '-' }
     }
 }

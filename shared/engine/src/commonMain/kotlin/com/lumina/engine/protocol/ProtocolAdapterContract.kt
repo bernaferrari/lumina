@@ -59,10 +59,7 @@ enum class ProtocolOperationState {
  * conservative presets below describe the base adapter and do not infer
  * support from a transport name alone.
  */
-data class ProtocolAdapterContract(
-    val adapter: ProtocolAdapterKind,
-    val supportedOperations: Set<ProtocolAdapterOperation>,
-) {
+data class ProtocolAdapterContract(val adapter: ProtocolAdapterKind, val supportedOperations: Set<ProtocolAdapterOperation>) {
     fun supports(operation: ProtocolAdapterOperation): Boolean = operation in supportedOperations
 
     /**
@@ -70,34 +67,27 @@ data class ProtocolAdapterContract(
      * This keeps an unsupported operation distinct from a supported operation
      * that is currently disconnected or denied.
      */
-    fun state(
-        operation: ProtocolAdapterOperation,
-        connected: Boolean = true,
-        permissionGranted: Boolean = true,
-    ): ProtocolOperationState = when {
-        !supports(operation) -> ProtocolOperationState.UNSUPPORTED
-        !connected -> ProtocolOperationState.UNAVAILABLE
-        !permissionGranted -> ProtocolOperationState.DENIED
-        else -> ProtocolOperationState.AVAILABLE
-    }
+    fun state(operation: ProtocolAdapterOperation, connected: Boolean = true, permissionGranted: Boolean = true): ProtocolOperationState =
+        when {
+            !supports(operation) -> ProtocolOperationState.UNSUPPORTED
+            !connected -> ProtocolOperationState.UNAVAILABLE
+            !permissionGranted -> ProtocolOperationState.DENIED
+            else -> ProtocolOperationState.AVAILABLE
+        }
 
     /** Validate before invoking an adapter operation. */
-    fun validate(operation: ProtocolAdapterOperation): Result<Unit> =
-        if (supports(operation)) {
-            Result.success(Unit)
-        } else {
-            Result.failure(unsupportedFailure(operation))
-        }
+    fun validate(operation: ProtocolAdapterOperation): Result<Unit> = if (supports(operation)) {
+        Result.success(Unit)
+    } else {
+        Result.failure(unsupportedFailure(operation))
+    }
 
     /**
      * Execute only an advertised operation. Unsupported operations are rejected
      * before the callback runs, so a stub or accidental success cannot leak
      * through as a successful user action.
      */
-    suspend fun <T> execute(
-        operation: ProtocolAdapterOperation,
-        action: suspend () -> T,
-    ): Result<T> {
+    suspend fun <T> execute(operation: ProtocolAdapterOperation, action: suspend () -> T): Result<T> {
         if (!supports(operation)) return Result.failure(unsupportedFailure(operation))
         return try {
             Result.success(action())
@@ -111,21 +101,16 @@ data class ProtocolAdapterContract(
      * This is useful at boundaries where the underlying engine already owns
      * the call but the result still needs contract validation.
      */
-    fun <T> validateResult(
-        operation: ProtocolAdapterOperation,
-        result: Result<T>,
-    ): Result<T> = if (supports(operation)) result else Result.failure(unsupportedFailure(operation))
+    fun <T> validateResult(operation: ProtocolAdapterOperation, result: Result<T>): Result<T> =
+        if (supports(operation)) result else Result.failure(unsupportedFailure(operation))
 
     /** Convert an implementation failure into a diagnostic with no payload. */
-    fun diagnostic(
-        operation: ProtocolAdapterOperation? = null,
-        error: Throwable,
-    ): SafeProtocolAdapterDiagnostic = safeProtocolAdapterDiagnostic(adapter, operation, error)
+    fun diagnostic(operation: ProtocolAdapterOperation? = null, error: Throwable): SafeProtocolAdapterDiagnostic =
+        safeProtocolAdapterDiagnostic(adapter, operation, error)
 
-    private fun unsupportedFailure(operation: ProtocolAdapterOperation): UnsupportedProtocolOperation =
-        UnsupportedProtocolOperation(
-            "${adapter.wireName} does not support ${operation.wireName}",
-        )
+    private fun unsupportedFailure(operation: ProtocolAdapterOperation): UnsupportedProtocolOperation = UnsupportedProtocolOperation(
+        "${adapter.wireName} does not support ${operation.wireName}",
+    )
 
     companion object {
         /** Base browser contract: canvas input and text clipboard only. */

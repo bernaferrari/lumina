@@ -115,7 +115,11 @@ internal fun ConnectionPasswordField(value: String, onValueChange: (String) -> U
                 focus.requestFocus()
             }) {
                 Icon(
-                    if (revealed) com.lumina.ui.components.home.OmarchyHomeIcons.EyeOff else com.lumina.ui.components.home.OmarchyHomeIcons.Eye,
+                    if (revealed) {
+                        com.lumina.ui.components.home.OmarchyHomeIcons.EyeOff
+                    } else {
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Eye
+                    },
                     stringResource(if (revealed) Res.string.auth_hide_password else Res.string.auth_show_password),
                 )
             }

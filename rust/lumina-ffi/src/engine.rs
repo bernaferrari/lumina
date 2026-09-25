@@ -81,7 +81,12 @@ pub(crate) struct EngineState {
     pub(crate) connected: bool,
     pub(crate) runtime: Option<Arc<tokio::runtime::Runtime>>,
     pub(crate) video_stream: Option<VideoStream>,
-    pub(crate) control_stream: Option<Arc<Mutex<ControlSendHalf>>>,
+    /// Outbound control half behind the async `SharedControlSender` mutex.
+    /// Holding the parking_lot engine lock across a network await is
+    /// forbidden; this tokio mutex is the seam that lets sends queue as
+    /// runtime tasks under a bounded timeout instead.
+    pub(crate) control_stream:
+        Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
     pub(crate) control_receiver: Option<ControlRecvHalf>,
     /// Identifies the published control stream so an old receive pump cannot
     /// clear requests belonging to a replacement session.
@@ -475,6 +480,15 @@ impl EngineRegistry {
         state.owns_session(lease).then(|| operation(state))
     }
 
+    /// Resolve the live session lease whose configured session id matches.
+    /// Returns `None` for unknown or already-closed ids.
+    pub(crate) fn session_by_id(&self, session_id: &str) -> Option<SessionLease> {
+        self.sessions
+            .values()
+            .find(|state| state.session_id.as_deref() == Some(session_id))
+            .and_then(|state| state.current_session())
+    }
+
     pub(crate) fn session_is_current(&self, lease: &SessionLease, epoch: u64) -> bool {
         self.with_session(lease, |state| state.disconnect_epoch == epoch)
             .unwrap_or(false)
@@ -581,6 +595,11 @@ pub(crate) fn transport_is_current(lease: &TransportLease) -> bool {
     ENGINE.lock().owns_transport(lease)
 }
 
+/// Upper bound for one legacy control send, including time spent waiting
+/// behind another in-flight send on the shared sender. A stalled peer must
+/// surface as an FFI error, not wedge every caller on a lock.
+pub(crate) const CONTROL_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub(crate) static ENGINE: std::sync::LazyLock<Mutex<EngineRegistry>> =
     std::sync::LazyLock::new(|| Mutex::new(EngineRegistry::default()));
 
@@ -608,17 +627,27 @@ pub(crate) fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
     }
 }
 
+/// Send one control message through the shared async sender with a bounded
+/// wait. The lock is the `SharedControlSender` seam (a tokio mutex), so a
+/// slow QUIC write parks a runtime task rather than blocking an OS thread,
+/// and a transport that stalls longer than [`CONTROL_SEND_TIMEOUT`] returns
+/// an error instead of holding every subsequent FFI caller hostage.
 pub(crate) fn send_control_message(
     runtime: &Arc<tokio::runtime::Runtime>,
-    control: &Arc<Mutex<ControlSendHalf>>,
+    control: &Arc<tokio::sync::Mutex<ControlSendHalf>>,
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
     runtime.block_on(async {
-        control
-            .lock()
-            .send_message(&message)
-            .await
-            .map_err(|_| LuminaFfiError::Transport)
+        match tokio::time::timeout(CONTROL_SEND_TIMEOUT, async {
+            control.lock().await.send_message(&message).await
+        })
+        .await
+        {
+            Ok(result) => result.map_err(|_| LuminaFfiError::Transport),
+            Err(_) => Err(LuminaFfiError::Timeout(
+                "control send stalled for more than 5s (transport busy or peer stalled)".to_owned(),
+            )),
+        }
     })
 }
 
@@ -673,6 +702,13 @@ pub(crate) fn dispatch_control_message_for(
             .ok_or(LuminaFfiError::NotInitialized)??
     };
     send_control_message(&runtime, &control, message)
+}
+
+/// Resolve the live session lease whose configured session id matches, if
+/// any. Exported stop functions address sessions by the Kotlin-side id they
+/// passed to `initialize`/`NativeViewerSession.open`.
+pub(crate) fn session_lease_for_id(session_id: &str) -> Option<SessionLease> {
+    ENGINE.lock().session_by_id(session_id)
 }
 
 #[cfg(test)]

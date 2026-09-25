@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { StreamCanvas } from "../src/canvas.js";
+import { Av1Decoder } from "../src/decoder.js";
 
 // --- minimal browser mocks (no DOM in Node) ---
 globalThis.window = { devicePixelRatio: 1 };
@@ -73,6 +74,56 @@ function makeCanvas() {
   const sc = new StreamCanvas(makeCanvas());
   sc.dispose();
   sc.dispose();
+}
+
+// --- decoder output -> present(): the frame must reach the canvas NOT closed
+// (StreamCanvas owns close-on-replace/dispose; the decoder must not close it) ---
+{
+  // Minimal WebCodecs mock: decode() emits a fresh frame on the output callback
+  // one microtask later, mirroring the real decoder's async output.
+  class MockVideoDecoder {
+    constructor(init) {
+      this.init = init;
+      this.decodeQueueSize = 0;
+    }
+    static async isConfigSupported() {
+      return { supported: true };
+    }
+    configure() {}
+    decode(chunk) {
+      queueMicrotask(() => this.init.output(chunk.frame));
+    }
+    close() {}
+  }
+  globalThis.VideoDecoder = MockVideoDecoder;
+  globalThis.EncodedVideoChunk = class {
+    constructor(init) {
+      this.type = init.type;
+      this.frame = makeFrame();
+    }
+  };
+
+  const sc = new StreamCanvas(makeCanvas());
+  let presented = null;
+  const dec = new Av1Decoder((frame) => {
+    presented = frame;
+    sc.present(frame);
+  });
+  assert.equal(await dec.ensure(640, 480), true);
+  assert.equal(
+    await dec.decode({ keyframe: true, timestampUs: 1, width: 640, height: 480, payload: new Uint8Array(4) }),
+    true,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let the mock decoder emit output
+  assert.ok(presented, "decoder output reached present()");
+  assert.equal(presented.closed, false, "frame must NOT be closed by the decoder output callback");
+  sc.drawPendingFrame();
+  assert.equal(presented.closed, false, "frame stays open while displayed — canvas owns the lifecycle");
+  sc.dispose();
+  assert.equal(presented.closed, true, "dispose closes the displayed frame");
+
+  delete globalThis.VideoDecoder;
+  delete globalThis.EncodedVideoChunk;
 }
 
 console.log("canvas.test.mjs ok");

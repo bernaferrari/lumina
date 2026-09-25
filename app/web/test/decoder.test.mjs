@@ -26,6 +26,15 @@ MockVideoDecoder.isConfigSupported = async (config) => ({
 });
 globalThis.VideoDecoder = MockVideoDecoder;
 
+// EncodedVideoChunk mock for decode() calls (type/data recorded per chunk).
+globalThis.EncodedVideoChunk = class {
+  constructor(init) {
+    this.type = init.type;
+    this.timestamp = init.timestamp;
+    this.data = init.data;
+  }
+};
+
 function reset(dec) {
   if (dec) dec.close();
   SUPPORTED = new Set();
@@ -110,4 +119,50 @@ console.log("decoder.test.mjs ok (codec string mapping)");
   assert.deepEqual(cached, ["H264"]);
   reset();
   console.log("decoder.test.mjs ok (probe result is memoised across calls)");
+}
+
+// --- WEB-12: decode-queue gating — non-keyframes are dropped once the queue
+// is backed up; the next keyframe always decodes and clears the flag ---
+{
+  SUPPORTED = new Set(["avc1.42E01E"]);
+  resetDecoderProbeCache();
+  const dec = new Av1Decoder(() => {});
+  assert.equal(await dec.ensure(640, 480), true);
+
+  const packet = (keyframe) => ({
+    keyframe,
+    timestampUs: 1,
+    width: 640,
+    height: 480,
+    payload: new Uint8Array(4),
+  });
+
+  // Healthy queue: delta frames decode normally.
+  dec.decoder.decodeQueueSize = 0;
+  assert.equal(await dec.decode(packet(false)), true, "delta decodes when queue is shallow");
+  assert.equal(dec.needsKeyframe, false);
+
+  // Backed-up queue: delta is skipped and the decoder marks needsKeyframe.
+  dec.decoder.decodeQueueSize = 5;
+  assert.equal(await dec.decode(packet(false)), false, "delta skipped when queue > 4");
+  assert.equal(dec.needsKeyframe, true, "needsKeyframe marked after the skip");
+
+  // Even with the queue drained, deltas stay skipped until a keyframe.
+  dec.decoder.decodeQueueSize = 0;
+  assert.equal(await dec.decode(packet(false)), false, "delta still skipped while waiting for keyframe");
+
+  // A keyframe always decodes (even with a deep queue) and clears the flag.
+  dec.decoder.decodeQueueSize = 9;
+  assert.equal(await dec.decode(packet(true)), true, "keyframe always decodes");
+  assert.equal(dec.needsKeyframe, false, "keyframe clears needsKeyframe");
+
+  // ...and deltas flow again once the queue recovered.
+  dec.decoder.decodeQueueSize = 0;
+  assert.equal(await dec.decode(packet(false)), true);
+
+  // close() resets the flag for the next stream.
+  dec.needsKeyframe = true;
+  dec.close();
+  assert.equal(dec.needsKeyframe, false, "close resets needsKeyframe");
+  console.log("decoder.test.mjs ok (decode-queue gating)");
 }

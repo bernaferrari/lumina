@@ -34,7 +34,12 @@ import {
   isSsoAuthenticated,
   startSsoLogin,
 } from "./sso.js";
-import { LuminaWebRtcViewer, earliestTurnExpiry as earliestTurnExpiryFromSession } from "./webrtc.js";
+import {
+  LuminaWebRtcViewer,
+  earliestTurnExpiry as earliestTurnExpiryFromSession,
+  fetchIceServers,
+} from "./webrtc.js";
+import { createReconnectScheduler, canReconnectState } from "./reconnect.js";
 import { RemoteAudioPlayer } from "./audio.js";
 import { decryptVideoPayload } from "./crypto.js";
 import {
@@ -170,8 +175,7 @@ const decoder = new Av1Decoder((frame) => stream.present(frame));
 const latestVideoSlot = new LatestVideoSlot();
 
 const sessionControl = createSessionControl({ getState: () => state });
-const { sendInput, sendControlFrame } = sessionControl;
-
+const { sendInput, sendControlFrame, sendControlFrameDrained } = sessionControl;
 const sessionCollab = createSessionCollab({
   getEls: () => els,
   getState: () => state,
@@ -192,7 +196,7 @@ const sessionFiles = createSessionFiles({
   getEls: () => els,
   getState: () => state,
   getSessionUi: () => sessionUi,
-  sendControlFrame,
+  sendControlFrameDrained,
   setStatus,
 });
 const {
@@ -494,6 +498,9 @@ async function connectRelaySession(session) {
       handleSessionEvent(event);
     },
     onE2ee: ({ mode, videoKey }) => {
+      // Identity guard: a viewer that was already replaced (or torn down) must
+      // not touch session state — its handshake result is stale.
+      if (viewer !== state.webrtc || viewer.closed) return;
       state.e2eeMode = mode;
       if (mode === "webrtc-native-fs" && videoKey) {
         state.sessionCryptoKey = videoKey;
@@ -507,6 +514,8 @@ async function connectRelaySession(session) {
       }
     },
     onConnectionState: (connectionState) => {
+      // Identity guard: only the viewer that still owns the session reacts.
+      if (viewer !== state.webrtc || viewer.closed) return;
       if (connectionState === "connected") {
         state.connected = true;
         stopAutoReconnect();
@@ -532,17 +541,14 @@ async function connectRelaySession(session) {
   setPathChip("Relay");
   try {
     await viewer.connect();
-    // Refresh TURN REST credentials before expiry on long sessions.
+    // Refresh TURN REST credentials before expiry on long sessions. Wormhole
+    // codes are one-time (there is no reusable credential), so skip them.
     const expiry = session.turnCredentialExpiry
       ?? earliestTurnExpiryFromSession(session.iceServers);
-    if (expiry && state.lastHostLabel && password) {
-      const deviceId = state.lastHostLabel;
-      const relayPassword = password;
+    if (expiry && state.connectMode !== "wormhole") {
       viewer.scheduleIceRefresh(expiry, async () => {
-        const next = await connectToRelayDevice(deviceId, relayPassword, relayBaseUrl(), {
-          oidcToken: getRelayToken(),
-        });
-        return next?.iceServers ?? null;
+        const refreshed = await fetchIceServers(session.relayEndpoint, session.token);
+        return refreshed ?? null;
       });
     }
   } catch (error) {
@@ -558,12 +564,17 @@ async function connectRelaySession(session) {
 
 // Common relay-session preamble: probe codecs, tear down any prior transport,
 // reset UI/state, and flip into the session view with a connecting overlay.
-function beginRelayConnect({ hostLabel, pathChip, overlay }) {
+function beginRelayConnect({ hostLabel, pathChip, overlay, mode = "relay" }) {
   suppressAutoReconnect = false;
-  stopAutoReconnect();
+  userInitiatedDisconnect = false;
+  // Only retire the countdown timers — a reconnect cycle in flight keeps its
+  // attempt budget; resetting active/attempt here is what caused the storm of
+  // overlapping chains when each failing socket re-armed its own schedule.
+  reconnectScheduler.clearTimers();
   teardownTransports();
   resetSessionUi();
   state.transport = "relay";
+  state.connectMode = mode;
   state.lastHostLabel = hostLabel;
   state.sessionCryptoKey = null;
   state.e2eeReady = false;
@@ -590,6 +601,7 @@ async function connectRelay(deviceId, password) {
     hostLabel: deviceId,
     pathChip: "Relay",
     overlay: "Connecting via relay…",
+    mode: "relay",
   });
 
   try {
@@ -619,6 +631,7 @@ async function connectWormhole(code) {
     hostLabel: `code ${code}`,
     pathChip: "Invitation",
     overlay: "Connecting via wormhole…",
+    mode: "wormhole",
   });
 
   try {
@@ -711,7 +724,10 @@ async function connect(wsUrl, hostLabel) {
   }
 
   suppressAutoReconnect = false;
-  stopAutoReconnect();
+  userInitiatedDisconnect = false;
+  // Only retire the countdown timers; a reconnect cycle in flight keeps its
+  // attempt budget (see beginRelayConnect).
+  reconnectScheduler.clearTimers();
   teardownTransports();
   resetSessionUi();
 
@@ -724,6 +740,7 @@ async function connect(wsUrl, hostLabel) {
   if (hostLabel) rememberHost(hostLabel);
 
   state.transport = "gateway";
+  state.connectMode = null;
   state.lastWsUrl = wsUrl;
   state.lastHostLabel = hostLabel || wsUrl;
   state.lastRelayPassword = null;
@@ -770,6 +787,11 @@ async function connect(wsUrl, hostLabel) {
   });
 
   socket.addEventListener("close", () => {
+    // Stale socket from a superseded connect — the current session owns the UI.
+    if (socket !== state.socket) return;
+    // Intentional disconnect: fully ignore the close event (no error status,
+    // no overlay) — the user already went back to the connect screen.
+    if (userInitiatedDisconnect) return;
     state.connected = false;
     resetAudioState();
     decoder.close();
@@ -782,15 +804,29 @@ async function connect(wsUrl, hostLabel) {
   });
 
   socket.addEventListener("error", () => {
+    if (socket !== state.socket) return;
     setStatus("Connection failed — is Lumina running on that computer?", "error");
     // The close handler (which always follows) drives the overlay/reconnect.
   });
 }
 
+function showWormholeExpired() {
+  setStatus("Invitation expired", "error");
+  showOverlay("Invitation expired — ask for a new code", true);
+}
+
 function reconnect() {
-  if (state.transport === "relay" && state.lastHostLabel && state.lastRelayPassword) {
-    connectRelay(state.lastHostLabel, state.lastRelayPassword);
-    return;
+  if (state.transport === "relay") {
+    // Wormhole codes are single-use: the session cannot be re-established,
+    // so surface the expired-invitation overlay instead of retrying.
+    if (state.connectMode === "wormhole") {
+      showWormholeExpired();
+      return;
+    }
+    if (state.lastHostLabel && state.lastRelayPassword) {
+      connectRelay(state.lastHostLabel, state.lastRelayPassword);
+      return;
+    }
   }
   if (!state.lastWsUrl) return;
   connect(state.lastWsUrl, state.lastHostLabel);
@@ -798,11 +834,15 @@ function reconnect() {
 
 function disconnect() {
   suppressAutoReconnect = true;
+  // Mark the teardown user-initiated BEFORE closing the transports so the
+  // socket close event is fully ignored (no error status, no overlay).
+  userInitiatedDisconnect = true;
   stopAutoReconnect();
   teardownTransports();
   resetAudioState();
   state.connected = false;
   state.transport = "gateway";
+  state.connectMode = null;
   showSession(false);
   setStatus("Remote desktop");
   setPathChip("Direct");
@@ -893,6 +933,16 @@ function hostMouseButton(eventButton) {
 
 function bindInput() {
   const activeButtons = new Map();
+
+  // Track focus inside the canvas container: while the video canvas is
+  // focused, Esc is forwarded to the host (key 27) rather than disconnecting.
+  els.canvasWrap.addEventListener("focusin", () => {
+    canvasHasFocus = true;
+  });
+  els.canvasWrap.addEventListener("focusout", (event) => {
+    // Focus may just be moving between elements inside the container.
+    canvasHasFocus = event.relatedTarget != null && els.canvasWrap.contains(event.relatedTarget);
+  });
 
   const pointer = (event) => {
     stream.resizeToDisplay();
@@ -1143,7 +1193,11 @@ async function startScreenShare() {
     await webHost.registerDevice();
     await webHost.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
     showHostCard(webHost.getDeviceId());
-    await webHost.waitForViewer();
+    // The viewer creates the offer: wait for its session to appear on the
+    // relay, then accept it (data channels + signaling polls). Without this
+    // the host never answered and the session stalled in "waiting".
+    const session = await webHost.waitForViewer();
+    await webHost.acceptSession(session);
   } catch (error) {
     console.warn("screen share failed", error);
     setHostStatus(error.message || "Screen share failed", true);
@@ -1398,86 +1452,57 @@ function startHealthLoop() {
 // ===========================================================================
 // Feature: auto-reconnection with exponential backoff.
 // Backoff schedule: 2s, 4s, 8s, 16s, 30s — five tries then stop (manual Retry OK).
+// The scheduling rules live in ./reconnect.js (storm-proofed: generation-guarded
+// chains, one chain per cycle, budget never reset by a fresh connect()).
 // ===========================================================================
-const RECONNECT_DELAYS = [2, 4, 8, 16, 30]; // seconds; 5 tries then stop
 let suppressAutoReconnect = false;
-const reconnectState = { active: false, attempt: 0, countdownTimer: null };
+let userInitiatedDisconnect = false;
+// True while focus sits inside the canvas container — Esc then belongs to the
+// remote desktop (forwarded as key 27) instead of disconnecting the session.
+let canvasHasFocus = false;
 
-function canReconnect() {
-  if (state.transport === "relay" && state.lastHostLabel && state.lastRelayPassword) return true;
-  if (state.transport === "gateway" && state.lastWsUrl) return true;
-  return false;
-}
-
-function clearReconnectTimers() {
-  if (reconnectState.countdownTimer != null) {
-    clearInterval(reconnectState.countdownTimer);
-    reconnectState.countdownTimer = null;
-  }
-}
-
-function showReconnectCountdown(reason, remaining, attempt) {
-  els.overlayMessage.textContent = `Reconnecting in ${remaining}s… (attempt ${attempt})`;
-  els.overlayMessage.dataset.tone = "reconnecting";
-  els.overlay.hidden = false;
-  els.btnReconnect.hidden = true;
-  els.btnReconnectCancel.hidden = false;
-  setStatus(reason || "Reconnecting…", "connecting");
-}
-
-function scheduleAutoReconnect(reason) {
-  // Intentional disconnect (or exhausted retries) leaves the manual overlay.
-  if (suppressAutoReconnect) return;
-  if (reconnectState.active) return; // already retrying
-  if (!canReconnect()) {
+const reconnectScheduler = createReconnectScheduler({
+  reconnect: () => reconnect(),
+  canReconnect: () => canReconnectState(state),
+  isConnected: () => state.connected,
+  isSuppressed: () => suppressAutoReconnect,
+  showCountdown(reason, remaining, attempt) {
+    els.overlayMessage.textContent = `Reconnecting in ${remaining}s… (attempt ${attempt})`;
+    els.overlayMessage.dataset.tone = "reconnecting";
+    els.overlay.hidden = false;
+    els.btnReconnect.hidden = true;
+    els.btnReconnectCancel.hidden = false;
+    setStatus(reason || "Reconnecting…", "connecting");
+  },
+  showUnavailable() {
     setStatus("Reconnect unavailable", "error");
     showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
-    return;
-  }
-  reconnectState.active = true;
-  reconnectState.attempt = 0;
-  armNextReconnect(reason);
-}
-
-function armNextReconnect(reason) {
-  if (reconnectState.attempt >= RECONNECT_DELAYS.length) {
-    stopAutoReconnect();
+  },
+  showExhausted() {
     setStatus("Reconnect exhausted — tap Retry", "error");
     showOverlay("Could not reconnect after several tries", true, { showReconnect: true });
+  },
+  onStopped() {
+    if (els.btnReconnectCancel) els.btnReconnectCancel.hidden = true;
+    if (els.overlayMessage) delete els.overlayMessage.dataset.tone;
+    // On a successful reconnect, clear the reconnecting overlay.
+    if (state.connected && els.overlay && !els.overlay.hidden) {
+      showOverlay("", false);
+    }
+  },
+});
+
+function scheduleAutoReconnect(reason) {
+  // Wormhole codes are one-time: there is nothing to reconnect with.
+  if (state.transport === "relay" && state.connectMode === "wormhole") {
+    showWormholeExpired();
     return;
   }
-  const wait = RECONNECT_DELAYS[reconnectState.attempt];
-  reconnectState.attempt += 1;
-  const attempt = reconnectState.attempt;
-  let remaining = wait;
-  showReconnectCountdown(reason, remaining, attempt);
-  reconnectState.countdownTimer = setInterval(() => {
-    remaining -= 1;
-    if (remaining <= 0) {
-      clearReconnectTimers();
-      // If a prior attempt already reconnected, stop entirely.
-      if (state.connected || suppressAutoReconnect) {
-        stopAutoReconnect();
-        return;
-      }
-      reconnect();
-      armNextReconnect("Still reconnecting…");
-    } else {
-      showReconnectCountdown(reason, remaining, attempt);
-    }
-  }, 1000);
+  reconnectScheduler.scheduleAutoReconnect(reason);
 }
 
 function stopAutoReconnect() {
-  reconnectState.active = false;
-  reconnectState.attempt = 0;
-  clearReconnectTimers();
-  if (els.btnReconnectCancel) els.btnReconnectCancel.hidden = true;
-  if (els.overlayMessage) delete els.overlayMessage.dataset.tone;
-  // On a successful reconnect, clear the reconnecting overlay.
-  if (state.connected && els.overlay && !els.overlay.hidden) {
-    showOverlay("", false);
-  }
+  reconnectScheduler.stopAutoReconnect();
 }
 
 function cancelReconnect() {
@@ -1589,8 +1614,11 @@ function handleGlobalKeydown(event) {
     toggleFullscreen();
     return;
   }
-  // Esc → disconnect (when a session is live).
+  // Esc → disconnect — but ONLY when the video canvas is not focused; with the
+  // canvas focused the key belongs to the remote desktop and the canvas key
+  // handler forwards code 27 to the host.
   if (event.key === "Escape") {
+    if (canvasHasFocus) return;
     if (state.connected) {
       event.preventDefault();
       disconnect();

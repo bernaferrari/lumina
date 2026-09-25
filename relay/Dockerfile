@@ -49,4 +49,4 @@ VOLUME ["/data"]
 
 USER lumina
 
-CMD ["sh", "-c", "lumina-relay & lumina-host-agent --bind 0.0.0.0:${QUIC_PORT} --relay http://localhost:${RELAY_PORT} --host-id relay-node"]
+CMD ["lumina-relay"]

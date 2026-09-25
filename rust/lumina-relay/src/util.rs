@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::state::{
     AppState, PromotedSession, SessionLogEntry, ONLINE_TIMEOUT_SEC, RATE_WINDOW,
-    WEBRTC_SIGNAL_TTL_SEC,
+    SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
 };
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
@@ -224,12 +224,30 @@ pub fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
     false
 }
 
-pub fn touch_session(state: &AppState, session_id: &str) {
-    state
-        .ephemeral
-        .write()
-        .session_activity
-        .insert(session_id.to_string(), now_epoch());
+/// Refresh a session's activity timestamp — unless it is a "ghost".
+///
+/// A ghost is a session that was opened but never exchanged a single
+/// SDP/ICE post (see [`RelayEphemeralState::signaled_sessions`]). Host
+/// pending polls are the only thing keeping such sessions alive; once a
+/// ghost is older than [`SESSION_UNSIGNALED_TOUCH_GRACE_SEC`] the poll stops
+/// refreshing it so the eviction loop can reap it. Returns whether the
+/// activity timestamp was refreshed.
+pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
+    let now = now_epoch();
+    let mut e = state.ephemeral.write();
+    if !e.signaled_sessions.contains(session_id) {
+        let created = e
+            .session_created
+            .get(session_id)
+            .copied()
+            .or_else(|| e.session_activity.get(session_id).copied())
+            .unwrap_or(now);
+        if now - created > SESSION_UNSIGNALED_TOUCH_GRACE_SEC {
+            return false;
+        }
+    }
+    e.session_activity.insert(session_id.to_string(), now);
+    true
 }
 
 pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bool {
@@ -261,6 +279,8 @@ pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -
     let mut e = state.ephemeral.write();
     e.sessions
         .insert(session_id.to_string(), row.device_id.clone());
+    e.session_created
+        .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
     e.session_tokens
         .insert(session_id.to_string(), row.token.clone());
     e.session_transports
@@ -426,6 +446,8 @@ pub fn hydrate_open_sessions(state: &AppState) -> usize {
     for row in open {
         e.sessions
             .insert(row.session_id.clone(), row.device_id.clone());
+        e.session_created
+            .insert(row.session_id.clone(), row.started_at.max(0.0).min(now));
         e.session_tokens
             .insert(row.session_id.clone(), row.token.clone());
         e.session_transports
@@ -448,24 +470,31 @@ pub fn evict_state(state: &AppState) {
     state.store.prune_expired_support_codes(now);
 
     // A session is stale when neither the session nor its owning device has
-    // seen activity within the online-timeout window. Collect the candidates
-    // under a brief read lock, then query the durable store with NO in-memory
-    // lock held (SQLite calls must never stall the relay's readers/writers).
-    let candidates: Vec<(String, String, f64)> = {
+    // seen activity within the online-timeout window — or when it is a
+    // "ghost": opened, never exchanged a single SDP/ICE post, and older than
+    // SESSION_UNSIGNALED_EVICTION_SEC no matter how often the host's pending
+    // poll lists it. Collect the candidates under a brief read lock, then
+    // query the durable store with NO in-memory lock held (SQLite calls must
+    // never stall the relay's readers/writers).
+    let candidates: Vec<(String, String, f64, f64, bool)> = {
         let e = state.ephemeral.read();
         e.sessions
             .iter()
             .map(|(id, device_id)| {
                 let act = e.session_activity.get(id).copied().unwrap_or(0.0);
-                (id.clone(), device_id.clone(), act)
+                let created = e.session_created.get(id).copied().unwrap_or(act);
+                let signaled = e.signaled_sessions.contains(id);
+                (id.clone(), device_id.clone(), act, created, signaled)
             })
             .collect()
     };
     let stale: Vec<(String, String)> = candidates
         .into_iter()
-        .filter_map(|(id, device_id, act)| {
+        .filter_map(|(id, device_id, act, created, signaled)| {
             let dev_last = state.store.device_last_seen(&device_id).unwrap_or(0.0);
-            if now - dev_last.max(act) > ONLINE_TIMEOUT_SEC {
+            if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
+                || (now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
+            {
                 Some((id, device_id))
             } else {
                 None
@@ -483,6 +512,8 @@ pub fn evict_state(state: &AppState) {
             e.session_tokens.remove(id);
             e.session_transports.remove(id);
             e.session_activity.remove(id);
+            e.session_created.remove(id);
+            e.signaled_sessions.remove(id);
             e.session_e2ee_secrets.remove(id);
         }
     }
@@ -555,6 +586,7 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) {
         e.sessions.insert(session_id.clone(), device_id.to_string());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now);
+        e.session_created.insert(session_id.clone(), now);
         e.promoted_viewers.insert(
             viewer_id.clone(),
             PromotedSession {

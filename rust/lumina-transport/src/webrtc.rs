@@ -109,7 +109,11 @@ struct SignalEnvelope {
 
 pub struct WebRtcConnection {
     _peer: Arc<RTCPeerConnection>,
-    video_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
+    /// Inbound video packets, handed to exactly one consumer via
+    /// [`WebRtcConnection::take_video_receiver`]. `Option` + synchronous
+    /// `parking_lot` mutex: taking is instantaneous, and a second pump start
+    /// fails with a clear error instead of interleaving two decode chains.
+    video_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
     video_tx: Option<Arc<RTCDataChannel>>,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
     control_tx: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
@@ -141,12 +145,21 @@ impl WebRtcConnection {
         Ok(())
     }
 
-    pub async fn recv_video(&self) -> Result<Vec<u8>> {
-        let mut guard = self.video_rx.lock().await;
-        guard
-            .recv()
-            .await
-            .ok_or_else(|| LuminaError::Transport("webrtc video channel closed".into()))
+    /// Take the connection's single inbound video receiver.
+    ///
+    /// Ownership enforces a single consumer: the first caller gets the
+    /// receiver, any second pump start gets a clear error instead of silently
+    /// interleaving two consumers on one encoded packet stream (which would
+    /// split each decoder's reference chain).
+    pub fn take_video_receiver(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
+        self.video_rx
+            .lock()
+            .take()
+            .ok_or_else(|| {
+                LuminaError::Transport(
+                    "webrtc video channel already has an active pump".into(),
+                )
+            })
     }
 
     pub async fn recv_control(&self) -> Result<Vec<u8>> {
@@ -303,7 +316,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
 
     Ok(WebRtcConnection {
         _peer: peer,
-        video_rx: Mutex::new(video_rx),
+        video_rx: parking_lot::Mutex::new(Some(video_rx)),
         video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,

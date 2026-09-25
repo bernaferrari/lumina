@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import com.lumina.ui.viewmodel.session.SessionCredentialKind
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.requiredSessionCredential
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -59,6 +61,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val sessionConnect: SessionConnectCoordinator = koinInject()
     val launchGate = remember { SessionLaunchGate() }
     var launchCredential by remember { mutableStateOf<SessionLaunchCredential?>(null) }
@@ -97,7 +100,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     }
 
     val deepLinkHostId =
-        remember(initialDeepLink) {
+        remember(initialDeepLink, deepLinkRevision) {
             initialDeepLink?.takeUnless { it.startsWith("lumina://", ignoreCase = true) }?.let(::parseVncDeepLinkHost)
         }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -158,19 +161,33 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
         }
 
-    val popCurrentRoute: () -> Unit = {
-        if (backStack.size > 1) {
-            val current = backStack.lastOrNull()
-            backStack.removeLastOrNull()
-            if (LuminaNavigationPolicy.returnsFromSession(current)) homeResumeToken++
-            if (establishedSession == current) establishedSession = null
-            if (requestedSessionExit == current) requestedSessionExit = null
+    /** Per-route bookkeeping for anything leaving the back stack. */
+    fun onRoutePopped(route: Any?) {
+        if (LuminaNavigationPolicy.returnsFromSession(route)) {
+            homeResumeToken++
+            val hostId = (route as? LuminaSessionRoute)?.hostId
+            if (hostId != null && launchCredential?.hostId == hostId) launchCredential = null
         }
+        if (establishedSession == route) establishedSession = null
+        if (requestedSessionExit == route) requestedSessionExit = null
     }
+
+    fun popTopRoute() {
+        if (backStack.size <= 1) return
+        val current = backStack.removeLastOrNull() ?: return
+        onRoutePopped(current)
+    }
+
+    /** Pops [expected] only while it is still the top route — a served exit cannot eat the route below. */
+    fun popCurrentRoute(expected: Any?) {
+        if (backStack.lastOrNull() != expected) return
+        popTopRoute()
+    }
+
     val navigateBack: () -> Unit = {
         when (val current = backStack.lastOrNull()) {
-            is LuminaSessionRoute -> requestedSessionExit = current
-            else -> popCurrentRoute()
+            is LuminaSessionRoute -> if (requestedSessionExit != current) requestedSessionExit = current
+            else -> popCurrentRoute(current)
         }
     }
 
@@ -188,14 +205,14 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
                     writeClipboardText(effect.yaml)
-                    snackbarHostState.showSnackbar("Connectivity settings copied")
+                    snackbarScope.launch { snackbarHostState.showSnackbar("Connectivity settings copied") }
                 }
-                is HomeSideEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                is HomeSideEffect.ShowMessage -> snackbarScope.launch { snackbarHostState.showSnackbar(effect.message) }
             }
         }
     }
 
-    LaunchedEffect(deepLinkHostId) {
+    LaunchedEffect(deepLinkHostId, deepLinkRevision) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
         if (backStack.none { it is LuminaSessionRoute && it.hostId == hostId }) {
             requestSession(hostId)
@@ -205,7 +222,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     LaunchedEffect(initialDeepLink, deepLinkRevision) {
         val raw = initialDeepLink ?: return@LaunchedEffect
         if (raw.startsWith("lumina://host?", ignoreCase = true)) {
-            while (backStack.size > 1) backStack.removeLastOrNull()
+            while (backStack.size > 1) popTopRoute()
             homeViewModel.previewPairing(raw)
         }
     }
@@ -293,7 +310,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                             onLaunchCredentialConsumed = { launchCredential = null },
                             exitRequested = requestedSessionExit == route,
                             onExitRequestHandled = { requestedSessionExit = null },
-                            onDisconnect = popCurrentRoute,
+                            onDisconnect = { popCurrentRoute(route) },
                             overHome = overHome,
                             onConnected = { establishedSession = route },
                         )

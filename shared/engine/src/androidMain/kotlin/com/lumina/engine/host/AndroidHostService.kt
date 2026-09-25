@@ -15,8 +15,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
+import android.widget.Toast
 import com.lumina.domain.model.VideoCodec
-import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.encode.AndroidHardwareVideoEncoder
 import com.lumina.engine.platform.resolveHostCertPath
 import kotlinx.coroutines.CoroutineScope
@@ -28,9 +29,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import org.koin.java.KoinJavaComponent.getKoin
 
 class AndroidHostService :
     Service(),
@@ -47,6 +50,9 @@ class AndroidHostService :
 
     private val notificationController = HostNotificationController(this)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Serializes session start/teardown so a restart can never race a draining stop. */
+    private val sessionMutex = Mutex()
     private var notificationJob: Job? = null
     private var streamConfigJob: Job? = null
     private var liveNotificationEnabled = true
@@ -62,18 +68,17 @@ class AndroidHostService :
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopStreaming()
+        if (intent?.action == ACTION_STOP) {
+            // Drop foreground state and the service itself only after the
+            // blocking teardown (capture thread join + host socket shutdown)
+            // finished on IO — previously it ran synchronously on main and a
+            // racing restart could hit a half-torn session.
+            serviceScope.launch {
+                withContext(Dispatchers.IO) { stopStreamingAndWait() }
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                return START_NOT_STICKY
             }
-        }
-        // A re-delivered start intent while already streaming must tear down the
-        // previous capture chain first, or its ImageReader/encoder/HandlerThread
-        // leak (mirrors AndroidHostAudioCapture.start's stop-first pattern).
-        if (projection != null || hostManager.state.value.running) {
-            stopStreaming()
+            return START_NOT_STICKY
         }
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
@@ -91,7 +96,11 @@ class AndroidHostService :
             } else {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(EXTRA_RESULT_DATA)
-            } ?: return START_NOT_STICKY
+            } ?: run {
+                // No consent token: nothing to stream, and no session to keep.
+                stopSelf()
+                return START_NOT_STICKY
+            }
         val bindAddr = intent.getStringExtra(EXTRA_BIND_ADDR) ?: "0.0.0.0:4433"
         val fps = intent.getIntExtra(EXTRA_FPS, 60)
         val maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 1920)
@@ -104,14 +113,16 @@ class AndroidHostService :
                 .getStringExtra(EXTRA_ADVERTISE_HOST_ID)
                 .orEmpty()
                 .ifBlank { "lumina-android" }
-        // E2EE credential (relay device password / access code): explicit extra
-        // wins, otherwise fall back to the app config so sticky restarts after
-        // process death still present a credential to viewers.
+        // E2EE credential (relay device password / access code): the launcher
+        // resolves it from config in its suspend start path and always sends
+        // EXTRA_E2EE_CREDENTIAL. Blank/absent (stale restart intents, attended
+        // direct hosting) degrades to ECDHE-only; the old runBlocking config
+        // read blocked the main thread inside onStartCommand.
         val e2eeCredential =
             intent
                 .getStringExtra(EXTRA_E2EE_CREDENTIAL)
                 ?.takeIf { it.isNotBlank() }
-                ?: hostCredentialFromConfig()
+                ?: "".also { Log.w(TAG, "E2EE credential absent from start intent; hosting ECDHE-only") }
         val advertiseHostName =
             intent
                 .getStringExtra(EXTRA_ADVERTISE_HOST_NAME)
@@ -137,30 +148,48 @@ class AndroidHostService :
         lockedFps = fps.coerceIn(1, 120)
         frameIntervalNs = 1_000_000_000L / lockedFps
         appliedBitrateKbps = bitrateKbps
-        startNotificationUpdates()
-        startStreamConfigSync()
-        startProjection(
-            resultCode = resultCode,
-            resultData = resultData,
-            bindAddr = bindAddr,
-            fps = fps,
-            maxWidth = maxWidth,
-            maxHeight = maxHeight,
-            bitrateKbps = bitrateKbps,
-            mdnsAdvertise = mdnsAdvertise,
-            advertiseHostId = advertiseHostId,
-            advertiseHostName = advertiseHostName,
-            e2eeCredential = e2eeCredential,
-        )
+        serviceScope.launch(Dispatchers.IO) {
+            sessionMutex.withLock {
+                // A re-delivered start intent while already streaming must
+                // tear down the previous capture chain first, or its
+                // ImageReader/encoder/HandlerThread leak (mirrors
+                // AndroidHostAudioCapture.start's stop-first pattern). The
+                // mutex also waits out any stop still draining, so the
+                // restart can't race a running teardown.
+                if (projection != null || hostManager.state.value.running) {
+                    stopStreamingLocked()
+                }
+                startNotificationUpdates()
+                startStreamConfigSync()
+                runCatching {
+                    startProjection(
+                        resultCode = resultCode,
+                        resultData = resultData,
+                        bindAddr = bindAddr,
+                        fps = fps,
+                        maxWidth = maxWidth,
+                        maxHeight = maxHeight,
+                        bitrateKbps = bitrateKbps,
+                        mdnsAdvertise = mdnsAdvertise,
+                        advertiseHostId = advertiseHostId,
+                        advertiseHostName = advertiseHostName,
+                        e2eeCredential = e2eeCredential,
+                    )
+                }.onFailure { failure -> abortStartup(failure) }
+            }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         streamConfigJob?.cancel()
         notificationJob?.cancel()
+        // The scope dies right below, so a queued async teardown would never
+        // run: finish it synchronously like before (bounded by the capture
+        // thread join) before letting the process go away.
+        runBlocking { stopStreamingAndWait() }
         serviceScope.cancel()
         notificationController.cancel(NOTIFICATION_ID)
-        stopStreaming()
         super.onDestroy()
     }
 
@@ -242,7 +271,7 @@ class AndroidHostService :
         mdnsAdvertise: Boolean,
         advertiseHostId: String,
         advertiseHostName: String,
-        e2eeCredential: String?,
+        e2eeCredential: String,
     ) {
         val manager = getSystemService(MediaProjectionManager::class.java)
         projection = manager.getMediaProjection(resultCode, resultData)
@@ -264,8 +293,13 @@ class AndroidHostService :
                 null
             }
         // Credential must be installed before startHost binds; the Rust-side
-        // handshake then enforces it for every viewer (ECDHE-only when null).
+        // handshake then enforces it for every viewer (ECDHE-only when empty).
         hostManager.start(bindAddr, certPath, fps, advertise, e2eeCredential)
+
+        val thread = HandlerThread("LuminaHostCapture").apply { start() }
+        captureThread = thread
+        val handler = Handler(thread.looper)
+        captureHandler = handler
 
         encoder =
             AndroidHardwareVideoEncoder
@@ -275,11 +309,12 @@ class AndroidHostService :
                     fps = fps,
                     bitrateBps = bitrateKbps * 1000,
                     preferredCodec = VideoCodec.AV1,
-                ).apply { start() }
-
-        val thread = HandlerThread("LuminaHostCapture").apply { start() }
-        captureThread = thread
-        captureHandler = Handler(thread.looper)
+                ).apply {
+                    start()
+                    // MediaCodec is single-threaded: runtime bitrate updates
+                    // from the config-sync loop ride this handler too.
+                    attachControlHandler(handler)
+                }
 
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
         imageReader?.setOnImageAvailableListener({ reader ->
@@ -322,14 +357,43 @@ class AndroidHostService :
                 captureHandler,
             )
 
-        projection?.let { mediaProjection ->
-            hostAudioCapture.start(mediaProjection) { pcm ->
-                hostManager.sendHostAudio(pcm)
+        // Audio is a degradation, not a failure: a projection that refuses
+        // playback capture still streams video fine.
+        runCatching {
+            projection?.let { mediaProjection ->
+                hostAudioCapture.start(mediaProjection) { pcm ->
+                    hostManager.sendHostAudio(pcm)
+                }
+            }
+        }.onFailure { failure ->
+            Log.w(TAG, "Audio capture unavailable; continuing video-only", failure)
+            serviceScope.launch {
+                Toast.makeText(applicationContext, "Sharing without audio.", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun stopStreaming() {
+    /**
+     * Start-path failure: tear down whatever partial state exists, then drop
+     * the foreground notification and the service itself so sharing dies
+     * cleanly instead of crashing the app or stranding a half session.
+     * [HostSessionState] carries no error surface, so the user-visible reason
+     * is a toast and the detail goes to the log. Runs under [sessionMutex].
+     */
+    private fun abortStartup(failure: Throwable) {
+        Log.e(TAG, "Host start failed; stopping service", failure)
+        stopStreamingLocked()
+        serviceScope.launch {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            Toast.makeText(applicationContext, "Screen sharing could not start.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Serialized teardown; callers run this off the main thread. */
+    private suspend fun stopStreamingAndWait() = sessionMutex.withLock { stopStreamingLocked() }
+
+    private fun stopStreamingLocked() {
         hostAudioCapture.stop()
         // Quiesce the capture pipeline before releasing it: detach the surface
         // and listener first, then drain the capture HandlerThread so no
@@ -381,18 +445,6 @@ class AndroidHostService :
 
     private fun immutableFlag(): Int = PendingIntent.FLAG_IMMUTABLE
 
-    /**
-     * Host E2EE credential sourced from the app config: the relay device
-     * password this device registered with (what relay viewers prove) or the
-     * operator's shared connect password. Null => ECDHE-only sessions, which
-     * is acceptable for attended direct/LAN hosting.
-     */
-    private fun hostCredentialFromConfig(): String? = runCatching {
-        val config = runBlocking { getKoin().get<ConfigRepository>().getConfig() }
-        config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-            ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
-    }.getOrNull()
-
     companion object {
         const val ACTION_STOP = "com.lumina.host.STOP"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -407,6 +459,7 @@ class AndroidHostService :
         const val EXTRA_ADVERTISE_HOST_ID = "advertise_host_id"
         const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
         const val EXTRA_E2EE_CREDENTIAL = "e2ee_credential"
+        private const val TAG = "LuminaHostService"
         private const val NOTIFICATION_ID = 42
 
         fun startIntent(
@@ -435,7 +488,7 @@ class AndroidHostService :
             putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
             putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
             putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
-            e2eeCredential?.takeIf { it.isNotBlank() }?.let { putExtra(EXTRA_E2EE_CREDENTIAL, it) }
+            putExtra(EXTRA_E2EE_CREDENTIAL, e2eeCredential.orEmpty())
         }
 
         fun stopIntent(context: Context): Intent = Intent(context, AndroidHostService::class.java).apply {

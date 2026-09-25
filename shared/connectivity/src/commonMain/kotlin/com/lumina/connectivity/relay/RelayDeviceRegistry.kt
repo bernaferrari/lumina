@@ -12,11 +12,12 @@ import io.ktor.client.request.url
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
-import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.time.TimeSource
+import kotlinx.serialization.Serializable
 import org.koin.core.annotation.Singleton
+import kotlin.time.TimeSource
 
 interface RelayDeviceRegistry {
     suspend fun registerDevice(
@@ -122,6 +123,15 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
     private val supportMutex = Mutex()
     private val pendingSupport = mutableMapOf<Pair<String, String>, Pair<TimeSource.Monotonic.ValueTimeMark, RelaySupportConnection>>()
 
+    /**
+     * Last support code minted per relay URL, with the device it authorized. Kept
+     * for [SUPPORT_CODE_RETRY_WINDOW_SECONDS] so a viewer whose one-time handoff
+     * was already consumed (or expired) by a failed attempt can mint a fresh
+     * handoff by re-running the support-code connect once instead of failing with
+     * "Relay device password required".
+     */
+    private val lastSupportCodes = mutableMapOf<String, SupportCodeMint>()
+
     override suspend fun registerDevice(
         relayUrl: String,
         name: String,
@@ -177,15 +187,39 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
             setBody(mapOf("code" to code.trim()))
         }.body<RelaySupportConnection>()
         supportMutex.withLock {
-            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= 60 }
-            if (pendingSupport.size >= 8) pendingSupport.remove(pendingSupport.keys.first())
+            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= SUPPORT_HANDOFF_TTL_SECONDS }
+            if (pendingSupport.size >= MAX_PENDING_SUPPORT) pendingSupport.remove(pendingSupport.keys.first())
             pendingSupport[relayUrl.trimEnd('/') to connection.deviceId] = TimeSource.Monotonic.markNow() to connection
+            lastSupportCodes[relayUrl.trimEnd('/')] = SupportCodeMint(TimeSource.Monotonic.markNow(), code.trim(), connection.deviceId)
         }
         return connection
     }
 
-    override suspend fun takeSupportConnection(relayUrl: String, deviceId: String): RelaySupportConnection? = supportMutex.withLock {
-        pendingSupport.remove(relayUrl.trimEnd('/') to deviceId)?.takeIf { it.first.elapsedNow().inWholeSeconds < 60 }?.second
+    override suspend fun takeSupportConnection(relayUrl: String, deviceId: String): RelaySupportConnection? {
+        val handoff = supportMutex.withLock {
+            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= SUPPORT_HANDOFF_TTL_SECONDS }
+            pendingSupport.remove(relayUrl.trimEnd('/') to deviceId)?.second
+        }
+        if (handoff != null) return handoff
+        // A one-time handoff can be consumed by a first resolve that later fails,
+        // or expire while the viewer is still negotiating. Within a short window
+        // the support code itself is still valid, so mint a fresh handoff by
+        // re-running the support-code connect — scoped to the device the code
+        // authorized so an unrelated device id never triggers a mint.
+        val mint = supportMutex.withLock {
+            lastSupportCodes[relayUrl.trimEnd('/')]?.takeIf { mint ->
+                mint.deviceId == deviceId &&
+                    mint.mintedAt.elapsedNow().inWholeSeconds < SUPPORT_CODE_RETRY_WINDOW_SECONDS
+            }
+        } ?: return null
+        return try {
+            val connection = connectWithSupportCode(relayUrl, mint.code)
+            if (connection.deviceId == deviceId) connection else null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode = client
@@ -262,6 +296,17 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
     }.getOrNull()
 }
 
+/** A support code remembered briefly so an interrupted handoff can be re-minted. */
+private class SupportCodeMint(val mintedAt: TimeSource.Monotonic.ValueTimeMark, val code: String, val deviceId: String)
+
 private val RELAY_DEVICE_ID_REGEX = Regex("^\\d{9}$")
+
+/** How long a one-time support-code handoff stays claimable by the viewer. */
+private const val SUPPORT_HANDOFF_TTL_SECONDS: Long = 300
+
+/** Window after a support-code connect within which the code can be replayed once. */
+private const val SUPPORT_CODE_RETRY_WINDOW_SECONDS: Long = 120
+
+private const val MAX_PENDING_SUPPORT = 8
 
 fun isRelayDeviceId(hostId: String): Boolean = RELAY_DEVICE_ID_REGEX.matches(hostId.trim())

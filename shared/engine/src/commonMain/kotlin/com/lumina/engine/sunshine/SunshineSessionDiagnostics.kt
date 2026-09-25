@@ -146,9 +146,7 @@ enum class SunshineSessionDiagnosticCode(
  * A safe session failure value. It intentionally contains no exception, endpoint, credential,
  * or backend payload; callers can safely retain it in observable UI state.
  */
-data class SunshineSessionDiagnostic(
-    val code: SunshineSessionDiagnosticCode,
-) {
+data class SunshineSessionDiagnostic(val code: SunshineSessionDiagnosticCode) {
     val category: SunshineSessionDiagnosticCategory get() = code.category
     val userMessage: String get() = code.userMessage
     val recoveryAction: SunshineSessionRecoveryAction get() = code.recoveryAction

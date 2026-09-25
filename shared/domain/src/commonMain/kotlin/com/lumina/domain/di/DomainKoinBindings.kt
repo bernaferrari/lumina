@@ -8,9 +8,9 @@ import com.lumina.domain.platform.resolveDeviceTrustFilePath
 import com.lumina.domain.repository.ConfigStorage
 import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.DeviceTrustStorage
+import com.lumina.domain.repository.FileConfigStorage
 import com.lumina.domain.repository.FileDeviceTrustRepository
 import com.lumina.domain.repository.FileDeviceTrustStorage
-import com.lumina.domain.repository.FileConfigStorage
 import com.lumina.domain.security.CredentialVault
 import org.koin.core.annotation.Single
 
@@ -30,5 +30,4 @@ fun provideCredentialVault(database: LuminaDatabase): CredentialVault = Credenti
 fun provideDeviceTrustStorage(): DeviceTrustStorage = FileDeviceTrustStorage(resolveDeviceTrustFilePath())
 
 @Single(binds = [DeviceTrustRepository::class])
-fun provideDeviceTrustRepository(storage: DeviceTrustStorage): FileDeviceTrustRepository =
-    FileDeviceTrustRepository(storage)
+fun provideDeviceTrustRepository(storage: DeviceTrustStorage): FileDeviceTrustRepository = FileDeviceTrustRepository(storage)

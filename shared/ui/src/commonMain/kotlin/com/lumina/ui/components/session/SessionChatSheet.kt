@@ -6,19 +6,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -62,7 +62,10 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
                 )
                 OmarchyButton(onClick = ::send, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 56.dp)) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Send, contentDescription = stringResource(Res.string.session_send_cd))
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Send,
+                        contentDescription = stringResource(Res.string.session_send_cd),
+                    )
                 }
             }
         },
@@ -104,7 +107,11 @@ private fun ChatBubble(message: ChatMessage) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = align,
     ) {
-        Surface(color = container, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), modifier = Modifier.widthIn(max = 420.dp)) {
+        Surface(
+            color = container,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+            modifier = Modifier.widthIn(max = 420.dp),
+        ) {
             Text(
                 text = message.text,
                 color = onContainer,

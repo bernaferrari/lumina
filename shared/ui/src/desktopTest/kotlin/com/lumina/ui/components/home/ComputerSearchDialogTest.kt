@@ -76,7 +76,9 @@ class ComputerSearchDialogTest {
         val scene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
                 OmarchyHome(
-                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)), onAdd = {}, onConnect = {},
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
+                    onAdd = {},
+                    onConnect = {},
                     onSearch = { opened = true },
                 )
             }
@@ -84,7 +86,10 @@ class ComputerSearchDialogTest {
         try {
             scene.render(System.nanoTime())
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            val button = nodes.first { "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val button = nodes.first {
+                "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
             button.config[SemanticsActions.OnClick].action!!.invoke()
             assertTrue(opened)
         } finally {
@@ -94,7 +99,9 @@ class ComputerSearchDialogTest {
         val noSearchScene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
                 OmarchyHome(
-                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)), onAdd = {}, onConnect = {},
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
+                    onAdd = {},
+                    onConnect = {},
                     onSearch = null,
                 )
             }
@@ -149,16 +156,18 @@ class ComputerSearchDialogTest {
 
     @Test fun searchKeepsResultsVisibleAtPhoneLandscapeAndDesktopWidths() {
         for ((width, height) in listOf(390 to 800, 844 to 390, 1280 to 800)) {
-            for (theme in listOf("tokyo-night", "gruvbox")) Search(width, height, theme).use { search ->
-                search.input("office")
-                assertTrue(search.text("Work PC"))
-                assertFalse(search.text("Studio"))
-                System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { directory ->
-                    File(directory).mkdirs()
-                    File(
-                        directory,
-                        "computer-search-$theme-${width}x$height.png",
-                    ).writeBytes(search.scene.render(System.nanoTime()).encodeToData()!!.bytes)
+            for (theme in listOf("tokyo-night", "gruvbox")) {
+                Search(width, height, theme).use { search ->
+                    search.input("office")
+                    assertTrue(search.text("Work PC"))
+                    assertFalse(search.text("Studio"))
+                    System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { directory ->
+                        File(directory).mkdirs()
+                        File(
+                            directory,
+                            "computer-search-$theme-${width}x$height.png",
+                        ).writeBytes(search.scene.render(System.nanoTime()).encodeToData()!!.bytes)
+                    }
                 }
             }
         }

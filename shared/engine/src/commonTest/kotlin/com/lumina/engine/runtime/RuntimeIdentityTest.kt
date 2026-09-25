@@ -2,9 +2,9 @@ package com.lumina.engine.runtime
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RuntimeIdentityTest {
@@ -84,7 +84,9 @@ class RuntimeIdentityTest {
 
     @Test
     fun identityLimitsAreEnforced() {
-        val tooLong = """{"schema_version":1,"source_revision":"${"x".repeat(RuntimeIdentityContract.MAX_SOURCE_REVISION_LENGTH + 1)}","build_id":"build-1","abi_id":"abi-v1"}"""
+        val tooLong = """{"schema_version":1,"source_revision":"${"x".repeat(
+            RuntimeIdentityContract.MAX_SOURCE_REVISION_LENGTH + 1,
+        )}","build_id":"build-1","abi_id":"abi-v1"}"""
 
         val result = assertIs<RuntimeIdentityParseResult.Invalid>(RuntimeIdentityContract.parse(tooLong))
         assertEquals(RuntimeIdentityMismatchReason.MALFORMED_IDENTITY, result.reason)

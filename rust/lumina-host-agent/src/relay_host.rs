@@ -62,6 +62,23 @@ const DROP_COOLDOWN: Duration = Duration::from_secs(60);
 /// default so there is a single source of truth.
 pub const DEFAULT_MAX_VIEWERS: usize = 5;
 
+/// Outcome of one relay viewer task, reported to the poll loop when it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewerOutcome {
+    /// The WebRTC + E2EE handshake completed and the viewer was served.
+    Handshaked,
+    /// The task ended before the handshake completed (connect or handshake
+    /// failure, or a panic). The relay keeps listing such session ids, so
+    /// they are denied permanently instead of respawning forever.
+    ConnectFailed,
+}
+
+/// Live signal from a viewer task to the poll loop: the handshake completed,
+/// so the session now occupies one `max_viewers` slot.
+enum ViewerSignal {
+    Handshaked,
+}
+
 /// Spawn the relay poll loop that fans one shared encoder out to many viewers.
 ///
 /// Each pending session becomes its own tokio task with an independent WebRTC
@@ -69,7 +86,8 @@ pub const DEFAULT_MAX_VIEWERS: usize = 5;
 /// There is **no per-viewer re-encoding**: every viewer receives the same
 /// encoded stream, each re-encrypted under its own nonce counter.
 ///
-/// `max_viewers` caps concurrent viewer tasks; `0` disables fan-out entirely.
+/// `max_viewers` caps concurrent *handshaked* viewers (`0` disables fan-out
+/// entirely); sessions still connecting do not starve later pending entries.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_relay_poll(
     relay_url: String,
@@ -90,10 +108,21 @@ pub fn spawn_relay_poll(
             .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        // session_id -> live viewer forwarding task.
-        let mut active: HashMap<String, JoinHandle<()>> = HashMap::new();
+        // session_id -> live viewer forwarding task (connecting or connected).
+        let mut active: HashMap<String, JoinHandle<ViewerOutcome>> = HashMap::new();
         // session_id -> when it was last dropped (cooldown denylist).
         let mut dropped: HashMap<String, Instant> = HashMap::new();
+        // Session ids that ended in a connect failure: never respawned. The
+        // relay keeps serving stale pending rows for dead peers; without a
+        // permanent denylist the poll loop resurrects them every cooldown.
+        let mut denied: HashSet<String> = HashSet::new();
+        // Session ids whose handshake completed and whose task is still live.
+        // Only these occupy `max_viewers` slots — a session stuck connecting
+        // or one that already failed must not starve real viewers.
+        let mut handshaked: HashSet<String> = HashSet::new();
+        // Live handshake notifications from viewer tasks.
+        let (signals_tx, mut signals_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, ViewerSignal)>();
         // MOQ/QUIC session ids already logged (no WebRTC fan-out for these).
         let mut logged_passthrough: HashSet<String> = HashSet::new();
 
@@ -106,12 +135,36 @@ pub fn spawn_relay_poll(
                 .collect();
             for sid in finished {
                 if let Some(handle) = active.remove(&sid) {
-                    handle.abort();
+                    match handle.await {
+                        Ok(ViewerOutcome::Handshaked) => {
+                            handshaked.remove(&sid);
+                            dropped.insert(sid.clone(), Instant::now());
+                        }
+                        outcome => {
+                            // Connect/handshake failure (or a panic): the
+                            // session id is burned for the lifetime of this
+                            // host so a dead relay row cannot respawn it.
+                            handshaked.remove(&sid);
+                            denied.insert(sid.clone());
+                            if let Ok(outcome) = outcome {
+                                warn!("relay session {sid} ended before handshake ({outcome:?}) — denylisted");
+                            } else {
+                                warn!("relay session {sid} viewer task panicked — denylisted");
+                            }
+                        }
+                    }
                 }
                 logged_passthrough.remove(&sid);
-                dropped.insert(sid, Instant::now());
             }
             dropped.retain(|_, when| when.elapsed() < DROP_COOLDOWN);
+            // Fold in handshake notifications that arrived mid-poll.
+            while let Ok((sid, signal)) = signals_rx.try_recv() {
+                match signal {
+                    ViewerSignal::Handshaked => {
+                        handshaked.insert(sid);
+                    }
+                }
+            }
 
             let url = format!(
                 "{}/v1/devices/pending?deviceId={device_id}&all=true",
@@ -122,14 +175,20 @@ pub fn spawn_relay_poll(
                     if let Ok(pending) = response.json::<PendingSessions>().await {
                         for session in pending.sessions {
                             let sid = session.session_id.clone();
-                            if active.contains_key(&sid) || dropped.contains_key(&sid) {
+                            if active.contains_key(&sid)
+                                || dropped.contains_key(&sid)
+                                || denied.contains(&sid)
+                            {
                                 continue;
                             }
-                            if active.len() >= max_viewers {
+                            if handshaked.len() >= max_viewers {
                                 warn!(
                                     "relay max_viewers ({max_viewers}) reached; deferring session {sid}"
                                 );
-                                break;
+                                // Keep scanning: later pending entries (e.g.
+                                // QUIC/MoQ pass-through logging) must not be
+                                // starved by an earlier deferred session.
+                                continue;
                             }
                             let transport = session.agreed_transport.to_uppercase();
                             // QUIC/MoQ viewers are served directly off --bind, not
@@ -151,6 +210,7 @@ pub fn spawn_relay_poll(
                                 display_index.clone(),
                                 e2ee_credential.clone(),
                                 permissions,
+                                signals_tx.clone(),
                             ));
                             active.insert(sid, handle);
                         }
@@ -176,7 +236,8 @@ async fn run_viewer_session(
     display_index: Arc<AtomicUsize>,
     e2ee_credential: Vec<u8>,
     permissions: HostPermissions,
-) {
+    signals: tokio::sync::mpsc::UnboundedSender<(String, ViewerSignal)>,
+) -> ViewerOutcome {
     let session_id = pending.session_id.clone();
     let stun_url = ice_servers_json(&pending.ice_servers);
     let connection = match WebRtcConnection::connect_host(WebRtcConfig {
@@ -190,7 +251,7 @@ async fn run_viewer_session(
         Ok(connection) => connection,
         Err(error) => {
             warn!("relay WebRTC host connect failed for session {session_id}: {error}");
-            return;
+            return ViewerOutcome::ConnectFailed;
         }
     };
     info!("relay WebRTC host connected for session {session_id}");
@@ -213,11 +274,14 @@ async fn run_viewer_session(
         {
             Ok(secret) => {
                 info!("relay session {session_id}: browser/native FS ECDHE video key");
+                // Occupies a max_viewers slot from here on; the poll loop
+                // releases it when this task is reaped.
+                let _ = signals.send((session_id.clone(), ViewerSignal::Handshaked));
                 secret.key(lumina_crypto::LABEL_VIDEO_S2C)
             }
             Err(error) => {
                 warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");
-                return;
+                return ViewerOutcome::ConnectFailed;
             }
         };
 
@@ -247,7 +311,7 @@ async fn run_viewer_session(
         // Keep the authenticated control channel alive for an explicitly
         // non-viewing device, but never publish media to it.
         let _ = control_task.await;
-        return;
+        return ViewerOutcome::Handshaked;
     }
     let mut video_rx = packet_tx.subscribe();
     let mut encryptor = Encryptor::new(&video_key);
@@ -309,4 +373,5 @@ async fn run_viewer_session(
     }
 
     control_task.abort();
+    ViewerOutcome::Handshaked
 }

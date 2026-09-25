@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.LuminaChip
-import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +34,8 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionActionKind
 import com.lumina.engine.protocol.DesktopCompanionOperation
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.ui.components.LuminaChip
+import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaHapticType
@@ -339,7 +339,13 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
     "focus_right" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowRight
     "focus_up" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowUp
     "focus_down" -> com.lumina.ui.components.home.OmarchyHomeIcons.ArrowDown
-    else -> if (favorite.source == CompanionFavoriteSource.MENU) com.lumina.ui.components.home.OmarchyHomeIcons.Apps else com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard
+    else -> if (favorite.source ==
+        CompanionFavoriteSource.MENU
+    ) {
+        com.lumina.ui.components.home.OmarchyHomeIcons.Apps
+    } else {
+        com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

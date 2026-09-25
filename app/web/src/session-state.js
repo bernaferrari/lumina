@@ -16,6 +16,8 @@ export function createDefaultTransportState() {
     socket: null,
     webrtc: null,
     transport: "gateway",
+    /** How the relay session was obtained: "relay" (device+password) or "wormhole" (one-time code). */
+    connectMode: null,
     watchOnly: false,
     connected: false,
     lastWsUrl: null,

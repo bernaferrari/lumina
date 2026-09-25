@@ -20,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +44,11 @@ import com.lumina.ui.components.WhiteboardOverlay
 import com.lumina.ui.components.session.SessionAuthDialogs
 import com.lumina.ui.components.session.SessionBottomBar
 import com.lumina.ui.components.session.SessionChatSheet
-import com.lumina.ui.components.session.SessionConnectionStage
 import com.lumina.ui.components.session.SessionConnectDialog
+import com.lumina.ui.components.session.SessionConnectionStage
 import com.lumina.ui.components.session.SessionControlDeck
 import com.lumina.ui.components.session.SessionErrorOverlay
+import com.lumina.ui.components.session.SessionFloatingToolbar
 import com.lumina.ui.components.session.SessionPermissionDialog
 import com.lumina.ui.components.session.SessionQueueIndicator
 import com.lumina.ui.components.session.SessionTopOverlay
@@ -61,6 +63,7 @@ import com.lumina.ui.platform.FILE_STAGING_FAILED
 import com.lumina.ui.platform.ObserveSessionPictureInPicture
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.luminaSafeDrawingPadding
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.rememberFilePickerLauncher
 import com.lumina.ui.platform.rememberImagePickerLauncher
 import com.lumina.ui.platform.rememberSessionFileDropModifier
@@ -74,10 +77,9 @@ import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.validUndo
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
-import com.lumina.ui.components.session.SessionFloatingToolbar
-import com.lumina.ui.platform.prefersOnScreenKeyboard
 
 /**
  * Session screen — composition root. Assembles the video region, top status
@@ -145,6 +147,7 @@ fun SessionScreen(
     }
     val windowHost = rememberSessionWindowHost()
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val pickFile =
         rememberFilePickerLauncher { path ->
@@ -271,7 +274,13 @@ fun SessionScreen(
             when (effect) {
                 is com.lumina.ui.viewmodel.SessionSideEffect.Disconnected -> onDisconnect()
                 is com.lumina.ui.viewmodel.SessionSideEffect.ShowToast -> {
-                    snackbarHostState.showSnackbar(effect.message)
+                    // Show on a child coroutine so the collector keeps draining
+                    // side effects while the snackbar is on screen; a pending
+                    // snackbar is dismissed first so the newest message wins.
+                    snackbarScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(effect.message)
+                    }
                 }
             }
         }
@@ -323,198 +332,200 @@ fun SessionScreen(
     }
 
     HostThemed(state.companionSnapshot?.theme.takeIf { config.app.matchHostTheme }) {
-    LuminaAmbientBackground {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = if (state.companionMode) companionBackground else MaterialTheme.colorScheme.background,
-        ) { padding ->
-            HotCornerOverlay(
-                enabled = config.features.hotCorners,
-                onAction = { action ->
-                    when (action) {
-                        HotCornerAction.TOGGLE_TOOLBAR -> viewModel.toggleToolbar()
-                        HotCornerAction.TOGGLE_CURTAIN -> viewModel.toggleCurtainMode()
-                        HotCornerAction.TOGGLE_WATCH_ONLY -> viewModel.toggleWatchOnlyMode()
-                        HotCornerAction.DISCONNECT -> viewModel.disconnect()
-                    }
-                },
-            ) {
-                Box(
-                    modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .then(sessionFileDropModifier),
-                ) {
-                    val desktopViewport = Modifier.fillMaxSize().padding(
-                        top = headerHeight,
-                        bottom = controlsHeight,
-                    )
-                    if (!state.companionMode) {
-                        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
-                            SessionVideoRegion(
-                                state = state,
-                                viewModel = viewModel,
-                                modifier = desktopViewport,
-                            )
-                        } else if (state.connectionStatus != ConnectionStatus.ERROR) {
-                            SessionConnectionStage(
-                                status = state.connectionStatus,
-                                awaitingAuthentication =
-                                state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
-                                onCancel = { viewModel.disconnect() },
-                                modifier = Modifier.fillMaxSize().padding(top = 80.dp),
-                            )
+        LuminaAmbientBackground {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                containerColor = if (state.companionMode) companionBackground else MaterialTheme.colorScheme.background,
+            ) { padding ->
+                HotCornerOverlay(
+                    enabled = config.features.hotCorners,
+                    onAction = { action ->
+                        when (action) {
+                            HotCornerAction.TOGGLE_TOOLBAR -> viewModel.toggleToolbar()
+                            HotCornerAction.TOGGLE_CURTAIN -> viewModel.toggleCurtainMode()
+                            HotCornerAction.TOGGLE_WATCH_ONLY -> viewModel.toggleWatchOnlyMode()
+                            HotCornerAction.DISCONNECT -> viewModel.disconnect()
                         }
-                    }
-
-                    SessionControlDeck(
-                        visible = state.companionDeckVisible,
-                        videoOnly = state.sunshineOnly,
-                        fullScreen = state.companionMode,
-                        hostName = sessionTitle,
-                        favorites = state.companionFavorites,
-                        deckLayout = state.companionDeckLayout,
-                        onToggleFavorite = { viewModel.toggleCompanionFavorite(it) },
-                        onMoveFavorite = { key, delta -> viewModel.moveCompanionFavorite(key, delta) },
-                        onDeckLayoutChange = { viewModel.setCompanionDeckLayout(it) },
-                        snapshot = state.companionSnapshot,
-                        loading = state.companionLoading,
-                        errorMessage = state.companionErrorMessage,
-                        watchOnly = state.watchOnlyMode,
-                        onRefresh = { viewModel.refreshDesktopCompanion() },
-                        onReconnect = { viewModel.retryConnect() },
-                        onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
-                        onInvokeAction = { viewModel.invokeDesktopAction(it) },
-                        onPreview = { viewModel.requestCompanionPreview() },
-                        preview = state.companionPreview,
-                        previewLoading = state.companionPreviewLoading,
-                        previewError = state.companionPreviewError,
-                        sunshineController = viewModel.sunshineStreamController,
-                        sunshineState = sunshineState,
-                        sunshineIdentityAvailable = state.sunshineIdentityAvailable,
-                        sunshinePairing = state.sunshinePairing,
-                        sunshinePairingPin = state.sunshinePairingPin,
-                        sunshineHost = state.resolvedEndpoint,
-                        sunshineError = state.sunshineErrorMessage,
-                        sunshineVideoEnabled = state.sunshineVideoEnabled,
-                        onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
-                        onProbeSunshine = { viewModel.probeSunshine() },
-                        onBeginSunshinePairing = { viewModel.beginSunshinePairing() },
-                        onCancelSunshinePairing = { viewModel.cancelSunshinePairing() },
-                        onStartSunshine = { viewModel.startSunshineStream() },
-                        onStopSunshine = { viewModel.stopSunshineStream() },
-                        onScreenshot = { copy -> viewModel.takeSunshineScreenshot(copy) },
-                        screenshotBusy = state.screenshotBusy,
-                        onSendImage = pickImage,
-                        fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
-                            SessionPermissionPolicy.checkFileTransfer(
-                                state.permissions,
-                            ) is com.lumina.domain.security.PermissionDecision.Allow,
-                        fileTransferUnavailableReason = sessionControlUnavailableReason(
-                            state.connectionStatus == ConnectionStatus.CONNECTED,
-                            SessionPermissionPolicy.checkFileTransfer(state.permissions),
-                        ),
-                        actionStatus = state.companionFeedback?.message,
-                        canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
-                        onUndo = { viewModel.undoDesktopMove() },
-                        diagnosticReport = diagnosticReport,
-                        diagnosticsAdvanced = config.features.developerMode,
-                        onDiagnosticRetry = diagnosticRetry,
-                        onDiagnosticReconnect = { viewModel.retryConnect() },
+                    },
+                ) {
+                    Box(
                         modifier =
-                        if (state.companionMode) {
-                            Modifier
-                                .align(Alignment.Center)
-                                .fillMaxWidth()
-                        } else {
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .luminaSafeDrawingPadding()
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                        },
-                    )
+                        Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .then(sessionFileDropModifier),
+                    ) {
+                        val desktopViewport = Modifier.fillMaxSize().padding(
+                            top = headerHeight,
+                            bottom = controlsHeight,
+                        )
+                        if (!state.companionMode) {
+                            if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+                                SessionVideoRegion(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    modifier = desktopViewport,
+                                )
+                            } else if (state.connectionStatus != ConnectionStatus.ERROR) {
+                                SessionConnectionStage(
+                                    status = state.connectionStatus,
+                                    awaitingAuthentication =
+                                    state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
+                                    onCancel = { viewModel.disconnect() },
+                                    modifier = Modifier.fillMaxSize().padding(top = 80.dp),
+                                )
+                            }
+                        }
 
-                    WhiteboardOverlay(
-                        active = state.annotationMode,
-                        onSendPaths = { json -> viewModel.sendWhiteboard(json) },
-                        modifier = if (state.companionMode) Modifier.fillMaxSize() else desktopViewport,
-                    )
-
-                    if (!state.companionMode) {
-                        SessionTopOverlay(
-                            state = state,
-                            config = config,
-                            viewModel = viewModel,
-                            sessionTitle = sessionTitle,
-                            pathLabel = pathLabel,
+                        SessionControlDeck(
+                            visible = state.companionDeckVisible,
+                            videoOnly = state.sunshineOnly,
+                            onSubmitSunshinePin = { user, password -> viewModel.submitSunshinePin(user, password) },
+                            fullScreen = state.companionMode,
+                            hostName = sessionTitle,
+                            favorites = state.companionFavorites,
+                            deckLayout = state.companionDeckLayout,
+                            onToggleFavorite = { viewModel.toggleCompanionFavorite(it) },
+                            onMoveFavorite = { key, delta -> viewModel.moveCompanionFavorite(key, delta) },
+                            onDeckLayoutChange = { viewModel.setCompanionDeckLayout(it) },
+                            snapshot = state.companionSnapshot,
+                            loading = state.companionLoading,
+                            errorMessage = state.companionErrorMessage,
+                            watchOnly = state.watchOnlyMode,
+                            onRefresh = { viewModel.refreshDesktopCompanion() },
+                            onReconnect = { viewModel.retryConnect() },
+                            onDisconnect = { viewModel.disconnect() },
+                            onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
+                            onInvokeAction = { viewModel.invokeDesktopAction(it) },
+                            onPreview = { viewModel.requestCompanionPreview() },
+                            preview = state.companionPreview,
+                            previewLoading = state.companionPreviewLoading,
+                            previewError = state.companionPreviewError,
+                            sunshineController = viewModel.sunshineStreamController,
+                            sunshineState = sunshineState,
+                            sunshineIdentityAvailable = state.sunshineIdentityAvailable,
+                            sunshinePairing = state.sunshinePairing,
+                            sunshinePairingPin = state.sunshinePairingPin,
+                            sunshineHost = state.resolvedEndpoint,
+                            sunshineError = state.sunshineErrorMessage,
+                            sunshineVideoEnabled = state.sunshineVideoEnabled,
+                            onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
+                            onProbeSunshine = { viewModel.probeSunshine() },
+                            onBeginSunshinePairing = { viewModel.beginSunshinePairing() },
+                            onCancelSunshinePairing = { viewModel.cancelSunshinePairing() },
+                            onStartSunshine = { viewModel.startSunshineStream() },
+                            onStopSunshine = { viewModel.stopSunshineStream() },
+                            onScreenshot = { copy -> viewModel.takeSunshineScreenshot(copy) },
+                            screenshotBusy = state.screenshotBusy,
+                            onSendImage = pickImage,
+                            fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
+                                SessionPermissionPolicy.checkFileTransfer(
+                                    state.permissions,
+                                ) is com.lumina.domain.security.PermissionDecision.Allow,
+                            fileTransferUnavailableReason = sessionControlUnavailableReason(
+                                state.connectionStatus == ConnectionStatus.CONNECTED,
+                                SessionPermissionPolicy.checkFileTransfer(state.permissions),
+                            ),
+                            actionStatus = state.companionFeedback?.message,
+                            canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
+                            onUndo = { viewModel.undoDesktopMove() },
                             diagnosticReport = diagnosticReport,
+                            diagnosticsAdvanced = config.features.developerMode,
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
-                            // Desktop: session tools live in the header; touch devices use the bottom dock.
-                            headerTools = if (!prefersOnScreenKeyboard) {
-                                {
-                                    SessionFloatingToolbar(
-                                        state = state,
-                                        viewModel = viewModel,
-                                        pickFile = pickFile,
-                                        developerMode = config.features.developerMode,
-                                        placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
-                                    )
-                                }
+                            modifier =
+                            if (state.companionMode) {
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .fillMaxWidth()
                             } else {
-                                null
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .luminaSafeDrawingPadding()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                             },
+                        )
+
+                        WhiteboardOverlay(
+                            active = state.annotationMode,
+                            onSendPaths = { json -> viewModel.sendWhiteboard(json) },
+                            modifier = if (state.companionMode) Modifier.fillMaxSize() else desktopViewport,
+                        )
+
+                        if (!state.companionMode) {
+                            SessionTopOverlay(
+                                state = state,
+                                config = config,
+                                viewModel = viewModel,
+                                sessionTitle = sessionTitle,
+                                pathLabel = pathLabel,
+                                diagnosticReport = diagnosticReport,
+                                onDiagnosticRetry = diagnosticRetry,
+                                onDiagnosticReconnect = { viewModel.retryConnect() },
+                                // Desktop: session tools live in the header; touch devices use the bottom dock.
+                                headerTools = if (!prefersOnScreenKeyboard) {
+                                    {
+                                        SessionFloatingToolbar(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            pickFile = pickFile,
+                                            developerMode = config.features.developerMode,
+                                            placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                modifier =
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }
+                                    .luminaSafeDrawingPadding(),
+                            )
+                        }
+
+                        SessionQueueIndicator(
+                            position = state.queuePosition,
                             modifier =
                             Modifier
                                 .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }
-                                .luminaSafeDrawingPadding(),
-                        )
-                    }
-
-                    SessionQueueIndicator(
-                        position = state.queuePosition,
-                        modifier =
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .luminaSafeDrawingPadding()
-                            .padding(top = 56.dp),
-                    )
-
-                    if (!state.companionMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
-                        SessionBottomBar(
-                            state = state,
-                            viewModel = viewModel,
-                            pickFile = pickFile,
-                            developerMode = config.features.developerMode,
-                            showDock = prefersOnScreenKeyboard,
-                            modifier =
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
                                 .luminaSafeDrawingPadding()
-                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                                .padding(top = 56.dp),
                         )
-                    }
 
-                    AnimatedVisibility(
-                        visible = state.connectionStatus == ConnectionStatus.ERROR,
-                        enter = fadeIn(effectsSpec),
-                        exit = fadeOut(effectsSpec),
-                        modifier = Modifier.align(Alignment.Center),
-                    ) {
-                        SessionErrorOverlay(
-                            message = state.errorMessage ?: stringResource(Res.string.session_something_wrong),
-                            onRetry = { viewModel.retryConnect() },
-                            onLeave = { viewModel.disconnect() },
-                        )
+                        if (!state.companionMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
+                            SessionBottomBar(
+                                state = state,
+                                viewModel = viewModel,
+                                pickFile = pickFile,
+                                developerMode = config.features.developerMode,
+                                showDock = prefersOnScreenKeyboard,
+                                modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+                                    .luminaSafeDrawingPadding()
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = state.connectionStatus == ConnectionStatus.ERROR,
+                            enter = fadeIn(effectsSpec),
+                            exit = fadeOut(effectsSpec),
+                            modifier = Modifier.align(Alignment.Center),
+                        ) {
+                            SessionErrorOverlay(
+                                message = state.errorMessage ?: stringResource(Res.string.session_something_wrong),
+                                onRetry = { viewModel.retryConnect() },
+                                onLeave = { viewModel.disconnect() },
+                            )
+                        }
                     }
                 }
             }
         }
-    }
     }
 }
 

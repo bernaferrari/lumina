@@ -13,15 +13,15 @@ import com.lumina.domain.model.Capability
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.HostPresence
-import com.lumina.domain.model.toHostRouteKind
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.SessionRole
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.iceServersFromConfig
+import com.lumina.domain.model.toHostRouteKind
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.DeviceTrustRepository
-import com.lumina.domain.security.TrustedHostPolicy
 import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.TrustedHostPolicy
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import org.koin.core.annotation.Factory
 
@@ -153,8 +153,10 @@ class ConnectToHostUseCase(
                     ?: pairingCredential?.takeIf { it.isNotBlank() }
                     ?: if (resolved.path == ConnectivityPath.RELAY) {
                         config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-                    ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
-                    } else null
+                            ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
             } else {
                 null
             },

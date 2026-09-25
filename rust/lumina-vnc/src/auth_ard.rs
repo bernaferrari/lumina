@@ -15,6 +15,9 @@ const DH_PRIME: [u8; 16] = [
     0xd4, 0x1c, 0xb4, 0x0e, 0x93, 0xbd, 0x0e, 0xb8, 0x46, 0xec, 0x9e, 0x59, 0x09, 0x70, 0x8d, 0x31,
 ];
 
+/// Upper bound for the server-provided failure reason before allocating.
+const MAX_REASON_BYTES: usize = 64 * 1024 * 1024;
+
 /// macOS Screen Sharing / Apple Remote Desktop authentication (RFB security type 30).
 pub fn authenticate_ard(
     stream: &mut (impl Read + Write),
@@ -107,6 +110,11 @@ fn read_ard_reason(stream: &mut impl Read) -> Result<String> {
     if length == 0 {
         return Ok("unknown".to_string());
     }
+    if length > MAX_REASON_BYTES {
+        return Err(LuminaError::Other(format!(
+            "ARD reason length {length} exceeds limit"
+        )));
+    }
     let mut bytes = vec![0u8; length];
     stream
         .read_exact(&mut bytes)
@@ -138,7 +146,112 @@ fn mod_pow_u128(base: u128, exponent: u128) -> u128 {
 }
 
 fn mul_mod(a: u128, b: u128, modulus: u128) -> u128 {
-    ((a % modulus) * (b % modulus)) % modulus
+    debug_assert!(modulus > 1);
+    let mut product = mul_wide(a % modulus, b % modulus);
+    rem_in_place(&mut product, modulus);
+    debug_assert!(product[2] == 0 && product[3] == 0, "result fits in 128 bits");
+    product[0] as u128 | ((product[1] as u128) << 64)
+}
+
+/// Full 256-bit product of two 128-bit values as little-endian u64 limbs.
+/// Every partial product fits in a u128, so nothing can overflow.
+fn mul_wide(a: u128, b: u128) -> [u64; 4] {
+    let a0 = a as u64;
+    let a1 = (a >> 64) as u64;
+    let b0 = b as u64;
+    let b1 = (b >> 64) as u64;
+
+    let mut limbs = [0u64; 4];
+    let low = a0 as u128 * b0 as u128;
+    limbs[0] = low as u64;
+    limbs[1] = (low >> 64) as u64;
+    add_shifted(&mut limbs, a0 as u128 * b1 as u128, 1);
+    add_shifted(&mut limbs, a1 as u128 * b0 as u128, 1);
+    add_shifted(&mut limbs, a1 as u128 * b1 as u128, 2);
+    limbs
+}
+
+/// Adds `value << (64 * shift)` into a 256-bit little-endian limb array.
+fn add_shifted(limbs: &mut [u64; 4], value: u128, shift: usize) {
+    let mut carry = value;
+    for limb in limbs.iter_mut().skip(shift) {
+        if carry == 0 {
+            return;
+        }
+        let sum = *limb as u128 + (carry & u64::MAX as u128);
+        *limb = sum as u64;
+        carry = (carry >> 64) + (sum >> 64);
+    }
+    debug_assert!(carry == 0, "product fits in 256 bits");
+}
+
+/// Reduces `value` modulo `modulus` in place by repeated subtraction of
+/// shifted multiples (binary long division). The DH prime's top bit is set,
+/// so only ~128 shifted multiples ever need to be considered.
+fn rem_in_place(value: &mut [u64; 4], modulus: u128) {
+    let bit_length = 128 - modulus.leading_zeros() as usize;
+    let mut shifts = 256 - bit_length; // the modulus' top bit lands on bit 255
+    let mut subtrahend = [modulus as u64, (modulus >> 64) as u64, 0, 0];
+    shl_limbs(&mut subtrahend, shifts as u32);
+    loop {
+        if limbs_ge(value, &subtrahend) {
+            limbs_sub(value, &subtrahend);
+        }
+        if shifts == 0 {
+            return;
+        }
+        shr_limbs(&mut subtrahend, 1);
+        shifts -= 1;
+    }
+}
+
+fn limbs_ge(a: &[u64; 4], b: &[u64; 4]) -> bool {
+    for index in (0..4).rev() {
+        if a[index] != b[index] {
+            return a[index] > b[index];
+        }
+    }
+    true
+}
+
+fn limbs_sub(a: &mut [u64; 4], b: &[u64; 4]) {
+    let mut borrow = 0u64;
+    for index in 0..4 {
+        let (difference, underflow) = a[index].overflowing_sub(b[index]);
+        let (difference, borrow_underflow) = difference.overflowing_sub(borrow);
+        a[index] = difference;
+        borrow = (underflow as u64) | (borrow_underflow as u64);
+    }
+}
+
+fn shl_limbs(limbs: &mut [u64; 4], bits: u32) {
+    debug_assert!(bits < 256);
+    let words = (bits / 64) as usize;
+    if words > 0 {
+        limbs.copy_within(..4 - words, words);
+        for limb in limbs.iter_mut().take(words) {
+            *limb = 0;
+        }
+    }
+    let bits = bits % 64;
+    if bits > 0 {
+        let mut carry = 0u64;
+        for limb in limbs.iter_mut() {
+            let next = *limb >> (64 - bits);
+            *limb = (*limb << bits) | carry;
+            carry = next;
+        }
+    }
+}
+
+fn shr_limbs(limbs: &mut [u64; 4], bits: u32) {
+    debug_assert!(bits < 64);
+    let mut carry = 0u64;
+    for limb in limbs.iter_mut().rev() {
+        let next = *limb << (64 - bits);
+        *limb = (*limb >> bits) | carry;
+        carry = next;
+    }
 }
 
 fn bytes_to_be_u128(bytes: &[u8]) -> u128 {
@@ -155,4 +268,71 @@ fn u128_to_be_bytes(value: u128) -> [u8; 16] {
         *byte = (value >> (8 * (15 - index))) as u8;
     }
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prime() -> u128 {
+        bytes_to_be_u128(&DH_PRIME)
+    }
+
+    #[test]
+    fn mul_mod_matches_native_when_product_fits() {
+        // Full products below 2^128 can be checked against native `%`.
+        let cases = [
+            (0u128, 0u128),
+            (1, 1),
+            (12345, 6789),
+            (u32::MAX as u128, u32::MAX as u128),
+            ((1u128 << 63) - 1, (1u128 << 63) + 1),
+            (u64::MAX as u128 - 2, u64::MAX as u128 - 5),
+        ];
+        for (a, b) in cases {
+            assert_eq!(mul_mod(a, b, prime()), a * b % prime(), "a={a}, b={b}");
+        }
+    }
+
+    #[test]
+    fn mul_mod_commutative_and_reduced_for_full_size_operands() {
+        // (p-1)(p-2) = p^2 - 3p + 2 == 2 (mod p).
+        assert_eq!(mul_mod(prime() - 1, prime() - 2, prime()), 2);
+        assert_eq!(mul_mod(prime() - 1, prime() - 1, prime()), 1);
+        let a = prime() - 3;
+        let b = prime() - 7;
+        assert_eq!(mul_mod(a, b, prime()), mul_mod(b, a, prime()));
+        assert!(mul_mod(a, b, prime()) < prime());
+    }
+
+    #[test]
+    fn mod_pow_small_exact() {
+        assert_eq!(mod_pow_u128(5, 3), 125);
+        assert_eq!(mod_pow_u128(7, 0), 1);
+        assert_eq!(mod_pow_u128(0, 0), 1);
+    }
+
+    #[test]
+    fn mod_pow_matches_reference_vectors() {
+        // Reference values computed independently:
+        //   pow(g, e, 0xd41cb40e93bd0eb846ec9e5909708d31)
+        let private = 0x0102030405060708_090a0b0c0d0e0f10u128;
+        let public = mod_pow_u128(2, private);
+        assert_eq!(public, 0x5a8b5a9f9547e5cd_a1c45989fb508883u128);
+        assert!(public < prime());
+        let a = 0x9e3779b97f4a7c15_f39cc0605cedc834u128;
+        assert_eq!(mod_pow_u128(2, a), 0x885c51d221dbd2b4_5c9fe8c55bc8bd90u128);
+    }
+
+    #[test]
+    fn diffie_hellman_exponentiation_commutes() {
+        // g^(a*b) == g^(b*a) (mod prime), checked as (g^a)^b == (g^b)^a.
+        let a = 0x9e3779b97f4a7c15_f39cc0605cedc834u128;
+        let b = 0x8f1c3a5d7e9b0f2a_4c6d8e0f1a2b3c4du128;
+        let left = mod_pow_u128(mod_pow_u128(2, a), b);
+        let right = mod_pow_u128(mod_pow_u128(2, b), a);
+        assert_eq!(left, right);
+        assert_eq!(left, 0x54da6194b4000064_c3d6a9b89cca7174u128);
+        assert!(left < prime());
+    }
 }

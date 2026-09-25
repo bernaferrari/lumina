@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ironrdp::cliprdr::CliprdrClient;
 use ironrdp::connector::{self, ClientConnector, ConnectionResult, Credentials};
@@ -68,6 +68,13 @@ pub struct RdpClient {
     peer_fingerprint: Option<String>,
 }
 
+/// Maximum time a blocking drain keeps consuming a continuously busy stream
+/// before returning.
+const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
+/// Session read pacing: short `SO_RCVTIMEO` so update drains return promptly
+/// when the server is quiet (connect-phase reads use a long blocking timeout).
+const SESSION_READ_PACING: Duration = Duration::from_millis(50);
+
 impl RdpClient {
     pub fn connect(options: &RdpConnectOptions) -> Result<Self> {
         let connector_config = build_config(options)?;
@@ -105,7 +112,8 @@ impl RdpClient {
             selected_display: 0,
             peer_fingerprint: Some(peer_fingerprint),
         };
-        client.drain_updates(false)?;
+        client.use_poll_paced_reads()?;
+        client.drain_updates()?;
 
         client.query_displays()?;
         Ok(client)
@@ -127,7 +135,7 @@ impl RdpClient {
             {
                 break;
             }
-            self.drain_updates(false)?;
+            self.drain_updates()?;
         }
 
         let control_state = self
@@ -181,7 +189,7 @@ impl RdpClient {
     }
 
     pub fn poll_updates(&mut self) -> Result<bool> {
-        self.drain_updates(true)
+        self.drain_updates()
     }
 
     pub fn take_remote_clipboard_text(&mut self) -> Option<String> {
@@ -344,12 +352,30 @@ impl RdpClient {
         Ok(())
     }
 
-    fn drain_updates(&mut self, non_blocking: bool) -> Result<bool> {
+    /// Switches the session socket from connect-phase blocking reads to short
+    /// paced reads, so update drains return when the server is quiet while
+    /// writes stay blocking under their write timeout.
+    fn use_poll_paced_reads(&mut self) -> Result<()> {
+        self.framed
+            .get_inner_mut()
+            .0
+            .sock
+            .set_read_timeout(Some(SESSION_READ_PACING))
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    fn drain_updates(&mut self) -> Result<bool> {
         let mut updated = false;
+        let deadline = Instant::now() + DRAIN_DEADLINE;
         loop {
             let (action, payload) = match self.framed.read_pdu() {
                 Ok(pair) => pair,
-                Err(error) if non_blocking && error.kind() == ErrorKind::WouldBlock => break,
+                // Quiet socket: the pacing read timed out without data.
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    break;
+                }
                 Err(error) => {
                     return Err(LuminaError::Transport(error.to_string()));
                 }
@@ -376,6 +402,9 @@ impl RdpClient {
             }
             self.flush_clipboard_responses()?;
             self.flush_scard_responses()?;
+            if Instant::now() >= deadline {
+                break;
+            }
         }
         self.flush_clipboard_responses()?;
         self.flush_scard_responses()?;
@@ -443,12 +472,13 @@ impl RdpClient {
     }
 
     pub fn send_key_event(&mut self, key_code: u32, pressed: bool) -> Result<()> {
+        let scancode = checked_scancode(key_code)?;
         let flags = if pressed {
             KeyboardFlags::empty()
         } else {
             KeyboardFlags::RELEASE
         };
-        let event = FastPathInputEvent::KeyboardEvent(flags, key_code as u8);
+        let event = FastPathInputEvent::KeyboardEvent(flags, scancode);
         self.send_fast_path(&[event])
     }
 
@@ -523,6 +553,15 @@ fn wheel_units(delta: i32) -> i16 {
     units.clamp(-127, 127) as i16
 }
 
+/// RDP fast-path keyboard events carry an 8-bit scancode; wider codes are
+/// rejected instead of being silently truncated.
+fn checked_scancode(key_code: u32) -> Result<u8> {
+    if key_code > 0xFF {
+        return Err(LuminaError::Other(format!("invalid key code {key_code:#x}")));
+    }
+    Ok(key_code as u8)
+}
+
 fn connect_session(
     config: connector::Config,
     server_name: String,
@@ -536,7 +575,10 @@ fn connect_session(
     debug!(%server_addr, "RDP target resolved");
 
     let tcp_stream = TcpStream::connect(server_addr)?;
-    tcp_stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+    // Connect-phase reads must tolerate WAN round-trips; the session switches
+    // to short poll-paced reads once the connection is active.
+    tcp_stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    tcp_stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let client_addr = tcp_stream.local_addr()?;
 
     let mut framed = Framed::new(tcp_stream);
@@ -572,4 +614,17 @@ fn lookup_addr(hostname: &str, port: u16) -> anyhow::Result<std::net::SocketAddr
         .to_socket_addrs()?
         .next()
         .ok_or_else(|| anyhow::anyhow!("socket address not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_codes_beyond_scancode_range_are_rejected() {
+        assert_eq!(checked_scancode(0x1D).unwrap(), 0x1D);
+        assert_eq!(checked_scancode(0xFF).unwrap(), 0xFF);
+        assert!(checked_scancode(0x100).is_err());
+        assert!(checked_scancode(u32::MAX).is_err());
+    }
 }

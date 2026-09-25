@@ -22,8 +22,11 @@ actual class TailscaleProbe actual constructor() {
     }
 
     private fun detectTailscaleInterface(): Boolean = NetworkInterface.getNetworkInterfaces().toList().any { iface ->
-        iface.isUp && (iface.name.contains("tailscale", true) ||
-            iface.inetAddresses.asSequence().mapNotNull { it.hostAddress }.any(::isTailscaleAddress))
+        iface.isUp &&
+            (
+                iface.name.contains("tailscale", true) ||
+                    iface.inetAddresses.asSequence().mapNotNull { it.hostAddress }.any(::isTailscaleAddress)
+                )
     }
 
     private fun findTailscaleIpv4(): String? = NetworkInterface

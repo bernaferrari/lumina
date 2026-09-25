@@ -379,4 +379,3 @@ internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier
         )
     }
 }
-

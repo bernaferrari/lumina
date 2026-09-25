@@ -682,6 +682,21 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // Anonymous mode (no --device-password/--device-password-file and an
+    // unconfigured trust store) admits any viewer with transport auth only.
+    // That is safe for loopback development binds but must never silently
+    // expose a LAN/WAN listener: refuse to start and say how to fix it.
+    let anonymous = args.device_password.is_none() && device_trust.list().next().is_none();
+    if anonymous && !args.bind.ip().is_loopback() {
+        return Err(anyhow::anyhow!(
+            "refusing to start in anonymous mode on non-loopback bind {}: \
+             pass --device-password <secret> or --device-password-file <path> \
+             (or enroll a viewer with --export-pairing/--pairing-device-id); \
+             loopback binds remain allowed for local development",
+            args.bind
+        ));
+    }
+
     let e2ee_credential = args
         .device_password
         .clone()
@@ -758,12 +773,17 @@ async fn main() -> anyhow::Result<()> {
     };
 
     if let Some(path) = &args.sharing_state {
+        // Write atomically (private temp file in the same directory, then
+        // rename) so a reader that polls state.json never observes a torn
+        // or partially-written snapshot.
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         std::fs::write(
-            path,
+            &tmp,
             serde_json::to_vec(
                 &serde_json::json!({"nearbyReady": _nearby.is_some(), "pid": std::process::id(), "port": quic_server.local_addr()?.port(), "fingerprint": fingerprint}),
             )?,
         )?;
+        std::fs::rename(&tmp, path)?;
     }
 
     let stream_config = Arc::new(StreamRuntimeConfig::new(

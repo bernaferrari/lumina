@@ -40,7 +40,10 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
         DesktopHostTray(
             onOpenApp = { DesktopWindowController.showAndFocus() },
             onQuit = {
-                DesktopHostLauncher.stop()
+                // Synchronous: the process dies with the JVM, so the agent
+                // must be torn down before exitApplication runs or it is
+                // orphaned (the fire-and-forget stop() raced the exit).
+                DesktopHostLauncher.stopSharingAndWait()
                 onQuit()
             },
         )
@@ -51,7 +54,10 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
             if (showTray || hostSharing) {
                 DesktopWindowController.hideToTray()
             } else {
-                DesktopHostLauncher.stop()
+                // Covers close-during-startup too: an in-flight start holds
+                // the sharing mutex, and stopSharingAndWait waits it out and
+                // destroys the freshly launched agent instead of orphaning it.
+                DesktopHostLauncher.stopSharingAndWait()
                 onQuit()
             }
         },

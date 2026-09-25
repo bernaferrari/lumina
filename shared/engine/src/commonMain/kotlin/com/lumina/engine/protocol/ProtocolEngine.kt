@@ -85,8 +85,7 @@ interface ProtocolEngine {
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
 
-    suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
-        unsupportedProtocolOperation("Curtain mode is unavailable for this transport")
+    suspend fun sendCurtain(enabled: Boolean): Result<Unit> = unsupportedProtocolOperation("Curtain mode is unavailable for this transport")
 
     suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
         unsupportedProtocolOperation("Power actions are not available for this transport")
@@ -136,28 +135,35 @@ interface ProtocolOperationFailure {
 }
 
 /** A capability was requested from an adapter that does not implement it. */
-class UnsupportedProtocolOperation(message: String) : UnsupportedOperationException(message), ProtocolOperationFailure {
+class UnsupportedProtocolOperation(message: String) :
+    UnsupportedOperationException(message),
+    ProtocolOperationFailure {
     override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.UNSUPPORTED
 }
 
 /** The peer or local permission policy explicitly rejected the operation. */
-class DeniedProtocolOperation(message: String) : IllegalStateException(message), ProtocolOperationFailure {
+class DeniedProtocolOperation(message: String) :
+    IllegalStateException(message),
+    ProtocolOperationFailure {
     override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.DENIED
 }
 
 /** The operation is implemented, but the adapter is not currently usable. */
-class UnavailableProtocolOperation(message: String) : IllegalStateException(message), ProtocolOperationFailure {
+class UnavailableProtocolOperation(message: String) :
+    IllegalStateException(message),
+    ProtocolOperationFailure {
     override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.UNAVAILABLE
 }
 
 /** The adapter attempted the operation, but the peer or backend reported failure. */
-class FailedProtocolOperation(message: String, cause: Throwable? = null) : IllegalStateException(message, cause), ProtocolOperationFailure {
+class FailedProtocolOperation(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause),
+    ProtocolOperationFailure {
     override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.FAILED
 }
 
 /** Keep unsupported capabilities distinguishable from transport, permission, and timeout errors. */
-internal fun <T> unsupportedProtocolOperation(message: String): Result<T> =
-    Result.failure(UnsupportedProtocolOperation(message))
+internal fun <T> unsupportedProtocolOperation(message: String): Result<T> = Result.failure(UnsupportedProtocolOperation(message))
 
 /**
  * Reject commands before they reach a bridge that may not have an active

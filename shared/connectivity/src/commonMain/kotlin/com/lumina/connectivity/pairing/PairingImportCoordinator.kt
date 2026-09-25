@@ -22,9 +22,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.koin.core.annotation.Singleton
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
-import org.koin.core.annotation.Singleton
 
 data class PairingPreview(
     val name: String,
@@ -88,9 +88,7 @@ interface AddComputerPairingGateway {
 }
 
 @Singleton(binds = [PairingCredentialRepository::class])
-class VaultPairingCredentialRepository(
-    private val credentialVault: CredentialVault,
-) : PairingCredentialRepository {
+class VaultPairingCredentialRepository(private val credentialVault: CredentialVault) : PairingCredentialRepository {
     override suspend fun read(hostId: String): String? = credentialVault.password(hostId)
 
     override suspend fun write(hostId: String, displayName: String, credential: String) {
@@ -103,14 +101,11 @@ class VaultPairingCredentialRepository(
 }
 
 /** Signals that an import failed and at least one compensating operation failed too. */
-class PairingImportRecoveryException(
-    val hostId: String,
-    cause: Throwable,
-    val rollbackFailures: List<Throwable>,
-) : IllegalStateException(
-    "Pairing import for $hostId failed and rollback was incomplete; manual recovery is required",
-    cause,
-) {
+class PairingImportRecoveryException(val hostId: String, cause: Throwable, val rollbackFailures: List<Throwable>) :
+    IllegalStateException(
+        "Pairing import for $hostId failed and rollback was incomplete; manual recovery is required",
+        cause,
+    ) {
     init {
         rollbackFailures.forEach(::addSuppressed)
     }
@@ -126,17 +121,16 @@ class PairingImportCoordinator(
 ) : AddComputerPairingGateway {
     private val importMutex = Mutex()
 
-    override fun previewPairing(raw: String): Result<PairingPreview> =
-        PairingImportParser.parse(raw).map { parsed ->
-            PairingPreview(
-                parsed.name,
-                parsed.address,
-                parsed.fingerprint,
-                parsed.credential != null,
-                parsed.deviceId,
-                parsed.permissions,
-            )
-        }
+    override fun previewPairing(raw: String): Result<PairingPreview> = PairingImportParser.parse(raw).map { parsed ->
+        PairingPreview(
+            parsed.name,
+            parsed.address,
+            parsed.fingerprint,
+            parsed.credential != null,
+            parsed.deviceId,
+            parsed.permissions,
+        )
+    }
 
     /**
      * Persists only after the caller has shown [PairingPreview] and received approval.
@@ -251,77 +245,76 @@ class PairingImportCoordinator(
                 (parsed.hostId to Base64.Default.encode(parsed.certificateDer)),
         ),
         connectivity = config.connectivity.copy(
-            preconnectHosts = (config.connectivity.preconnectHosts
-                .filterNot { it.substringBefore('@') == parsed.hostId } +
-                "${parsed.hostId}@${parsed.address}").distinct(),
+            preconnectHosts = (
+                config.connectivity.preconnectHosts
+                    .filterNot { it.substringBefore('@') == parsed.hostId } +
+                    "${parsed.hostId}@${parsed.address}"
+                ).distinct(),
         ),
     )
 
-    private suspend fun compensate(
-        parsed: ParsedPairing,
-        snapshot: ImportSnapshot,
-        mutations: ImportMutations,
-    ): List<Throwable> = withContext(NonCancellable) {
-        val failures = mutableListOf<Throwable>()
+    private suspend fun compensate(parsed: ParsedPairing, snapshot: ImportSnapshot, mutations: ImportMutations): List<Throwable> =
+        withContext(NonCancellable) {
+            val failures = mutableListOf<Throwable>()
 
-        suspend fun attempt(block: suspend () -> Unit) {
-            try {
-                block()
-            } catch (error: Throwable) {
-                failures += error
-            }
-        }
-
-        // Reverse the write order. Each restore uses the snapshot, not the desired
-        // value, so a repeated import is both idempotent and recoverable. A mutation
-        // is marked before calling its repository because a failed call may have
-        // persisted only part of its change.
-        if (mutations.trust) {
-            attempt {
-                deviceTrustRepository.restore(
-                    snapshot.trust,
-                    snapshot.trustCredential,
-                    parsed.hostId,
-                    parsed.deviceId,
-                )
-            }
-        }
-        if (mutations.profile) {
-            attempt {
-                if (snapshot.profile == null) {
-                    sessionRepository.deleteProfile(profileId(parsed.hostId))
-                } else {
-                    sessionRepository.saveProfile(snapshot.profile)
+            suspend fun attempt(block: suspend () -> Unit) {
+                try {
+                    block()
+                } catch (error: Throwable) {
+                    failures += error
                 }
             }
-        }
-        if (mutations.credential) {
-            attempt {
-                if (snapshot.credential == null) {
-                    credentialRepository.delete(parsed.hostId)
-                } else {
-                    credentialRepository.write(
+
+            // Reverse the write order. Each restore uses the snapshot, not the desired
+            // value, so a repeated import is both idempotent and recoverable. A mutation
+            // is marked before calling its repository because a failed call may have
+            // persisted only part of its change.
+            if (mutations.trust) {
+                attempt {
+                    deviceTrustRepository.restore(
+                        snapshot.trust,
+                        snapshot.trustCredential,
                         parsed.hostId,
-                        snapshot.host?.displayName ?: parsed.name,
-                        snapshot.credential,
+                        parsed.deviceId,
                     )
                 }
             }
-        }
-        if (mutations.config) {
-            attempt { configRepository.updateConfig { snapshot.config } }
-        }
-        if (mutations.host) {
-            attempt {
-                if (snapshot.host == null) {
-                    hostRepository.removeHost(parsed.hostId)
-                } else {
-                    hostRepository.upsertHost(snapshot.host)
+            if (mutations.profile) {
+                attempt {
+                    if (snapshot.profile == null) {
+                        sessionRepository.deleteProfile(profileId(parsed.hostId))
+                    } else {
+                        sessionRepository.saveProfile(snapshot.profile)
+                    }
                 }
             }
+            if (mutations.credential) {
+                attempt {
+                    if (snapshot.credential == null) {
+                        credentialRepository.delete(parsed.hostId)
+                    } else {
+                        credentialRepository.write(
+                            parsed.hostId,
+                            snapshot.host?.displayName ?: parsed.name,
+                            snapshot.credential,
+                        )
+                    }
+                }
+            }
+            if (mutations.config) {
+                attempt { configRepository.updateConfig { snapshot.config } }
+            }
+            if (mutations.host) {
+                attempt {
+                    if (snapshot.host == null) {
+                        hostRepository.removeHost(parsed.hostId)
+                    } else {
+                        hostRepository.upsertHost(snapshot.host)
+                    }
+                }
+            }
+            failures
         }
-        failures
-    }
 
     private fun trustFor(parsed: ParsedPairing, previous: DeviceTrustRecord?): DeviceTrustRecord {
         val timestamp = previous?.createdAtEpochMs ?: 0L
@@ -358,51 +351,60 @@ internal object PairingImportParser {
     @OptIn(ExperimentalEncodingApi::class)
     fun parse(raw: String): Result<ParsedPairing> {
         val result = runCatching {
-        require(raw.length in 1..16_384) { "Pairing link is too large" }
-        val value = raw.trim()
-        require(value.startsWith("lumina://host?", ignoreCase = true)) { "Unsupported pairing link" }
-        val encoded = value.substringAfter('?', missingDelimiterValue = "")
-        require(encoded.startsWith("data=") && encoded.none { it == '&' || it == '#' }) { "Invalid pairing query" }
-        val data = encoded.removePrefix("data=")
-        require(data.isNotEmpty() && data.length <= 12_000 && data.matches(Regex("[A-Za-z0-9_-]+={0,2}"))) { "Invalid pairing payload" }
-        val paddedData = data.padEnd((data.length + 3) / 4 * 4, '=')
-        val jsonBytes = Base64.UrlSafe.decode(paddedData)
-        require(jsonBytes.size <= 9_000) { "Pairing payload is too large" }
-        val payload = Json.decodeFromString<PairingPayload>(jsonBytes.decodeToString())
-        require(payload.version == 1) { "Unsupported pairing version" }
-        val name = payload.name.trim().also { require(it.length in 1..128 && it.none { c -> c.isISOControl() }) }
-        val parsed = parseHostPort(payload.address, 4433) ?: error("Invalid pairing address")
-        require(parsed.host.length <= 255 && parsed.port in 1..65535) { "Invalid pairing endpoint" }
-        require(parsed.host.none { it.isWhitespace() || it in "/\\" }) { "Invalid pairing hostname" }
-        val cert = decodeCertificate(payload.certificate)
-        require(cert.size in 64..16_384 && cert.first() == 0x30.toByte() && CertificateFingerprint.isX509Der(cert)) { "Invalid certificate" }
-        require(!looksLikePrivateKey(cert) && cert.decodeToString().contains("PRIVATE KEY", ignoreCase = true).not()) { "Private keys are not accepted" }
-        val credential = payload.credential.trim().also { require(it.length in 1..512) }
-        val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
-        require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
-        require(payload.permissions.isNotEmpty() && payload.permissions.size <= 8)
-        // Rust host exports lower-case scope names; older Kotlin payloads used
-        // enum names. Accept both spellings without silently granting unknown scopes.
-        val permissions = payload.permissions.map { scope ->
-            DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
-                ?: error("Unknown pairing permission")
-        }.toSet()
-        ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, permissions)
+            require(raw.length in 1..16_384) { "Pairing link is too large" }
+            val value = raw.trim()
+            require(value.startsWith("lumina://host?", ignoreCase = true)) { "Unsupported pairing link" }
+            val encoded = value.substringAfter('?', missingDelimiterValue = "")
+            require(encoded.startsWith("data=") && encoded.none { it == '&' || it == '#' }) { "Invalid pairing query" }
+            val data = encoded.removePrefix("data=")
+            require(data.isNotEmpty() && data.length <= 12_000 && data.matches(Regex("[A-Za-z0-9_-]+={0,2}"))) { "Invalid pairing payload" }
+            val paddedData = data.padEnd((data.length + 3) / 4 * 4, '=')
+            val jsonBytes = Base64.UrlSafe.decode(paddedData)
+            require(jsonBytes.size <= 9_000) { "Pairing payload is too large" }
+            val payload = Json.decodeFromString<PairingPayload>(jsonBytes.decodeToString())
+            require(payload.version == 1) { "Unsupported pairing version" }
+            val name = payload.name.trim().also { require(it.length in 1..128 && it.none { c -> c.isISOControl() }) }
+            val parsed = parseHostPort(payload.address, 4433) ?: error("Invalid pairing address")
+            require(parsed.host.length <= 255 && parsed.port in 1..65535) { "Invalid pairing endpoint" }
+            require(parsed.host.none { it.isWhitespace() || it in "/\\" }) { "Invalid pairing hostname" }
+            val cert = decodeCertificate(payload.certificate)
+            require(cert.size in 64..16_384 && cert.first() == 0x30.toByte() && CertificateFingerprint.isX509Der(cert)) {
+                "Invalid certificate"
+            }
+            require(!looksLikePrivateKey(cert) && cert.decodeToString().contains("PRIVATE KEY", ignoreCase = true).not()) {
+                "Private keys are not accepted"
+            }
+            val credential = payload.credential.trim().also { require(it.length in 1..512) }
+            val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
+            require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
+            require(payload.permissions.isNotEmpty() && payload.permissions.size <= 8)
+            // Rust host exports lower-case scope names; older Kotlin payloads used
+            // enum names. Accept both spellings without silently granting unknown scopes.
+            val permissions = payload.permissions.map { scope ->
+                DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
+                    ?: error("Unknown pairing permission")
+            }.toSet()
+            ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, permissions)
         }.fold(
-        onSuccess = { Result.success(it) },
-        onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },
         )
         return result
     }
 
-    private fun looksLikePrivateKey(der: ByteArray): Boolean =
-        der.size >= 6 && der[0] == 0x30.toByte() && der[2] == 0x02.toByte() &&
-            der[3] == 0x01.toByte() && der[4] == 0x00.toByte() && der[5] == 0x30.toByte()
+    private fun looksLikePrivateKey(der: ByteArray): Boolean = der.size >= 6 &&
+        der[0] == 0x30.toByte() &&
+        der[2] == 0x02.toByte() &&
+        der[3] == 0x01.toByte() &&
+        der[4] == 0x00.toByte() &&
+        der[5] == 0x30.toByte()
 
     @OptIn(ExperimentalEncodingApi::class)
-    private fun decodeCertificate(value: String): ByteArray =
-        if (value.any { it == '+' || it == '/' }) Base64.Default.decode(value)
-        else Base64.UrlSafe.decode(value)
+    private fun decodeCertificate(value: String): ByteArray = if (value.any { it == '+' || it == '/' }) {
+        Base64.Default.decode(value)
+    } else {
+        Base64.UrlSafe.decode(value)
+    }
 }
 
 internal expect object CertificateFingerprint {

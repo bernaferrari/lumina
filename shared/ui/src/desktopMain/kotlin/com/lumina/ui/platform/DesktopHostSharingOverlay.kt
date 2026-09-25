@@ -1,6 +1,5 @@
 package com.lumina.ui.platform
 
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -9,9 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
 import com.lumina.connectivity.tailscale.TailscaleProbe
-import com.lumina.connectivity.tailscale.TailscaleStatus
 import com.lumina.connectivity.tailscale.TailscaleSetupState
+import com.lumina.connectivity.tailscale.TailscaleStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.viewmodel.HomeViewModel
@@ -93,13 +93,18 @@ fun DesktopHostSharingOverlay() {
             }
         },
         onSetupTailscale = if (tailscale?.setupState in setOf(
-            TailscaleSetupState.NOT_INSTALLED, TailscaleSetupState.SIGN_IN_REQUIRED, TailscaleSetupState.STOPPED,
-        )) {
+                TailscaleSetupState.NOT_INSTALLED,
+                TailscaleSetupState.SIGN_IN_REQUIRED,
+                TailscaleSetupState.STOPPED,
+            )
+        ) {
             {
                 runCatching { uriHandler.openUri("https://tailscale.com/kb/1017/install") }
                     .onFailure { error = "Couldn’t open the setup guide. Visit tailscale.com/download." }
             }
-        } else null,
+        } else {
+            null
+        },
         onDismiss = DesktopHostSharingUi::closeOnboarding,
         onNearbyChange = { enabled ->
             scope.launch {
@@ -118,10 +123,12 @@ fun DesktopHostSharingOverlay() {
         },
         onCopyAddress = { tailscale?.localIp?.let(::writeClipboardText) },
         onCopyCode = {
-            writeClipboardText(buildString {
-                append("Device ID: ").append(connectivity.relayDeviceId.orEmpty())
-                connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { append("\nPassword: ").append(it) }
-            })
+            writeClipboardText(
+                buildString {
+                    append("Device ID: ").append(connectivity.relayDeviceId.orEmpty())
+                    connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { append("\nPassword: ").append(it) }
+                },
+            )
         },
         onStartStop = {
             scope.launch {

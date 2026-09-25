@@ -19,12 +19,13 @@ pub use control::{
 };
 pub use error::LuminaError;
 pub use file_browser::{
-    list_directory, resolve_download_file, resolve_shortcuts, resolve_upload_directory, DirEntry,
+    list_directory, open_download_file, resolve_shortcuts, resolve_upload_directory, DirEntry,
     DirListPayload, DirShortcut, FileDownloadRequestPayload, ListDirPayload,
 };
 pub use file_transfer::{
     finish_transfer, incoming_directory, register_incoming_transfer, set_incoming_directory,
     transfer_file_name, transfer_total_bytes, transfer_written_bytes, write_incoming_chunk,
+    FileChunker,
 };
 pub use protocol::{VideoPacket, FLAG_KEYFRAME, PACKET_MAGIC};
 pub use session::{SessionConfig, SessionHandle, SessionManager, SessionState};

@@ -56,21 +56,49 @@ BITRATE="${BITRATE:-12000}"
 cleanup() { jobs -p | xargs kill 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
-EXTRA=()
+case "$HOST_BIND" in
+  127.0.0.1:*|localhost:*|::1:*|\[::1\]:*) ;;
+  *)
+    echo "WARNING: HOST_BIND=${HOST_BIND} listens on non-loopback interfaces —"
+    echo "         anyone who can reach this machine needs the device password below to connect."
+    ;;
+esac
+
+# E2EE device password — never passed on argv (visible in `ps` output). It is
+# persisted in a 0600 file and read by the host via --device-password-file.
+LUMINA_DIR="${HOME}/.lumina"
+PASSWORD_FILE="${LUMINA_DIR}/share-screen-password"
+mkdir -p "$LUMINA_DIR"
+chmod 700 "$LUMINA_DIR"
+umask 077
 if [[ -n "$DEVICE_PASSWORD" ]]; then
-  EXTRA+=(--device-password "$DEVICE_PASSWORD")
-  echo "E2EE device password set (gateway native FS enabled when gateway starts)"
+  # Operator-supplied credential wins: persist it (overwriting) for --device-password-file.
+  printf '%s\n' "$DEVICE_PASSWORD" > "$PASSWORD_FILE"
+  echo "Using DEVICE_PASSWORD from environment (stored at ${PASSWORD_FILE})"
+elif [[ -s "$PASSWORD_FILE" ]]; then
+  echo "Reusing device password from ${PASSWORD_FILE}"
+else
+  # First run: generate a random password and show it once.
+  if command -v openssl >/dev/null 2>&1; then
+    GENERATED="$(openssl rand -hex 16)"
+  else
+    GENERATED="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  fi
+  printf '%s\n' "$GENERATED" > "$PASSWORD_FILE"
+  echo "Generated E2EE device password (shown once): ${GENERATED}"
+  echo "Viewers must enter it to connect; it is kept at ${PASSWORD_FILE}."
 fi
+chmod 600 "$PASSWORD_FILE"
 
 echo "Starting Lumina host on ${HOST_BIND}…"
-lumina-host-agent --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" "${EXTRA[@]}" &
+lumina-host-agent --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" --device-password-file "$PASSWORD_FILE" &
 sleep 1
 
 if [[ -x "$DIR/bin/lumina-web-gateway" ]]; then
-  GW_EXTRA=()
-  [[ -n "$DEVICE_PASSWORD" ]] && GW_EXTRA+=(--device-password "$DEVICE_PASSWORD")
   echo "Starting web gateway on ${WS_BIND}…"
-  lumina-web-gateway --host "127.0.0.1:${HOST_BIND##*:}" --ws-bind "$WS_BIND" "${GW_EXTRA[@]}" &
+  # Gateway has no --device-password-file flag; same secret via env, never argv.
+  LUMINA_DEVICE_PASSWORD="$(tr -d '\n' < "$PASSWORD_FILE")" \
+    lumina-web-gateway --host "127.0.0.1:${HOST_BIND##*:}" --ws-bind "$WS_BIND" &
   echo "Browser: open the web viewer and connect to 127.0.0.1 (ws ${WS_BIND})"
 fi
 
@@ -85,8 +113,11 @@ Lumina host bundle
 
 Quick share (LAN):
   ./share-screen.sh
+  (first run generates a random E2EE device password, prints it once and
+   stores it at ~/.lumina/share-screen-password with mode 0600; viewers must
+   enter it to connect)
 
-With browser forward-secret path:
+With your own password (browser forward-secret path):
   DEVICE_PASSWORD='your-secret' ./share-screen.sh
 
 Then open the Lumina web viewer (or packaged app) and connect to this machine.

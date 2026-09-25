@@ -1,0 +1,138 @@
+package com.lumina.domain.repository
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.Platform
+import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.security.CredentialVault
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SqlDelightSessionRepositoryTest {
+    private fun newDatabase(): LuminaDatabase {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        LuminaDatabase.Schema.create(driver)
+        return LuminaDatabase(driver)
+    }
+
+    private fun profile(id: String, hostId: String = id, name: String = "Machine $id"): ConnectionProfile =
+        ConnectionProfile(id = id, name = name, hostId = hostId)
+
+    @Test
+    fun getProfilesSkipsUnreadableRowsInsteadOfFailing() = runBlocking {
+        val db = newDatabase()
+        db.connectionProfilesQueries.upsertProfile(
+            id = "good",
+            name = "Good",
+            host_id = "host-good",
+            profile_json = """{"id":"good","name":"Good","hostId":"host-good"}""",
+            updated_at = "2024-01-01T00:00:00Z",
+        )
+        db.connectionProfilesQueries.upsertProfile(
+            id = "bad",
+            name = "Bad",
+            host_id = "host-bad",
+            profile_json = "{not-json",
+            updated_at = "2024-01-01T00:00:00Z",
+        )
+
+        val profiles = SqlDelightSessionRepository(db).getProfiles()
+
+        assertEquals(listOf("good"), profiles.map { it.id })
+    }
+
+    @Test
+    fun profileForHostIdPrefersHostIdRowAndSkipsCorruptRows() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        repository.saveProfile(profile(id = "id-a", hostId = "host-a"))
+        repository.saveProfile(profile(id = "host-b", hostId = "host-other", name = "Matched by id"))
+        db.connectionProfilesQueries.upsertProfile(
+            id = "host-c",
+            name = "Corrupt",
+            host_id = "host-c",
+            profile_json = "{not-json",
+            updated_at = "2024-01-01T00:00:00Z",
+        )
+
+        assertEquals("host-a", repository.profileForHostId("host-a")?.hostId)
+        assertEquals("host-other", repository.profileForHostId("host-b")?.hostId)
+        assertNull(repository.profileForHostId("host-c"))
+        assertNull(repository.profileForHostId("missing"))
+    }
+
+    @Test
+    fun saveMachineAtomicPersistsProfileHostAndCredentials() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val vault = CredentialVault(db)
+        val host = RemoteHost(id = "host-1", displayName = "Office Mac", platform = Platform.MACOS)
+
+        repository.saveMachineAtomic(
+            profile = profile(id = "host-1", hostId = "host-1", name = "Office Mac"),
+            host = host,
+            vncPassword = "vnc-secret",
+            sshPassword = "ssh-secret",
+        )
+
+        val saved = repository.getProfiles().single()
+        assertEquals("Office Mac", saved.name)
+        val hostRow = db.hostsQueries.selectById("host-1").executeAsOneOrNull()
+        assertEquals("Office Mac", hostRow?.display_name)
+        assertEquals("vnc-secret", vault.password("host-1"))
+        assertEquals("vnc-secret", vault.vncPassword("host-1"))
+        assertEquals("ssh-secret", vault.sshPassword("host-1"))
+    }
+
+    @Test
+    fun deleteMachineCascadeRemovesProfilesHostAndAllCredentialRows() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val vault = CredentialVault(db)
+        repository.saveProfile(profile(id = "profile-1", hostId = "host-1"))
+        repository.saveProfile(profile(id = "host-1", hostId = "host-1", name = "Legacy id-keyed profile"))
+        db.hostsQueries.upsert(
+            id = "host-1",
+            display_name = "Office Mac",
+            platform = "MACOS",
+            online = 0L,
+            last_seen = null,
+            capabilities_json = "{}",
+        )
+        vault.saveVncPassword("host-1", "Office Mac", "vnc-pass")
+        vault.saveSshPassword("host-1", "Office Mac", "ssh-pass")
+        vault.saveSunshineIdentity("host-1", "Omarchy", "{\"key\":\"private\"}")
+        repository.saveProfile(profile(id = "host-2", hostId = "host-2", name = "Laptop"))
+        vault.saveVncPassword("host-2", "Laptop", "vnc-pass-2")
+
+        repository.deleteMachineCascade("host-1")
+
+        assertTrue(repository.getProfiles().all { it.hostId != "host-1" && it.id != "host-1" })
+        assertNull(db.hostsQueries.selectById("host-1").executeAsOneOrNull())
+        assertNull(db.credentialsQueries.selectByHostId("host-1").executeAsOneOrNull())
+        assertNull(db.credentialsQueries.selectByHostId("host-1#ssh").executeAsOneOrNull())
+        assertNull(db.credentialsQueries.selectByHostId("host-1#sunshine").executeAsOneOrNull())
+        assertEquals("vnc-pass-2", vault.password("host-2"))
+    }
+
+    @Test
+    fun deleteMachineCascadeAlsoRemovesCorruptProfileRows() = runBlocking {
+        val db = newDatabase()
+        db.connectionProfilesQueries.upsertProfile(
+            id = "host-1",
+            name = "Corrupt",
+            host_id = "host-1",
+            profile_json = "{not-json",
+            updated_at = "2024-01-01T00:00:00Z",
+        )
+
+        SqlDelightSessionRepository(db).deleteMachineCascade("host-1")
+
+        assertNull(db.connectionProfilesQueries.selectProfileById("host-1").executeAsOneOrNull())
+        assertNull(db.connectionProfilesQueries.selectProfileByHostId("host-1").executeAsOneOrNull())
+    }
+}

@@ -7,7 +7,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 
 @Composable
 fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
@@ -38,12 +37,22 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
             onSubmit = ::save,
             focusRequester = focus,
             fieldModifier = Modifier.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) false else when (event.key) {
-                        Key.Enter, Key.NumPadEnter -> { save(); true }
-                        Key.Escape -> { if (!submitted) onDismiss(); true }
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            save()
+                            true
+                        }
+                        Key.Escape -> {
+                            if (!submitted) onDismiss()
+                            true
+                        }
                         else -> false
                     }
-                },
+                }
+            },
         )
         LaunchedEffect(currentName) { focus.requestFocus() }
     }

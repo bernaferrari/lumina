@@ -80,10 +80,7 @@ class HostRegistry {
      * present. Keep their endpoint while removing the stale presence claim. A backend
      * failure can pass [RecoveryState.RETRY_DISCOVERY] to make the retry actionable.
      */
-    suspend fun markUndiscovered(
-        discoveredIds: Set<String>,
-        recovery: RecoveryState = RecoveryState.NONE,
-    ) = mutex.withLock {
+    suspend fun markUndiscovered(discoveredIds: Set<String>, recovery: RecoveryState = RecoveryState.NONE) = mutex.withLock {
         hosts.keys.toList().forEach { id ->
             val entry = hosts[id] ?: return@forEach
             if (id !in discoveredIds) {
@@ -98,14 +95,9 @@ class HostRegistry {
         }
     }
 
-    suspend fun markDiscoveryFailure(discoveredIds: Set<String>) =
-        markUndiscovered(discoveredIds, recovery = RecoveryState.RETRY_DISCOVERY)
+    suspend fun markDiscoveryFailure(discoveredIds: Set<String>) = markUndiscovered(discoveredIds, recovery = RecoveryState.RETRY_DISCOVERY)
 
-    suspend fun markReachable(
-        id: String,
-        verifiedAtEpochMs: Long,
-        routeKind: HostRouteKind? = null,
-    ): HostRouteState? {
+    suspend fun markReachable(id: String, verifiedAtEpochMs: Long, routeKind: HostRouteKind? = null): HostRouteState? {
         require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
         return updateRouteState(id) { state ->
             state.copy(
@@ -117,11 +109,7 @@ class HostRegistry {
         }
     }
 
-    suspend fun markReachabilityFailure(
-        id: String,
-        verifiedAtEpochMs: Long,
-        routeKind: HostRouteKind? = null,
-    ): HostRouteState? {
+    suspend fun markReachabilityFailure(id: String, verifiedAtEpochMs: Long, routeKind: HostRouteKind? = null): HostRouteState? {
         require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
         return updateRouteState(id) { state ->
             state.copy(
@@ -133,11 +121,7 @@ class HostRegistry {
         }
     }
 
-    suspend fun markRecoveryFailure(
-        id: String,
-        verifiedAtEpochMs: Long,
-        routeKind: HostRouteKind? = null,
-    ): HostRouteState? {
+    suspend fun markRecoveryFailure(id: String, verifiedAtEpochMs: Long, routeKind: HostRouteKind? = null): HostRouteState? {
         require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
         return updateRouteState(id) { state ->
             state.copy(
@@ -149,13 +133,12 @@ class HostRegistry {
         }
     }
 
-    private suspend fun updateRouteState(id: String, transform: (HostRouteState) -> HostRouteState): HostRouteState? =
-        mutex.withLock {
-            val existing = hosts[id] ?: return@withLock null
-            val next = transform(existing.routeState)
-            hosts[id] = existing.copy(routeState = next)
-            next
-        }
+    private suspend fun updateRouteState(id: String, transform: (HostRouteState) -> HostRouteState): HostRouteState? = mutex.withLock {
+        val existing = hosts[id] ?: return@withLock null
+        val next = transform(existing.routeState)
+        hosts[id] = existing.copy(routeState = next)
+        next
+    }
 
     /**
      * Discovery refreshes only replace discovery evidence. A new sighting must

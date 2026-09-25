@@ -1,4 +1,5 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.lumina.engine.sunshine
 
 import com.lumina.engine.rust.IosFfiInterop
@@ -53,7 +54,18 @@ private class IosSunshineBackend(private val captureState: IosSunshineCaptureSta
     override suspend fun open(request: SunshineStreamRequest, surface: LuminaGpuVideoView): SunshineSessionConnection {
         val native = LuminaSunshineStream(surface)
         try {
-            IosFfiInterop.runBool("Open Sunshine") { native.openHost(request.host, request.identityJson, request.codec, request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(), it) }
+            IosFfiInterop.runBool("Open Sunshine") {
+                native.openHost(
+                    request.host,
+                    request.identityJson,
+                    request.codec,
+                    request.width.toUInt(),
+                    request.height.toUInt(),
+                    request.fps.toUInt(),
+                    request.bitrateKbps.toUInt(),
+                    it,
+                )
+            }
             captureState.set(native)
             return object : SunshineSessionConnection {
                 override suspend fun poll(): SunshineDecodedFrame? {
@@ -73,7 +85,11 @@ private class IosSunshineBackend(private val captureState: IosSunshineCaptureSta
                     }
                 }
                 override suspend fun close() {
-                    try { native.stop() } finally { captureState.clear(native) }
+                    try {
+                        native.stop()
+                    } finally {
+                        captureState.clear(native)
+                    }
                 }
             }
         } catch (error: Exception) {

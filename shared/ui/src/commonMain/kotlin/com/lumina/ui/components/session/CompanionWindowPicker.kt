@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -19,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
+import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
@@ -332,7 +332,9 @@ private fun PickerWindowRow(
             }
         }
         Box {
-            IconButton(onClick = { options = true }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
+            IconButton(onClick = {
+                options = true
+            }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
             OmarchyDropdownMenu(options, { options = false }) {
                 DropdownMenuItem(text = { Text("Open window") }, onClick = {
                     options = false

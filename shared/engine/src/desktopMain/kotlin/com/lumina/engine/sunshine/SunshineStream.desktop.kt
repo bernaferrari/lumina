@@ -68,9 +68,7 @@ private class DesktopSunshineSessionBackend : SunshineSessionBackend<Unit> {
     }
 }
 
-private class DesktopSunshineSessionConnection(
-    private val native: uniffi.lumina_ffi.SunshineConnection,
-) : SunshineSessionConnection {
+private class DesktopSunshineSessionConnection(private val native: uniffi.lumina_ffi.SunshineConnection) : SunshineSessionConnection {
     private val audioPlayer = RemoteAudioPlayer()
     private val audioBuffer = SunshineAudioJitterBuffer()
     private var closed = false

@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.LuminaChip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -29,6 +28,7 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
+import com.lumina.ui.components.LuminaChip
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
@@ -261,7 +261,10 @@ internal fun CompanionRemotePad(
                             },
                             enabled = previousWorkspaceAction != null && workspaceIndex > 0,
                         ) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft,
+                                stringResource(Res.string.companion_remote_pad_previous_workspace_cd),
+                            )
                         }
                         if (workspaces.isEmpty()) {
                             Text(
@@ -294,7 +297,10 @@ internal fun CompanionRemotePad(
                             },
                             enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
                         ) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Forward,
+                                stringResource(Res.string.companion_remote_pad_next_workspace_cd),
+                            )
                         }
                     }
                     if (workspaces.size > 1) {
@@ -349,15 +355,28 @@ internal fun CompanionRemotePad(
                     modifier = Modifier.semantics {
                         if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                     },
-                ) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, stringResource(Res.string.companion_remote_pad_keyboard_cd)) }
+                ) {
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
+                        stringResource(Res.string.companion_remote_pad_keyboard_cd),
+                    )
+                }
                 if (live) {
                     IconButton(onClick = {
                         pointerControls = true
-                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Pointer, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
+                    }) {
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Pointer,
+                            stringResource(Res.string.companion_remote_pad_video_controls_cd),
+                        )
+                    }
                 }
                 Box {
                     OmarchyTextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, stringResource(Res.string.companion_remote_pad_more_controls_cd))
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.More,
+                            stringResource(Res.string.companion_remote_pad_more_controls_cd),
+                        )
                     }
                     OmarchyDropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                         if (splitLayout && hasPreview) {

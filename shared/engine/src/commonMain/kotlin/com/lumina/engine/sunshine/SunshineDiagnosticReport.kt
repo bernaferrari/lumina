@@ -14,8 +14,8 @@ import com.lumina.domain.model.DiagnosticRemedy
 import com.lumina.domain.model.DiagnosticResolutionInfo
 import com.lumina.domain.model.DiagnosticRouteInfo
 import com.lumina.domain.model.HostPresence
-import com.lumina.domain.model.SessionDiagnosticReport
 import com.lumina.domain.model.Resolution
+import com.lumina.domain.model.SessionDiagnosticReport
 import com.lumina.domain.model.VideoCodec
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -124,11 +124,9 @@ fun sunshineDiagnosticReport(input: SunshineDiagnosticReportInput): SessionDiagn
     )
 }
 
-private fun SunshineDiagnosticReportInput.requestedResolution(): Resolution? =
-    safeResolution(requestedWidth, requestedHeight)
+private fun SunshineDiagnosticReportInput.requestedResolution(): Resolution? = safeResolution(requestedWidth, requestedHeight)
 
-private fun SunshineDiagnosticReportInput.observedResolution(): Resolution? =
-    safeResolution(observedWidth, observedHeight)
+private fun SunshineDiagnosticReportInput.observedResolution(): Resolution? = safeResolution(observedWidth, observedHeight)
 
 private fun safeResolution(width: Int?, height: Int?): Resolution? =
     if (width != null && height != null && width in 1..8_192 && height in 1..8_192) {

@@ -8,14 +8,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -31,18 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
@@ -151,14 +151,24 @@ internal fun SessionHeaderBar(
             if (onToggleFullscreen != null) {
                 // Desktop: the window can take the whole screen; Ctrl+Alt+Enter does the same from the keyboard.
                 SessionHeaderIcon(
-                    if (fullscreen) com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit else com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
+                    if (fullscreen) {
+                        com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit
+                    } else {
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen
+                    },
                     if (fullscreen) "Exit full screen · Ctrl+Alt+Enter" else "Full screen · Ctrl+Alt+Enter",
                     onToggleFullscreen,
                 )
             } else {
                 SessionHeaderIcon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
-                    if (toolbarVisible) stringResource(Res.string.session_hide_controls_cd) else stringResource(Res.string.session_show_controls_cd),
+                    if (toolbarVisible) {
+                        stringResource(
+                            Res.string.session_hide_controls_cd,
+                        )
+                    } else {
+                        stringResource(Res.string.session_show_controls_cd)
+                    },
                     onToggleToolbar,
                     selected = !toolbarVisible,
                 )
@@ -168,7 +178,12 @@ internal fun SessionHeaderBar(
 }
 
 @Composable
-private fun SessionHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, selected: Boolean = false) {
+private fun SessionHeaderIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+) {
     com.lumina.ui.components.LuminaTooltip(label) {
         IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
             Icon(
@@ -221,7 +236,10 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
                     Text(stringResource(Res.string.session_go_back))
                 }
                 OmarchyButton(onClick = onRetry) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = stringResource(Res.string.session_try_again))
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
+                        contentDescription = stringResource(Res.string.session_try_again),
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(Res.string.session_try_again))
                 }

@@ -4,14 +4,14 @@ import com.lumina.domain.model.DiagnosticCodecStatus
 import com.lumina.domain.model.DiagnosticFailureCode
 import com.lumina.domain.model.DiagnosticFrameAgeState
 import com.lumina.domain.model.DiagnosticRemedy
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -24,25 +24,31 @@ class SunshineSessionTest {
         val opened get() = openedState.value
         val events get() = eventState.value
         override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
-            eventState.update { it + "open:$surface" }; openedState.update { it + surface }
+            eventState.update { it + "open:$surface" }
+            openedState.update { it + surface }
             var first = true
             return object : SunshineSessionConnection {
                 override suspend fun poll(): SunshineDecodedFrame? {
-                    if (first) { first = false; return SunshineDecodedFrame(100, 50) }
+                    if (first) {
+                        first = false
+                        return SunshineDecodedFrame(100, 50)
+                    }
                     delay(1_000)
                     return null
                 }
                 override suspend fun sendInput(event: SunshineInputEvent) = Unit
-                override suspend fun close() { delay(10); eventState.update { it + "close:$surface" } }
+                override suspend fun close() {
+                    delay(10)
+                    eventState.update { it + "close:$surface" }
+                }
             }
         }
     }
 
     @Test fun reportsOwnedResumeFailureAsBusyInsteadOfGenericStreamError() = runBlocking {
         val backend = object : SunshineSessionBackend<String> {
-            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
                 throw SunshineHostBusyException()
-            }
         }
         val session = SunshineSession(backend)
         session.attachSurface("a")
@@ -61,9 +67,8 @@ class SunshineSessionTest {
 
     @Test fun exposesSafeStructuredDiagnosticForBackendFailure() = runBlocking {
         val session = SunshineSession(object : SunshineSessionBackend<String> {
-            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
                 throw IllegalStateException("permission denied credential=top-secret endpoint=https://user:pass@example.invalid")
-            }
         })
         session.attachSurface("a")
         session.start(request())
@@ -85,7 +90,8 @@ class SunshineSessionTest {
     }
 
     @Test fun waitsForSurfaceBeforeOpening() = runBlocking {
-        val backend = FakeBackend(); val session = SunshineSession(backend)
+        val backend = FakeBackend()
+        val session = SunshineSession(backend)
         session.start(request())
         waitFor { session.state.value.phase == SunshineStreamPhase.WAITING_FOR_SURFACE }
         assertTrue(backend.opened.isEmpty())
@@ -96,19 +102,24 @@ class SunshineSessionTest {
     }
 
     @Test fun responsiveLayoutReattachingTheSameSurfaceDoesNotRestartConnection() = runBlocking {
-        val backend = FakeBackend(); val session = SunshineSession(backend)
-        session.start(request()); session.attachSurface("a")
+        val backend = FakeBackend()
+        val session = SunshineSession(backend)
+        session.start(request())
+        session.attachSurface("a")
         waitFor { backend.opened.size == 1 }
         // Stacked/split breakpoint changes must preserve the native surface
         // identity; reapplying that attachment must not replace transport.
-        session.attachSurface("a"); delay(50)
+        session.attachSurface("a")
+        delay(50)
         assertEquals(1, backend.opened.size)
         session.close()
     }
 
     @Test fun identicalStartCreatesRetryAttempt() = runBlocking {
-        val backend = FakeBackend(); val session = SunshineSession(backend)
-        session.attachSurface("a"); session.start(request())
+        val backend = FakeBackend()
+        val session = SunshineSession(backend)
+        session.attachSurface("a")
+        session.start(request())
         waitFor { backend.opened.size == 1 }
         session.start(request())
         waitFor { backend.opened.size == 2 }
@@ -116,17 +127,25 @@ class SunshineSessionTest {
     }
 
     @Test fun replacementClosesOldConnectionBeforeOpeningNew() = runBlocking {
-        val backend = FakeBackend(); val session = SunshineSession(backend)
-        session.attachSurface("a"); session.start(request()); waitFor { backend.opened.size == 1 }
-        session.attachSurface("b"); waitFor { backend.opened.size == 2 }
+        val backend = FakeBackend()
+        val session = SunshineSession(backend)
+        session.attachSurface("a")
+        session.start(request())
+        waitFor { backend.opened.size == 1 }
+        session.attachSurface("b")
+        waitFor { backend.opened.size == 2 }
         assertTrue(backend.events.indexOf("close:a") < backend.events.indexOf("open:b"))
         session.close()
     }
 
     @Test fun staleDetachDoesNotRemoveReplacement() = runBlocking {
-        val backend = FakeBackend(); val session = SunshineSession(backend)
-        session.attachSurface("a"); session.start(request()); waitFor { backend.opened.size == 1 }
-        session.attachSurface("b"); session.detachSurface("a")
+        val backend = FakeBackend()
+        val session = SunshineSession(backend)
+        session.attachSurface("a")
+        session.start(request())
+        waitFor { backend.opened.size == 1 }
+        session.attachSurface("b")
+        session.detachSurface("a")
         waitFor { backend.opened.size == 2 && session.state.value.phase == SunshineStreamPhase.STREAMING }
         assertEquals(SunshineStreamPhase.STREAMING, session.state.value.phase)
         assertEquals(2, backend.opened.size)
@@ -134,7 +153,8 @@ class SunshineSessionTest {
     }
 
     @Test fun closePreventsStart() = runBlocking<Unit> {
-        val session = SunshineSession(FakeBackend()); session.close()
+        val session = SunshineSession(FakeBackend())
+        session.close()
         assertFailsWith<IllegalStateException> { session.start(request()) }
     }
 
@@ -187,8 +207,7 @@ class SunshineSessionTest {
                         return null
                     }
 
-                    override suspend fun sendInput(event: SunshineInputEvent): Unit =
-                        error("native input queue is unavailable")
+                    override suspend fun sendInput(event: SunshineInputEvent): Unit = error("native input queue is unavailable")
 
                     override suspend fun close() = Unit
                 }

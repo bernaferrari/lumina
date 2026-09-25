@@ -6,11 +6,11 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -23,7 +23,6 @@ import com.lumina.domain.model.TransportType
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
-import com.lumina.ui.components.omarchyTextFieldColors
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
@@ -121,7 +120,9 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                             },
                             shape = RectangleShape,
                             color = if (selectedIndex >= 0 && index == selectedIndex) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = .12f).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
+                                MaterialTheme.colorScheme.primary.copy(
+                                    alpha = .12f,
+                                ).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             },
@@ -132,7 +133,12 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(OmarchyHomeIcons.Computer, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(
+                                    OmarchyHomeIcons.Computer,
+                                    null,
+                                    Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         entry.name,

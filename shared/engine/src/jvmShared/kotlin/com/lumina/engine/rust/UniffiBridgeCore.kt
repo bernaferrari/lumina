@@ -740,9 +740,7 @@ internal object UniffiBridgeCore {
  * callback conversion here lets platform bridges own only session lifecycle
  * and routing, while legacy free-function helpers remain unchanged.
  */
-internal class NativeViewerSessionAdapter private constructor(
-    private val native: NativeViewerSession,
-) {
+internal class NativeViewerSessionAdapter private constructor(private val native: NativeViewerSession) {
     companion object {
         fun open(sessionId: String, relayEndpoint: String?, capabilitiesJson: String): NativeViewerSessionAdapter =
             NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
@@ -764,14 +762,13 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun sendPowerAction(action: String) = native.sendPowerAction(action)
 
-    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) =
-        native.sendStreamConfig(
-            maxWidth.toUInt(),
-            maxHeight.toUInt(),
-            bitrateKbps.toUInt(),
-            maxFps.toUInt(),
-            colorSpace,
-        )
+    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) = native.sendStreamConfig(
+        maxWidth.toUInt(),
+        maxHeight.toUInt(),
+        bitrateKbps.toUInt(),
+        maxFps.toUInt(),
+        colorSpace,
+    )
 
     fun sendClipboard(text: String) = native.sendClipboard(text)
 
@@ -884,12 +881,7 @@ internal class NativeViewerSessionAdapter private constructor(
                 }
             },
             audioCallback = object : AudioCallback {
-                override fun onAudioFrame(
-                    timestampUs: ULong,
-                    sampleRate: UInt,
-                    channels: UByte,
-                    samples: ByteArray,
-                ) {
+                override fun onAudioFrame(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: ByteArray) {
                     audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
                 }
             },

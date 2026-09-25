@@ -1,29 +1,28 @@
 package com.lumina.ui.platform
 
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
-import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.nio.file.Files
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismiss: () -> Unit) {
@@ -47,7 +46,9 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
         }
     }
     LuminaConnectionDialog(
-        title = "Pair a device", onDismiss = onDismiss, busy = busy,
+        title = "Pair a device",
+        onDismiss = onDismiss,
+        busy = busy,
         footer = {
             OmarchyButton(
                 onClick = {
@@ -76,12 +77,19 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                             busy = false
                         }
                     }
-                }, enabled = !busy && address.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp),
+                },
+                enabled = !busy && address.isNotBlank(),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (busy) "Preparing…" else "Copy invitation") }
         },
     ) {
-        com.lumina.ui.components.LuminaDialogText("On the other device, choose Add computer → Address or invitation, then paste the invitation.")
-        ConnectionFormField(address, { address = it; saved = false }, "Computer address", enabled = !busy)
+        com.lumina.ui.components.LuminaDialogText(
+            "On the other device, choose Add computer → Address or invitation, then paste the invitation.",
+        )
+        ConnectionFormField(address, {
+            address = it
+            saved = false
+        }, "Computer address", enabled = !busy)
         com.lumina.ui.components.LuminaDialogText("Anyone with this invitation can connect. Send it privately.")
         OmarchyTextButton(onClick = {
             scope.launch {
@@ -93,7 +101,9 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                     throw cancelled
                 } catch (failure: Exception) {
                     error = failure.message ?: "Couldn’t save pairing file."
-                } finally { busy = false }
+                } finally {
+                    busy = false
+                }
             }
         }, enabled = !busy && address.isNotBlank()) { Text("Save as file…") }
         if (saved) Text("Invitation copied", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)

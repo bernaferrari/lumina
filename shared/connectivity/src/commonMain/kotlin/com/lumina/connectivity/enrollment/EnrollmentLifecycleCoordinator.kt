@@ -13,10 +13,7 @@ import kotlinx.coroutines.sync.withLock
  * Proof validation and cryptographic handling remain owned by
  * [EnrollmentLifecycle] and its injected verifier.
  */
-class EnrollmentLifecycleCoordinator(
-    private val lifecycle: EnrollmentLifecycle,
-    private val stateStore: EnrollmentStateStore,
-) {
+class EnrollmentLifecycleCoordinator(private val lifecycle: EnrollmentLifecycle, private val stateStore: EnrollmentStateStore) {
     private val mutex = Mutex()
 
     /** Restores durable state atomically, or starts from an empty lifecycle. */
@@ -58,16 +55,11 @@ class EnrollmentLifecycleCoordinator(
     suspend fun issueInvitation(invitation: EnrollmentInvitation): EnrollmentResult<EnrollmentInvitation> =
         mutate { lifecycle.issueInvitation(invitation) }
 
-    suspend fun consume(request: EnrollmentRequest): EnrollmentResult<EnrollmentDeviceRecord> =
-        mutate { lifecycle.consume(request) }
+    suspend fun consume(request: EnrollmentRequest): EnrollmentResult<EnrollmentDeviceRecord> = mutate { lifecycle.consume(request) }
 
-    suspend fun revokeInvitation(invitationId: String): EnrollmentResult<Unit> =
-        mutate { lifecycle.revokeInvitation(invitationId) }
+    suspend fun revokeInvitation(invitationId: String): EnrollmentResult<Unit> = mutate { lifecycle.revokeInvitation(invitationId) }
 
-    suspend fun revokeEnrollment(
-        deviceId: String,
-        scopeId: String,
-    ): EnrollmentResult<EnrollmentDeviceRecord> =
+    suspend fun revokeEnrollment(deviceId: String, scopeId: String): EnrollmentResult<EnrollmentDeviceRecord> =
         mutate { lifecycle.revokeEnrollment(deviceId, scopeId) }
 
     /** Persists the mutation only when at least one invitation expires. */
@@ -83,15 +75,11 @@ class EnrollmentLifecycleCoordinator(
 
     fun snapshot(): EnrollmentStateSnapshot = lifecycle.snapshot()
 
-    fun invitationStatus(invitationId: String): EnrollmentInvitationStatus? =
-        lifecycle.invitationStatus(invitationId)
+    fun invitationStatus(invitationId: String): EnrollmentInvitationStatus? = lifecycle.invitationStatus(invitationId)
 
-    fun enrollmentStatus(deviceId: String, scopeId: String): EnrollmentDeviceStatus? =
-        lifecycle.enrollmentStatus(deviceId, scopeId)
+    fun enrollmentStatus(deviceId: String, scopeId: String): EnrollmentDeviceStatus? = lifecycle.enrollmentStatus(deviceId, scopeId)
 
-    private suspend fun <T> mutate(
-        operation: () -> EnrollmentResult<T>,
-    ): EnrollmentResult<T> = mutex.withLock {
+    private suspend fun <T> mutate(operation: () -> EnrollmentResult<T>): EnrollmentResult<T> = mutex.withLock {
         val previous = lifecycle.snapshot()
         val result = operation()
         val current = lifecycle.snapshot()
@@ -105,10 +93,7 @@ class EnrollmentLifecycleCoordinator(
         result
     }
 
-    private suspend fun persistOrRollback(
-        previous: EnrollmentStateSnapshot,
-        current: EnrollmentStateSnapshot,
-    ): EnrollmentError? {
+    private suspend fun persistOrRollback(previous: EnrollmentStateSnapshot, current: EnrollmentStateSnapshot): EnrollmentError? {
         try {
             stateStore.save(current)
         } catch (cancelled: CancellationException) {
@@ -126,6 +111,5 @@ class EnrollmentLifecycleCoordinator(
         lifecycle.restoreExact(previous)
     }
 
-    private fun rejected(code: EnrollmentErrorCode): EnrollmentResult.Rejected =
-        EnrollmentResult.Rejected(EnrollmentError(code))
+    private fun rejected(code: EnrollmentErrorCode): EnrollmentResult.Rejected = EnrollmentResult.Rejected(EnrollmentError(code))
 }

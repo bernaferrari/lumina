@@ -13,10 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.lumina.domain.model.CompanionDeckLayout
 import com.lumina.domain.model.CompanionFavorite
 import com.lumina.domain.model.SessionDiagnosticReport
@@ -43,6 +43,8 @@ internal fun SessionControlDeck(
     onRefresh: () -> Unit,
     onReconnect: () -> Unit = onRefresh,
     onDismiss: () -> Unit,
+    // Ends the session itself; onDismiss only closes the deck.
+    onDisconnect: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     onPreview: () -> Unit = {},
     preview: DesktopCompanionPreview? = null,
@@ -85,6 +87,7 @@ internal fun SessionControlDeck(
     videoSurface: (@Composable () -> Unit)? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
     videoOnly: Boolean = false,
+    onSubmitSunshinePin: ((String, String) -> Unit)? = null,
 ) {
     if (!visible) return
     LaunchedEffect(Unit) {
@@ -159,20 +162,37 @@ internal fun SessionControlDeck(
         if (paletteOpen && snapshot != null) {
             val streaming = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING
             CompanionCommandPalette(
-                snapshot, enabled, onInvoke = onInvokeAction, onDismiss = { paletteOpen = false },
+                snapshot,
+                enabled,
+                onInvoke = onInvokeAction,
+                onDismiss = { paletteOpen = false },
                 onChord = sunshineController?.takeIf { streaming && !watchOnly }?.let { controller -> { controller.sendInputs(it) } },
             )
         }
         Surface(
             // Deck shortcuts are read before the video's keyboard capture, so they never reach the remote.
             modifier.onPreviewKeyEvent { event ->
-                superHeld = if (event.key == Key.MetaLeft || event.key == Key.MetaRight) event.type == KeyEventType.KeyDown else event.isMetaPressed
+                superHeld =
+                    if (event.key == Key.MetaLeft || event.key == Key.MetaRight) event.type == KeyEventType.KeyDown else event.isMetaPressed
                 when (val shortcut = deckShortcut(event)) {
                     null -> false
-                    is DeckShortcut.Workspace -> { goToWorkspace(shortcut.id); true }
-                    is DeckShortcut.StepWorkspace -> { adjacentWorkspace(snapshot, shortcut.delta)?.let(::goToWorkspace); true }
-                    DeckShortcut.Palette -> { if (snapshot?.supported == true) paletteOpen = true; true }
-                    DeckShortcut.Windows -> { sidebarShown = !sidebarShown; if (!sidebarShown) toolPage = null; true }
+                    is DeckShortcut.Workspace -> {
+                        goToWorkspace(shortcut.id)
+                        true
+                    }
+                    is DeckShortcut.StepWorkspace -> {
+                        adjacentWorkspace(snapshot, shortcut.delta)?.let(::goToWorkspace)
+                        true
+                    }
+                    DeckShortcut.Palette -> {
+                        if (snapshot?.supported == true) paletteOpen = true
+                        true
+                    }
+                    DeckShortcut.Windows -> {
+                        sidebarShown = !sidebarShown
+                        if (!sidebarShown) toolPage = null
+                        true
+                    }
                 }
             }.onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -202,425 +222,462 @@ internal fun SessionControlDeck(
                     with(density) { clientDisplayTarget(toolWidth.roundToPx(), toolHeight.roundToPx(), density.density) }
                 }
                 androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
-                val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
-                val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
-                Box(Modifier.fillMaxSize()) {
-                    CompanionNotificationToasts(
-                        snapshot?.notifications,
-                        Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
-                    )
-                    if (snapshot?.locked == true) {
-                        val live = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING && !watchOnly
-                        Box(
-                            Modifier.fillMaxSize().zIndex(4f).background(bg.copy(alpha = 0.72f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CompanionLockScreen(
-                                hostName = hostName ?: "This computer",
-                                onUnlock = sunshineController?.takeIf { live }?.let { controller ->
-                                    { password -> controller.sendInputs(streamTextSubmission(password) + streamKeyChord(0x0D)) }
-                                },
-                            )
-                        }
-                    }
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = superHeld && snapshot?.supported == true,
-                        enter = androidx.compose.animation.fadeIn(),
-                        exit = androidx.compose.animation.fadeOut(),
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp).zIndex(2f),
-                    ) {
-                        Row(
-                            Modifier.background(accent, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Command, null, Modifier.size(13.dp), tint = scheme.onPrimary)
-                            Text("Super", style = MaterialTheme.typography.labelMedium, color = scheme.onPrimary)
-                        }
-                    }
-                    Column(Modifier.fillMaxSize()) {
-                        if (!immersive) {
-                            Row(
-                                Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
+                    val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
+                    Box(Modifier.fillMaxSize()) {
+                        CompanionNotificationToasts(
+                            snapshot?.notifications,
+                            Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
+                        )
+                        if (snapshot?.locked == true) {
+                            val live = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING && !watchOnly
+                            Box(
+                                Modifier.fillMaxSize().zIndex(4f).background(bg.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(
-                                    Modifier.weight(1f).padding(start = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    Text(
-                                        hostName ?: "Computer",
-                                        Modifier.widthIn(max = 180.dp),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    CompanionWorkspaceStrip(snapshot, enabled, onSelect = ::goToWorkspace, modifier = Modifier.weight(1f, fill = false))
-                                }
-                                if (snapshot?.supported == true) {
-                                    com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
-                                        IconButton(onClick = { paletteOpen = true }) {
-                                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Search, "Search windows and actions", Modifier.size(20.dp), tint = fg)
-                                        }
-                                    }
-                                }
-                                val connecting = (loading && snapshot == null) ||
-                                    (
-                                        sunshineVideoEnabled &&
-                                            sunshineIdentityAvailable &&
-                                            sunshineError == null &&
-                                            sunshineState.phase in
-                                            listOf(
-                                                com.lumina.engine.sunshine.SunshineStreamPhase.IDLE,
-                                                com.lumina.engine.sunshine.SunshineStreamPhase.WAITING_FOR_SURFACE,
-                                                com.lumina.engine.sunshine.SunshineStreamPhase.CONNECTING,
-                                            )
-                                        )
-                                if (connecting) {
-                                    OmarchyTextButton(onClick = onDismiss) { Text("Cancel") }
-                                } else {
-                                    IconButton(onClick = { immersive = true }) {
-                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen, "Full screen", Modifier.size(20.dp), tint = fg)
-                                    }
-                                    var connectionMenu by remember { mutableStateOf(false) }
-                                    Box {
-                                        IconButton(onClick = { connectionMenu = true }) {
-                                            Icon(
-                                                com.lumina.ui.components.home.OmarchyHomeIcons.More,
-                                                stringResource(Res.string.ux_more),
-                                                Modifier.size(20.dp),
-                                                tint = fg,
-                                            )
-                                        }
-                                        OmarchyDropdownMenu(connectionMenu, { connectionMenu = false }) {
-                                            if (snapshot?.supported == true) {
-                                                DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
-                                                    connectionMenu =
-                                                        false
-                                                    toolPage = "deck"
-                                                })
-                                                DropdownMenuItem(text = { Text(stringResource(Res.string.ux_apps_menu)) }, onClick = {
-                                                    connectionMenu =
-                                                        false
-                                                    toolPage = "menu"
-                                                })
-                                            }
-                                            DropdownMenuItem(text = { Text("Full screen") }, onClick = {
-                                                connectionMenu = false
-                                                immersive = true
-                                            })
-                                            if (snapshot?.supported == true && enabled) {
-                                                // A host screen sized like this device: sharp text, nothing scaled down.
-                                                if (snapshot.virtualDisplay == null) {
-                                                    DropdownMenuItem(text = { Text("Make a screen for this device") }, onClick = {
-                                                        connectionMenu = false
-                                                        onInvokeAction(virtualDisplayAction(displayTarget).scopedTo(snapshot))
-                                                    })
-                                                } else {
-                                                    DropdownMenuItem(text = { Text("Back to the computer’s screen") }, onClick = {
-                                                        connectionMenu = false
-                                                        onInvokeAction(virtualDisplayOffAction().scopedTo(snapshot))
-                                                    })
-                                                }
-                                            }
-                                            if (canUndo && enabled) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Undo") },
-                                                    onClick = {
-                                                        connectionMenu = false
-                                                        onUndo()
-                                                    },
-                                                )
-                                            }
-                                            SunshinePointerMode.entries.forEach { mode ->
-                                                DropdownMenuItem(
-                                                    text = { Text("${mode.name} mode") },
-                                                    trailingIcon = { if (pointerMode == mode) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Selected") },
-                                                    onClick = {
-                                                        pointerMode = mode
-                                                        connectionMenu = false
-                                                    },
-                                                )
-                                            }
-                                            DropdownMenuItem(
-                                                text = { Text("Fit desktop") },
-                                                onClick = {
-                                                    fitRequest++
-                                                    connectionMenu = false
-                                                },
-                                            )
-                                            if (snapshot != null) {
-                                                val focused = snapshot.windows.firstOrNull { it.focused }
-                                                listOf(
-                                                    "semantic:fullscreen" to "Fullscreen window",
-                                                    "semantic:floating" to if (focused?.floating ==
-                                                        true
-                                                    ) {
-                                                        "Tile window"
-                                                    } else {
-                                                        "Float window"
-                                                    },
-                                                ).forEach { (id, label) ->
-                                                    DropdownMenuItem(
-                                                        text = { Text(label) },
-                                                        enabled =
-                                                        companionQuickAction(snapshot, enabled, id) != null,
-                                                        modifier = Modifier.semantics {
-                                                            if (companionQuickAction(snapshot, enabled, id) == null &&
-                                                                controlsUnavailableReason != null
-                                                            ) {
-                                                                stateDescription = "Unavailable: $controlsUnavailableReason"
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
-                                                        },
-                                                    )
-                                                }
-                                                if (focused != null &&
-                                                    "move_window_to_workspace" in snapshot.capabilities
-                                                ) {
-                                                    snapshot.workspaces.filter {
-                                                        it.id > 0 &&
-                                                            it.id != focused.workspaceId
-                                                    }.forEach { destination ->
-                                                        DropdownMenuItem(
-                                                            text = { Text("Move to workspace ${destination.id}") },
-                                                            enabled = enabled,
-                                                            onClick = {
-                                                                connectionMenu = false
-                                                                companionMoveAction(
-                                                                    snapshot,
-                                                                    enabled,
-                                                                    focused.address,
-                                                                    destination.id,
-                                                                )?.let(onInvokeAction)
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            HorizontalDivider()
-                                            val captureEnabled = screenshotUnavailableReason == null
-                                            DropdownMenuItem(
-                                                text = { Text("Save screenshot") },
-                                                enabled = captureEnabled,
-                                                modifier = Modifier.semantics {
-                                                    screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
-                                                },
-                                                onClick = {
-                                                    connectionMenu = false
-                                                    onScreenshot(false)
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Copy screenshot") },
-                                                enabled = captureEnabled,
-                                                modifier = Modifier.semantics {
-                                                    screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
-                                                },
-                                                onClick = {
-                                                    connectionMenu = false
-                                                    onScreenshot(true)
-                                                },
-                                            )
-                                            val sendImageReason = when {
-                                                !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
-                                                !enabled -> controlsUnavailableReason
-                                                else -> null
-                                            }
-                                            DropdownMenuItem(
-                                                text = { Text("Send image…") },
-                                                enabled = sendImageReason == null,
-                                                modifier = Modifier.semantics {
-                                                    sendImageReason?.let { stateDescription = "Unavailable: $it" }
-                                                },
-                                                onClick = {
-                                                    connectionMenu = false
-                                                    onSendImage()
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
-                                                onClick = {
-                                                    connectionMenu = false
-                                                    onSunshineVideoEnabledChange(!sunshineVideoEnabled)
-                                                },
-                                            )
-                                            DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
-                                                connectionMenu = false
-                                                onReconnect()
-                                            })
-                                            DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
-                                                connectionMenu = false
-                                                onDismiss()
-                                            })
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (!immersive) HorizontalDivider(color = scheme.outlineVariant)
-                        if (watchOnly ||
-                            errorMessage != null
-                        ) {
-                            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected",
-                                    Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
-                            }
-                        }
-                        actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
-                            Text(
-                                status,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .semantics { liveRegion = LiveRegionMode.Polite },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (status.startsWith("Failed", ignoreCase = true)) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        diagnosticReport?.let { report ->
-                            SessionDiagnosticsPanel(
-                                report = report,
-                                advanced = diagnosticsAdvanced,
-                                onRetry = onDiagnosticRetry,
-                                onReconnect = onDiagnosticReconnect,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                        if (snapshot?.supported == true || (videoOnly && snapshot != null)) {
-                            Row(Modifier.weight(1f).fillMaxWidth()) {
-                                if (showSidebar) {
-                                    key("window-sidebar") {
-                                        CompanionWindowPicker(
-                                            snapshot,
-                                            enabled,
-                                            onInvokeAction,
-                                            compact = true,
-                                            state = windowPickerState,
-                                            onClose = { sidebarShown = false },
-                                            onArrange = { toolPage = "arrange" },
-                                            modifier = Modifier.width(260.dp).fillMaxHeight(),
-                                        )
-                                    }
-                                }
-                                if (showSidebar) VerticalDivider(color = scheme.outlineVariant)
-                                key("live-remote") {
-                                    CompanionLiveRemote(
-                                        snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
-                                        sunshineVideoEnabled,
-                                        sunshineIdentityAvailable,
-                                        sunshinePairing,
-                                        sunshinePairingPin,
-                                        sunshineHost,
-                                        sunshineError,
-                                        videoSurface = videoSurface,
-                                        onEnableVideo = { onSunshineVideoEnabledChange(true) },
-                                        onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
-                                        onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
-                                        mode = pointerMode, fitRequest = fitRequest,
-                                        unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
-                                        onOverview = { if (wideWindows) sidebarShown = !sidebarShown else toolPage = "overview" },
-                                        hideWindowStrip = showSidebar || videoOnly,
-                                        videoOnly = videoOnly,
-                                        onTools = { toolPage = "deck" },
-                                        onMenu = { toolPage = "menu" },
-                                        immersive = immersive,
-                                        onExitImmersive = { immersive = false },
-                                        interactionsBlocked = toolPage != null || windowChanging,
-                                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                                    )
-                                }
-                            }
-                        } else {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Column(
-                                    Modifier.padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    if (loading) CircularProgressIndicator(Modifier.size(24.dp))
-                                    Text(
-                                        errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    if (!loading) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
-                                }
-                            }
-                        }
-                    }
-                    // Tools cover the remote but keep its native video surface mounted.
-                    if (toolPage == "menu" && snapshot != null) {
-                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                            pages.SaveableStateProvider("menu") {
-                                CompanionMenu(
-                                    snapshot.menu,
-                                    enabled,
-                                    fg,
-                                    accent,
-                                    onInvokeAction,
-                                    favorites,
-                                    onToggleFavorite,
-                                    operation = snapshot.operation,
-                                    onDismiss = {
-                                        toolPage = null
+                                CompanionLockScreen(
+                                    hostName = hostName ?: "This computer",
+                                    onUnlock = sunshineController?.takeIf { live }?.let { controller ->
+                                        { password -> controller.sendInputs(streamTextSubmission(password) + streamKeyChord(0x0D)) }
                                     },
                                 )
                             }
                         }
-                    }
-                    if (toolPage == "overview" && snapshot != null) {
-                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                            pages.SaveableStateProvider("windows") {
-                                CompanionWindowPicker(
-                                    snapshot,
-                                    enabled,
-                                    onInvokeAction,
-                                    state = windowPickerState,
-                                    onClose = { toolPage = null },
-                                    onFocused = { toolPage = null },
-                                    onArrange = { toolPage = "arrange" },
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = superHeld && snapshot?.supported == true,
+                            enter = androidx.compose.animation.fadeIn(),
+                            exit = androidx.compose.animation.fadeOut(),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp).zIndex(2f),
+                        ) {
+                            Row(
+                                Modifier.background(
+                                    accent,
+                                    androidx.compose.foundation.shape.RoundedCornerShape(3.dp),
+                                ).padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Command,
+                                    null,
+                                    Modifier.size(13.dp),
+                                    tint = scheme.onPrimary,
+                                )
+                                Text("Super", style = MaterialTheme.typography.labelMedium, color = scheme.onPrimary)
+                            }
+                        }
+                        Column(Modifier.fillMaxSize()) {
+                            if (!immersive) {
+                                Row(
+                                    Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f).padding(start = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        Text(
+                                            hostName ?: "Computer",
+                                            Modifier.widthIn(max = 180.dp),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        CompanionWorkspaceStrip(
+                                            snapshot,
+                                            enabled,
+                                            onSelect = ::goToWorkspace,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    if (snapshot?.supported == true) {
+                                        com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
+                                            IconButton(onClick = { paletteOpen = true }) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Search,
+                                                    "Search windows and actions",
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val connecting = (loading && snapshot == null) ||
+                                        (
+                                            sunshineVideoEnabled &&
+                                                sunshineIdentityAvailable &&
+                                                sunshineError == null &&
+                                                sunshineState.phase in
+                                                listOf(
+                                                    com.lumina.engine.sunshine.SunshineStreamPhase.IDLE,
+                                                    com.lumina.engine.sunshine.SunshineStreamPhase.WAITING_FOR_SURFACE,
+                                                    com.lumina.engine.sunshine.SunshineStreamPhase.CONNECTING,
+                                                )
+                                            )
+                                    if (connecting) {
+                                        OmarchyTextButton(onClick = {
+                                            onDisconnect()
+                                            onDismiss()
+                                        }) { Text("Cancel") }
+                                    } else {
+                                        IconButton(onClick = { immersive = true }) {
+                                            Icon(
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
+                                                "Full screen",
+                                                Modifier.size(20.dp),
+                                                tint = fg,
+                                            )
+                                        }
+                                        var connectionMenu by remember { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(onClick = { connectionMenu = true }) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.More,
+                                                    stringResource(Res.string.ux_more),
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
+                                            }
+                                            OmarchyDropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                                if (snapshot?.supported == true) {
+                                                    DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
+                                                        connectionMenu =
+                                                            false
+                                                        toolPage = "deck"
+                                                    })
+                                                    DropdownMenuItem(text = { Text(stringResource(Res.string.ux_apps_menu)) }, onClick = {
+                                                        connectionMenu =
+                                                            false
+                                                        toolPage = "menu"
+                                                    })
+                                                }
+                                                DropdownMenuItem(text = { Text("Full screen") }, onClick = {
+                                                    connectionMenu = false
+                                                    immersive = true
+                                                })
+                                                if (snapshot?.supported == true && enabled) {
+                                                    // A host screen sized like this device: sharp text, nothing scaled down.
+                                                    if (snapshot.virtualDisplay == null) {
+                                                        DropdownMenuItem(text = { Text("Make a screen for this device") }, onClick = {
+                                                            connectionMenu = false
+                                                            onInvokeAction(virtualDisplayAction(displayTarget).scopedTo(snapshot))
+                                                        })
+                                                    } else {
+                                                        DropdownMenuItem(text = { Text("Back to the computer’s screen") }, onClick = {
+                                                            connectionMenu = false
+                                                            onInvokeAction(virtualDisplayOffAction().scopedTo(snapshot))
+                                                        })
+                                                    }
+                                                }
+                                                if (canUndo && enabled) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Undo") },
+                                                        onClick = {
+                                                            connectionMenu = false
+                                                            onUndo()
+                                                        },
+                                                    )
+                                                }
+                                                SunshinePointerMode.entries.forEach { mode ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("${mode.name} mode") },
+                                                        trailingIcon = {
+                                                            if (pointerMode ==
+                                                                mode
+                                                            ) {
+                                                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Selected")
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            pointerMode = mode
+                                                            connectionMenu = false
+                                                        },
+                                                    )
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text("Fit desktop") },
+                                                    onClick = {
+                                                        fitRequest++
+                                                        connectionMenu = false
+                                                    },
+                                                )
+                                                if (snapshot != null) {
+                                                    val focused = snapshot.windows.firstOrNull { it.focused }
+                                                    listOf(
+                                                        "semantic:fullscreen" to "Fullscreen window",
+                                                        "semantic:floating" to if (focused?.floating ==
+                                                            true
+                                                        ) {
+                                                            "Tile window"
+                                                        } else {
+                                                            "Float window"
+                                                        },
+                                                    ).forEach { (id, label) ->
+                                                        DropdownMenuItem(
+                                                            text = { Text(label) },
+                                                            enabled =
+                                                            companionQuickAction(snapshot, enabled, id) != null,
+                                                            modifier = Modifier.semantics {
+                                                                if (companionQuickAction(snapshot, enabled, id) == null &&
+                                                                    controlsUnavailableReason != null
+                                                                ) {
+                                                                    stateDescription = "Unavailable: $controlsUnavailableReason"
+                                                                }
+                                                            },
+                                                            onClick = {
+                                                                connectionMenu = false
+                                                                companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
+                                                            },
+                                                        )
+                                                    }
+                                                    if (focused != null &&
+                                                        "move_window_to_workspace" in snapshot.capabilities
+                                                    ) {
+                                                        snapshot.workspaces.filter {
+                                                            it.id > 0 &&
+                                                                it.id != focused.workspaceId
+                                                        }.forEach { destination ->
+                                                            DropdownMenuItem(
+                                                                text = { Text("Move to workspace ${destination.id}") },
+                                                                enabled = enabled,
+                                                                onClick = {
+                                                                    connectionMenu = false
+                                                                    companionMoveAction(
+                                                                        snapshot,
+                                                                        enabled,
+                                                                        focused.address,
+                                                                        destination.id,
+                                                                    )?.let(onInvokeAction)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                HorizontalDivider()
+                                                val captureEnabled = screenshotUnavailableReason == null
+                                                DropdownMenuItem(
+                                                    text = { Text("Save screenshot") },
+                                                    enabled = captureEnabled,
+                                                    modifier = Modifier.semantics {
+                                                        screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
+                                                    },
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        onScreenshot(false)
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Copy screenshot") },
+                                                    enabled = captureEnabled,
+                                                    modifier = Modifier.semantics {
+                                                        screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
+                                                    },
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        onScreenshot(true)
+                                                    },
+                                                )
+                                                val sendImageReason = when {
+                                                    !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
+                                                    !enabled -> controlsUnavailableReason
+                                                    else -> null
+                                                }
+                                                DropdownMenuItem(
+                                                    text = { Text("Send image…") },
+                                                    enabled = sendImageReason == null,
+                                                    modifier = Modifier.semantics {
+                                                        sendImageReason?.let { stateDescription = "Unavailable: $it" }
+                                                    },
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        onSendImage()
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        onSunshineVideoEnabledChange(!sunshineVideoEnabled)
+                                                    },
+                                                )
+                                                DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
+                                                    connectionMenu = false
+                                                    onReconnect()
+                                                })
+                                                DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
+                                                    connectionMenu = false
+                                                    onDisconnect()
+                                                    onDismiss()
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!immersive) HorizontalDivider(color = scheme.outlineVariant)
+                            if (watchOnly ||
+                                errorMessage != null
+                            ) {
+                                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected",
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
+                                }
+                            }
+                            actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
+                                Text(
+                                    status,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (status.startsWith("Failed", ignoreCase = true)) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
-                        }
-                    }
-                    if (toolPage == "arrange" && snapshot != null) {
-                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                    OmarchyTextButton(onClick = { toolPage = "overview" }) { Text("Back") }
+                            // A wall of "Unknown" helps no one: the diagnostic grid is for developer mode.
+                            // Everyday states (not paired, video off) are explained in the picture itself.
+                            diagnosticReport?.takeIf { diagnosticsAdvanced }?.let { report ->
+                                SessionDiagnosticsPanel(
+                                    report = report,
+                                    advanced = diagnosticsAdvanced,
+                                    onRetry = onDiagnosticRetry,
+                                    onReconnect = onDiagnosticReconnect,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (snapshot?.supported == true || (videoOnly && snapshot != null)) {
+                                Row(Modifier.weight(1f).fillMaxWidth()) {
+                                    if (showSidebar) {
+                                        key("window-sidebar") {
+                                            CompanionWindowPicker(
+                                                snapshot,
+                                                enabled,
+                                                onInvokeAction,
+                                                compact = true,
+                                                state = windowPickerState,
+                                                onClose = { sidebarShown = false },
+                                                onArrange = { toolPage = "arrange" },
+                                                modifier = Modifier.width(260.dp).fillMaxHeight(),
+                                            )
+                                        }
+                                    }
+                                    if (showSidebar) VerticalDivider(color = scheme.outlineVariant)
+                                    key("live-remote") {
+                                        CompanionLiveRemote(
+                                            snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
+                                            sunshineVideoEnabled,
+                                            sunshineIdentityAvailable,
+                                            sunshinePairing,
+                                            sunshinePairingPin,
+                                            sunshineHost,
+                                            sunshineError,
+                                            videoSurface = videoSurface,
+                                            onEnableVideo = { onSunshineVideoEnabledChange(true) },
+                                            onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
+                                            onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
+                                            mode = pointerMode, fitRequest = fitRequest,
+                                            unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
+                                            onOverview = { if (wideWindows) sidebarShown = !sidebarShown else toolPage = "overview" },
+                                            hideWindowStrip = showSidebar || videoOnly,
+                                            videoOnly = videoOnly,
+                                            onSubmitPin = onSubmitSunshinePin,
+                                            onTools = { toolPage = "deck" },
+                                            onMenu = { toolPage = "menu" },
+                                            immersive = immersive,
+                                            onExitImmersive = { immersive = false },
+                                            interactionsBlocked = toolPage != null || windowChanging,
+                                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        )
+                                    }
                                 }
-                                CompanionWindowOverview(snapshot, enabled, onInvokeAction)
+                            } else {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Column(
+                                        Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        if (loading) CircularProgressIndicator(Modifier.size(24.dp))
+                                        Text(
+                                            errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        if (!loading) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
+                                    }
+                                }
                             }
                         }
-                    }
-                    if (toolPage == "deck" && snapshot != null) {
-                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(
-                                    max = toolHeight * .8f,
-                                ).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                            ) {
-                                pages.SaveableStateProvider("deck") {
-                                    CompanionActionDeck(
-                                        snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
-                                        layout = deckLayout, onLayoutChange = onDeckLayoutChange,
-                                        compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
-                                        unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
-                                        onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
+                        // Tools cover the remote but keep its native video surface mounted.
+                        if (toolPage == "menu" && snapshot != null) {
+                            FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
+                                pages.SaveableStateProvider("menu") {
+                                    CompanionMenu(
+                                        snapshot.menu,
+                                        enabled,
+                                        fg,
+                                        accent,
+                                        onInvokeAction,
+                                        favorites,
+                                        onToggleFavorite,
+                                        operation = snapshot.operation,
+                                        onDismiss = {
+                                            toolPage = null
+                                        },
                                     )
+                                }
+                            }
+                        }
+                        if (toolPage == "overview" && snapshot != null) {
+                            FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
+                                pages.SaveableStateProvider("windows") {
+                                    CompanionWindowPicker(
+                                        snapshot,
+                                        enabled,
+                                        onInvokeAction,
+                                        state = windowPickerState,
+                                        onClose = { toolPage = null },
+                                        onFocused = { toolPage = null },
+                                        onArrange = { toolPage = "arrange" },
+                                    )
+                                }
+                            }
+                        }
+                        if (toolPage == "arrange" && snapshot != null) {
+                            FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
+                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                        OmarchyTextButton(onClick = { toolPage = "overview" }) { Text("Back") }
+                                    }
+                                    CompanionWindowOverview(snapshot, enabled, onInvokeAction)
+                                }
+                            }
+                        }
+                        if (toolPage == "deck" && snapshot != null) {
+                            FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(
+                                        max = toolHeight * .8f,
+                                    ).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                                ) {
+                                    pages.SaveableStateProvider("deck") {
+                                        CompanionActionDeck(
+                                            snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
+                                            layout = deckLayout, onLayoutChange = onDeckLayoutChange,
+                                            compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
+                                            unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
+                                            onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -628,7 +685,6 @@ internal fun SessionControlDeck(
                 }
             }
         }
-            }
     }
 }
 

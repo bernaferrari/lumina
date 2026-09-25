@@ -1,8 +1,8 @@
 package com.lumina.connectivity
 
 import com.lumina.connectivity.discovery.MdnsDiscovery
-import com.lumina.connectivity.platform.platformSupportsMdnsDiscovery
 import com.lumina.connectivity.platform.localIpv4Addresses
+import com.lumina.connectivity.platform.platformSupportsMdnsDiscovery
 import com.lumina.connectivity.registry.HostRegistry
 import com.lumina.connectivity.registry.HostRouteState
 import com.lumina.connectivity.registry.PresenceSource
@@ -25,11 +25,16 @@ import com.lumina.domain.repository.HostRepository
 import com.lumina.engine.platform.PlatformRust
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Singleton
+import kotlin.concurrent.Volatile
 
 @Singleton(binds = [ConnectivityManager::class])
 class DefaultConnectivityManager(
@@ -43,9 +48,27 @@ class DefaultConnectivityManager(
 ) : ConnectivityManager {
     private val connectionState = MutableStateFlow(ConnectionState())
 
+    /**
+     * Monotonic scan generation. Starting a scan supersedes every in-flight one:
+     * their results are discarded at the next checkpoint instead of blocking the
+     * fresh scan behind a whole-scan mutex. A user-initiated rescan therefore
+     * never waits for a stale scan to finish.
+     */
+    @Volatile
+    private var scanGeneration: Long = 0
+
+    /** Serializes only the generation bump, never the scan itself. */
+    private val scanStartMutex = Mutex()
+
     override fun observeConnectionState(): Flow<ConnectionState> = connectionState.asStateFlow()
 
     override suspend fun discoverHosts(forceLocalDiscovery: Boolean, localOnly: Boolean): List<RemoteHost> {
+        val scan = scanStartMutex.withLock {
+            scanGeneration += 1
+            scanGeneration
+        }
+        fun superseded(): Boolean = scan != scanGeneration
+
         val config = configRepository.getConfig()
         val connectivity = config.connectivity
         connectionState.value = connectionState.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
@@ -54,69 +77,147 @@ class DefaultConnectivityManager(
         var discoveryFailed = false
         var localDiscoveryFailed = (forceLocalDiscovery || localOnly) && !platformSupportsMdnsDiscovery
 
-        if ((connectivity.mdnsDiscovery || forceLocalDiscovery || localOnly) && platformSupportsMdnsDiscovery) {
-            val localResult = runDiscovery { mdns.discover() }
-            if (localResult.isFailure) {
-                discoveryFailed = true
-                localDiscoveryFailed = true
-            } else {
-                localResult.getOrThrow().forEach { host ->
-                    discovered +=
-                        RegisteredHost(
-                            id = host.id,
-                            displayName = host.name,
-                            address = host.address,
-                            port = host.port,
-                            platform = host.platform,
-                            path = ConnectivityPath.MDNS,
-                            routeState = HostRouteState.observed(PresenceSource.MDNS),
-                        )
-                }
-            }
-            val vncResult = runDiscovery {
-                withContext(Dispatchers.Default) { PlatformRust.vncDiscoverHosts(timeoutMs = 2_500) }
-            }
-            if (vncResult.isFailure) {
-                discoveryFailed = true
-            } else {
-                vncResult.getOrThrow().forEach { host ->
-                    discovered +=
-                        RegisteredHost(
-                            id = host.id,
-                            displayName = host.name,
-                            address = host.address,
-                            port = host.port,
-                            platform =
-                            runCatching { Platform.valueOf(host.platform.uppercase()) }
-                                .getOrDefault(Platform.MACOS),
-                            path = ConnectivityPath.MDNS,
-                            transport = TransportType.VNC,
-                            routeState = HostRouteState.observed(PresenceSource.MDNS),
-                        )
-                }
-            }
-        }
+        val relayUrl = connectivity.relayUrl?.trim()?.takeIf { !localOnly && it.isNotEmpty() }
 
-        if (!localOnly && connectivity.tailscaleEnabled) {
-            val tailscaleResult = runDiscovery { tailscaleProbe.status() }
-            if (tailscaleResult.isFailure) {
-                discoveryFailed = true
-            } else {
-                val tailscale = tailscaleResult.getOrThrow()
-                tailscale.peers.forEach { peer ->
-                    discovered +=
-                        RegisteredHost(
-                            id = peer.hostName.ifBlank { peer.id },
-                            displayName = peer.hostName.ifBlank { peer.dnsName ?: peer.id },
-                            address = peer.tailscaleIp,
-                            port = connectivity.defaultQuicPort,
-                            platform = Platform.LINUX,
-                            path = ConnectivityPath.TAILSCALE,
-                            routeState = HostRouteState.observed(
-                                PresenceSource.TAILSCALE,
-                                present = peer.online,
-                            ),
-                        )
+        // The independent backends share no state, so they run concurrently; the
+        // results are merged below in the historical order (mDNS, VNC, Tailscale,
+        // preconnect, relay) so registry merges and the tailscale-preference sort
+        // keep their previous tie-breaking.
+        coroutineScope {
+            val localScan = (connectivity.mdnsDiscovery || forceLocalDiscovery || localOnly) && platformSupportsMdnsDiscovery
+            val mdnsResult = if (localScan) async { runDiscovery { mdns.discover() } } else null
+            val vncResult =
+                if (localScan) {
+                    async {
+                        runDiscovery {
+                            withContext(Dispatchers.Default) { PlatformRust.vncDiscoverHosts(timeoutMs = 2_500) }
+                        }
+                    }
+                } else {
+                    null
+                }
+            val tailscaleResult =
+                if (!localOnly && connectivity.tailscaleEnabled) {
+                    async { runDiscovery { tailscaleProbe.status() } }
+                } else {
+                    null
+                }
+            val relayResult =
+                if (relayUrl != null) {
+                    async { runDiscovery { relayDeviceRegistry.listDevices(relayUrl) } }
+                } else {
+                    null
+                }
+
+            if (mdnsResult != null) {
+                val localResult = mdnsResult.await()
+                if (localResult.isFailure) {
+                    discoveryFailed = true
+                    localDiscoveryFailed = true
+                } else {
+                    localResult.getOrThrow().forEach { host ->
+                        discovered +=
+                            RegisteredHost(
+                                id = host.id,
+                                displayName = host.name,
+                                address = host.address,
+                                port = host.port,
+                                platform = host.platform,
+                                path = ConnectivityPath.MDNS,
+                                routeState = HostRouteState.observed(PresenceSource.MDNS),
+                            )
+                    }
+                }
+            }
+            if (vncResult != null) {
+                val vncOutcome = vncResult.await()
+                if (vncOutcome.isFailure) {
+                    discoveryFailed = true
+                } else {
+                    vncOutcome.getOrThrow().forEach { host ->
+                        discovered +=
+                            RegisteredHost(
+                                id = host.id,
+                                displayName = host.name,
+                                address = host.address,
+                                port = host.port,
+                                platform =
+                                runCatching { Platform.valueOf(host.platform.uppercase()) }
+                                    .getOrDefault(Platform.MACOS),
+                                path = ConnectivityPath.MDNS,
+                                transport = TransportType.VNC,
+                                routeState = HostRouteState.observed(PresenceSource.MDNS),
+                            )
+                    }
+                }
+            }
+            if (tailscaleResult != null) {
+                val tailscaleOutcome = tailscaleResult.await()
+                if (tailscaleOutcome.isFailure) {
+                    discoveryFailed = true
+                } else {
+                    tailscaleOutcome.getOrThrow().peers.forEach { peer ->
+                        discovered +=
+                            RegisteredHost(
+                                id = peer.hostName.ifBlank { peer.id },
+                                displayName = peer.hostName.ifBlank { peer.dnsName ?: peer.id },
+                                address = peer.tailscaleIp,
+                                port = connectivity.defaultQuicPort,
+                                platform = Platform.LINUX,
+                                path = ConnectivityPath.TAILSCALE,
+                                routeState = HostRouteState.observed(
+                                    PresenceSource.TAILSCALE,
+                                    present = peer.online,
+                                ),
+                            )
+                    }
+                }
+            }
+            if (relayResult != null && relayUrl != null) {
+                val relayOutcome = relayResult.await()
+                if (relayOutcome.isFailure) {
+                    discoveryFailed = true
+                } else {
+                    relayOutcome.getOrThrow().forEach { device ->
+                        discovered +=
+                            RegisteredHost(
+                                id = device.id,
+                                displayName = device.name.ifBlank { device.id },
+                                address = relayUrl,
+                                port = connectivity.defaultQuicPort,
+                                platform =
+                                runCatching { Platform.valueOf(device.platform.uppercase()) }
+                                    .getOrDefault(Platform.LINUX),
+                                path = ConnectivityPath.RELAY,
+                                routeState = HostRouteState.observed(
+                                    PresenceSource.RELAY,
+                                    present = device.online,
+                                ),
+                            )
+                        if (device.pinned && !superseded()) {
+                            hostRepository.upsertHost(
+                                RemoteHost(
+                                    id = device.id,
+                                    displayName = device.name.ifBlank { device.id },
+                                    platform =
+                                    runCatching { Platform.valueOf(device.platform.uppercase()) }
+                                        .getOrDefault(Platform.LINUX),
+                                    online = false,
+                                    path = ConnectivityPath.RELAY,
+                                    address = relayUrl,
+                                    port = connectivity.defaultQuicPort,
+                                    presence = if (device.online) {
+                                        HostPresence.discovered(
+                                            DiscoverySighting.PRODUCT_RELAY,
+                                            HostRouteKind.PRODUCT_RELAY,
+                                        )
+                                    } else {
+                                        HostPresence.unknown(HostRouteKind.PRODUCT_RELAY)
+                                    },
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -136,57 +237,13 @@ class DefaultConnectivityManager(
                     )
             }
 
-        connectivity.relayUrl?.trim()?.takeIf { !localOnly && it.isNotEmpty() }?.let { relayUrl ->
-            val relayResult = runDiscovery { relayDeviceRegistry.listDevices(relayUrl) }
-            if (relayResult.isFailure) {
-                discoveryFailed = true
-            } else {
-                relayResult.getOrThrow().forEach { device ->
-                    discovered +=
-                        RegisteredHost(
-                            id = device.id,
-                            displayName = device.name.ifBlank { device.id },
-                            address = relayUrl,
-                            port = connectivity.defaultQuicPort,
-                            platform =
-                            runCatching { Platform.valueOf(device.platform.uppercase()) }
-                                .getOrDefault(Platform.LINUX),
-                            path = ConnectivityPath.RELAY,
-                            routeState = HostRouteState.observed(
-                                PresenceSource.RELAY,
-                                present = device.online,
-                            ),
-                        )
-                    if (device.pinned) {
-                        hostRepository.upsertHost(
-                            RemoteHost(
-                                id = device.id,
-                                displayName = device.name.ifBlank { device.id },
-                                platform =
-                                runCatching { Platform.valueOf(device.platform.uppercase()) }
-                                    .getOrDefault(Platform.LINUX),
-                                online = false,
-                                path = ConnectivityPath.RELAY,
-                                address = relayUrl,
-                                port = connectivity.defaultQuicPort,
-                                presence = if (device.online) {
-                                    HostPresence.discovered(
-                                        DiscoverySighting.PRODUCT_RELAY,
-                                        HostRouteKind.PRODUCT_RELAY,
-                                    )
-                                } else {
-                                    HostPresence.unknown(HostRouteKind.PRODUCT_RELAY)
-                                },
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
         if (connectivity.preferTailscaleOverLan && connectivity.tailscaleEnabled) {
             discovered.sortBy { if (it.path == ConnectivityPath.TAILSCALE) 0 else 1 }
         }
+
+        // A superseded scan stops here: every remaining step mutates shared state,
+        // and the newer scan owns that state now.
+        if (superseded()) return emptyList()
 
         // Match actual interface addresses, never names (two computers can share a name).
         // Re-read per scan so switching networks does not hide an unrelated endpoint.
@@ -210,6 +267,7 @@ class DefaultConnectivityManager(
             },
         )
 
+        if (superseded()) return emptyList()
         val hosts = hostRegistry.toRemoteHosts(
             discoveredIds = current.map { it.id }.toSet(),
             preserveCachedEndpoints = discoveryFailed || localOnly,
@@ -219,6 +277,7 @@ class DefaultConnectivityManager(
         // cache with its presence claims cleared so a transient outage cannot erase saved
         // hosts or leave stale entries looking online.
         hostRepository.publishDiscovered(hosts)
+        if (superseded()) return emptyList()
         connectionState.value =
             connectionState.value.copy(
                 mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,

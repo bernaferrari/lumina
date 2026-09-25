@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.ConnectionFormField
-import com.lumina.ui.components.FormFieldHint
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +19,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.components.ConnectionFormField
+import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource

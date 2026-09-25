@@ -59,7 +59,8 @@ class CompanionDeckLayoutTest {
                     SessionControlDeck(
                         visible = true, snapshot = snapshot, loading = false, errorMessage = null,
                         watchOnly = false, onRefresh = {
-                        }, onDismiss = {}, onInvokeAction = { invoked = it }, fullScreen = true, hostName = "Sample Omarchy",
+                        }, onDismiss = {
+                        }, onDisconnect = {}, onInvokeAction = { invoked = it }, fullScreen = true, hostName = "Sample Omarchy",
                     )
                 }
             }

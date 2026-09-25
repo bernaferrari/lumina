@@ -134,11 +134,11 @@ els.connectForm.addEventListener("submit", async (event) => {
   setStatus("Starting screen viewer…");
   let RFB;
   try {
-    ({ default: RFB } = await import("https://esm.sh/@novnc/novnc@1.5.0/core/rfb.js"));
+    ({ default: RFB } = await import("./vendor/novnc-rfb.js"));
   } catch {
     if (attempt !== attemptId) return;
     disconnect();
-    setStatus("Couldn’t load the screen viewer. Check your internet connection and try again.", true);
+    setStatus("Couldn’t load the screen viewer. Reload the page and try again.", true);
     return;
   }
   if (attempt !== attemptId) return;

@@ -103,4 +103,6 @@ internal const val SUNSHINE_HOST_PREFIX = "sunshine://"
 
 internal fun sunshineHostId(address: String) = SUNSHINE_HOST_PREFIX + address.trim()
 
-internal fun sunshineAddressOf(hostId: String): String? = hostId.takeIf { it.startsWith(SUNSHINE_HOST_PREFIX) }?.removePrefix(SUNSHINE_HOST_PREFIX)
+internal fun sunshineAddressOf(hostId: String): String? = hostId.takeIf {
+    it.startsWith(SUNSHINE_HOST_PREFIX)
+}?.removePrefix(SUNSHINE_HOST_PREFIX)

@@ -2,10 +2,8 @@ package com.lumina.engine.runtime
 
 import com.lumina.engine.rust.RustEngineBridge
 
-class RuntimeIdentityGateException internal constructor(
-    val reason: RuntimeIdentityMismatchReason,
-    message: String,
-) : IllegalStateException(message)
+class RuntimeIdentityGateException internal constructor(val reason: RuntimeIdentityMismatchReason, message: String) :
+    IllegalStateException(message)
 
 /**
  * Probe and validate the loaded native library before using ABI-dependent APIs.
@@ -23,11 +21,7 @@ fun RustEngineBridge.validateRuntimeIdentity(expected: RuntimeIdentity): Runtime
  * Kotlin.
  */
 object RuntimeIdentityGate {
-    fun <T> initialize(
-        provider: RuntimeIdentityProvider,
-        nativeIdentity: () -> String,
-        initializeNative: () -> T,
-    ): T {
+    fun <T> initialize(provider: RuntimeIdentityProvider, nativeIdentity: () -> String, initializeNative: () -> T): T {
         val expected = runCatching { provider.expectedIdentity() }.getOrNull()
         if (expected == null) throw RuntimeIdentityContract.unavailable().asException()
         RuntimeIdentityContract.validateExpected(expected)?.let { throw it.asException() }

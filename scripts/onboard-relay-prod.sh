@@ -82,8 +82,11 @@ template = (root / "infra/coturn/turnserver.prod.conf.example").read_text()
 out = template.replace("REPLACE_WITH_STRONG_SECRET", os.environ["TURN_SECRET"])
 out = out.replace("REPLACE_WITH_PUBLIC_IPV4", os.environ["EXTERNAL_IP"])
 out = out.replace("lumina.example.com", os.environ["DOMAIN"])
-(root / "infra/coturn/turnserver.prod.conf").write_text(out)
-print(f"Wrote {root / 'infra/coturn/turnserver.prod.conf'}")
+path = root / "infra/coturn/turnserver.prod.conf"
+path.write_text(out)
+# Contains the TURN secret — keep it readable by owner only.
+os.chmod(path, 0o600)
+print(f"Wrote {path}")
 PY
 
 echo "==> Start production relay stack"

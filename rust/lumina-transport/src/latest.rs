@@ -99,14 +99,6 @@ impl<T> Default for LatestSlot<T> {
     }
 }
 
-/// After reading one item, drain any newer queued items and return the freshest.
-pub fn coalesce_latest<T>(receiver: &mut tokio::sync::mpsc::Receiver<T>, mut latest: T) -> T {
-    while let Ok(next) = receiver.try_recv() {
-        latest = next;
-    }
-    latest
-}
-
 pub fn coalesce_latest_broadcast<T: Clone>(
     receiver: &mut tokio::sync::broadcast::Receiver<T>,
     mut latest: T,

@@ -1,6 +1,6 @@
 //! Relay application state and request/response DTOs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ use crate::store::RelayStore;
 /// Shared application state handed to every route handler.
 ///
 /// The durable registry lives in the SQLite [`RelayStore`]; everything else is
-/// in-memory and ephemeral. All six ephemeral maps are grouped behind a single
+/// in-memory and ephemeral. All ephemeral maps are grouped behind a single
 /// [`RwLock`] (see [`RelayEphemeralState`]) so that a session open/close or an
 /// eviction sweep touches every related map under one atomic write lock — there
 /// is no lock-ordering hazard between maps and multi-map updates are
@@ -28,6 +28,10 @@ pub struct AppState {
     pub ephemeral: Arc<RwLock<RelayEphemeralState>>,
     pub web_root: String,
     pub public_scheme: String,
+    /// Whether the relay terminates TLS itself (`RELAY_TLS_CERT` +
+    /// `RELAY_TLS_KEY` both set). Drives the `Strict-Transport-Security`
+    /// response header, which is only meaningful on TLS listeners.
+    pub tls_enabled: bool,
     /// Cap on the per-device connection queue (0 disables queueing).
     pub max_queue_size: usize,
     /// OIDC Relying Party. `None` when the `RELAY_OIDC_*` env vars are unset
@@ -53,6 +57,15 @@ pub struct RelayEphemeralState {
     pub session_tokens: HashMap<String, String>,
     /// session_id -> last activity epoch-seconds (drives eviction).
     pub session_activity: HashMap<String, f64>,
+    /// session_id -> creation epoch-seconds. Anchors the ghost rules: an
+    /// unsignaled session stops being refreshed by host pending polls after
+    /// [`SESSION_UNSIGNALED_TOUCH_GRACE_SEC`] and is evicted outright once it
+    /// outlives [`SESSION_UNSIGNALED_EVICTION_SEC`].
+    pub session_created: HashMap<String, f64>,
+    /// Sessions that exchanged at least one SDP offer/answer or ICE
+    /// candidate. A session missing from this set is a "ghost" — opened but
+    /// never signaled — and must not be kept alive by host pending polls.
+    pub signaled_sessions: HashSet<String>,
     pub webrtc_signals: HashMap<String, WebRtcRoom>,
     pub rate_hits: HashMap<String, Vec<Instant>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
@@ -217,6 +230,11 @@ pub struct WebRtcSignalPost {
     pub sdp_mid: Option<String>,
     #[serde(default, alias = "sdpMLineIndex")]
     pub sdp_mline_index: Option<i32>,
+    /// Sender's peer role ("host" or "viewer"), stamped onto the ICE entries
+    /// this POST appends so each side can apply only remote candidates.
+    /// Older clients omit it; their entries are tagged "unknown".
+    #[serde(default, alias = "peerRole")]
+    pub peer_role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +242,11 @@ pub struct WebRtcSignalQuery {
     #[serde(alias = "sessionId")]
     pub session_id: String,
     pub role: String,
+    /// Cursor for `role=ice`: return only entries whose `ts` is strictly
+    /// greater than this epoch-seconds value. Absent → the full list
+    /// (backward compatible with in-flight clients).
+    #[serde(default)]
+    pub since: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -361,6 +384,14 @@ pub struct NotesUpdateRequest {
     pub tags: Option<Vec<String>>,
 }
 
+/// Body for `POST /v1/sessions/{id}/close` — explicit session teardown.
+/// `token` is either the session's viewer token or the owning device's
+/// bearer token (same body-token convention as `/v1/webrtc/signal`).
+#[derive(Deserialize)]
+pub struct CloseSessionRequest {
+    pub token: String,
+}
+
 /// Body for `POST /v1/sessions/{id}/transfer` — hand the active session off to
 /// another viewer. Authenticated by the current viewer's session `token`.
 #[derive(Deserialize)]
@@ -437,3 +468,9 @@ pub const SESSION_HISTORY_DEFAULT_LIMIT: usize = 50;
 pub const MAX_QUEUE_SIZE_DEFAULT: usize = 5;
 /// Coarse per-viewer wait estimate used for `estimatedWaitSeconds`.
 pub const ESTIMATED_WAIT_PER_VIEWER_SEC: u64 = 60;
+/// Grace window during which a host's pending poll still refreshes a session
+/// that has never exchanged SDP/ICE ("ghost").
+pub const SESSION_UNSIGNALED_TOUCH_GRACE_SEC: f64 = 30.0;
+/// Hard age at which an unsignaled ghost session is evicted even if the
+/// device is online and polling for it.
+pub const SESSION_UNSIGNALED_EVICTION_SEC: f64 = 120.0;

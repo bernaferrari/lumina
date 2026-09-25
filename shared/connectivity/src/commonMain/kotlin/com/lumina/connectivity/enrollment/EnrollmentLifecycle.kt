@@ -72,28 +72,17 @@ enum class EnrollmentErrorCode(val safeMessage: String) {
 }
 
 @Serializable
-data class EnrollmentError(
-    val code: EnrollmentErrorCode,
-    val status: EnrollmentInvitationStatus? = null,
-) {
+data class EnrollmentError(val code: EnrollmentErrorCode, val status: EnrollmentInvitationStatus? = null) {
     /** A fixed message; identifiers, proofs, and verifier details never escape. */
     val safeMessage: String get() = code.safeMessage
 }
 
 /** Identity material is opaque to this contract; cryptographic use belongs to the verifier. */
 @Serializable
-data class EnrollmentDeviceIdentity(
-    val deviceId: String,
-    val keyId: String,
-    val publicKey: String,
-    val displayName: String,
-)
+data class EnrollmentDeviceIdentity(val deviceId: String, val keyId: String, val publicKey: String, val displayName: String)
 
 @Serializable
-data class EnrollmentScopeRecord(
-    val scopeId: String,
-    val permissions: Set<EnrollmentPermission>,
-)
+data class EnrollmentScopeRecord(val scopeId: String, val permissions: Set<EnrollmentPermission>)
 
 /**
  * An invitation carries opaque presentation material only. This module does not
@@ -128,10 +117,7 @@ data class EnrollmentDeviceRecord(
 )
 
 @Serializable
-data class EnrollmentInvitationSnapshot(
-    val invitation: EnrollmentInvitation,
-    val status: EnrollmentInvitationStatus,
-)
+data class EnrollmentInvitationSnapshot(val invitation: EnrollmentInvitation, val status: EnrollmentInvitationStatus)
 
 /**
  * Versioned recovery boundary for the lifecycle state.
@@ -180,14 +166,8 @@ sealed interface EnrollmentResult<out T> {
  * host can supply invitation presentation material and an injected verifier;
  * this class only validates bounds and owns deterministic lifecycle transitions.
  */
-class EnrollmentLifecycle(
-    private val nowEpochMs: () -> Long,
-    private val proofValidator: EnrollmentProofValidator,
-) {
-    private data class InvitationState(
-        val invitation: EnrollmentInvitation,
-        var status: EnrollmentInvitationStatus,
-    )
+class EnrollmentLifecycle(private val nowEpochMs: () -> Long, private val proofValidator: EnrollmentProofValidator) {
+    private data class InvitationState(val invitation: EnrollmentInvitation, var status: EnrollmentInvitationStatus)
 
     private data class EnrollmentKey(val deviceId: String, val scopeId: String)
 
@@ -399,9 +379,7 @@ class EnrollmentLifecycle(
      * invitations are reconciled during restore; every other invalid or
      * inconsistent record rejects the whole snapshot without mutation.
      */
-    fun restore(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> {
-        return restoreInternal(snapshot, reconcileExpiredInvitations = true)
-    }
+    fun restore(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> = restoreInternal(snapshot, reconcileExpiredInvitations = true)
 
     /**
      * Restores a snapshot without applying time-based reconciliation.
@@ -412,10 +390,7 @@ class EnrollmentLifecycle(
     internal fun restoreExact(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> =
         restoreInternal(snapshot, reconcileExpiredInvitations = false)
 
-    private fun restoreInternal(
-        snapshot: EnrollmentStateSnapshot,
-        reconcileExpiredInvitations: Boolean,
-    ): EnrollmentResult<Unit> {
+    private fun restoreInternal(snapshot: EnrollmentStateSnapshot, reconcileExpiredInvitations: Boolean): EnrollmentResult<Unit> {
         if (snapshot.schemaVersion != EnrollmentSnapshotVersions.CURRENT) {
             return EnrollmentResult.Rejected(
                 EnrollmentError(EnrollmentErrorCode.SNAPSHOT_VERSION_UNSUPPORTED),
@@ -503,11 +478,9 @@ class EnrollmentLifecycle(
         return EnrollmentResult.Accepted(Unit)
     }
 
-    fun invitationStatus(invitationId: String): EnrollmentInvitationStatus? =
-        invitations[invitationId]?.status
+    fun invitationStatus(invitationId: String): EnrollmentInvitationStatus? = invitations[invitationId]?.status
 
-    fun enrollmentStatus(deviceId: String, scopeId: String): EnrollmentDeviceStatus? =
-        enrollments[EnrollmentKey(deviceId, scopeId)]?.status
+    fun enrollmentStatus(deviceId: String, scopeId: String): EnrollmentDeviceStatus? = enrollments[EnrollmentKey(deviceId, scopeId)]?.status
 
     private fun expireInvitationsAt(now: Long): Int {
         var expired = 0
@@ -570,14 +543,12 @@ class EnrollmentLifecycle(
         return null
     }
 
-    private fun isIdentifier(value: String): Boolean =
-        value.length in 1..EnrollmentLimits.MAX_IDENTIFIER_LENGTH &&
-            value.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' || it == ':' }
+    private fun isIdentifier(value: String): Boolean = value.length in 1..EnrollmentLimits.MAX_IDENTIFIER_LENGTH &&
+        value.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' || it == ':' }
 
-    private fun isDisplayName(value: String): Boolean =
-        value.trim().isNotEmpty() &&
-            value.length <= EnrollmentLimits.MAX_DISPLAY_NAME_LENGTH &&
-            value.none { it.isISOControl() }
+    private fun isDisplayName(value: String): Boolean = value.trim().isNotEmpty() &&
+        value.length <= EnrollmentLimits.MAX_DISPLAY_NAME_LENGTH &&
+        value.none { it.isISOControl() }
 
     private fun isOpaque(value: String, maxLength: Int = EnrollmentLimits.MAX_OPAQUE_VALUE_LENGTH): Boolean =
         value.length in 1..maxLength && value.none { it.isISOControl() || it.isWhitespace() }

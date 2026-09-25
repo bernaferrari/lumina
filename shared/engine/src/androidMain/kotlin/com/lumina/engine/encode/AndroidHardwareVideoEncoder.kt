@@ -3,6 +3,7 @@ package com.lumina.engine.encode
 import android.media.Image
 import android.media.MediaCodec
 import android.os.Build
+import android.os.Handler
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.decode.AndroidMediaCodecSupport
 import uniffi.lumina_ffi.LuminaEncodedPacket
@@ -19,9 +20,22 @@ class AndroidHardwareVideoEncoder(
     preferredCodec: VideoCodec = VideoCodec.H264,
 ) {
     val activeCodec: VideoCodec
+
+    @Volatile
     private var codec: MediaCodec? = null
-    private val mimeType: String
-    private val yuvBuffer = ByteArray(width * height * 3 / 2)
+
+    @Volatile
+    private var controlHandler: Handler? = null
+
+    /**
+     * Routes runtime parameter changes onto the thread that owns the codec.
+     * MediaCodec is not thread-safe: encodeImage/release run on the capture
+     * HandlerThread, so setParameters must not be called from the config-sync
+     * thread directly.
+     */
+    fun attachControlHandler(handler: Handler) {
+        controlHandler = handler
+    }
 
     init {
         val (mime, resolved) = AndroidMediaCodecSupport.findEncoderMime(preferredCodec)
@@ -55,12 +69,25 @@ class AndroidHardwareVideoEncoder(
 
     fun updateBitrate(bitrateBps: Int) {
         val mediaCodec = codec ?: return
+        val handler = controlHandler ?: run {
+            applyBitrate(mediaCodec, bitrateBps)
+            return
+        }
+        // Serialize with encodeImage/release on the capture thread. A failed
+        // post means that thread is already gone and release is imminent, so
+        // the update is dropped rather than run on the wrong thread.
+        handler.post { applyBitrate(mediaCodec, bitrateBps) }
+    }
+
+    private fun applyBitrate(mediaCodec: MediaCodec, bitrateBps: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            val bundle =
-                android.os.Bundle().apply {
-                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps)
-                }
-            mediaCodec.setParameters(bundle)
+            runCatching {
+                val bundle =
+                    android.os.Bundle().apply {
+                        putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps)
+                    }
+                mediaCodec.setParameters(bundle)
+            }
         }
     }
 

@@ -87,10 +87,20 @@ internal fun CompanionStreamControls(
                         }
                     }
                 }
-                CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, stringResource(Res.string.ux_keyboard), { keyboard = true }, enabled)
-                CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.Window, stringResource(Res.string.ux_windows), onOmarchy)
+                CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, stringResource(Res.string.ux_keyboard), {
+                    keyboard =
+                        true
+                }, enabled)
+                CompanionLabeledButton(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Window,
+                    stringResource(Res.string.ux_windows),
+                    onOmarchy,
+                )
                 Box {
-                    CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.More, stringResource(Res.string.ux_more), { options = true })
+                    CompanionLabeledButton(com.lumina.ui.components.home.OmarchyHomeIcons.More, stringResource(Res.string.ux_more), {
+                        options =
+                            true
+                    })
                     OmarchyDropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.companion_fit_desktop)) },

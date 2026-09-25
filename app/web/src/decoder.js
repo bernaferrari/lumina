@@ -12,6 +12,10 @@ const CODEC_CANDIDATES = [
   { label: "VP8", codecs: VIDEO_CODEC_STRINGS.VP8 },
 ];
 
+// When the decoder falls further behind than this many queued packets, drop
+// non-keyframes until the next keyframe arrives so latency stays bounded.
+const DECODE_QUEUE_LIMIT = 4;
+
 // A browser's WebCodecs decode capabilities are fixed for the page lifetime, so
 // memoise the probe result and reuse it instead of running up to five
 // `VideoDecoder.isConfigSupported()` calls on every connect/reconnect.
@@ -50,6 +54,7 @@ export class Av1Decoder {
     this.configuredWidth = 0;
     this.configuredHeight = 0;
     this.pendingChunks = [];
+    this.needsKeyframe = false;
     this.supported = typeof VideoDecoder !== "undefined";
   }
 
@@ -72,8 +77,10 @@ export class Av1Decoder {
 
       this.decoder = new VideoDecoder({
         output: (frame) => {
+          // StreamCanvas.present() owns the frame lifecycle from here — it
+          // closes on replace/dispose. Closing here would destroy frames the
+          // canvas is still about to draw (or is currently displaying).
           this.onFrame(frame);
-          frame.close();
         },
         error: (error) => {
           console.error(`${candidate.label} decode error`, error);
@@ -104,6 +111,20 @@ export class Av1Decoder {
     if (!this.supported || packet.encrypted) return false;
     if (!(await this.ensure(packet.width, packet.height))) return false;
 
+    // Decode-queue gating: once the queue is backed up, skip non-keyframes and
+    // resume only on the next keyframe (mid-GOP deltas would decode to
+    // corruption anyway after the skipped frames). Keyframes always decode and
+    // clear the flag.
+    if (!packet.keyframe) {
+      if (this.needsKeyframe) return false;
+      if ((this.decoder?.decodeQueueSize ?? 0) > DECODE_QUEUE_LIMIT) {
+        this.needsKeyframe = true;
+        return false;
+      }
+    } else {
+      this.needsKeyframe = false;
+    }
+
     const chunk = new EncodedVideoChunk({
       type: packet.keyframe ? "key" : "delta",
       timestamp: packet.timestampUs,
@@ -121,6 +142,7 @@ export class Av1Decoder {
 
   close() {
     this.pendingChunks = [];
+    this.needsKeyframe = false;
     if (this.decoder) {
       try {
         this.decoder.close();

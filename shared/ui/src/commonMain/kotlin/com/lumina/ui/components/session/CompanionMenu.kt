@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -44,6 +43,7 @@ import com.lumina.domain.model.CompanionFavoriteSource
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionOperation
+import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
@@ -191,7 +191,11 @@ internal fun CompanionMenu(
                                 )
                             } else {
                                 Icon(
-                                    if (isFolder) com.lumina.ui.components.home.OmarchyHomeIcons.Folder else com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
+                                    if (isFolder) {
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.Folder
+                                    } else {
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.Apps
+                                    },
                                     contentDescription = null,
                                     tint = accent,
                                     modifier = Modifier.size(18.dp),
@@ -201,7 +205,9 @@ internal fun CompanionMenu(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 item.label,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                                ),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )

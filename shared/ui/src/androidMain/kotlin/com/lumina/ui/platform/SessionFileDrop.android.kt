@@ -11,9 +11,10 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
-import com.lumina.engine.platform.resolveUploadStagingDirectory
 import kotlinx.coroutines.launch
-import okio.Path.Companion.toPath
+
+/** Streams dropped content in fixed chunks so large drops never load fully into memory. */
+private const val STREAM_COPY_BUFFER_BYTES = 8 * 1024
 
 @Composable
 actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (List<String>) -> Unit): Modifier {
@@ -57,7 +58,7 @@ actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (Li
 }
 
 internal suspend fun stageAndroidContentUri(context: android.content.Context, uri: Uri): Result<String> {
-    val stagingDir = resolveUploadStagingDirectory().toPath()
+    val stagingDir = transferStagingDirectory()
     val resolver = context.contentResolver
     val displayName =
         resolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -69,9 +70,17 @@ internal suspend fun stageAndroidContentUri(context: android.content.Context, ur
 
     return runCatching {
         LuminaOkio.ensureDirectory(stagingDir).getOrThrow()
-        resolver.openInputStream(uri)?.use { input ->
-            LuminaOkio.writeBytes(target, input.readBytes()).getOrThrow()
-        } ?: error("Couldn't read dropped file")
+        val stagedFile = java.io.File(target.toString())
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                stagedFile.outputStream().use { output ->
+                    input.copyTo(output, STREAM_COPY_BUFFER_BYTES)
+                }
+            } ?: error("Couldn't read dropped file")
+        } catch (failure: Exception) {
+            stagedFile.delete()
+            throw failure
+        }
         target.toString()
     }
 }

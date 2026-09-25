@@ -17,10 +17,10 @@ pub use handshake::{
     server_handshake_webrtc, server_handshake_webrtc_with_credentials, AuthenticatedSession,
     WebRtcHandshakeIo,
 };
-pub use latest::{coalesce_latest, LatestSlot};
+pub use latest::{coalesce_latest_broadcast, LatestSlot};
 pub use lumina_core::protocol::VideoPacket;
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
-pub use quic::{FrameReceiver, QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
+pub use quic::{QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
 pub use relay::{RelayConfig, RelayConnector};
 #[cfg(feature = "str0m-webrtc")]
 pub use str0m_webrtc::{Str0mConfig, Str0mConnection};

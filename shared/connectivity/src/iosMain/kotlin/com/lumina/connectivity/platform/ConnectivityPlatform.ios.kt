@@ -1,11 +1,21 @@
 package com.lumina.connectivity.platform
 
-import kotlinx.cinterop.*
-import platform.posix.*
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.INET_ADDRSTRLEN
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.value
 import platform.darwin.freeifaddrs
 import platform.darwin.getifaddrs
 import platform.darwin.ifaddrs
 import platform.darwin.inet_ntop
+import platform.posix.AF_INET
+import platform.posix.sockaddr_in
 
 actual val platformSupportsMdnsDiscovery: Boolean = true
 

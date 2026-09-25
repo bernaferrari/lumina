@@ -97,7 +97,7 @@ class FineControlLayoutTest {
             LuminaTheme(darkTheme = true) {
                 SessionControlDeck(
                     true, fineControlFixture(), false, null, false,
-                    onRefresh = {}, onDismiss = {}, onInvokeAction = {}, fullScreen = true,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = {}, fullScreen = true,
                     hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {
                         DisposableEffect(Unit) {
                             mounts++
@@ -131,7 +131,7 @@ class FineControlLayoutTest {
                 LuminaTheme(darkTheme = true) {
                     SessionControlDeck(
                         true, fineControlFixture(), false, null, false,
-                        onRefresh = {}, onDismiss = {}, onInvokeAction = {}, fullScreen = true,
+                        onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = {}, fullScreen = true,
                         hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {},
                     )
                 }
@@ -158,7 +158,7 @@ class FineControlLayoutTest {
             LuminaTheme(darkTheme = true) {
                 SessionControlDeck(
                     true, fineControlFixture(), false, null, false,
-                    onRefresh = {}, onDismiss = {}, onInvokeAction = actions::add, fullScreen = true,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = actions::add, fullScreen = true,
                     hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {
                         DisposableEffect(Unit) {
                             mounts++
@@ -222,7 +222,7 @@ class FineControlLayoutTest {
                 Box(Modifier.width(width.dp).height(844.dp)) {
                     SessionControlDeck(
                         true, fineControlFixture(), false, null, false,
-                        onRefresh = {}, onDismiss = {}, onInvokeAction = actions::add,
+                        onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = actions::add,
                         fullScreen = true, hostName = "Studio", sunshineVideoEnabled = true, videoSurface = { FineControlReviewFrame() },
                     )
                 }

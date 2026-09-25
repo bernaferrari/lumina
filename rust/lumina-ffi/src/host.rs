@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -28,12 +29,91 @@ pub trait HostInputCallback: Send + Sync {
     fn on_input_json(&self, json: String);
 }
 
+/// Depth of the reversed-input marshal queue. Input events are high-rate
+/// (pointer moves); the queue absorbs bursts while the Kotlin callback is
+/// busy, and drops the *oldest* pending event (with a counter) at capacity so
+/// the freshest gesture always reaches the host app next.
+const HOST_INPUT_QUEUE_CAPACITY: usize = 256;
+
+/// Bounded mailbox: one parking_lot mutex + condvar over a deque, with a
+/// dropped-events counter. Producers only ever lock-push-notify (they never
+/// block); the single drain thread waits on the condvar.
+struct HostInputQueue {
+    events: Mutex<VecDeque<String>>,
+    ready: parking_lot::Condvar,
+    dropped: AtomicU64,
+}
+
+impl HostInputQueue {
+    fn push(&self, json: String) {
+        let mut events = self.events.lock();
+        if events.len() >= HOST_INPUT_QUEUE_CAPACITY {
+            // Drop-oldest: the freshest gesture must be the next one the
+            // host app sees, and the counter keeps the loss observable.
+            events.pop_front();
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        events.push_back(json);
+        self.ready.notify_one();
+    }
+
+    fn pop(&self) -> String {
+        let mut events = self.events.lock();
+        loop {
+            if let Some(json) = events.pop_front() {
+                return json;
+            }
+            self.ready.wait(&mut events);
+        }
+    }
+
+    fn take_dropped(&self) -> u64 {
+        self.dropped.swap(0, Ordering::Relaxed)
+    }
+}
+
 static HOST_INPUT_CALLBACK: std::sync::LazyLock<Mutex<Option<Arc<dyn HostInputCallback>>>> =
     std::sync::LazyLock::new(|| Mutex::new(None));
 
 #[uniffi::export]
 pub fn set_host_input_callback(callback: Box<dyn HostInputCallback>) {
     *HOST_INPUT_CALLBACK.lock() = Some(Arc::from(callback));
+}
+
+static HOST_INPUT_QUEUE: std::sync::LazyLock<Arc<HostInputQueue>> =
+    std::sync::LazyLock::new(|| {
+        Arc::new(HostInputQueue {
+            events: Mutex::new(VecDeque::new()),
+            ready: parking_lot::Condvar::new(),
+            dropped: AtomicU64::new(0),
+        })
+    });
+
+/// Guards the one-time spawn of the drain thread that owns callback
+/// invocation. Started lazily on first reversed input so sessions that never
+/// reverse control pay nothing.
+static HOST_INPUT_DRAIN_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn ensure_host_input_drain_thread() {
+    if HOST_INPUT_DRAIN_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let queue = Arc::clone(&HOST_INPUT_QUEUE);
+    thread::spawn(move || loop {
+        let json = queue.pop();
+        let dropped = queue.take_dropped();
+        if dropped > 0 {
+            tracing::warn!(
+                "host input callback lagged; dropped {dropped} oldest event(s) at capacity {}",
+                HOST_INPUT_QUEUE_CAPACITY
+            );
+        }
+        if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
+            callback.on_input_json(json);
+        } else {
+            tracing::debug!("host input dropped (no injector registered)");
+        }
+    });
 }
 
 /// Set the host's expected E2EE credential (device password / access code).
@@ -148,11 +228,12 @@ static HOST_AUDIO_TX: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| Mutex::new(None));
 
 pub(crate) fn host_forward_input(json: String) {
-    if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
-        callback.on_input_json(json);
-    } else {
-        tracing::debug!("host input dropped (no injector registered)");
-    }
+    // The Kotlin callback may block arbitrarily (UI thread hops, gesture
+    // coalescing). Network/pump threads must never call it synchronously:
+    // they only enqueue here, and the dedicated drain thread invokes the
+    // callback.
+    ensure_host_input_drain_thread();
+    HOST_INPUT_QUEUE.push(json);
 }
 
 pub(crate) fn host_apply_curtain(enabled: bool) {

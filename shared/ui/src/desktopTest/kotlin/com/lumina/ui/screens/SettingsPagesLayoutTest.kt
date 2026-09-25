@@ -30,11 +30,15 @@ class SettingsPagesLayoutTest {
     @Test fun everyPageStaysWithinItsColumn() {
         for (page in SettingsPage.entries) {
             // Developer diagnostics read live services, so that one panel stays out of the render.
-            val settings = HomeSettingsState(developerMode = page != SettingsPage.Advanced, hasPinSet = true, requirePin = true, frameRateLock = true)
+            val settings =
+                HomeSettingsState(developerMode = page != SettingsPage.Advanced, hasPinSet = true, requirePin = true, frameRateLock = true)
             for ((width, height) in listOf(390 to 1400, 1100 to 1400)) {
                 val scene = ImageComposeScene(width, height, Density(1f)) {
                     LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:miasma")!!.colorScheme()) {
-                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.TopCenter) {
+                        Box(
+                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
                             SettingsBody(
                                 page = page, onPageChanged = {}, settings = settings, showHostNotificationToggle = true,
                                 onAutoFindDevicesChanged = {}, onAutoConnectChanged = {}, onTailscaleChanged = {},
@@ -62,7 +66,10 @@ class SettingsPagesLayoutTest {
                         .filter { it.config.getOrNull(SemanticsProperties.Text) != null }
                     assertTrue(texts.isNotEmpty(), "${page.route} renders content")
                     texts.forEach { node ->
-                        assertTrue(node.boundsInRoot.right <= width + 0.5f, "${page.route} text stays inside $width: ${node.config[SemanticsProperties.Text]}")
+                        assertTrue(
+                            node.boundsInRoot.right <= width + 0.5f,
+                            "${page.route} text stays inside $width: ${node.config[SemanticsProperties.Text]}",
+                        )
                     }
                 } finally {
                     scene.close()

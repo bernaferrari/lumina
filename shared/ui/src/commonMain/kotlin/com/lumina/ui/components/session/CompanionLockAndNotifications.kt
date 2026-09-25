@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,7 +71,11 @@ internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
             Icon(OmarchyHomeIcons.Lock, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
             Text("$hostName is locked", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             if (onUnlock == null) {
@@ -93,7 +96,11 @@ internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?
                     autoFocus = true,
                     supportingText = { FormFieldHint(if (sent) "Unlocking…" else "Typed into the lock screen, then Enter.") },
                 )
-                OmarchyButton(onClick = ::unlock, enabled = password.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+                OmarchyButton(
+                    onClick = ::unlock,
+                    enabled = password.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
                     Text("Unlock")
                 }
             }
@@ -151,11 +158,28 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
             Icon(OmarchyHomeIcons.Bell, null, Modifier.padding(top = 2.dp).size(15.dp), tint = MaterialTheme.colorScheme.primary)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (notification.app.isNotBlank()) {
-                    Text(notification.app, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        notification.app,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(notification.summary.ifBlank { "Notification" }, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    notification.summary.ifBlank {
+                        "Notification"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (notification.body.isNotBlank()) {
-                    Text(notification.body, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        notification.body,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

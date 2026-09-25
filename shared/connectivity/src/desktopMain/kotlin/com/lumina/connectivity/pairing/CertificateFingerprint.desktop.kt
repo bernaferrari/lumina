@@ -1,8 +1,8 @@
 package com.lumina.connectivity.pairing
 
+import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
-import java.io.ByteArrayInputStream
 
 internal actual object CertificateFingerprint {
     actual fun sha256Hex(value: ByteArray): String =

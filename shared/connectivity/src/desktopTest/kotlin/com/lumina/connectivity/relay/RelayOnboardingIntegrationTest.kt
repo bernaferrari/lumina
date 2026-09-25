@@ -12,7 +12,15 @@ import com.lumina.connectivity.resolver.DefaultHostEndpointResolver
 import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.usecase.ConnectToHostUseCase
 import com.lumina.connectivity.wireguard.WireGuardProbe
-import com.lumina.domain.model.*
+import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.DiscoverySighting
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.Platform
+import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.StreamQualityProfiles
+import com.lumina.domain.model.TransportPreference
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
@@ -21,7 +29,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Real loopback HTTP and production resolver/negotiator, without a remote video peer. */
 class RelayOnboardingIntegrationTest {
@@ -34,7 +48,10 @@ class RelayOnboardingIntegrationTest {
             val request = exchange.requestBody.bufferedReader().readText()
             val valid = request.contains("123456")
             val response = if (valid) {
-                """{"deviceId":"123456789","sessionId":"support-session","token":"test-session-token","relayEndpoint":"ws://127.0.0.1/signal","hostCertB64":"test-certificate","sessionSecret":"test-support-secret","agreedTransport":"WEBRTC","iceServers":[{"urls":["stun:example.test:3478"]}]}"""
+                """{"deviceId":"123456789","sessionId":"support-session","token":"test-session-token",
+                "relayEndpoint":"ws://127.0.0.1/signal","hostCertB64":"test-certificate",
+                "sessionSecret":"test-support-secret","agreedTransport":"WEBRTC",
+                "iceServers":[{"urls":["stun:example.test:3478"]}]}"""
             } else {
                 """{"error":"invalid code"}"""
             }
@@ -75,7 +92,10 @@ class RelayOnboardingIntegrationTest {
             assertEquals(authorized.iceServers, session.iceServers)
             assertEquals(TransportType.WEBRTC, session.agreed.transport)
             assertEquals(1, requests.get(), "Resolving must use the minted support session, not ask for a device password")
-            assertNull(registry.takeSupportConnection(url, authorized.deviceId), "Handoff must be consumed exactly once")
+            val reminted = registry.takeSupportConnection(url, authorized.deviceId)
+            assertNotNull(reminted, "A within-window re-resolve re-mints the support session instead of demanding a password")
+            assertEquals(authorized.sessionId, reminted?.sessionId)
+            assertEquals(2, requests.get(), "The re-mint re-runs the support-code connect exactly once")
             assertNull(config.getConfig().viewer.relayConnectPassword, "A support session must not invent or persist a device password")
         } finally {
             server.stop(0)
@@ -88,7 +108,8 @@ class RelayOnboardingIntegrationTest {
         var requestBody = ""
         server.createContext("/v1/devices/connect") { exchange ->
             requestBody = exchange.requestBody.bufferedReader().readText()
-            val bytes = """{"sessionId":"device-session","token":"test-device-token","relayEndpoint":"ws://127.0.0.1/signal"}""".toByteArray()
+            val bytes =
+                """{"sessionId":"device-session","token":"test-device-token","relayEndpoint":"ws://127.0.0.1/signal"}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }

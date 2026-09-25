@@ -47,10 +47,7 @@ interface DeviceTrustStorage {
 }
 
 @Serializable
-private data class StoredDeviceTrustRecord(
-    val record: DeviceTrustRecord,
-    val credentialCiphertext: String,
-)
+private data class StoredDeviceTrustRecord(val record: DeviceTrustRecord, val credentialCiphertext: String)
 
 @Serializable
 private data class StoredDeviceTrustState(
@@ -121,8 +118,11 @@ class FileDeviceTrustRepository(
                 publicKey = record.publicKey ?: existing.record.publicKey,
                 permissions = record.permissions,
                 updatedAtEpochMs = now,
-                credentialVersion = if (sameCredential) existing.record.credentialVersion
-                else existing.record.credentialVersion + 1,
+                credentialVersion = if (sameCredential) {
+                    existing.record.credentialVersion
+                } else {
+                    existing.record.credentialVersion + 1
+                },
             )
         }
         val next = StoredDeviceTrustRecord(nextRecord, SecretCipher.encrypt(credential))
@@ -130,12 +130,7 @@ class FileDeviceTrustRepository(
         nextRecord
     }
 
-    override suspend fun restore(
-        record: DeviceTrustRecord?,
-        credential: String?,
-        hostId: String,
-        deviceId: String,
-    ) = mutex.withLock {
+    override suspend fun restore(record: DeviceTrustRecord?, credential: String?, hostId: String, deviceId: String) = mutex.withLock {
         ensureLoadedLocked()
         require(hostId.isNotBlank() && deviceId.isNotBlank())
         val predicate: (StoredDeviceTrustRecord) -> Boolean = {
@@ -171,9 +166,13 @@ class FileDeviceTrustRepository(
 
     override suspend fun delete(hostId: String, deviceId: String) = mutex.withLock {
         ensureLoadedLocked()
-        commitLocked(state.copy(records = state.records.filterNot {
-            it.record.hostId == hostId && it.record.deviceId == deviceId
-        }))
+        commitLocked(
+            state.copy(
+                records = state.records.filterNot {
+                    it.record.hostId == hostId && it.record.deviceId == deviceId
+                },
+            ),
+        )
     }
 
     override suspend fun rotate(hostId: String, deviceId: String, credential: String): DeviceTrustRecord = mutex.withLock {
@@ -249,9 +248,8 @@ class FileDeviceTrustRepository(
     private fun findLocked(hostId: String, deviceId: String): StoredDeviceTrustRecord? =
         state.records.firstOrNull { it.record.hostId == hostId && it.record.deviceId == deviceId }
 
-    private fun decrypt(record: StoredDeviceTrustRecord): String =
-        SecretCipher.decrypt(record.credentialCiphertext)
-            ?: throw DeviceTrustException("stored device credential could not be decrypted")
+    private fun decrypt(record: StoredDeviceTrustRecord): String = SecretCipher.decrypt(record.credentialCiphertext)
+        ?: throw DeviceTrustException("stored device credential could not be decrypted")
 
     private fun validate(record: DeviceTrustRecord, credential: String) {
         require(record.hostId.length in 1..MAX_ID_LENGTH)

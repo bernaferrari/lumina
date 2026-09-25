@@ -13,8 +13,5 @@ enum class RouteResolutionFailure {
  * Callers can distinguish this from an empty cache or a failed session reachability
  * attempt without treating a stale endpoint as a successful downgrade.
  */
-class RouteResolutionException(
-    val hostId: String,
-    val failure: RouteResolutionFailure,
-    val state: HostRouteState,
-) : IllegalStateException("Unable to resolve $hostId via the requested route: $failure")
+class RouteResolutionException(val hostId: String, val failure: RouteResolutionFailure, val state: HostRouteState) :
+    IllegalStateException("Unable to resolve $hostId via the requested route: $failure")

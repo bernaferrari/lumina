@@ -8,6 +8,8 @@ import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.sendTextInput
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,11 +26,22 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
 
     private val streams = RustStreamChannels()
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-    private val _fileProgress = MutableSharedFlow<FileTransferProgress>(extraBufferCapacity = 4)
+    private val _fileProgress = MutableSharedFlow<FileTransferProgress>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private val _collabCursors = MutableSharedFlow<CollaboratorCursor>(extraBufferCapacity = 16)
-    private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 8)
+    private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 64)
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
-    private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
+    private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
+    private val connectionGeneration = ConnectionGenerationGuard()
+
+    /**
+     * True between a successful [bridge.webrtcConnect] and the matching teardown in [disconnect].
+     * Distinct from [isConnected] so a half-open session (connect succeeded, pump registration
+     * failed) is still torn down while [disconnect] stays idempotent for callers.
+     */
+    private var nativeSessionOpen = false
 
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
 
@@ -48,7 +61,9 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
 
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
-    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
+    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+        val generation = connectionGeneration.begin()
+        isConnected = false
         val signalingUrl =
             session.relayEndpoint
                 ?: error("WebRTC requires a relay signaling endpoint")
@@ -70,83 +85,137 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
                 Json.encodeToString(servers)
             },
         )
+        nativeSessionOpen = true
         try {
             bridge.startWebrtcFramePump(
-                frameCallback = streams::emitFrame,
-                metricsCallback = streams::emitMetrics,
+                frameCallback = { frame ->
+                    connectionGeneration.publishIfCurrent(generation) { streams.emitFrame(frame) }
+                },
+                metricsCallback = { metrics ->
+                    connectionGeneration.publishIfCurrent(generation) { streams.emitMetrics(metrics) }
+                },
             )
             bridge.startWebrtcControlPump(
-                clipboardTextCallback = { text -> streams.emitClipboardText(text) },
-                clipboardImageCallback = { mimeType, data -> streams.emitClipboardImage(mimeType, data) },
+                clipboardTextCallback = { text ->
+                    connectionGeneration.publishIfCurrent(generation) { streams.emitClipboardText(text) }
+                },
+                clipboardImageCallback = { mimeType, data ->
+                    connectionGeneration.publishIfCurrent(generation) { streams.emitClipboardImage(mimeType, data) }
+                },
                 fileProgressCallback = { id, transferred, total ->
-                    _fileProgress.tryEmit(
-                        FileTransferProgress(
-                            transferId = id,
-                            bytesTransferred = transferred,
-                            totalBytes = total,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        emitFileProgress(
+                            FileTransferProgress(
+                                transferId = id,
+                                bytesTransferred = transferred,
+                                totalBytes = total,
+                            ),
+                        )
+                    }
                 },
                 collabCursorCallback = { id, name, x, y, active ->
-                    _collabCursors.tryEmit(
-                        CollaboratorCursor(
-                            participantId = id,
-                            name = name,
-                            x = x,
-                            y = y,
-                            active = active,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _collabCursors.tryEmit(
+                            CollaboratorCursor(
+                                participantId = id,
+                                name = name,
+                                x = x,
+                                y = y,
+                                active = active,
+                            ),
+                        )
+                    }
                 },
                 collabParticipantCallback = { id, name, joined ->
-                    _collabParticipants.tryEmit(
-                        CollaboratorParticipant(
-                            participantId = id,
-                            name = name,
-                            joined = joined,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        emitCollabParticipant(
+                            CollaboratorParticipant(
+                                participantId = id,
+                                name = name,
+                                joined = joined,
+                            ),
+                        )
+                    }
                 },
                 audioCallback = { timestampUs, sampleRate, channels, samples ->
-                    _remoteAudio.tryEmit(
-                        AudioFrame(
-                            samples = samples,
-                            sampleRate = sampleRate,
-                            channels = channels,
-                            timestampUs = timestampUs,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _remoteAudio.tryEmit(
+                            AudioFrame(
+                                samples = samples,
+                                sampleRate = sampleRate,
+                                channels = channels,
+                                timestampUs = timestampUs,
+                            ),
+                        )
+                    }
                 },
                 chatCallback = { text, fromHost, timestampUs ->
-                    _chat.tryEmit(
-                        ChatMessage(
-                            text = text,
-                            fromHost = fromHost,
-                            timestampMs = timestampUs / 1_000L,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        emitChat(
+                            ChatMessage(
+                                text = text,
+                                fromHost = fromHost,
+                                timestampMs = timestampUs / 1_000L,
+                            ),
+                        )
+                    }
                 },
             )
 
             val displays =
                 runCatching { bridge.fetchDisplays() }
                     .getOrElse { bridge.getDisplays() }
-            _displays.value = displays
-            // Connected only once every pump has registered.
-            isConnected = true
+            connectionGeneration.publishIfCurrent(generation) {
+                _displays.value = displays
+                // Connected only once every pump has registered.
+                isConnected = true
+            }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
-            runCatching { disconnect() }
-            isConnected = false
+            if (connectionGeneration.isCurrent(generation)) {
+                runSuspendCatching { disconnect() }
+            }
             throw cause
         }
+        Unit
+    }.onFailure { error ->
+        // Closing the screen cancels its coroutine; never turn that cancellation
+        // into a connection failure that triggers automatic retry.
+        if (error is CancellationException) throw error
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
-        bridge.stopAudio()
-        bridge.webrtcDisconnect()
+        if (!isConnected && !nativeSessionOpen) return@runCatching
+        // Retire the token before touching the native bridge. Native callbacks
+        // may race with teardown, and must not publish into the next session.
+        connectionGeneration.retire()
+        // Observable state is cleared FIRST so racing callbacks observe a
+        // disconnected engine while the native teardown below runs.
         isConnected = false
         _displays.value = emptyList()
+        runCatching { bridge.stopAudio() }
+            .onFailure { println("WARN [WebRtcProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
+        runCatching { bridge.webrtcDisconnect() }
+            .onFailure { println("WARN [WebRtcProtocolEngine] webrtcDisconnect failed during disconnect: ${it.message}") }
+        nativeSessionOpen = false
+    }
+
+    private fun emitFileProgress(progress: FileTransferProgress) {
+        if (!_fileProgress.tryEmit(progress)) {
+            println("WARN [WebRtcProtocolEngine] Dropped file progress event for ${progress.transferId}")
+        }
+    }
+
+    private fun emitCollabParticipant(participant: CollaboratorParticipant) {
+        if (!_collabParticipants.tryEmit(participant)) {
+            println("WARN [WebRtcProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
+        }
+    }
+
+    private fun emitChat(message: ChatMessage) {
+        if (!_chat.tryEmit(message)) {
+            println("WARN [WebRtcProtocolEngine] Dropped chat message event")
+        }
     }
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
@@ -221,6 +290,15 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         requireConnected("Audio")
         bridge.sendAudio(frame.samples)
     }
+}
+
+/** [runCatching] for suspend blocks: cancellation propagates instead of becoming a failure. */
+private suspend fun <R> runSuspendCatching(block: suspend () -> R): Result<R> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Throwable) {
+    Result.failure(error)
 }
 
 fun RustEngineBridge.sendWebrtcTextInput(text: String) {

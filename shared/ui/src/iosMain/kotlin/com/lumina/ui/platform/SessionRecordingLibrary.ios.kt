@@ -1,9 +1,11 @@
 package com.lumina.ui.platform
 
-import com.lumina.engine.platform.resolveUploadStagingDirectory
+import platform.Foundation.NSHomeDirectory
 
 /**
  * iOS recordings root. Matches the path [SessionRecorder] writes to
- * (`<upload-staging>/recordings`).
+ * (`Documents/upload-staging/recordings`). Recordings are user-visible
+ * exports, so they stay in `Documents` even though transfer staging now
+ * lives in `Library/Caches`.
  */
-actual fun resolveRecordingsDirectory(): String = "${resolveUploadStagingDirectory()}/recordings"
+actual fun resolveRecordingsDirectory(): String = "${NSHomeDirectory()}/Documents/upload-staging/recordings"

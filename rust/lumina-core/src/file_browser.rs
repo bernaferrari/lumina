@@ -246,10 +246,19 @@ pub fn resolve_safe_path(requested_path: &str, home: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-pub fn resolve_download_file(requested_path: &str) -> Result<(PathBuf, String, u64)> {
+/// Resolve a download target and open it in one step.
+///
+/// The returned size is taken from the open handle's metadata — the same
+/// descriptor the caller reads chunks from — so the advertised total and the
+/// byte stream cannot diverge due to a TOCTOU gap between a path stat and the
+/// later open. A file that changes size after this point is handled by the
+/// sender's read-driven eof (see [`crate::file_transfer::FileChunker`]); the
+/// advertised total is only used for progress reporting.
+pub fn open_download_file(requested_path: &str) -> Result<(fs::File, String, u64)> {
     let home = home_directory().ok_or_else(|| LuminaError::Transport("home unavailable".into()))?;
     let path = resolve_safe_path(requested_path, &home)?;
-    let metadata = fs::metadata(&path).map_err(LuminaError::Io)?;
+    let file = fs::File::open(&path).map_err(LuminaError::Io)?;
+    let metadata = file.metadata().map_err(LuminaError::Io)?;
     if metadata.is_dir() {
         return Err(LuminaError::Transport("cannot download a folder".into()));
     }
@@ -258,7 +267,7 @@ pub fn resolve_download_file(requested_path: &str) -> Result<(PathBuf, String, u
         .and_then(|name| name.to_str())
         .unwrap_or("download.bin")
         .to_string();
-    Ok((path, file_name, metadata.len()))
+    Ok((file, file_name, metadata.len()))
 }
 
 pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf> {

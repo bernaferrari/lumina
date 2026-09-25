@@ -18,6 +18,7 @@ import org.koin.core.annotation.Singleton
 class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRepository {
     private val config = MutableStateFlow(LuminaConfig())
     private val loadMutex = Mutex()
+    private val updateMutex = Mutex()
     private var loaded = false
 
     private val json =
@@ -36,9 +37,11 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
 
     override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
         ensureLoaded()
-        val updated = transform(config.value)
-        config.value = updated
-        storage.write(json.encodeToString(updated.sealedForStorage()))
+        updateMutex.withLock {
+            val updated = transform(config.value)
+            config.value = updated
+            storage.write(json.encodeToString(updated.sealedForStorage()))
+        }
     }
 
     override suspend fun loadFromYaml(yaml: String): LuminaConfig {
@@ -69,6 +72,7 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
                                 "WARN [PersistentConfigRepository] Failed to decode persisted " +
                                     "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}: ${error.message}",
                             )
+                            (storage as? CorruptConfigQuarantine)?.quarantineCorrupt()
                         }
                 }
             if (!hadPersisted) {

@@ -3,6 +3,7 @@ package com.lumina.engine.host
 import com.lumina.domain.model.HostOnlineStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.request.url
 import kotlinx.coroutines.sync.Mutex
@@ -45,7 +46,16 @@ class HostStatusChecker(
     private val nowEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
 ) {
-    private val client = httpClient ?: HttpClient()
+    private val client = httpClient ?: HttpClient {
+        // Same policy as RelayHttp.relayHttpClient() in the connectivity module (the
+        // engine module does not depend on it, so the config is duplicated inline):
+        // a status poll must never hang on a half-open connection.
+        install(HttpTimeout) {
+            connectTimeoutMillis = 5_000
+            requestTimeoutMillis = 20_000
+            socketTimeoutMillis = 20_000
+        }
+    }
 
     private val mutex = Mutex()
     private var cache: CachedDevices? = null

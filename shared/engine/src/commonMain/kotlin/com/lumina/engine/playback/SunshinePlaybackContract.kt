@@ -14,10 +14,8 @@ sealed interface SunshineCodecSelectionReason {
     data object PreferredCodec : SunshineCodecSelectionReason
 
     /** A lower-ranked mutually supported codec was selected. */
-    data class Fallback(
-        val preferredCodec: VideoCodec,
-        val unsupportedBy: Set<SunshineCodecCapabilitySide>,
-    ) : SunshineCodecSelectionReason {
+    data class Fallback(val preferredCodec: VideoCodec, val unsupportedBy: Set<SunshineCodecCapabilitySide>) :
+        SunshineCodecSelectionReason {
         init {
             require(unsupportedBy.isNotEmpty()) { "A fallback must identify its unsupported side" }
         }
@@ -91,37 +89,23 @@ fun selectSunshineCodec(
 }
 
 /** A frame identity used by the platform-neutral backpressure model. */
-data class SunshinePlaybackFrame(
-    val sequence: Long,
-    val captureTimestampUs: Long,
-    val keyframe: Boolean = false,
-) {
+data class SunshinePlaybackFrame(val sequence: Long, val captureTimestampUs: Long, val keyframe: Boolean = false) {
     init {
         require(sequence >= 0) { "sequence must be non-negative" }
         require(captureTimestampUs >= 0) { "captureTimestampUs must be non-negative" }
     }
 }
 
-data class SunshineFrameQueueBounds(
-    val maxCount: Int,
-    val maxAgeMs: Long,
-) {
+data class SunshineFrameQueueBounds(val maxCount: Int, val maxAgeMs: Long) {
     init {
         require(maxCount > 0) { "maxCount must be positive" }
         require(maxAgeMs >= 0) { "maxAgeMs must be non-negative" }
     }
 }
 
-data class SunshineQueuedFrame(
-    val frame: SunshinePlaybackFrame,
-    val enqueuedAtMs: Long,
-)
+data class SunshineQueuedFrame(val frame: SunshinePlaybackFrame, val enqueuedAtMs: Long)
 
-data class SunshineFrameQueueOffer(
-    val accepted: Boolean,
-    val evictedFrames: Int,
-    val snapshot: SunshineFrameQueueSnapshot,
-)
+data class SunshineFrameQueueOffer(val accepted: Boolean, val evictedFrames: Int, val snapshot: SunshineFrameQueueSnapshot)
 
 data class SunshineFrameQueueSnapshot(
     val queuedCount: Int,
@@ -137,9 +121,7 @@ data class SunshineFrameQueueSnapshot(
  * congestion from turning into unbounded latency even when the consumer is
  * temporarily slower than the producer.
  */
-class SunshineFrameBackpressureQueue(
-    private val bounds: SunshineFrameQueueBounds,
-) {
+class SunshineFrameBackpressureQueue(private val bounds: SunshineFrameQueueBounds) {
     private val queue = ArrayDeque<SunshineQueuedFrame>()
     private var droppedFrames = 0L
     private var lastObservedAtMs: Long? = null
@@ -195,18 +177,14 @@ class SunshineFrameBackpressureQueue(
     }
 }
 
-data class SunshineKeyframeRequestPolicy(
-    val minimumIntervalMs: Long,
-) {
+data class SunshineKeyframeRequestPolicy(val minimumIntervalMs: Long) {
     init {
         require(minimumIntervalMs >= 0) { "minimumIntervalMs must be non-negative" }
     }
 }
 
 /** Monotonic gate preventing repeated keyframe requests during congestion. */
-class SunshineKeyframeRequestGate(
-    private val policy: SunshineKeyframeRequestPolicy,
-) {
+class SunshineKeyframeRequestGate(private val policy: SunshineKeyframeRequestPolicy) {
     private var lastRequestAtMs: Long? = null
 
     fun tryRequest(nowMs: Long): Boolean {
@@ -226,11 +204,7 @@ class SunshineKeyframeRequestGate(
 }
 
 /** Independent pipeline counters; no stage implicitly increments another. */
-data class SunshinePlaybackCounters(
-    val deliveredFrames: Long = 0,
-    val decodedFrames: Long = 0,
-    val presentedFrames: Long = 0,
-) {
+data class SunshinePlaybackCounters(val deliveredFrames: Long = 0, val decodedFrames: Long = 0, val presentedFrames: Long = 0) {
     init {
         require(deliveredFrames >= 0) { "deliveredFrames must be non-negative" }
         require(decodedFrames >= 0) { "decodedFrames must be non-negative" }

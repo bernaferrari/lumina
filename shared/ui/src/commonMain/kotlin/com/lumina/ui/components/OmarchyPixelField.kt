@@ -87,7 +87,7 @@ internal fun OmarchyPixelField(
                     time = (it - start) / 1000f
                     input.clock = time
                 }
-                input.ripples.removeAll { time - it.second > RippleLifetime }
+                input.ripples.removeAll { time - it.second > RIPPLE_LIFETIME }
                 val busy = input.ripples.isNotEmpty() || time - input.lastActivity < 0.6f
                 if (!busy) delay(100)
             }
@@ -124,7 +124,7 @@ internal fun OmarchyPixelField(
                     if (age < 0f) continue
                     val d = (Offset(x, y) - origin).getDistance()
                     val ring = (d - age * rippleSpeed) / rippleWidth
-                    boost += exp(-ring * ring) * (1f - age / RippleLifetime).coerceAtLeast(0f) * 0.7f
+                    boost += exp(-ring * ring) * (1f - age / RIPPLE_LIFETIME).coerceAtLeast(0f) * 0.7f
                 }
                 if (noise >= density + boost * 0.7f) continue
 
@@ -138,7 +138,7 @@ internal fun OmarchyPixelField(
     }
 }
 
-private const val RippleLifetime = 1.4f
+private const val RIPPLE_LIFETIME = 1.4f
 
 /** Stable pseudo-random value in [0, 1) for a grid cell. */
 private fun hash(x: Int, y: Int): Float {
