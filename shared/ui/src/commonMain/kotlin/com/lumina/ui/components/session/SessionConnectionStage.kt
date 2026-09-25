@@ -1,5 +1,10 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -85,6 +90,14 @@ internal fun SessionConnectDialog(
     onRetry: () -> Unit,
 ) {
     val failed = status == ConnectionStatus.ERROR
+    // After a while with no answer, say what usually causes it instead of spinning forever.
+    var slow by remember(status) { mutableStateOf(false) }
+    LaunchedEffect(status) {
+        if (!failed) {
+            kotlinx.coroutines.delay(8_000)
+            slow = true
+        }
+    }
     com.lumina.ui.components.LuminaConnectionDialog(
         title = title,
         onDismiss = onCancel,
@@ -129,8 +142,9 @@ internal fun SessionConnectDialog(
             Text(
                 when {
                     failed -> errorMessage ?: "Check that the computer is awake and sharing is on."
+                    slow -> "Still trying. Check the address, and that the computer is on and sharing."
                     pathLabel != null -> pathLabel
-                    else -> "Looking for the best route"
+                    else -> "Reaching $title…"
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

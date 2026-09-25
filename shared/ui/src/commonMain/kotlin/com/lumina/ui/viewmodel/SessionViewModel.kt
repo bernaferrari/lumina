@@ -1,5 +1,7 @@
 package com.lumina.ui.viewmodel
 
+import com.lumina.ui.viewmodel.session.sunshineHostId
+import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.vnc.isMacOsVncTarget
@@ -431,6 +433,21 @@ class SessionViewModel(
         }
         sunshineAutoStartSession = null
         pluginCoordinator.ensureBuiltins()
+
+        // A computer may run Sunshine, Lumina, or both. One saved as Sunshine opens straight into
+        // it; a typed address is asked first, and a Sunshine answer is remembered by its name.
+        val sunshineAddress = sunshineAddressOf(hostId)
+            ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null && !vncCandidate && !rdpCandidate }
+                ?.let { address ->
+                    probeSunshineHost(address).getOrNull()?.let { info ->
+                        sessionConnect.saveSunshineHost(address, info.name)
+                        address to info.name
+                    }?.first
+                }
+        if (sunshineAddress != null) {
+            startSunshineOnly(sunshineAddress, displayName.takeUnless { it == hostId || it == sunshineAddress })
+            return@intent
+        }
 
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
@@ -1986,6 +2003,26 @@ class SessionViewModel(
         startSunshineStream(autoStart = true)
     }
 
+    /** Opens the deck on a Sunshine-only computer: its stream, pairing and input, without desktop controls. */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.startSunshineOnly(address: String, knownName: String?) {
+        companionSession = true
+        val name = knownName ?: probeSunshineHost(address).getOrNull()?.name?.takeIf { it.isNotBlank() } ?: address
+        reduce {
+            state.copy(
+                hostId = sunshineHostId(address),
+                hostDisplayName = name,
+                companionMode = true,
+                companionDeckVisible = true,
+                sunshineOnly = true,
+                companionLoading = false,
+                companionSnapshot = com.lumina.engine.protocol.DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true),
+                resolvedEndpoint = address,
+                connectionPath = null,
+                connectionStatus = ConnectionStatus.CONNECTED,
+            )
+        }
+    }
+
     private suspend fun probeSunshineHost(host: String): Result<SunshineServerInfo> {
         val probe = SunshineProbe()
         return try {
@@ -2278,4 +2315,19 @@ internal object ConnectionErrorMessages {
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
     const val RELAY_ERROR = "Relay error — the relay server may be down. Try again later."
     const val GENERIC = "Couldn't connect. Check that the other device is online."
+}
+
+/**
+ * A typed address worth asking Sunshine about: a bare host name or IP, or one on Sunshine's
+ * own port. Paired computers, VNC/RDP endpoints and other ports are left alone.
+ */
+internal fun plainSunshineCandidate(hostId: String): String? {
+    val value = hostId.trim()
+    if (value.isEmpty() || "://" in value || value.startsWith("cert_") || value.any { it.isWhitespace() || it == '/' }) return null
+    if (value.startsWith('[')) return value.takeIf { it.endsWith(']') }
+    return when (value.count { it == ':' }) {
+        0 -> value
+        1 -> value.substringBefore(':').takeIf { value.substringAfter(':') == "47989" }
+        else -> null
+    }
 }
