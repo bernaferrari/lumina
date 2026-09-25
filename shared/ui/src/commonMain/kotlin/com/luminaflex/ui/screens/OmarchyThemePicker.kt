@@ -20,8 +20,8 @@ import com.luminaflex.ui.theme.omarchyWebsiteThemes
 
 @Composable
 internal fun OmarchyThemePicker(selectedAccent: String, onAccentSelected: (String) -> Unit, onModeSelected: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Omarchy themes", style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.luminaflex.ui.components.settings.SettingsSectionHeader("Omarchy themes", "Each theme sets its own colors and mode.")
         BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
             val columns = if (maxWidth >= 560.dp) 3 else 2
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

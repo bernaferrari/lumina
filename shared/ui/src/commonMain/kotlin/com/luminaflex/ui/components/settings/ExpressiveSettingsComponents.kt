@@ -1,138 +1,204 @@
 package com.luminaflex.ui.components.settings
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.luminaflex.ui.components.home.OmarchyHomeIcons
 
-internal val SettingsGroupOuterCorner = 4.dp
-internal val SettingsGroupInnerCorner = 2.dp
+// ── Layout ──────────────────────────────────────────────────────────────────
+//
+// Settings use the same grouped list as the home screen: one bordered container per
+// section, rows separated by hairlines. Rows inside a [SettingsGroup] are borderless;
+// a row used on its own draws the group chrome itself, so it never looks unfinished.
 
-internal fun settingsGroupShape(index: Int, count: Int): RoundedCornerShape = RoundedCornerShape(
-    topStart = if (index == 0) SettingsGroupOuterCorner else SettingsGroupInnerCorner,
-    topEnd = if (index == 0) SettingsGroupOuterCorner else SettingsGroupInnerCorner,
-    bottomStart = if (index == count - 1) SettingsGroupOuterCorner else SettingsGroupInnerCorner,
-    bottomEnd = if (index == count - 1) SettingsGroupOuterCorner else SettingsGroupInnerCorner,
-)
+private val SettingsShape = RoundedCornerShape(4.dp)
+private val LocalInSettingsGroup = staticCompositionLocalOf { false }
+
+/** Kept for call sites that still pass a position; groups now draw their own separators. */
+internal fun settingsGroupShape(index: Int, count: Int): Shape = SettingsShape
 
 @Composable
-internal fun SettingsSectionHeader(title: String, subtitle: String?) {
+internal fun Modifier.settingsContainer(): Modifier =
+    if (LocalInSettingsGroup.current) {
+        this
+    } else {
+        clip(SettingsShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), SettingsShape)
+    }
+
+/** A section's rows in one bordered container, with a hairline between each row. */
+@Composable
+internal fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val dividerOffsets = remember { mutableListOf<Int>() }
+    CompositionLocalProvider(LocalInSettingsGroup provides true) {
+        Layout(
+            content = content,
+            modifier = modifier.fillMaxWidth()
+                .clip(SettingsShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), SettingsShape)
+                .drawWithContent {
+                    drawContent()
+                    dividerOffsets.forEach { y ->
+                        drawLine(dividerColor, Offset(0f, y + 0.5f), Offset(size.width, y + 0.5f), strokeWidth = 1f)
+                    }
+                },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = width, minHeight = 0)) }
+                .filter { it.height > 0 }
+            val gap = 1
+            val height = placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)
+            layout(width, height) {
+                dividerOffsets.clear()
+                var y = 0
+                placeables.forEachIndexed { index, placeable ->
+                    if (index > 0) {
+                        dividerOffsets.add(y)
+                        y += gap
+                    }
+                    placeable.place(0, y)
+                    y += placeable.height
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsSectionHeader(title: String, subtitle: String?, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier.padding(horizontal = 4.dp),
+        modifier = modifier.padding(start = 2.dp, end = 2.dp, top = 14.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (subtitle != null) {
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+/** A custom row in a group: callers supply their own content and padding. */
 @Composable
 internal fun SettingsGroupItem(
-    shape: Shape,
+    shape: Shape = SettingsShape,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = Color.Unspecified,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = containerColor,
-        content = content,
-    )
+    Box(modifier.fillMaxWidth().settingsContainer()) { content() }
 }
+
+@Composable
+internal fun SettingsRowText(title: String, description: String?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val alpha = if (enabled) 1f else 0.5f
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+        )
+        if (!description.isNullOrBlank()) {
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+            )
+        }
+    }
+}
+
+private val RowPadding = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
 
 @Composable
 internal fun SettingsActionRow(
     title: String,
     description: String,
     onClick: () -> Unit,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = SettingsShape,
     actionLabel: String? = null,
     enabled: Boolean = true,
 ) {
-    Surface(
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Row(
+        modifier = Modifier.fillMaxWidth().settingsContainer().heightIn(min = 60.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(RowPadding),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (actionLabel == null) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = RoundedCornerShape(3.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ) {
-                    Text(
-                        text = actionLabel,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
+        SettingsRowText(title, description, Modifier.weight(1f), enabled)
+        if (actionLabel == null) {
+            Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text(
+                text = actionLabel,
+                modifier = Modifier
+                    .clip(SettingsShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 0.8f else 0.3f), SettingsShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            )
         }
     }
 }
@@ -144,90 +210,132 @@ internal fun SettingsToggle(
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = SettingsShape,
     containerColor: Color? = null,
 ) {
-    val baseColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
-    val targetColor =
-        if (checked && enabled) {
-            lerp(baseColor, MaterialTheme.colorScheme.primaryContainer, 0.12f)
-        } else {
-            baseColor
-        }
-    val animatedColor by animateColorAsState(
-        targetValue = targetColor,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "settingsToggleContainer",
-    )
-
-    Surface(
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier =
-        Modifier
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(shape)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            ).semantics(mergeDescendants = true) {
+            .settingsContainer()
+            .heightIn(min = 60.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .semantics(mergeDescendants = true) {
                 contentDescription = title
                 stateDescription = if (checked) "On" else "Off"
-            },
-        shape = shape,
-        color = animatedColor,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
+            .then(RowPadding),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsRowText(title, description, Modifier.weight(1f), enabled)
+        LuminaSwitch(checked = checked, enabled = enabled, modifier = Modifier.clearAndSetSemantics {})
+    }
+}
+
+/**
+ * A squared switch in the Omarchy idiom: a flat track and a square knob, no shadows.
+ * It is display-only; the whole row handles the toggle.
+ */
+@Composable
+internal fun LuminaSwitch(checked: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val track by animateColorAsState(
+        when {
+            !enabled -> colors.onSurface.copy(alpha = 0.08f)
+            checked -> colors.primary
+            else -> colors.onSurface.copy(alpha = 0.10f)
+        },
+        tween(160),
+    )
+    val knob by animateColorAsState(
+        when {
+            !enabled -> colors.onSurface.copy(alpha = 0.3f)
+            checked -> colors.onPrimary
+            else -> colors.onSurfaceVariant
+        },
+        tween(160),
+    )
+    val knobOffset by animateDpAsState(if (checked) 18.dp else 0.dp, tween(160))
+    Box(
+        modifier
+            .size(width = 38.dp, height = 20.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(track)
+            .border(1.dp, if (checked && enabled) Color.Transparent else colors.outline.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
+            .padding(3.dp),
+    ) {
+        Box(Modifier.offset(x = knobOffset).size(14.dp).clip(RoundedCornerShape(2.dp)).background(knob))
+    }
+}
+
+// ── Choices ─────────────────────────────────────────────────────────────────
+
+/** A compact segmented control: one outlined strip, the selected segment filled with the accent. */
+@Composable
+internal fun <T> ConnectedChoiceRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    enabled: Boolean = true,
+    unselectedContainerColor: Color? = null,
+    modifier: Modifier = Modifier,
+    onSelected: (T) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .height(IntrinsicSize.Min)
+            .clip(SettingsShape)
+            .border(1.dp, colors.outline.copy(alpha = if (enabled) 0.6f else 0.3f), SettingsShape)
+            .selectableGroup(),
+    ) {
+        options.forEachIndexed { index, (value, label) ->
+            if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline.copy(alpha = 0.35f)))
+            SettingsChoice(
+                selected = selected == value,
+                onClick = { onSelected(value) },
                 enabled = enabled,
-                modifier = Modifier.clearAndSetSemantics {},
-            )
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
-/** Flat single-select controls shared by settings rows and appearance choices. */
+/** One segment of a [ConnectedChoiceRow], or a standalone selectable chip. */
 @Composable
 internal fun SettingsChoice(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    unselectedContainerColor: Color = Color.Transparent,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.heightIn(min = 48.dp).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = {
-            if (!selected) onClick()
-        }),
-        shape = MaterialTheme.shapes.small,
-        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else unselectedContainerColor,
-        contentColor = if (!enabled) {
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        } else if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
+    val colors = MaterialTheme.colorScheme
+    val background by animateColorAsState(
+        if (selected) colors.primary.copy(alpha = if (enabled) 0.18f else 0.08f) else unselectedContainerColor,
+        tween(140),
+    )
+    val contentColor by animateColorAsState(
+        when {
+            !enabled -> colors.onSurface.copy(alpha = 0.38f)
+            selected -> colors.primary
+            else -> colors.onSurfaceVariant
         },
-    ) {
+        tween(140),
+    )
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides contentColor) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier.heightIn(min = 44.dp).background(background)
+                .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { if (!selected) onClick() })
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
@@ -235,27 +343,66 @@ internal fun SettingsChoice(
     }
 }
 
+/**
+ * A labelled choice row: the label on the left and a segmented control on the right,
+ * stacking the control underneath when the window is narrow.
+ */
 @Composable
-internal fun <T> ConnectedChoiceRow(
+internal fun <T> SettingsSegmentedRow(
+    title: String,
+    description: String?,
     options: List<Pair<T, String>>,
     selected: T,
     enabled: Boolean = true,
-    unselectedContainerColor: Color? = null,
     onSelected: (T) -> Unit,
 ) {
-    val resolvedUnselectedColor = unselectedContainerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
-    Row(
-        modifier = Modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { (value, label) ->
-            SettingsChoice(
-                selected = selected == value,
-                onClick = { onSelected(value) },
-                enabled = enabled,
-                unselectedContainerColor = resolvedUnselectedColor,
-                modifier = Modifier.weight(1f),
-            ) { Text(label, style = MaterialTheme.typography.labelLarge) }
+    BoxWithConstraints(Modifier.fillMaxWidth().settingsContainer()) {
+        val stacked = maxWidth < 560.dp
+        if (stacked) {
+            Column(RowPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsRowText(title, description, enabled = enabled)
+                ConnectedChoiceRow(options, selected, enabled, modifier = Modifier.fillMaxWidth(), onSelected = onSelected)
+            }
+        } else {
+            Row(
+                Modifier.heightIn(min = 60.dp).then(RowPadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SettingsRowText(title, description, Modifier.weight(1f), enabled)
+                ConnectedChoiceRow(
+                    options,
+                    selected,
+                    enabled,
+                    modifier = Modifier.widthIn(min = 72.dp * options.size, max = 100.dp * options.size),
+                    onSelected = onSelected,
+                )
+            }
         }
+    }
+}
+
+/** A quiet "show more" control aligned with section text; the chevron shows its state. */
+@Composable
+internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -> Unit) {
+    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, tween(160))
+    Row(
+        Modifier.clip(SettingsShape).clickable(role = Role.Button, onClick = onToggle)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .heightIn(min = 40.dp).padding(start = 2.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Icon(
+            OmarchyHomeIcons.ChevronDown,
+            null,
+            Modifier.size(14.dp).graphicsLayer { rotationZ = rotation },
+            tint = MaterialTheme.colorScheme.primary,
+        )
     }
 }

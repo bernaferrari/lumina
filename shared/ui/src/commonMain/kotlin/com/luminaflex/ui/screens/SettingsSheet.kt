@@ -86,7 +86,14 @@ import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
 import com.luminaflex.ui.components.settings.SettingsChoice
+import com.luminaflex.ui.components.settings.SettingsDisclosure
+import com.luminaflex.ui.components.settings.SettingsGroup
 import com.luminaflex.ui.components.settings.SettingsGroupItem
+import com.luminaflex.ui.components.settings.SettingsRowText
+import com.luminaflex.ui.components.settings.SettingsSegmentedRow
+import com.luminaflex.ui.components.settings.settingsContainer
+import com.luminaflex.ui.components.ConnectionFormField
+import com.luminaflex.ui.components.home.OmarchyHomeIcons
 import com.luminaflex.ui.components.settings.SettingsSectionHeader
 import com.luminaflex.ui.components.settings.SettingsToggle
 import com.luminaflex.ui.components.settings.settingsGroupShape
@@ -117,48 +124,48 @@ import com.luminaflex.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
-private enum class SettingsPage(val route: String, val title: String, val summary: String, val icon: ImageVector) {
+internal enum class SettingsPage(val route: String, val title: String, val summary: String, val icon: ImageVector) {
     Overview(
         route = "overview",
         title = "Settings",
         summary = "Make LuminaFlex work the way you do.",
-        icon = Icons.Rounded.Tune,
+        icon = OmarchyHomeIcons.Sliders,
     ),
     Streaming(
         route = "streaming",
         title = "Picture & sound",
         summary = "Picture quality and smooth playback.",
-        icon = Icons.Rounded.Speed,
+        icon = OmarchyHomeIcons.Monitor,
     ),
     Network(
         route = "network",
         title = "Connections",
         summary = "Nearby computers, remote access, and reconnecting.",
-        icon = Icons.Rounded.Cloud,
+        icon = OmarchyHomeIcons.Signal,
     ),
     Security(
         route = "security",
         title = "Sharing & privacy",
         summary = "App lock and access rules.",
-        icon = Icons.Rounded.Lock,
+        icon = OmarchyHomeIcons.Lock,
     ),
     TrustedDevices(
         route = "trusted-devices",
         title = "Trusted computers",
         summary = "Manage the computers you trust.",
-        icon = Icons.Rounded.Devices,
+        icon = OmarchyHomeIcons.Shield,
     ),
     App(
         route = "app",
         title = "Appearance",
         summary = "Themes, colors, and display mode.",
-        icon = Icons.Rounded.Palette,
+        icon = OmarchyHomeIcons.Theme,
     ),
     Advanced(
         route = "advanced",
         title = "Advanced",
         summary = "Diagnostics and additional connection options.",
-        icon = Icons.Rounded.Tune,
+        icon = OmarchyHomeIcons.Sliders,
     ),
     ;
 
@@ -215,15 +222,16 @@ fun SettingsScreen(
                     title = {
                         Text(
                             text = page.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, letterSpacing = (-0.3).sp),
+                            fontWeight = FontWeight.Medium,
                         )
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                imageVector = com.luminaflex.ui.components.home.OmarchyHomeIcons.Back,
                                 contentDescription = if (page == SettingsPage.Overview) "Back" else "Back to settings",
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     },
@@ -300,7 +308,7 @@ fun SettingsScreen(
                     onAllowCidrListApplied = { viewModel.setAllowCidrList(allowCidrDraft) },
                     onMaxSessionMinutesChanged = viewModel::setMaxSessionMinutes,
                     onIdleTimeoutMinutesChanged = viewModel::setIdleTimeoutMinutes,
-                    modifier = Modifier.widthIn(max = 760.dp).fillMaxHeight(),
+                    modifier = Modifier.widthIn(max = 680.dp).fillMaxHeight(),
                 )
             }
         }
@@ -308,7 +316,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsBody(
+internal fun SettingsBody(
     page: SettingsPage,
     onOpenSavedComputers: (() -> Unit)? = null,
     onPageChanged: (SettingsPage) -> Unit,
@@ -365,16 +373,16 @@ private fun SettingsBody(
         modifier =
         modifier
             .verticalScroll(pageScrollState)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (page == SettingsPage.Overview) {
             SettingsDirectory(onOpenPage = onPageChanged, onOpenSavedComputers = onOpenSavedComputers)
             SettingsSectionHeader(
-                title = "Connections",
-                subtitle = "Discovery and startup behavior",
+                title = "When Lumina opens",
+                subtitle = null,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SettingsGroup {
                 SettingsToggle(
                     title = stringResource(Res.string.settings_auto_find),
                     description =
@@ -412,9 +420,7 @@ private fun SettingsBody(
 
         if (page == SettingsPage.Streaming) {
             var showAdvancedVideo by remember { mutableStateOf(false) }
-            OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { showAdvancedVideo = !showAdvancedVideo }) {
-                Text(stringResource(Res.string.ux_advanced_video))
-            }
+            SettingsDisclosure(stringResource(Res.string.ux_advanced_video), showAdvancedVideo) { showAdvancedVideo = !showAdvancedVideo }
             if (showAdvancedVideo) {
                 SettingsSectionHeader(
                     title = "Codec",
@@ -435,27 +441,21 @@ private fun SettingsBody(
                 title = "Limits",
                 subtitle = "Optional ceilings for slower connections.",
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsGroupItem(shape = settingsGroupShape(index = 0, count = 2)) {
-                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        SettingsChoiceField(
-                            label = stringResource(Res.string.settings_resolution_cap),
-                            selected = settings.resolutionCap,
-                            options = ResolutionCap.entries.map { it to it.label },
-                            onSelected = onResolutionCapChanged,
-                        )
-                    }
-                }
-                SettingsGroupItem(shape = settingsGroupShape(index = 1, count = 2)) {
-                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        SettingsChoiceField(
-                            label = stringResource(Res.string.settings_frame_rate_cap),
-                            selected = settings.frameRateCap,
-                            options = FrameRateCap.entries.map { it to "${it.fps} fps" },
-                            onSelected = onFrameRateCapChanged,
-                        )
-                    }
-                }
+            SettingsGroup {
+                SettingsSegmentedRow(
+                    title = stringResource(Res.string.settings_resolution_cap),
+                    description = null,
+                    selected = settings.resolutionCap,
+                    options = ResolutionCap.entries.map { it to it.label },
+                    onSelected = onResolutionCapChanged,
+                )
+                SettingsSegmentedRow(
+                    title = stringResource(Res.string.settings_frame_rate_cap),
+                    description = null,
+                    selected = settings.frameRateCap,
+                    options = FrameRateCap.entries.map { it to "${it.fps} fps" },
+                    onSelected = onFrameRateCapChanged,
+                )
             }
         }
 
@@ -465,7 +465,7 @@ private fun SettingsBody(
                 title = "Access limits",
                 subtitle = "Restrict where sessions connect from and how long they stay open.",
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SettingsGroup {
                 SettingsTextField(
                     value = settings.allowCidrList,
                     label = "Allowed IP ranges · empty allows all",
@@ -533,42 +533,24 @@ private fun SettingsBody(
                 shape = settingsGroupShape(index = 0, count = 1),
             )
             var showAdvancedTransport by remember { mutableStateOf(false) }
-            OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { showAdvancedTransport = !showAdvancedTransport }) {
-                Text(stringResource(Res.string.ux_advanced_transport))
-            }
+            SettingsDisclosure(stringResource(Res.string.ux_advanced_transport), showAdvancedTransport) { showAdvancedTransport = !showAdvancedTransport }
             if (showAdvancedTransport) {
-                SettingsSectionHeader(
+                SettingsSegmentedRow(
                     title = stringResource(Res.string.settings_transport),
-                    subtitle = transportSummary(settings.transportPreference),
+                    description = transportSummary(settings.transportPreference),
+                    options = buildList {
+                        add(TransportPreference.AUTO to "Auto")
+                        add(TransportPreference.QUIC to "QUIC")
+                        add(TransportPreference.WEBRTC to "WebRTC")
+                        if (settings.developerMode) add(TransportPreference.MOQ to "MoQ")
+                    },
+                    selected = if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
+                        TransportPreference.AUTO
+                    } else {
+                        settings.transportPreference
+                    },
+                    onSelected = onTransportPreferenceChanged,
                 )
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = settingsGroupShape(index = 0, count = 1),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Box(modifier = Modifier.padding(14.dp)) {
-                        ConnectedChoiceRow(
-                            options =
-                            buildList {
-                                add(TransportPreference.AUTO to "Auto")
-                                add(TransportPreference.QUIC to "QUIC")
-                                add(TransportPreference.WEBRTC to "WebRTC")
-                                if (settings.developerMode) {
-                                    add(TransportPreference.MOQ to "MoQ")
-                                }
-                            },
-                            selected =
-                            if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
-                                TransportPreference.AUTO
-                            } else {
-                                settings.transportPreference
-                            },
-                            unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            onSelected = onTransportPreferenceChanged,
-                        )
-                    }
-                }
             }
         }
 
@@ -592,19 +574,11 @@ private fun SettingsBody(
                 onAccentSelected = onAccentChanged,
                 onModeSelected = onThemeChanged,
             )
-            var showCustomAccent by remember(settings.accent) {
-                mutableStateOf(settings.accent != "omarchy" && !settings.accent.startsWith("omarchy:"))
-            }
             ThemePicker(
                 selected = settings.theme,
                 selectedAccent = settings.accent,
                 onSelected = onThemeChanged,
-                onAccentSelected = {
-                    showCustomAccent = true
-                    onAccentChanged(it)
-                },
-                customAccentExpanded = showCustomAccent,
-                onCustomAccentToggle = { showCustomAccent = !showCustomAccent },
+                onAccentSelected = onAccentChanged,
             )
         }
 
@@ -621,7 +595,7 @@ private fun SettingsBody(
                     shape = settingsGroupShape(index = 0, count = 1),
                 )
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsGroup {
                     SettingsToggle(
                         title = "Require PIN",
                         description = "Ask for your PIN when LuminaFlex opens.",
@@ -650,20 +624,16 @@ private fun SettingsBody(
                 title = "Session privacy",
                 subtitle = "Screen, input, and clipboard data are encrypted end to end.",
             )
-            Surface(
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-                shape = settingsGroupShape(index = 0, count = 1),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
+            SettingsGroupItem {
                 Row(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = OmarchyHomeIcons.Lock,
                         contentDescription = null,
+                        modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -681,7 +651,7 @@ private fun SettingsBody(
                 title = "Host protection",
                 subtitle = "Controls available while this computer is being shared.",
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SettingsGroup {
                 SettingsToggle(
                     title = stringResource(Res.string.settings_quick_corners),
                     description = "Tap a screen corner for session controls.",
@@ -689,27 +659,20 @@ private fun SettingsBody(
                     onCheckedChange = onHotCornersChanged,
                     shape = settingsGroupShape(index = 0, count = 2),
                 )
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = settingsGroupShape(index = 1, count = 2),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "After a viewer disconnects",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        HostPowerActionPicker(
-                            selected = settings.onDisconnectAction,
-                            onSelected = onOnDisconnectActionChanged,
-                        )
-                    }
-                }
+                SettingsSegmentedRow(
+                    title = "After a viewer disconnects",
+                    description = null,
+                    options = HostPowerAction.entries.map { action ->
+                        action to when (action) {
+                            HostPowerAction.NONE -> "Nothing"
+                            HostPowerAction.LOCK -> "Lock"
+                            HostPowerAction.SLEEP -> "Sleep"
+                            HostPowerAction.SHUTDOWN -> "Shut down"
+                        }
+                    },
+                    selected = settings.onDisconnectAction,
+                    onSelected = onOnDisconnectActionChanged,
+                )
             }
         }
 
@@ -726,7 +689,7 @@ private fun SettingsBody(
                 title = stringResource(Res.string.settings_background),
                 subtitle = "Keep LuminaFlex available without cluttering your desktop.",
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SettingsGroup {
                 SettingsToggle(
                     title = menuBarIconSettingTitle(),
                     description = menuBarIconSettingDescription(),
@@ -752,7 +715,7 @@ private fun SettingsBody(
                 title = "App behavior",
                 subtitle = null,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SettingsGroup {
                 if (supportsPhoneViewportSetting) {
                     SettingsToggle(
                         title = stringResource(Res.string.settings_phone_viewport),
@@ -777,23 +740,6 @@ private fun SettingsBody(
             }
         }
 
-        if (page == SettingsPage.App && supportsHostMode && !showHostProminentOnHome) {
-            SettingsSectionCard(
-                title = homeShareLinkLabel().removeSuffix("…"),
-                subtitle = "Let a trusted person connect to this device.",
-            ) {
-                if (prefersHostInTray) {
-                    Text(
-                        text = desktopHostEntryHint(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                    )
-                }
-                HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
-            }
-        }
-
         if (page == SettingsPage.Advanced) {
             SettingsSectionHeader(
                 title = "Developer tools",
@@ -811,7 +757,7 @@ private fun SettingsBody(
                     title = "Diagnostics",
                     subtitle = "Local troubleshooting data and configuration.",
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsGroup {
                     SettingsToggle(
                         title = stringResource(Res.string.settings_save_history),
                         description = "Save a local history of connection events.",
@@ -827,19 +773,14 @@ private fun SettingsBody(
                         actionLabel = "Copy",
                     )
                 }
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = settingsGroupShape(index = 0, count = 1),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
+                SettingsGroupItem {
                     DeveloperLogPath(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 }
                 SettingsSectionHeader(
                     title = stringResource(Res.string.settings_turn_server),
                     subtitle = "Optional relay credentials for restricted networks.",
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsGroup {
                     SettingsTextField(
                         value = settings.turnUrl,
                         label = stringResource(Res.string.settings_turn_url),
@@ -864,7 +805,7 @@ private fun SettingsBody(
                     title = stringResource(Res.string.settings_experimental),
                     subtitle = "Early features that may change.",
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SettingsGroup {
                     SettingsToggle(
                         title = stringResource(Res.string.settings_collab),
                         description = stringResource(Res.string.settings_collab_desc),
@@ -931,19 +872,14 @@ private fun TrustedDevicesSettings(
         },
     )
     if (settings.trustedHosts.isEmpty()) {
-        Surface(
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-            shape = settingsGroupShape(index = 0, count = 1),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
+        SettingsGroupItem {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Devices,
+                    imageVector = OmarchyHomeIcons.Computer,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -958,14 +894,9 @@ private fun TrustedDevicesSettings(
             }
         }
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SettingsGroup {
             settings.trustedHosts.forEachIndexed { index, hostId ->
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = settingsGroupShape(index = index, count = settings.trustedHosts.size),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
+                SettingsGroupItem {
                     Row(
                         modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -977,7 +908,7 @@ private fun TrustedDevicesSettings(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Devices,
+                                imageVector = OmarchyHomeIcons.Computer,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -995,12 +926,7 @@ private fun TrustedDevicesSettings(
     when {
         lastHost == null -> Unit
         lastHostIsTrusted ->
-            Surface(
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-                shape = settingsGroupShape(index = 0, count = 1),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
+            SettingsGroupItem {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1048,7 +974,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
     ) {
         if (onOpenSavedComputers != null) {
             SettingsDestinationRow(
-                icon = Icons.Rounded.Computer,
+                icon = OmarchyHomeIcons.Computer,
                 title = "Saved computers",
                 summary = "Addresses, names, and colors.",
                 onClick = onOpenSavedComputers,
@@ -1075,7 +1001,7 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
             Text(
@@ -1084,28 +1010,8 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(OmarchyHomeIcons.Forward, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun HostPowerActionPicker(selected: HostPowerAction, onSelected: (HostPowerAction) -> Unit) {
-    ConnectedChoiceRow(
-        options =
-        HostPowerAction.entries.map { action ->
-            action to
-                when (action) {
-                    HostPowerAction.NONE -> "None"
-                    HostPowerAction.LOCK -> "Lock"
-                    HostPowerAction.SLEEP -> "Sleep"
-                    HostPowerAction.SHUTDOWN -> "Off"
-                }
-        },
-        selected = selected,
-        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        onSelected = onSelected,
-    )
 }
 
 private fun autoConnectDescription(settings: HomeSettingsState): String {
@@ -1125,20 +1031,13 @@ private fun transportSummary(preference: TransportPreference): String = when (pr
 
 @Composable
 private fun SettingsSectionCard(title: String, subtitle: String?, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsSectionHeader(title = title, subtitle = subtitle)
-        Surface(
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsSectionHeader(title = title, subtitle = subtitle)
+    SettingsGroupItem {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                content()
-            }
+            content()
         }
     }
 }
@@ -1152,54 +1051,44 @@ private fun PictureQualitySettingsGroup(
     onFrameRateLockChanged: (Boolean) -> Unit,
     onTargetFpsChanged: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsSectionHeader(
-            title = stringResource(Res.string.settings_picture_quality),
-            subtitle = qualitySummary(settings.streamQualityPreset),
+    SettingsSectionHeader(
+        title = stringResource(Res.string.settings_picture_quality),
+        subtitle = qualitySummary(settings.streamQualityPreset),
+    )
+    SettingsGroup {
+        SettingsSegmentedRow(
+            title = "Resolution",
+            description = "Smart adapts to the connection.",
+            options = listOf(
+                StreamQualityPreset.AUTO to "Smart",
+                StreamQualityPreset.BALANCED_1080P to "1080p",
+                StreamQualityPreset.SHARP_4K to "4K",
+                StreamQualityPreset.RETINA_5K to "5K",
+            ),
+            selected = if (settings.streamQualityPreset == StreamQualityPreset.WIDE_P3) StreamQualityPreset.SHARP_4K else settings.streamQualityPreset,
+            onSelected = onStreamQualityChanged,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Surface(
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-                shape = settingsGroupShape(index = 0, count = if (expanded) 4 else 1),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Box(modifier = Modifier.padding(14.dp)) {
-                    StreamQualityPicker(
-                        selected = settings.streamQualityPreset,
-                        onSelected = onStreamQualityChanged,
-                    )
-                }
-            }
-            if (expanded) {
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_high_color),
-                    description = "Wide color on supported displays. Uses more bandwidth.",
-                    checked = settings.highQualityColor,
-                    onCheckedChange = onHighQualityColorChanged,
-                    shape = settingsGroupShape(index = 1, count = 4),
+        if (expanded) {
+            SettingsToggle(
+                title = stringResource(Res.string.settings_high_color),
+                description = "Wide color on supported displays. Uses more bandwidth.",
+                checked = settings.highQualityColor,
+                onCheckedChange = onHighQualityColorChanged,
+            )
+            SettingsToggle(
+                title = stringResource(Res.string.settings_lock_fps),
+                description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
+                checked = settings.frameRateLock,
+                onCheckedChange = onFrameRateLockChanged,
+            )
+            if (settings.frameRateLock) {
+                SettingsSegmentedRow(
+                    title = "Frame rate",
+                    description = null,
+                    options = FrameRateOption.entries.map { it.fps to "${it.label} fps" },
+                    selected = settings.targetFps,
+                    onSelected = onTargetFpsChanged,
                 )
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_lock_fps),
-                    description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
-                    checked = settings.frameRateLock,
-                    onCheckedChange = onFrameRateLockChanged,
-                    shape = settingsGroupShape(index = 2, count = 4),
-                )
-                Surface(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = settingsGroupShape(index = 3, count = 4),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Box(modifier = Modifier.padding(14.dp)) {
-                        FrameRatePicker(
-                            selectedFps = settings.targetFps,
-                            enabled = settings.frameRateLock,
-                            onSelected = onTargetFpsChanged,
-                        )
-                    }
-                }
             }
         }
     }
@@ -1213,56 +1102,8 @@ private fun qualitySummary(preset: StreamQualityPreset): String = when (preset) 
     StreamQualityPreset.WIDE_P3 -> "Sharper 4K · Wide color"
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun StreamQualityPicker(selected: StreamQualityPreset, onSelected: (StreamQualityPreset) -> Unit) {
-    val visibleSelection = if (selected == StreamQualityPreset.WIDE_P3) StreamQualityPreset.SHARP_4K else selected
-    val options =
-        listOf(
-            StreamQualityPreset.AUTO to "Smart",
-            StreamQualityPreset.BALANCED_1080P to "1080p",
-            StreamQualityPreset.SHARP_4K to "4K",
-            StreamQualityPreset.RETINA_5K to "5K",
-        )
-    ConnectedChoiceRow(
-        options = options,
-        selected = visibleSelection,
-        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        onSelected = onSelected,
-    )
-}
 
-@Composable
-private fun <T> SettingsChoiceField(label: String, selected: T, options: List<Pair<T, String>>, onSelected: (T) -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ConnectedChoiceRow(
-            options = options,
-            selected = selected,
-            unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            onSelected = onSelected,
-        )
-    }
-}
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FrameRatePicker(selectedFps: Int, enabled: Boolean, onSelected: (Int) -> Unit) {
-    ConnectedChoiceRow(
-        options = FrameRateOption.entries.map { it.fps to "${it.label} fps" },
-        selected = selectedFps,
-        enabled = enabled,
-        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        onSelected = onSelected,
-    )
-}
 
 private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(
     CodecPreference.AUTO to "Auto (recommended)",
@@ -1299,38 +1140,38 @@ private fun <T> SettingsDropdown(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
-    Box {
-        Surface(
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-            shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Row(
-                Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(selectedLabel, style = MaterialTheme.typography.titleSmall)
-                }
-                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
-            }
-        }
-        OmarchyDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            options.forEach { (value, optionLabel) ->
-                DropdownMenuItem(
-                    text = { Text(optionLabel) },
-                    onClick = {
-                        onSelected(value)
-                        expanded = false
-                    },
+    Row(
+        Modifier.fillMaxWidth().settingsContainer().heightIn(min = 60.dp)
+            .clickable(role = Role.DropdownList) { expanded = true }
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsRowText(label, null, Modifier.weight(1f))
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    selectedLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    color = MaterialTheme.colorScheme.primary,
                 )
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, optionLabel) ->
+                    DropdownMenuItem(
+                        text = { Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp)) },
+                        trailingIcon = if (value == selected) {
+                            { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onSelected(value)
+                            expanded = false
+                        },
+                    )
+                }
             }
         }
     }
@@ -1343,8 +1184,6 @@ private fun ThemePicker(
     selectedAccent: String,
     onSelected: (String) -> Unit,
     onAccentSelected: (String) -> Unit,
-    customAccentExpanded: Boolean,
-    onCustomAccentToggle: () -> Unit,
 ) {
     fun selectMode(mode: String) {
         // A named website palette owns its light/dark mode. Returning to an
@@ -1366,66 +1205,37 @@ private fun ThemePicker(
         }
     val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
-        Surface(
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-            shape = settingsGroupShape(index = 0, count = 1),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
+    SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
+    SettingsGroup {
+        SettingsSegmentedRow(
+            title = "Display mode",
+            description = null,
+            options = modes.map { (value, label, _) -> value to label },
+            // A named Omarchy theme owns its mode, so no mode is selected while one is active.
+            selected = if (selectedAccent.startsWith("omarchy:")) "theme" else selected,
+            onSelected = ::selectMode,
+        )
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsRowText("Accent", null)
             FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(14.dp).selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                modes.forEach { (value, label, icon) ->
-                    val isSelected = selected == value && !selectedAccent.startsWith("omarchy:")
-                    SettingsChoice(selected = isSelected, onClick = { selectMode(value) }) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Rounded.Check else icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-        OmarchyTextButton(
-            shape = MaterialTheme.shapes.small,
-            onClick = onCustomAccentToggle,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(if (customAccentExpanded) "Hide custom accent" else "Custom accent")
-        }
-        if (customAccentExpanded) {
-            Surface(
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-                shape = settingsGroupShape(index = 1, count = 2),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
-                    accents.forEach { accent ->
-                        ThemeSwatch(
-                            theme = accent,
-                            seedColor = when (accent) {
-                                "dynamic" -> null
-                                "omarchy" -> com.luminaflex.ui.theme.defaultOmarchyWebsiteTheme(
-                                    dark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
-                                ).colorScheme().primary
-                                else -> luminaAccentSeed(accent)
-                            },
-                            isSelected = effectiveSelectedAccent == accent,
-                            dynamicColor = MaterialTheme.colorScheme.primary,
-                            onClick = { onAccentSelected(accent) },
-                        )
-                    }
+                accents.forEach { accent ->
+                    ThemeSwatch(
+                        theme = accent,
+                        seedColor = when (accent) {
+                            "dynamic" -> null
+                            "omarchy" -> com.luminaflex.ui.theme.defaultOmarchyWebsiteTheme(
+                                dark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+                            ).colorScheme().primary
+                            else -> luminaAccentSeed(accent)
+                        },
+                        isSelected = effectiveSelectedAccent == accent,
+                        dynamicColor = MaterialTheme.colorScheme.primary,
+                        onClick = { onAccentSelected(accent) },
+                    )
                 }
             }
         }
@@ -1447,15 +1257,19 @@ private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, d
             Box(contentAlignment = Alignment.Center) {
                 if (isSelected) {
                     Icon(
-                        Icons.Rounded.Check,
+                        OmarchyHomeIcons.Check,
                         contentDescription = null,
                         tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
-        Text(theme.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall)
+        Text(
+            theme.replaceFirstChar { it.uppercase() },
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, letterSpacing = 0.sp),
+            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -1470,42 +1284,28 @@ private fun SettingsTextField(
     shape: Shape = settingsGroupShape(index = 0, count = 1),
     onValueChange: (String) -> Unit,
 ) {
-    TextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        placeholder =
-        if (placeholder.isNotBlank()) {
-            { Text(placeholder) }
-        } else {
-            null
-        },
-        modifier =
-        Modifier
-            .fillMaxWidth()
-            .height(if (reserveSupportingSpace) 80.dp else 64.dp),
-        shape = shape,
-        singleLine = true,
-        isError = isError,
-        supportingText =
-        if (reserveSupportingSpace) {
-            { Text(if (isError) errorText.orEmpty() else " ") }
-        } else {
-            null
-        },
-        colors = settingsTextFieldColors(),
-    )
+    Box(Modifier.fillMaxWidth().settingsContainer().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        ConnectionFormField(
+            value = value,
+            onValueChange = onValueChange,
+            label = label,
+            placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder) }) else null,
+            isError = isError,
+            supportingText = if (isError && !errorText.isNullOrBlank()) {
+                {
+                    Text(
+                        errorText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
-
-@Composable
-private fun settingsTextFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    focusedIndicatorColor = Color.Transparent,
-    unfocusedIndicatorColor = Color.Transparent,
-    disabledIndicatorColor = Color.Transparent,
-)
 
 @Composable
 private fun DeveloperLogPath(modifier: Modifier = Modifier) {

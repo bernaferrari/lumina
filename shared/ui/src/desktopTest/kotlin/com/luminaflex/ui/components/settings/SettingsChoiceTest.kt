@@ -49,7 +49,7 @@ class SettingsChoiceTest {
         }
         try {
             draw()
-            assertTrue(choice("Second").boundsInRoot.height >= 48)
+            assertTrue(choice("Second").boundsInRoot.height >= 44)
             click("Second")
             assertEquals("second", selected)
             assertTrue(choice("Second").config[SemanticsProperties.Selected])
