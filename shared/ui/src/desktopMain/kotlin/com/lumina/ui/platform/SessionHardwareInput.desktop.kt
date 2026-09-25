@@ -1,0 +1,116 @@
+package com.lumina.ui.platform
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.session.SessionInputMath
+import com.lumina.ui.viewmodel.session.SessionModifierTracker
+import kotlinx.coroutines.delay
+import java.awt.event.KeyEvent as AwtKeyEvent
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolean, viewModel: SessionViewModel): Modifier {
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            viewModel.flushRemoteModifiers()
+            return@LaunchedEffect
+        }
+        while (true) {
+            viewModel.pollRemoteKeyRepeat()
+            delay(16)
+        }
+    }
+    DisposableEffect(enabled) {
+        onDispose { viewModel.flushRemoteModifiers() }
+    }
+    val imeCommittedKeys = remember { mutableSetOf<Int>() }
+    if (!enabled) return this
+    return this
+        .onPreviewKeyEvent { event ->
+            val keyCode = composeKeyCode(event.key.nativeKeyCode)
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    if (SessionModifierTracker.isModifierKey(keyCode)) {
+                        imeCommittedKeys.remove(keyCode)
+                        viewModel.sendRemoteKeyDown(keyCode)
+                        return@onPreviewKeyEvent true
+                    }
+                    val typed = event.utf16CodePoint
+                    val typedText = typedCodePointText(typed)
+                    if (typedText != null &&
+                        !event.isCtrlPressed &&
+                        !event.isMetaPressed &&
+                        !event.isAltPressed
+                    ) {
+                        imeCommittedKeys.add(keyCode)
+                        viewModel.sendImeCommit(typedText)
+                        return@onPreviewKeyEvent true
+                    }
+                    imeCommittedKeys.remove(keyCode)
+                    viewModel.sendRemoteKeyDown(keyCode)
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    if (imeCommittedKeys.remove(keyCode)) {
+                        return@onPreviewKeyEvent true
+                    }
+                    viewModel.sendRemoteKeyUp(keyCode)
+                    true
+                }
+                else -> false
+            }
+        }.onPointerEvent(PointerEventType.Scroll) { pointerEvent ->
+            val change = pointerEvent.changes.firstOrNull() ?: return@onPointerEvent
+            val (dx, dy) =
+                SessionInputMath.mapScrollDelta(
+                    pixelDeltaX = change.scrollDelta.x,
+                    pixelDeltaY = change.scrollDelta.y,
+                    naturalScroll = reverseScroll,
+                    pixelsPerUnit = 1f,
+                )
+            if (dx != 0 || dy != 0) {
+                viewModel.sendMouseScroll(dx, dy)
+                change.consume()
+            }
+        }
+}
+
+/**
+ * Compose reports the Unicode scalar value, not necessarily a UTF-16 code
+ * unit. Keeping this conversion at the desktop IME boundary preserves emoji
+ * and supplementary-plane scripts while still filtering control characters.
+ */
+internal fun typedCodePointText(codePoint: Int): String? {
+    if (!Character.isValidCodePoint(codePoint) ||
+        Character.isISOControl(codePoint) ||
+        codePoint == AwtKeyEvent.CHAR_UNDEFINED.code ||
+        codePoint in 0xD800..0xDFFF
+    ) {
+        return null
+    }
+    return String(Character.toChars(codePoint))
+}
+
+private fun composeKeyCode(nativeCode: Int): Int = when (nativeCode) {
+    AwtKeyEvent.VK_SHIFT -> 16
+    AwtKeyEvent.VK_CONTROL -> 17
+    AwtKeyEvent.VK_ALT -> 18
+    AwtKeyEvent.VK_META, AwtKeyEvent.VK_WINDOWS -> 91
+    else -> nativeCode
+}

@@ -17,9 +17,9 @@ kotlin {
         iosSimulatorArm64(),
     ).forEach { iosTarget ->
         iosTarget.binaries.framework {
-            baseName = "LuminaFlex"
+            baseName = "Lumina"
             isStatic = true
-            binaryOption("bundleId", "com.luminaflex.ios")
+            binaryOption("bundleId", "com.lumina.ios")
         }
     }
 

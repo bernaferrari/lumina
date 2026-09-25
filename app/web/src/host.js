@@ -5,7 +5,7 @@
  * and WebRTC data channels for transport through the relay.
  *
  * The viewer side needs zero changes: packets arrive on the same
- * "lumina-video" data channel in the same LuminaFlex packet format.
+ * "lumina-video" data channel in the same Lumina packet format.
  */
 
 import { parseVideoPacket, VIDEO_CODEC_STRINGS } from "./protocol.js";
@@ -50,7 +50,7 @@ async function pickEncoderCodec() {
 }
 
 /**
- * Build a LuminaFlex video packet matching parseVideoPacket in protocol.js.
+ * Build a Lumina video packet matching parseVideoPacket in protocol.js.
  *
  * Layout (little-endian):
  *   [0..4)   magic "LMN1"
@@ -520,7 +520,7 @@ export class WebHost {
   }
 
   /**
-   * Send an encoded `VideoEncoder` chunk as a LuminaFlex video packet via the
+   * Send an encoded `VideoEncoder` chunk as a Lumina video packet via the
    * video data channel. Drops the packet when the channel is closed or the
    * packet exceeds the 256 KB SCTP message limit.
    *

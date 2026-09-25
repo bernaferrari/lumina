@@ -98,7 +98,7 @@ pub fn generate_self_signed() -> Result<SelfSigned> {
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
     params
         .distinguished_name
-        .push(DnType::CommonName, "LuminaFlex");
+        .push(DnType::CommonName, "Lumina");
     params.subject_alt_names.push(SanType::DnsName(
         "lumina.local".try_into().expect("dns name"),
     ));

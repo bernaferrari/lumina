@@ -1,4 +1,4 @@
-# LuminaFlex modularity guide
+# Lumina modularity guide
 
 This document describes the intended layering after the maintainability pass. Prefer adding code at the lowest layer that does not need UI/Orbit.
 

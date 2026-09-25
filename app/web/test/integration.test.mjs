@@ -1,6 +1,6 @@
 // Integration test for the web viewer packet pipeline.
 //
-// Exercises the real viewer-facing functions end to end: a LuminaFlex video
+// Exercises the real viewer-facing functions end to end: a Lumina video
 // packet is built, parsed by the production `parseVideoPacket`, fed through the
 // production `Av1Decoder` (under a mocked WebCodecs `VideoDecoder`), and the
 // codec fallback chain is verified. `buildVideoPacket` lives in host.js and is

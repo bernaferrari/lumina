@@ -13,7 +13,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.luminaflex.eventlog"
+        namespace = "com.lumina.eventlog"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()

@@ -1,4 +1,4 @@
-//! LuminaFlex relay — production HTTP signaling + device registry library.
+//! Lumina relay — production HTTP signaling + device registry library.
 //!
 //! The relay logic lives in a library so the integration tests under `tests/`
 //! (the moved unit tests in `relay_unit.rs` and the subprocess e2e test in

@@ -300,7 +300,7 @@ mod tests {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let pid = std::process::id();
         format!(
-            "{}/.luminaflex-audit-test-{pid}-{n}.sqlite",
+            "{}/.lumina-audit-test-{pid}-{n}.sqlite",
             std::env::temp_dir().to_string_lossy()
         )
     }

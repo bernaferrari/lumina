@@ -315,7 +315,7 @@
     <string name="onb_relay_title">Relay für Fernzugriff</string>
     <string name="onb_relay_body">Fügen Sie Ihre Relay-URL hinzu, damit Freunde Sie mit einer 9-stelligen ID erreichen können, wenn Sie nicht im heimischen WLAN sind.</string>
     <string name="onb_pin_title">Dieses Gerät schützen</string>
-    <string name="onb_pin_body">Legen Sie eine PIN fest, damit nur Sie LuminaFlex auf diesem Computer öffnen können, während die Bildschirmfreigabe aktiv ist.</string>
+    <string name="onb_pin_body">Legen Sie eine PIN fest, damit nur Sie Lumina auf diesem Computer öffnen können, während die Bildschirmfreigabe aktiv ist.</string>
     <string name="onb_pin_set_continue">PIN festgelegt — weiter</string>
     <string name="onb_ready_title">Alles bereit</string>
     <string name="onb_relay_share_body">Teilen Sie diese 9-stellige ID und das Passwort, damit andere Sie über das Relay erreichen können.</string>

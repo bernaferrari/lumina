@@ -1,6 +1,6 @@
 [package]
 name = "lumina-relay"
-description = "Production LuminaFlex relay (HTTP signaling + device registry)"
+description = "Production Lumina relay (HTTP signaling + device registry)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

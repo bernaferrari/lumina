@@ -8,7 +8,7 @@ kotlin {
     jvmToolchain(17)
 
     android {
-        namespace = "com.luminaflex.network"
+        namespace = "com.lumina.network"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()

@@ -46,7 +46,7 @@ jobs:
 
       - name: Add landing-page redirect
         run: |
-          printf '<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset="utf-8">\n    <meta http-equiv="refresh" content="0; url=lumina_core/index.html">\n    <title>LuminaFlex Rust API Docs</title>\n  </head>\n  <body>\n    Redirecting to <a href="lumina_core/index.html">lumina_core</a>…\n  </body>\n</html>\n' > rust/target/doc/index.html
+          printf '<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset="utf-8">\n    <meta http-equiv="refresh" content="0; url=lumina_core/index.html">\n    <title>Lumina Rust API Docs</title>\n  </head>\n  <body>\n    Redirecting to <a href="lumina_core/index.html">lumina_core</a>…\n  </body>\n</html>\n' > rust/target/doc/index.html
 
       - name: Configure Pages
         if: vars.ENABLE_GITHUB_PAGES == 'true'

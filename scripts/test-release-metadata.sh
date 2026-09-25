@@ -49,7 +49,7 @@ import json
 import sys
 
 manifest = json.load(open(sys.argv[1], encoding="utf-8"))
-assert manifest["schema"] == "luminaflex.release-metadata/v1"
+assert manifest["schema"] == "lumina.release-metadata/v1"
 assert manifest["version"] == "2.4.0"
 assert manifest["source_version"] == "2.4.0-SNAPSHOT"
 assert manifest["packaging"]["android"]["version_code"] == 20400

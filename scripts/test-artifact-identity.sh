@@ -67,7 +67,7 @@ import json
 import sys
 
 manifest = json.load(open(sys.argv[1], encoding="utf-8"))
-assert manifest["schema"] == "luminaflex.artifact-identity/v1"
+assert manifest["schema"] == "lumina.artifact-identity/v1"
 assert manifest["collection"]["mode"] == "local-filesystem-observation-only"
 assert manifest["collection"]["build_status"] == "not-recorded"
 assert len(manifest["source"]["commit"]) == 40

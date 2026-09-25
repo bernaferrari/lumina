@@ -315,7 +315,7 @@
     <string name="onb_relay_title">Relais pour l’accès à distance</string>
     <string name="onb_relay_body">Ajoutez votre URL de relais pour que vos amis puissent vous joindre avec un ID à 9 chiffres lorsque vous êtes loin du Wi‑Fi de la maison.</string>
     <string name="onb_pin_title">Protéger cet appareil</string>
-    <string name="onb_pin_body">Définissez un code PIN pour que vous seul puissiez ouvrir LuminaFlex sur cet ordinateur pendant le partage d’écran.</string>
+    <string name="onb_pin_body">Définissez un code PIN pour que vous seul puissiez ouvrir Lumina sur cet ordinateur pendant le partage d’écran.</string>
     <string name="onb_pin_set_continue">Code PIN défini — continuer</string>
     <string name="onb_ready_title">Tout est prêt</string>
     <string name="onb_relay_share_body">Partagez cet ID à 9 chiffres et ce mot de passe pour que d’autres puissent vous joindre via le relais.</string>

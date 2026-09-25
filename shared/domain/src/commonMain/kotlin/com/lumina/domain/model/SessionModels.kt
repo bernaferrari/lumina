@@ -1,0 +1,176 @@
+package com.lumina.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class TransportType {
+    QUIC,
+    WEBRTC,
+    WEBTRANSPORT,
+
+    /** Media over QUIC (moq-rs) — experimental. */
+    MOQ,
+    VNC,
+    RDP,
+    RELAY,
+}
+
+@Serializable
+enum class VideoCodec {
+    AV1,
+    VP9,
+    VP8,
+    H265,
+    H264,
+}
+
+@Serializable
+enum class AudioCodec {
+    OPUS,
+    AAC,
+}
+
+@Serializable
+enum class SessionRole {
+    VIEWER,
+    HOST,
+    COLLABORATOR,
+}
+
+@Serializable
+enum class ConnectionStatus {
+    DISCONNECTED,
+    CONNECTING,
+    NEGOTIATING,
+    CONNECTED,
+    RECONNECTING,
+    ERROR,
+}
+
+@Serializable
+data class Capability(
+    val transport: TransportType = TransportType.QUIC,
+    val videoCodec: VideoCodec = VideoCodec.AV1,
+    val audioCodec: AudioCodec = AudioCodec.OPUS,
+    val bidirectionalAudio: Boolean = true,
+    val bidirectionalVideo: Boolean = false,
+    val fileTransfer: Boolean = true,
+    val clipboardFiles: Boolean = true,
+    val collaboration: Boolean = false,
+    val recording: Boolean = false,
+    val printing: Boolean = false,
+    val maxFps: Int = 120,
+    val maxResolution: Resolution = Resolution.UHD_4K,
+    val targetBitrateKbps: Int = 12_000,
+    val colorSpace: ColorSpace = ColorSpace.SRGB,
+    val e2ee: Boolean = true,
+)
+
+@Serializable
+data class Resolution(val width: Int, val height: Int) {
+    companion object {
+        val HD_1080P = Resolution(1920, 1080)
+        val UHD_4K = Resolution(3840, 2160)
+        val UHD_5K = Resolution(5120, 2880)
+    }
+}
+
+@Serializable
+data class RemoteDisplay(val index: Int, val width: Int, val height: Int, val name: String, val primary: Boolean = false)
+
+@Serializable
+data class NegotiatedSession(
+    val sessionId: String,
+    val role: SessionRole,
+    val hostCapabilities: Capability,
+    val clientCapabilities: Capability,
+    val agreed: Capability,
+    val relayEndpoint: String? = null,
+    val relayToken: String? = null,
+    val hostAddress: String? = null,
+    val certPath: String? = null,
+    val hostCertB64: String? = null,
+    val connectionPath: ConnectivityPath? = null,
+    /** Route selected for the connection; reachability is still unknown until authenticated. */
+    val hostPresence: HostPresence = HostPresence.unknown(),
+    val iceServers: List<IceServerConfig> = emptyList(),
+    val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
+    val vncUsername: String? = null,
+    val vncPassword: String? = null,
+    val sshTunnel: SshTunnelConfig? = null,
+    val useTls: Boolean = false,
+    val rdpUsername: String? = null,
+    val rdpPassword: String? = null,
+    val rdpDomain: String? = null,
+    /** When true, VNC SSH curtain uses display sleep instead of screen lock. */
+    val curtainDisplaySleep: Boolean = false,
+    /** Shared E2EE credential (relay device password / access code) proven
+     * during the Lumina handshake; null => ECDHE-only session. */
+    val e2eeCredential: String? = null,
+)
+
+@Serializable
+data class ConnectionProfile(
+    val id: String,
+    val name: String,
+    /** Per-computer override; null = use app [com.lumina.domain.model.AppSettings.transportPreference]. */
+    val preferredTransportOverride: TransportPreference? = null,
+    val hostId: String,
+    val preferredTransport: TransportType = TransportType.QUIC,
+    val preferredCodec: VideoCodec = VideoCodec.AV1,
+    val relayUrl: String? = null,
+    val directP2P: Boolean = true,
+    val tailscaleEnabled: Boolean = false,
+    val vncPort: Int = 5900,
+    val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
+    val vncUsername: String? = null,
+    val sshTunnel: SshTunnelConfig? = null,
+    val useTls: Boolean = false,
+    val rdpPort: Int = 3389,
+    val rdpUsername: String? = null,
+    val rdpDomain: String? = null,
+    val wakeMacAddress: String? = null,
+)
+
+@Serializable
+data class StreamMetrics(
+    val latencyMs: Double = 0.0,
+    val fps: Double = 0.0,
+    val bitrateKbps: Double = 0.0,
+    val packetLoss: Double = 0.0,
+    val jitterMs: Double = 0.0,
+    val deliveredFps: Double = 0.0,
+    val decodedFps: Double = 0.0,
+    val presentedFps: Double = 0.0,
+    val frameAgeMs: Double = 0.0,
+    val queueDepth: Int = 0,
+    val queueCapacity: Int = 0,
+    val backpressureMs: Double = 0.0,
+    val backpressureEvents: Long = 0,
+    val resolution: Resolution = Resolution.HD_1080P,
+)
+
+@Serializable
+data class RemoteHost(
+    val id: String,
+    val displayName: String,
+    val platform: Platform,
+    val online: Boolean = false,
+    val lastSeen: String? = null,
+    val capabilities: Capability = Capability(),
+    val address: String? = null,
+    val port: Int = 4433,
+    val path: ConnectivityPath = ConnectivityPath.MDNS,
+    /** Typed presence; [online] remains as a compatibility projection for older UI callers. */
+    val presence: HostPresence = HostPresence.unknown(routeKind = path.toHostRouteKind()),
+)
+
+@Serializable
+enum class Platform {
+    ANDROID,
+    IOS,
+    WINDOWS,
+    MACOS,
+    LINUX,
+    WEB,
+}

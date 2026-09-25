@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert len(before) > 32 and credential.stat().st_mode & 0o777 == 0o600
     metadata_path = home / ".config/lumina/install-metadata.json"
     metadata = json.loads(metadata_path.read_text())
-    assert metadata["schema"] == "luminaflex.install-metadata/v1"
+    assert metadata["schema"] == "lumina.install-metadata/v1"
     assert metadata["binary"]["path"].endswith("/.local/bin/lumina-host-agent")
     assert metadata["trust"]["retained_on_update"] is True
     assert metadata["validation"]["signing"] == "unknown"

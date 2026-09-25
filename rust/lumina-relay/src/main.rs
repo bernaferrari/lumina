@@ -1,4 +1,4 @@
-//! LuminaFlex relay — Rust production relay (device registry + WebRTC signaling).
+//! Lumina relay — Rust production relay (device registry + WebRTC signaling).
 //!
 //! All logic lives in the [`lumina_relay`] library crate; this binary just wires
 //! the runtime, opens the durable SQLite registry, and serves the router. The

@@ -1,6 +1,6 @@
 [package]
 name = "lumina-encode"
-description = "Video/audio encoding pipeline for LuminaFlex (AV1, VP9, Opus)"
+description = "Video/audio encoding pipeline for Lumina (AV1, VP9, Opus)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

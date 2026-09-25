@@ -1,0 +1,483 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
+package com.lumina.ui.components.session
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.security.PermissionDecision
+import com.lumina.domain.security.SessionPermissionPolicy
+import com.lumina.engine.protocol.PowerAction
+import com.lumina.ui.components.ConnectionFailedIllustration
+import com.lumina.ui.components.LuminaFileTransferProgress
+import com.lumina.ui.components.LuminaSessionFloatingToolbar
+import com.lumina.ui.components.LuminaViewportPresetBar
+import com.lumina.ui.components.OmarchyAlertDialog
+import com.lumina.ui.components.OmarchyButton
+import com.lumina.ui.components.OmarchyFilledTonalButton
+import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.sessionStatusHint
+import com.lumina.ui.platform.prefersOnScreenKeyboard
+import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaExpressiveMotion
+import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.SessionViewModel
+import org.jetbrains.compose.resources.stringResource
+
+internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision): String? {
+    if (!connected) return "Session is not connected."
+    return (decision as? PermissionDecision.Deny)?.reason
+}
+
+/**
+ * Session status + toolbar cluster, extracted from
+ * [com.lumina.ui.screens.SessionScreen]: the floating header bar, the
+ * connection-failed overlay, the bottom control bar (viewport presets, file
+ * transfer, floating toolbar).
+ */
+
+@Composable
+internal fun SessionHeaderBar(
+    title: String,
+    pathLabel: String?,
+    connectionStatus: ConnectionStatus,
+    onBack: () -> Unit,
+    onToggleToolbar: () -> Unit,
+    toolbarVisible: Boolean,
+    companionMode: Boolean = false,
+    companionDeckVisible: Boolean = false,
+    onToggleCompanionDeck: () -> Unit = {},
+    onConnectionDetails: () -> Unit = {},
+    awaitingAuthentication: Boolean = false,
+    companionAvailable: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(3.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(Res.string.session_leave_cd),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (awaitingAuthentication) "Sign-in required" else pathLabel ?: sessionStatusHint(connectionStatus),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onConnectionDetails) {
+                Icon(Icons.Rounded.Info, contentDescription = "Connection details")
+            }
+            if (connectionStatus == ConnectionStatus.CONNECTED) {
+                if (companionAvailable) {
+                    IconButton(onClick = onToggleCompanionDeck) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = if (companionDeckVisible) "Hide control deck" else "Show control deck",
+                        )
+                    }
+                }
+                IconButton(onClick = onToggleToolbar) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = if (toolbarVisible) {
+                            stringResource(Res.string.session_hide_controls_cd)
+                        } else {
+                            stringResource(Res.string.session_show_controls_cd)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier =
+        modifier
+            .padding(24.dp)
+            .widthIn(max = 480.dp)
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ConnectionFailedIllustration()
+            Text(
+                text = stringResource(Res.string.session_couldnt_connect),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(Res.string.session_connect_help),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OmarchyFilledTonalButton(onClick = onLeave) {
+                    Text(stringResource(Res.string.session_go_back))
+                }
+                OmarchyButton(onClick = onRetry) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(Res.string.session_try_again))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(Res.string.session_try_again))
+                }
+            }
+        }
+    }
+}
+
+/** The floating session toolbar, with its enter/exit animation. */
+@Composable
+internal fun SessionFloatingToolbar(
+    state: SessionUiState,
+    viewModel: SessionViewModel,
+    pickFile: () -> Unit,
+    developerMode: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
+    val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    val fileTransferReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkFileTransfer(state.permissions),
+    )
+    val clipboardReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkClipboard(state.permissions),
+    )
+    val inputReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkInput(state.permissions),
+    )
+    val screenshotReason = when {
+        !connected -> "Session is not connected."
+        state.screenshotBusy -> "A screenshot is already being captured."
+        else -> null
+    }
+    val keyboardSupported = prefersOnScreenKeyboard
+    val keyboardEnabled = keyboardSupported && inputReason == null
+    val touchBarEnabled = state.macVncTarget && inputReason == null
+    var powerMenuVisible by remember { mutableStateOf(false) }
+    var transferDialogVisible by remember { mutableStateOf(false) }
+    var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
+    AnimatedVisibility(
+        visible = state.toolbarVisible && connected,
+        enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
+        exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(effectsSpec),
+        modifier = modifier,
+    ) {
+        LuminaSessionFloatingToolbar(
+            onDisconnect = { viewModel.disconnect() },
+            onToggleCurtain = { viewModel.toggleCurtainMode() },
+            curtainSupported =
+            (!state.isVncSession && !state.isRdpSession) ||
+                (state.isVncSession && state.vncSftpAvailable),
+            onCycleDisplay = { viewModel.cycleDisplay() },
+            onToggleViewport = { viewModel.toggleViewportPresetBar() },
+            onCycleViewport = { viewModel.cycleViewportPreset() },
+            onClipboard = { viewModel.sendFromClipboard() },
+            onRemoteFinder = { viewModel.openRemoteFinder() },
+            onFileTransfer = pickFile,
+            fileTransferEnabled = fileTransferReason == null,
+            fileTransferDisabledReason = fileTransferReason,
+            clipboardEnabled = clipboardReason == null,
+            clipboardDisabledReason = clipboardReason,
+            remoteFinderEnabled = fileTransferReason == null,
+            remoteFinderDisabledReason = fileTransferReason,
+            fileTransferLabel =
+            if (prefersOnScreenKeyboard) {
+                stringResource(
+                    Res.string.session_send_photo,
+                )
+            } else {
+                stringResource(Res.string.session_send_file)
+            },
+            clipboardLabel =
+            if (prefersOnScreenKeyboard) {
+                stringResource(
+                    Res.string.session_paste_photo,
+                )
+            } else {
+                stringResource(Res.string.session_paste_now)
+            },
+            onToggleCollab = { viewModel.toggleCollaboration() },
+            audioSupported = state.audioSupported,
+            onToggleAudio = { viewModel.toggleAudio() },
+            recordingSupported = state.recordingSupported,
+            recordingEnabled = state.recordingEnabled,
+            onToggleRecording = { viewModel.toggleRecording() },
+            onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
+            onTogglePointerMode = { viewModel.togglePointerMode() },
+            pointerMode = state.pointerMode,
+            collaborationSupported = state.collaborationSupported,
+            collaborationEnabled = state.collaborationEnabled,
+            audioEnabled = state.audioEnabled,
+            curtainEnabled = state.curtainMode,
+            watchOnlyMode = state.watchOnlyMode,
+            viewportBarVisible = state.viewportPresetBarVisible,
+            keyboardVisible = state.keyboardSheetVisible,
+            onToggleKeyboard =
+            if (keyboardSupported && keyboardEnabled) {
+                { viewModel.toggleKeyboardSheet() }
+            } else {
+                null
+            },
+            keyboardSupported = keyboardSupported,
+            keyboardEnabled = keyboardEnabled,
+            keyboardDisabledReason = inputReason ?: "On-screen keyboard is unavailable on this device.",
+            touchBarSupported = state.macVncTarget,
+            touchBarVisible = state.touchBarSheetVisible,
+            onToggleTouchBar =
+            if (state.macVncTarget && touchBarEnabled) {
+                { viewModel.toggleTouchBarSheet() }
+            } else {
+                null
+            },
+            touchBarEnabled = touchBarEnabled,
+            touchBarDisabledReason = inputReason ?: "Touch Bar is unavailable for this session.",
+            onChat = { viewModel.toggleChat() },
+            chatVisible = state.chatVisible,
+            onScreenshot = { viewModel.takeScreenshot() },
+            screenshotEnabled = screenshotReason == null,
+            screenshotDisabledReason = screenshotReason,
+            onToggleAnnotation = { viewModel.toggleAnnotationMode() },
+            annotationMode = state.annotationMode,
+            onSwitchSides = { viewModel.switchSides() },
+            onToggleReverseScroll = { viewModel.toggleReverseScroll() },
+            reverseScroll = state.reverseScroll,
+            onTunnels = { viewModel.toggleTunnelSheet() },
+            powerActionsSupported =
+            !state.isVncSession &&
+                !state.isRdpSession &&
+                state.permissions.allowPowerActions,
+            onPower = { powerMenuVisible = true },
+            onTransferSession = { transferDialogVisible = true },
+            onToggleVpn = { viewModel.toggleVpn() },
+            vpnActive = state.vpnTunnelActive,
+            developerMode = developerMode,
+        )
+    }
+
+    if (powerMenuVisible) {
+        SessionPowerActionPicker(
+            onDismiss = { powerMenuVisible = false },
+            onPick = { action ->
+                powerMenuVisible = false
+                pendingPowerAction = action
+            },
+        )
+    }
+    pendingPowerAction?.let { action ->
+        SessionPowerActionConfirm(
+            action = action,
+            onDismiss = { pendingPowerAction = null },
+            onConfirm = {
+                pendingPowerAction = null
+                viewModel.performPowerAction(action)
+            },
+        )
+    }
+    if (transferDialogVisible) {
+        SessionTransferDialog(
+            onDismiss = { transferDialogVisible = false },
+            onTransfer = { targetDeviceId, message ->
+                transferDialogVisible = false
+                viewModel.transferSession(targetDeviceId, message)
+            },
+        )
+    }
+}
+
+/**
+ * Bottom-aligned control cluster: viewport-preset bar, file-transfer progress,
+ * and the floating toolbar. The [Modifier] passed in carries the box alignment
+ * + safe-drawing padding from the session screen.
+ */
+@Composable
+internal fun SessionBottomBar(
+    state: SessionUiState,
+    viewModel: SessionViewModel,
+    pickFile: () -> Unit,
+    developerMode: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val qualityPreset by viewModel.qualityPreset.collectAsState()
+    val adaptiveLevel by viewModel.adaptiveQualityLevel.collectAsState()
+    val qualityBarVisible =
+        state.connectionStatus == ConnectionStatus.CONNECTED && state.adaptiveQualityActive && state.viewportPresetBarVisible
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SessionQualityBar(
+            preset = qualityPreset,
+            level = adaptiveLevel,
+            onPresetSelected = viewModel::setQualityPreset,
+            visible = qualityBarVisible,
+        )
+
+        LuminaViewportPresetBar(
+            presets = state.availableViewportPresets,
+            selected = state.viewportPreset,
+            visible = state.viewportPresetBarVisible,
+            onSelect = viewModel::selectViewportPreset,
+            onCycle = viewModel::cycleViewportPreset,
+        )
+
+        state.fileTransferProgress?.let { transfer ->
+            val fraction =
+                if (transfer.totalBytes > 0) {
+                    transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()
+                } else {
+                    0f
+                }
+            LuminaFileTransferProgress(
+                label = state.fileTransferStatus ?: stringResource(Res.string.session_sending_file),
+                progress = { fraction.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(0.92f),
+            )
+        }
+
+        SessionFloatingToolbar(
+            state = state,
+            viewModel = viewModel,
+            pickFile = pickFile,
+            developerMode = developerMode,
+        )
+    }
+}
+
+/** Human-readable label for a [PowerAction], shown in menus and dialogs. */
+private fun powerActionLabel(action: PowerAction): String = when (action) {
+    PowerAction.REBOOT -> "Reboot"
+    PowerAction.SHUTDOWN -> "Shut down"
+    PowerAction.LOCK -> "Lock screen"
+    PowerAction.LOGOFF -> "Log off"
+}
+
+/** First step of the remote-power flow: pick which action to perform. */
+@Composable
+private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction) -> Unit) {
+    OmarchyAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remote power") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "The host only runs these if it allowed remote power actions.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                PowerAction.entries.forEach { action ->
+                    OmarchyTextButton(
+                        onClick = { onPick(action) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(powerActionLabel(action))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Second step: confirm the chosen power action before dispatching it to the host. */
+@Composable
+private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    OmarchyAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${powerActionLabel(action)} the remote host?") },
+        text = {
+            Text(
+                when (action) {
+                    PowerAction.REBOOT -> "The remote host will restart and this session will end."
+                    PowerAction.SHUTDOWN -> "The remote host will power off and this session will end."
+                    PowerAction.LOCK -> "The remote screen will be locked."
+                    PowerAction.LOGOFF -> "The remote user will be logged off and this session will end."
+                },
+            )
+        },
+        confirmButton = {
+            OmarchyTextButton(onClick = onConfirm) {
+                Text(powerActionLabel(action))
+            }
+        },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

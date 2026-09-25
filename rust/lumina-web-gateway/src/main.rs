@@ -30,7 +30,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Parser, Debug)]
 #[command(
     name = "lumina-web-gateway",
-    about = "Bridge LuminaFlex QUIC hosts to browser WebSockets"
+    about = "Bridge Lumina QUIC hosts to browser WebSockets"
 )]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:4433")]

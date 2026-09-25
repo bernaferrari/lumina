@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the LuminaFlex app mark for web, extension, and desktop (stdlib only)."""
+"""Generate the Lumina app mark for web, extension, and desktop (stdlib only)."""
 
 from __future__ import annotations
 

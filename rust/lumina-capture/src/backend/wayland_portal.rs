@@ -365,7 +365,7 @@ fn run_pipewire(
     };
     let stream = StreamRc::new(
         core,
-        "LuminaFlex Portal",
+        "Lumina Portal",
         properties::properties! {
             *MEDIA_TYPE => "Video",
             *MEDIA_CATEGORY => "Capture",

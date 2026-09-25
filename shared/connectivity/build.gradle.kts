@@ -13,7 +13,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.luminaflex.connectivity"
+        namespace = "com.lumina.connectivity"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()

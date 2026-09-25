@@ -36,7 +36,7 @@ if command -v adb >/dev/null 2>&1 && adb devices 2>/dev/null | rg -q 'device$'; 
   adb reverse tcp:4433 tcp:4433 || true
   adb install -r "$APK_PATH" || true
   echo ""
-  echo "    On the device: open LuminaFlex → tap \"Share This Device\" → approve screen capture."
+  echo "    On the device: open Lumina → tap \"Share This Device\" → approve screen capture."
   echo "    Desktop viewer connects to $HOST_BIND (adb reverse active)."
 else
   echo ""

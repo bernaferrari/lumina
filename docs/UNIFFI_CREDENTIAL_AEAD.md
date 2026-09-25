@@ -22,8 +22,8 @@ instead of duplicated Kotlin platform crypto. That path already lands as:
 ### Tests (keep green)
 
 ```bash
-./gradlew :shared:domain:desktopTest --tests 'com.luminaflex.domain.security.SecretCipher*'
-./gradlew :shared:engine:desktopTest --tests 'com.luminaflex.engine.security.SecretCipherBackendBindingTest'
+./gradlew :shared:domain:desktopTest --tests 'com.lumina.domain.security.SecretCipher*'
+./gradlew :shared:engine:desktopTest --tests 'com.lumina.engine.security.SecretCipherBackendBindingTest'
 cd rust && cargo test -p lumina-ffi secret_
 ```
 

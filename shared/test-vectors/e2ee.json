@@ -1,4 +1,4 @@
 {
   "note": "AEAD record-format parity vector shared by rust/lumina-crypto (web_vectors test) and app/web/src/crypto.test.mjs. Record = nonce(12) || ciphertext+tag; nonce = 4 zero bytes || u64 little-endian counter. The plaintext below must round-trip under a 32-byte key on both sides with identical bytes.",
-  "plaintext": "lumina-flex-e2ee-parity"
+  "plaintext": "lumina-e2ee-parity"
 }

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 from pathlib import Path
 
-p = Path(__file__).resolve().parents[1] / "shared/ui/src/commonMain/kotlin/com/luminaflex/ui/viewmodel/HomeViewModel.kt"
+p = Path(__file__).resolve().parents[1] / "shared/ui/src/commonMain/kotlin/com/lumina/ui/viewmodel/HomeViewModel.kt"
 t = p.read_text()
 
 if "RelayBootstrapClient" not in t:
     t = t.replace(
-        "import com.luminaflex.connectivity.relay.RelayDeviceRegistry\n",
-        "import com.luminaflex.connectivity.relay.RelayBootstrapClient\n"
-        "import com.luminaflex.connectivity.relay.RelayDeviceRegistry\n"
-        "import com.luminaflex.connectivity.relay.syncRelayBootstrap\n"
-        "import com.luminaflex.connectivity.relay.isRelayDeviceId\n",
+        "import com.lumina.connectivity.relay.RelayDeviceRegistry\n",
+        "import com.lumina.connectivity.relay.RelayBootstrapClient\n"
+        "import com.lumina.connectivity.relay.RelayDeviceRegistry\n"
+        "import com.lumina.connectivity.relay.syncRelayBootstrap\n"
+        "import com.lumina.connectivity.relay.isRelayDeviceId\n",
         1,
     )
 

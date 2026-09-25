@@ -1,6 +1,6 @@
 [package]
 name = "lumina-discovery"
-description = "Cross-platform mDNS/Bonjour discovery for LuminaFlex hosts"
+description = "Cross-platform mDNS/Bonjour discovery for Lumina hosts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

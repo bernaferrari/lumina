@@ -1,5 +1,5 @@
 # cargo-deny — https://embarkstudios.github.io/cargo-deny/
-# Supply-chain policy for the LuminaFlex Rust workspace (rust/Cargo.toml).
+# Supply-chain policy for the Lumina Rust workspace (rust/Cargo.toml).
 # Run locally:  cargo deny --manifest-path rust/Cargo.toml check
 # Run in CI:    see the `supply-chain` job in .github/workflows/ci.yml
 
@@ -20,7 +20,7 @@ unsound = "workspace"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel; transitive via ironrdp/picky (third-party RDP client); no fixed release upstream; not observable in our synchronous client connect path" },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls-native-certs/quinn/moq-native-ietf; not used directly by workspace code; functionality absorbed into rustls-pki-types upstream" },
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic attribute parse; transitive via xcap→xcb / wayland-scanner; not used to parse untrusted XML in LuminaFlex paths; cannot bump past caret lock without replacing xcap" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic attribute parse; transitive via xcap→xcb / wayland-scanner; not used to parse untrusted XML in Lumina paths; cannot bump past caret lock without replacing xcap" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml NsReader allocation; same xcap/wayland transitive graph as RUSTSEC-2026-0194; no untrusted XML entrypoint in our code" },
 ]
 

@@ -15,7 +15,7 @@ At fit zoom, Trackpad uses relative mouse input. When zoomed, its first movement
 The remaining sections document the earlier companion/overview controls and their initial acceptance results; they are not the current mobile navigation layout.
 
 
-This map describes the phone controls that LuminaFlex can safely offer for an Omarchy/Hyprland host. It uses semantic host actions and current snapshot data; it does not invent a keyboard shortcut or pretend that a video stream is present.
+This map describes the phone controls that Lumina can safely offer for an Omarchy/Hyprland host. It uses semantic host actions and current snapshot data; it does not invent a keyboard shortcut or pretend that a video stream is present.
 
 | Desktop behavior | Phone gesture or control | Current status | Semantic action / boundary |
 | --- | --- | --- | --- |

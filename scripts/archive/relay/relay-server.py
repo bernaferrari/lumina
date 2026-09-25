@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-host relay for LuminaFlex — web viewer + signaling API."""
+"""Self-host relay for Lumina — web viewer + signaling API."""
 
 from __future__ import annotations
 
@@ -497,6 +497,6 @@ class RelayHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     _load_devices()
     server = HTTPServer(("0.0.0.0", PORT), RelayHandler)
-    print(f"LuminaFlex relay + web UI on http://0.0.0.0:{PORT} (static: {WEB_ROOT})")
+    print(f"Lumina relay + web UI on http://0.0.0.0:{PORT} (static: {WEB_ROOT})")
     print(f"Device registry: {DEVICES_FILE} ({len(DEVICES)} devices loaded)")
     server.serve_forever()

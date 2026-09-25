@@ -1,5 +1,5 @@
 <resources>
-    <string name="nearby_scope_help">Keep both devices on the same network. The computer must be awake and set up to share with LuminaFlex.</string>
+    <string name="nearby_scope_help">Keep both devices on the same network. The computer must be awake and set up to share with Lumina.</string>
     <string name="nearby_searching_title">Looking for computers…</string>
     <string name="nearby_error_title">Couldn’t search this network</string>
     <string name="nearby_empty_title">No computers found yet</string>

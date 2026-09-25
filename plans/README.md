@@ -1,4 +1,4 @@
-# LuminaFlex Competitive Roadmap
+# Lumina Competitive Roadmap
 
 > Goal: beat Chrome Remote Desktop and RustDesk on LAN latency, WAN connectivity, and polish.
 

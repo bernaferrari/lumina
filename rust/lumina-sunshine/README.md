@@ -1,6 +1,6 @@
 # lumina-sunshine
 
-Native, bounded Sunshine GameStream protocol sessions for LuminaFlex. The
+Native, bounded Sunshine GameStream protocol sessions for Lumina. The
 crate returns encoded access units and deliberately has no platform decoder,
 rendering, JNI, or UI dependencies.
 

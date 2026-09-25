@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-support-test-") as directory:
     health = temp / "runtime-health.json"
     health.write_text(json.dumps({
         "schema": 1,
-        "product": "LuminaFlex",
+        "product": "Lumina",
         "platform": "test",
         "launches": 2,
         "cleanShutdowns": 1,
@@ -47,10 +47,10 @@ with tempfile.TemporaryDirectory(prefix="lumina-support-test-") as directory:
         forbidden = ("credentials", "password", "clipboard", "screenshot", "endpoint", "hostname", "user-files")
         assert not any(any(term in name.lower() for term in forbidden) for name in names)
         system = json.loads(archive.extractfile("./system.json").read())
-        assert system["product"] == "LuminaFlex"
+        assert system["product"] == "Lumina"
 
     bad_health = temp / "bad-health.json"
-    bad_health.write_text(json.dumps({"schema": 1, "product": "LuminaFlex", "secret": "must-not-export"}))
+    bad_health.write_text(json.dumps({"schema": 1, "product": "Lumina", "secret": "must-not-export"}))
     bad_env = dict(env, LUMINA_RUNTIME_HEALTH_FILE=str(bad_health), OUTPUT=str(temp / "bad.tar.gz"),
                    MANIFEST=str(temp / "bad.json"))
     rejected = subprocess.run(["bash", str(script)], cwd=root, env=bad_env,

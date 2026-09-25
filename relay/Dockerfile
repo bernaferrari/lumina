@@ -13,12 +13,12 @@ FROM debian:bookworm-slim
 # OCI image labels — consumed by registries and tooling.
 ARG LUMINA_VERSION=0.1.0
 ARG LUMINA_SOURCE="https://github.com/bernaferrari/luminaflex"
-LABEL org.opencontainers.image.title="LuminaFlex Relay" \
-      org.opencontainers.image.description="Production LuminaFlex relay (HTTP signaling + device registry)" \
+LABEL org.opencontainers.image.title="Lumina Relay" \
+      org.opencontainers.image.description="Production Lumina relay (HTTP signaling + device registry)" \
       org.opencontainers.image.source="${LUMINA_SOURCE}" \
       org.opencontainers.image.version="${LUMINA_VERSION}" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
-      org.opencontainers.image.authors="LuminaFlex Contributors" \
+      org.opencontainers.image.authors="Lumina Contributors" \
       org.opencontainers.image.documentation="https://github.com/bernaferrari/luminaflex/blob/main/README.md"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

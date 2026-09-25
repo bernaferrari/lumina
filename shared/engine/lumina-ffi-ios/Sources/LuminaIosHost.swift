@@ -32,7 +32,7 @@ private final class LuminaIosHostInputCallback: NSObject, HostInputCallback {
 
     private let recorder = RPScreenRecorder.shared()
     private let encoder = LuminaAv1Encoder()
-    private let queue = DispatchQueue(label: "com.luminaflex.ios-host", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.lumina.ios-host", qos: .userInitiated)
     private var running = false
     private var startedAtUs: UInt64 = 0
     private weak var delegate: LuminaIosHostDelegate?

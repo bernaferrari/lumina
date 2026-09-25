@@ -1276,8 +1276,8 @@ fn totp_generation_and_verification_roundtrip() {
     assert!(!verify_totp(&secret, &wrong, now));
 
     // Provisioning URL is otpauth-formatted and carries the secret + params.
-    let url = totp_provisioning_url(&secret, "LuminaFlex", "my-host");
-    assert!(url.starts_with("otpauth://totp/LuminaFlex%3Amy-host?"));
+    let url = totp_provisioning_url(&secret, "Lumina", "my-host");
+    assert!(url.starts_with("otpauth://totp/Lumina%3Amy-host?"));
     assert!(url.contains(&format!("secret={secret}")));
     assert!(
         url.contains("digits=6") && url.contains("period=30") && url.contains("algorithm=SHA1")

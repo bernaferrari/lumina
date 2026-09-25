@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "LuminaFlex Remote",
+  "name": "Lumina Remote",
   "description": "One-click remote desktop — connect to Lumina hosts from your browser.",
   "version": "0.1.0",
   "icons": {

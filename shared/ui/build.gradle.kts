@@ -17,7 +17,7 @@ kotlin {
     }
 
     android {
-        namespace = "com.luminaflex.ui"
+        namespace = "com.lumina.ui"
         compileSdk =
             libs.versions.android.compileSdk
                 .get()
@@ -98,7 +98,7 @@ kotlin {
 
 compose.resources {
     publicResClass = true
-    packageOfResClass = "com.luminaflex.ui.res"
+    packageOfResClass = "com.lumina.ui.res"
 }
 
 koinCompiler {
@@ -112,5 +112,5 @@ tasks.register<JavaExec>("fineControlReview") {
     description = "Open the native Fine Control review fixture (simulated host acknowledgements)"
     dependsOn(desktopReviewCompilation.compileTaskProvider)
     classpath = desktopReviewCompilation.output.allOutputs + desktopReviewCompilation.runtimeDependencyFiles!!
-    mainClass.set("com.luminaflex.ui.components.session.FineControlPreviewKt")
+    mainClass.set("com.lumina.ui.components.session.FineControlPreviewKt")
 }

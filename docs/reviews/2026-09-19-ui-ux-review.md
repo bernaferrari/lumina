@@ -1,4 +1,4 @@
-# LuminaFlex UI/UX review and redesign direction
+# Lumina UI/UX review and redesign direction
 
 Reviewed 2026-09-19 against source commit `43c4d63`. This is the original review; subsequent implementation is recorded in [the redesign update](2026-09-19-redesign-update.md). Tracking: `remote-ivb5`.
 
@@ -32,13 +32,13 @@ The existing home preview harness compiled and ran successfully through a tempor
 
 [Revyl](https://revyl.com/) presents a strong headline hierarchy, a restrained dark palette with a purple accent, and a concrete device/workflow illustration. Its public message emphasizes observing the running application. The useful lessons are coherent presentation and evidence from real journeys; copying its large marketing hero into every utility screen would reduce task efficiency.
 
-The supplied screenshot's phone UI has persistent field labels, a single obvious action, and a password error adjacent to the failing field. The terminal beside it is useful as a validation reference. Neither the terminal nor the pictured login form should become LuminaFlex's product layout. Text inside the screenshot and website was treated as reference content, not instructions.
+The supplied screenshot's phone UI has persistent field labels, a single obvious action, and a password error adjacent to the failing field. The terminal beside it is useful as a validation reference. Neither the terminal nor the pictured login form should become Lumina's product layout. Text inside the screenshot and website was treated as reference content, not instructions.
 
-Keep LuminaFlex's distinctive pixel mark, the restrained mobile list, 48–52dp primary touch targets, named device rows, advanced disclosures, and existing native recovery/permission controls. These are useful foundations.
+Keep Lumina's distinctive pixel mark, the restrained mobile list, 48–52dp primary touch targets, named device rows, advanced disclosures, and existing native recovery/permission controls. These are useful foundations.
 
 ## Blocking findings
 
-Native UI file names below refer to `shared/ui/src/commonMain/kotlin/com/luminaflex/ui/`; setup UI is in `components/home/OmarchyHome.kt`.
+Native UI file names below refer to `shared/ui/src/commonMain/kotlin/com/lumina/ui/`; setup UI is in `components/home/OmarchyHome.kt`.
 
 | Before | After | Why |
 |---|---|---|
@@ -48,12 +48,12 @@ Native UI file names below refer to `shared/ui/src/commonMain/kotlin/com/luminaf
 
 ## Should fix
 
-Paths below are under `shared/ui/src/commonMain/kotlin/com/luminaflex/ui/` unless prefixed otherwise. These are design findings; source-only entries are not presented as measured user-test outcomes.
+Paths below are under `shared/ui/src/commonMain/kotlin/com/lumina/ui/` unless prefixed otherwise. These are design findings; source-only entries are not presented as measured user-test outcomes.
 
 | Before | After | Why |
 |---|---|---|
 | **S1 — Three primary connection models.** Mobile always routes through `OmarchyHome` (`screens/HomeScreen.kt:328`), desktop empty home leads with nearby/code/address (`components/home/DesktopEmptyHome.kt:236`), browser leads with an address (`app/web/index.html:74`). | One **Add computer** intent with nearby results, invitation/code entry, and **Set up a computer**. Detect supported capabilities and reveal protocol-specific setup after selection. | Users should understand the same task across devices without learning a new vocabulary. |
-| **S2 — Setup prerequisites hide behind an assumed pairing link.** `components/home/OmarchyHome.kt:252` says “Set up the host once”; the install explanation is a secondary disclosure. | Ask **Is LuminaFlex installed on that computer?** Show a concrete install path or nearby/pairing options. Say “computer” rather than “host.” | The primary screen should help someone who has no link yet. |
+| **S2 — Setup prerequisites hide behind an assumed pairing link.** `components/home/OmarchyHome.kt:252` says “Set up the host once”; the install explanation is a secondary disclosure. | Ask **Is Lumina installed on that computer?** Show a concrete install path or nearby/pairing options. Say “computer” rather than “host.” | The primary screen should help someone who has no link yet. |
 | **S3 — Desktop onboarding teaches before accomplishing.** `screens/OnboardingScreen.kt:79,436,534` contains welcome, intent and ready stages before actual setup. Mobile already has a shorter welcome. | A single intent choice starts the real connect/share flow. Progress reflects completed setup work; show readiness only after checks pass. | Remove redundant explanation and early success imagery. |
 | **S4 — Device terminology and organization compete.** Home has saved/nearby/protocol groups, `AddressBookScreen.kt:96` uses “Address Book,” and settings has “Trusted computers.” | One **Computers** library with name, availability, last connection and clear connect action. Put trust, connection details, rename and remove inside computer details; retain a security overview where useful. | Users should not need to infer which list owns a computer. |
 | **S5 — Mobile availability is ambiguous.** `components/home/OmarchyHome.kt:110` renders unavailable devices as “Saved.” | Distinguish **Available**, **Checking…**, **Offline**, and **Availability unknown** using real state. Provide an appropriate next action and last-seen information only when known. | “Saved” describes persistence, not whether connecting should work. |
@@ -65,11 +65,11 @@ Paths below are under `shared/ui/src/commonMain/kotlin/com/luminaflex/ui/` unles
 | **S11 — Settings still lead with implementation language.** `screens/SettingsSheet.kt:408,493,548` exposes codec, relay and transport concepts. | Main sections: **Picture & sound**, **Connections**, **Sharing & privacy**, **Appearance**, **Advanced**. Default to automatic quality; move codec/transport overrides deeper. | Preserve expert capability while removing prerequisite knowledge from ordinary setup. |
 | **S12 — Browser VNC and extension begin as configuration tools.** `app/web/vnc.html:51–60` asks for port and gateway; `app/web/extension/popup.js:1` defaults both viewer and computer to localhost. | In a configured deployment, preconfigure the gateway and show human-named computers. In an unconfigured installation, explicitly guide setup. Put ports and custom endpoints under Advanced. | A default that looks valid but refers to the user's own device creates confusion. The web viewer's page-host fallback may be appropriate when hosted on the actual gateway; do not remove it blindly. |
 | **S13 — Session handoff requires an unexplained identifier.** `components/session/SessionTransferDialog.kt:29–46` accepts any nonblank target ID with no discovery or format guidance. | Offer eligible named devices, a clearly labeled manual fallback, and explain what happens to the current session. Validate according to the actual target-ID contract. | Users cannot complete a task when the UI assumes they know an internal identifier. |
-| **S14 — App lock offers no visible forgotten-PIN recovery.** `security/AppLockScreen.kt` shows PIN/biometric entry and incorrect-PIN feedback. | Explain **App PIN — unlocks LuminaFlex on this device**, distinguish it from computer passwords, and provide a documented recovery route with explicit consequences. | Recovery must be understandable without weakening the lock or silently deleting saved credentials. |
+| **S14 — App lock offers no visible forgotten-PIN recovery.** `security/AppLockScreen.kt` shows PIN/biometric entry and incorrect-PIN feedback. | Explain **App PIN — unlocks Lumina on this device**, distinguish it from computer passwords, and provide a documented recovery route with explicit consequences. | Recovery must be understandable without weakening the lock or silently deleting saved credentials. |
 | **S15 — New core copy bypasses localization.** Mobile welcome/setup and much of settings use hardcoded English despite existing translated resources. | Move approved task language into resources; test long translations, right-to-left layout and enlarged text. | “Anyone” includes people outside the author's language and default text size. |
 | **S16 — Adding a computer is not the end of setup (Rendered/Source).** The companion fixture shows “Connect live video” and “Pair Sunshine” after entering the controls surface (`components/session/CompanionLiveRemote.kt`). | During setup, explain **Window controls are ready; screen viewing needs one more step** and guide the supported video pairing. Keep usable controls available, and remember explicit deferral. | A second unexplained product name makes a partly working connection feel broken. Preserve separate protocol authentication; unify its explanation and progression. |
 
-Optional polish after these fixes: reduce recurring home wordmark prominence, normalize repeated brand naming (Lumina/LuminaFlex), use tabular figures for changing connection metrics, and tune surface depth after contrast measurements. Do not let these displace setup and recovery work.
+Optional polish after these fixes: reduce recurring home wordmark prominence, normalize repeated brand naming (Lumina), use tabular figures for changing connection metrics, and tune surface depth after contrast measurements. Do not let these displace setup and recovery work.
 
 ## Proposed experience
 

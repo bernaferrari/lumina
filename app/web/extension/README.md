@@ -1,4 +1,4 @@
-# LuminaFlex Chrome extension
+# Lumina Chrome extension
 
 One-click remote desktop from the Chrome toolbar — similar to Chrome Remote Desktop.
 
@@ -23,13 +23,13 @@ published or signed Chrome Web Store extension.
    app/web/extension
    ```
 
-4. Pin **LuminaFlex Remote** to the toolbar.
+4. Pin **Lumina Remote** to the toolbar.
 
 ## Use
 
 1. On the computer you want to control, install Lumina and turn on **Share this computer** (or use your organization's hosted relay).
 
-2. Click the LuminaFlex icon. On first use, enter the **Viewer URL** supplied by your administrator, then the **Computer address or code** → **Open viewer**.
+2. Click the Lumina icon. On first use, enter the **Viewer URL** supplied by your administrator, then the **Computer address or code** → **Open viewer**.
 
    The extension opens the web viewer and connects automatically.
 
@@ -42,4 +42,4 @@ connect message contract, but the popup currently opens its tab directly.
 
 ## PWA (no extension)
 
-From the web viewer, use Chrome’s **Install app** button (or menu → **Install LuminaFlex**) to add a home-screen / app shortcut with the same one-click connect flow.
+From the web viewer, use Chrome’s **Install app** button (or menu → **Install Lumina**) to add a home-screen / app shortcut with the same one-click connect flow.

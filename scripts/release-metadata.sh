@@ -121,20 +121,20 @@ if drift:
     raise SystemExit(f"FAIL: release version drift ({details}); expected {artifact_version!r}")
 
 metadata = {
-    "schema": "luminaflex.release-metadata/v1",
-    "product": "LuminaFlex",
+    "schema": "lumina.release-metadata/v1",
+    "product": "Lumina",
     "version": artifact_version,
     "source_version": gradle_version,
     "version_sources": versions,
     "packaging": {
         "android": {
-            "application_id": "com.luminaflex.app",
+            "application_id": "com.lumina.app",
             "version_code": version_code,
             "version_name": artifact_version,
         },
         "desktop": {
-            "package_name": "LuminaFlex",
-            "bundle_id": "com.luminaflex.desktop",
+            "package_name": "Lumina",
+            "bundle_id": "com.lumina.desktop",
             "package_version": artifact_version,
         },
         "web_extension": {
@@ -142,8 +142,8 @@ metadata = {
             "version": artifact_version,
         },
         "ios": {
-            "bundle_id": "com.luminaflex.ios",
-            "framework_name": "LuminaFlex",
+            "bundle_id": "com.lumina.ios",
+            "framework_name": "Lumina",
             "deployment_target": property_value(gradle, "lumina.ios.deploymentTarget"),
             "ffi_pod": {
                 "name": "LuminaFfi",

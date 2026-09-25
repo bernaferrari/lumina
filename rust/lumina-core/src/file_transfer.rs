@@ -22,7 +22,7 @@ struct ActiveTransfer {
 }
 
 static INCOMING_DIR: LazyLock<Mutex<PathBuf>> =
-    LazyLock::new(|| Mutex::new(PathBuf::from(".luminaflex/incoming")));
+    LazyLock::new(|| Mutex::new(PathBuf::from(".lumina/incoming")));
 
 static ACTIVE_TRANSFERS: LazyLock<Mutex<HashMap<String, ActiveTransfer>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));

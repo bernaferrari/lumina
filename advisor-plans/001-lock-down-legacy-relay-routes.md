@@ -8,7 +8,7 @@
 > maintain the index.
 >
 > **Drift check (run first)**:
-> `git diff --stat cdfb791..HEAD -- rust/lumina-relay/src/routes/session_routes.rs rust/lumina-relay/src/routes/device_routes.rs rust/lumina-relay/src/routes.rs rust/lumina-transport/src/relay.rs shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/relay/RelayClient.kt shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/DefaultConnectivityManager.kt rust/lumina-host-agent/src/main.rs rust/lumina-relay/tests/relay_unit.rs`
+> `git diff --stat cdfb791..HEAD -- rust/lumina-relay/src/routes/session_routes.rs rust/lumina-relay/src/routes/device_routes.rs rust/lumina-relay/src/routes.rs rust/lumina-transport/src/relay.rs shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/relay/RelayClient.kt shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/DefaultConnectivityManager.kt rust/lumina-host-agent/src/main.rs rust/lumina-relay/tests/relay_unit.rs`
 > If any in-scope file changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding; on a
 > mismatch, treat it as a STOP condition.
@@ -128,8 +128,8 @@ Routes registered in `rust/lumina-relay/src/routes.rs`:
 - `rust/lumina-relay/tests/relay_unit.rs` (new regression tests)
 - `rust/lumina-transport/src/relay.rs`
 - `rust/lumina-host-agent/src/main.rs` (relay registration block only)
-- `shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/relay/RelayClient.kt`
-- `shared/connectivity/src/commonMain/kotlin/com/luminaflex/connectivity/DefaultConnectivityManager.kt` (only if connectViaRelay signature/flow must change)
+- `shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/relay/RelayClient.kt`
+- `shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/DefaultConnectivityManager.kt` (only if connectViaRelay signature/flow must change)
 - Optional new small test under `shared/connectivity/src/commonTest/...` if you add pure URL/request builders
 - `advisor-plans/README.md` status row
 

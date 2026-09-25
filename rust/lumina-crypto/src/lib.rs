@@ -1,4 +1,4 @@
-//! LuminaFlex E2EE crypto primitives.
+//! Lumina E2EE crypto primitives.
 //!
 //! Session keys are established by an authenticated ephemeral X25519 ECDHE
 //! handshake ([`handshake`]), then every control/video/audio channel is sealed

@@ -8,7 +8,7 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh release
 ./gradlew :app:desktop:hotRunDesktop --auto
 ```
 
-Save Kotlin UI changes to recompile and reload the running application. This uses the normal `com.luminaflex.desktop.MainKt` entry point, including Koin, discovery, persistent profiles, and native transports. It is not a preview or fixture. Resize its window to check adaptive layouts.
+Save Kotlin UI changes to recompile and reload the running application. This uses the normal `com.lumina.desktop.MainKt` entry point, including Koin, discovery, persistent profiles, and native transports. It is not a preview or fixture. Resize its window to check adaptive layouts.
 
 Compose Multiplatform includes the Hot Reload plugin. The Foojay resolver provisions the JetBrains Runtime needed for reloading; the app compiles to Java 17, matching the shared modules. The initial run may download the runtime. No emulator is needed.
 

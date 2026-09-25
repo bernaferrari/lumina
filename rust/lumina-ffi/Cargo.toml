@@ -1,6 +1,6 @@
 [package]
 name = "lumina-ffi"
-description = "UniFFI bindings layer between Kotlin and Rust for LuminaFlex"
+description = "UniFFI bindings layer between Kotlin and Rust for Lumina"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-rootProject.name = "lumina-flex"
+rootProject.name = "lumina"
 
 pluginManagement {
     repositories {

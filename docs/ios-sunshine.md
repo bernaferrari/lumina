@@ -39,7 +39,7 @@ selectors so CocoaPods and Kotlin interop are rebuilt when needed:
 ./gradlew :shared:ui:compileKotlinIosArm64
 ```
 
-The repository's iOS target produces a `LuminaFlex` framework and exposes
+The repository's iOS target produces a `Lumina` framework and exposes
 `MainViewController()`. It does not currently include a distributable Xcode app
 shell. An embedding app must link/embed `LuminaFfi`, provide local-network usage
 text (`NSLocalNetworkUsageDescription`), and configure its normal signing and

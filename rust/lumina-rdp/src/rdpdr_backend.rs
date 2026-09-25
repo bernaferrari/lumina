@@ -1,4 +1,4 @@
-//! Local filesystem RDPDR backend for LuminaFlex.
+//! Local filesystem RDPDR backend for Lumina.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};

@@ -1,6 +1,6 @@
 [package]
 name = "lumina-core"
-description = "Core types, session management, and capability negotiation for LuminaFlex"
+description = "Core types, session management, and capability negotiation for Lumina"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

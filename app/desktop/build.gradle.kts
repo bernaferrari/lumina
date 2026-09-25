@@ -89,7 +89,7 @@ val stageLuminaBinaries = tasks.register<Sync>("stageLuminaBinaries") {
 
 compose.desktop {
     application {
-        mainClass = "com.luminaflex.desktop.MainKt"
+        mainClass = "com.lumina.desktop.MainKt"
 
         nativeDistributions {
             // Full runtime classpath, verified by :app:desktop:suggestModules.
@@ -97,16 +97,16 @@ compose.desktop {
             // instrumentation, management, authentication, and Unsafe APIs.
             modules("java.instrument", "java.management", "java.sql", "jdk.security.auth", "jdk.unsupported")
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "LuminaFlex"
+            packageName = "Lumina"
             // Runtime identity keeps this canonical version on every platform.
             packageVersion = luminaReleaseVersion
-            description = "LuminaFlex Remote Desktop"
-            vendor = "LuminaFlex"
+            description = "Lumina Remote Desktop"
+            vendor = "Lumina"
             // jpackage copies this tree into the app resources dir
             // (System property compose.application.resources.dir at runtime).
             appResourcesRootDir.set(luminaResourcesRoot)
             macOS {
-                bundleID = "com.luminaflex.desktop"
+                bundleID = "com.lumina.desktop"
                 packageVersion = luminaMacBundleVersion
             }
         }
@@ -126,5 +126,5 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
 tasks.withType<ComposeHotRun>().configureEach {
     dependsOn(verifyLuminaBinaries)
     workingDir(luminaProjectRoot)
-    mainClass.set("com.luminaflex.desktop.MainKt")
+    mainClass.set("com.lumina.desktop.MainKt")
 }

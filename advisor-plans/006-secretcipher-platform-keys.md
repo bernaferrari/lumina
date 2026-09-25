@@ -5,7 +5,7 @@
 > If Phase B is too large for one PR, land Phase A + JVM desktop slice and file
 > a follow-up bead for Android/iOS. Update `advisor-plans/README.md` when done.
 >
-> **Drift check**: `git diff --stat cdfb791..HEAD -- shared/domain/src/jvmShared/kotlin/com/luminaflex/domain/security/SecretCipher.jvm.kt shared/domain/src/iosMain/kotlin/com/luminaflex/domain/security/SecretCipher.ios.kt shared/domain/src/commonMain/kotlin/com/luminaflex/domain/security/SecretCipher.kt shared/domain/src/commonMain/kotlin/com/luminaflex/domain/security/SecretCipherBackend.kt shared/domain/src/desktopTest/kotlin/com/luminaflex/domain/security/`
+> **Drift check**: `git diff --stat cdfb791..HEAD -- shared/domain/src/jvmShared/kotlin/com/lumina/domain/security/SecretCipher.jvm.kt shared/domain/src/iosMain/kotlin/com/lumina/domain/security/SecretCipher.ios.kt shared/domain/src/commonMain/kotlin/com/lumina/domain/security/SecretCipher.kt shared/domain/src/commonMain/kotlin/com/lumina/domain/security/SecretCipherBackend.kt shared/domain/src/desktopTest/kotlin/com/lumina/domain/security/`
 
 ## Status
 
@@ -29,13 +29,13 @@
 ```kotlin
 private fun deriveKey(): SecretKeySpec {
     val fingerprint = buildString {
-        append("luminaflex-credential-key/v1")
+        append("lumina-credential-key/v1")
         append('|').append(System.getProperty("os.name").orEmpty())
         append('|').append(System.getProperty("os.arch").orEmpty())
         append('|').append(System.getProperty("user.name").orEmpty())
         append('|').append(System.getProperty("user.home").orEmpty())
     }
-    val salt = "luminaflex.secret.salt.v1".encodeToByteArray()
+    val salt = "lumina.secret.salt.v1".encodeToByteArray()
     val spec = PBEKeySpec(fingerprint.toCharArray(), salt, 210_000, KEY_BITS)
     // PBKDF2 → AES key
 }

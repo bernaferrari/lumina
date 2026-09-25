@@ -48,7 +48,7 @@ impl UInputBackend {
     /// silently falling back to an unreliable desktop clipboard or layout.
     pub fn new() -> io::Result<Self> {
         let device_name = format!(
-            "luminaflex-remote-input-p{}-n{}",
+            "lumina-remote-input-p{}-n{}",
             std::process::id(),
             DEVICE_COUNTER.fetch_add(1, Ordering::Relaxed)
         );
@@ -638,20 +638,20 @@ mod tests {
     #[test]
     fn readiness_requires_exact_name_in_both_device_classes() {
         let devices: Value = serde_json::json!({
-            "mice": [{"name": "LuminaFlex Remote Input-12-3-1"}],
-            "keyboards": [{"name": "luminaflex-remote-input-12-3"}]
+            "mice": [{"name": "Lumina Remote Input-12-3-1"}],
+            "keyboards": [{"name": "lumina-remote-input-12-3"}]
         });
         assert!(hyprland_device_present(
             &devices,
-            "luminaflex-remote-input-12-3"
+            "lumina-remote-input-12-3"
         ));
         assert!(!hyprland_device_present(
             &devices,
-            "luminaflex-remote-input-12-4"
+            "lumina-remote-input-12-4"
         ));
         assert!(!hyprland_device_present(
-            &serde_json::json!({"mice": [{"name": "luminaflex-remote-input-12-3"}]}),
-            "luminaflex-remote-input-12-3"
+            &serde_json::json!({"mice": [{"name": "lumina-remote-input-12-3"}]}),
+            "lumina-remote-input-12-3"
         ));
     }
 }

@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Unified error type for every LuminaFlex crate.
+/// Unified error type for every Lumina crate.
 ///
 /// Domain-specific variants keep the failure category legible in logs, and the
 /// `#[from]` impls let `?` paper over [`std::io::Error`] and

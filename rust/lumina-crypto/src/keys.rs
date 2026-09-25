@@ -1,4 +1,4 @@
-//! Key exchange and session-secret derivation for LuminaFlex E2EE.
+//! Key exchange and session-secret derivation for Lumina E2EE.
 //!
 //! Security properties (this is the fix for the old "session key = SHA-256 of
 //! the public host certificate" design, which was decryptable by the relay and
@@ -25,12 +25,12 @@ use lumina_core::error::{LuminaError, Result};
 
 /// Per-stream key labels. Each AEAD channel derives its own 32-byte key from
 /// the session secret so independent monotonic nonce counters never collide.
-pub const LABEL_CTRL_C2S: &[u8] = b"lumina-flex-v1/ctrl/c2s";
-pub const LABEL_CTRL_S2C: &[u8] = b"lumina-flex-v1/ctrl/s2c";
-pub const LABEL_VIDEO_S2C: &[u8] = b"lumina-flex-v1/video/s2c";
-pub const LABEL_AUDIO_S2C: &[u8] = b"lumina-flex-v1/audio/s2c";
-pub const LABEL_AUDIO_C2S: &[u8] = b"lumina-flex-v1/audio/c2s";
-pub const LABEL_AUTH: &[u8] = b"lumina-flex-v1/auth";
+pub const LABEL_CTRL_C2S: &[u8] = b"lumina-v1/ctrl/c2s";
+pub const LABEL_CTRL_S2C: &[u8] = b"lumina-v1/ctrl/s2c";
+pub const LABEL_VIDEO_S2C: &[u8] = b"lumina-v1/video/s2c";
+pub const LABEL_AUDIO_S2C: &[u8] = b"lumina-v1/audio/s2c";
+pub const LABEL_AUDIO_C2S: &[u8] = b"lumina-v1/audio/c2s";
+pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
 
 /// Length of the proof label appended to the transcript when computing auth.
 pub const ROLE_CLIENT: &[u8] = b"client";
@@ -158,7 +158,7 @@ impl SessionSecret {
 /// the relay, which only ever sees its scrypt hash. NOTE: unlike the ECDHE
 /// path this provides no forward secrecy.
 pub fn password_video_key(credential: &[u8]) -> [u8; 32] {
-    let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"lumina-flex-pw-v1");
+    let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"lumina-pw-v1");
     let prk = salt.extract(credential);
     let mut key = [0u8; 32];
     let okm = prk

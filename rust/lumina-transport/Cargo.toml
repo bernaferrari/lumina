@@ -1,6 +1,6 @@
 [package]
 name = "lumina-transport"
-description = "QUIC/WebRTC transport layer for LuminaFlex"
+description = "QUIC/WebRTC transport layer for Lumina"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,5 +1,5 @@
 /**
- * LuminaFlex wire protocol — video packets and control-frame encoding.
+ * Lumina wire protocol — video packets and control-frame encoding.
  *
  * @module web/protocol
  */
@@ -18,7 +18,7 @@ const CONTROL_MAGIC = [0x4c, 0x4d, 0x4e, 0x43];
 const FILE_CHUNK_SIZE = 64 * 1024;
 
 /**
- * Parse a LuminaFlex video packet from an `ArrayBuffer`.
+ * Parse a Lumina video packet from an `ArrayBuffer`.
  *
  * Layout (little-endian):
  *   [0..4)   magic "LMN1"

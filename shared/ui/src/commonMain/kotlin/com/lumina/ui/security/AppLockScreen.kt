@@ -1,0 +1,249 @@
+package com.lumina.ui.security
+
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.lumina.ui.components.OmarchyAlertDialog
+import com.lumina.ui.components.OmarchyButton
+import com.lumina.ui.components.OmarchyFilledTonalButton
+import com.lumina.ui.components.OmarchyOutlinedButton
+import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.*
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+
+@Composable
+fun AppLockScreen(
+    title: String = stringResource(Res.string.ux_app_pin),
+    subtitle: String = stringResource(Res.string.ux_app_pin_subtitle),
+    biometricAvailable: Boolean,
+    biometricEnabled: Boolean,
+    onUnlock: (String) -> Boolean,
+    onBiometricUnlock: (suspend () -> Boolean)?,
+    onUnlocked: () -> Unit,
+) {
+    var help by remember { mutableStateOf(false) }
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var biometricInProgress by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    fun submitPin() {
+        if (pin.length < 4) return
+        if (onUnlock(pin)) {
+            onUnlocked()
+        } else {
+            error = "Incorrect PIN"
+            pin = ""
+        }
+    }
+
+    fun requestBiometrics(showFailure: Boolean) {
+        val authenticate = onBiometricUnlock ?: return
+        if (biometricInProgress) return
+        scope.launch {
+            biometricInProgress = true
+            val succeeded = authenticate()
+            biometricInProgress = false
+            if (succeeded) {
+                onUnlocked()
+            } else if (showFailure) {
+                error = "Biometric unlock was canceled"
+            }
+        }
+    }
+
+    LaunchedEffect(biometricAvailable, biometricEnabled) {
+        focusRequester.requestFocus()
+        if (biometricAvailable && biometricEnabled) requestBiometrics(showFailure = false)
+    }
+
+    if (help) {
+        OmarchyAlertDialog(
+            onDismissRequest = { help = false },
+            title = { Text(stringResource(Res.string.ux_unlock_help)) },
+            text = { Text(stringResource(Res.string.ux_unlock_help_body)) },
+            confirmButton = { OmarchyTextButton(onClick = { help = false }) { Text(stringResource(Res.string.done)) } },
+        )
+    }
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier =
+            Modifier
+                .fillMaxSize()
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val digit = event.key.pinDigit()
+                    when {
+                        digit != null -> {
+                            if (pin.length < 12) pin += digit
+                            error = null
+                            true
+                        }
+                        event.key == Key.Backspace || event.key == Key.Delete -> {
+                            if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                            error = null
+                            true
+                        }
+                        event.key == Key.Enter || event.key == Key.NumPadEnter -> {
+                            submitPin()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                modifier = Modifier.size(48.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(text = title, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                text = "•".repeat(pin.length).ifEmpty { "— — — —" },
+                modifier = Modifier.semantics { contentDescription = "${pin.length} digits entered" },
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            error?.let {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+            PinKeypad(
+                onDigit = { digit ->
+                    if (pin.length < 12) pin += digit
+                    error = null
+                },
+                onBackspace = {
+                    if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                    error = null
+                },
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            OmarchyButton(
+                onClick = ::submitPin,
+                enabled = pin.length >= 4,
+            ) {
+                Text("Unlock")
+            }
+            OmarchyTextButton(onClick = { help = true }) { Text(stringResource(Res.string.ux_unlock_help)) }
+            if (biometricAvailable && biometricEnabled && onBiometricUnlock != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OmarchyFilledTonalButton(
+                    onClick = { requestBiometrics(showFailure = true) },
+                    enabled = !biometricInProgress,
+                ) {
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null)
+                    Text("Use biometrics", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun Key.pinDigit(): String? = when (this) {
+    Key.Zero, Key.NumPad0 -> "0"
+    Key.One, Key.NumPad1 -> "1"
+    Key.Two, Key.NumPad2 -> "2"
+    Key.Three, Key.NumPad3 -> "3"
+    Key.Four, Key.NumPad4 -> "4"
+    Key.Five, Key.NumPad5 -> "5"
+    Key.Six, Key.NumPad6 -> "6"
+    Key.Seven, Key.NumPad7 -> "7"
+    Key.Eight, Key.NumPad8 -> "8"
+    Key.Nine, Key.NumPad9 -> "9"
+    else -> null
+}
+
+@Composable
+private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
+    val rows =
+        listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("", "0", "⌫"),
+        )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { key ->
+                    when (key) {
+                        "" -> Spacer(modifier = Modifier.size(72.dp))
+                        "⌫" ->
+                            IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
+                            }
+                        else ->
+                            OmarchyOutlinedButton(
+                                onClick = { onDigit(key) },
+                                modifier = Modifier.size(72.dp),
+                            ) {
+                                Text(key, style = MaterialTheme.typography.titleLarge)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

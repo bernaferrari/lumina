@@ -1,6 +1,6 @@
-# Contributing to LuminaFlex
+# Contributing to Lumina
 
-LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you
+Lumina is Kotlin Multiplatform + Compose over a Rust core. This gets you
 from clone to a local build; it does not make CI, physical-device, off-site,
 packaged-iOS, or signed-release claims. See the
 [contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) for the
@@ -49,7 +49,7 @@ brew install dav1d libvpx opus pkg-config
 ## Get the code
 
 ```bash
-git clone https://github.com/bernaferrari/luminaflex && cd luminaflex
+git clone https://github.com/bernaferrari/luminaflex && cd lumina
 ./scripts/build-rust.sh     # Rust core + UniFFI Kotlin bindings
 ./gradlew :app:desktop:run  # launch the desktop viewer
 ```
@@ -70,7 +70,7 @@ The repo ships **no Xcode project or Podfile**, so iOS cannot be launched from
 source alone; you integrate the produced frameworks into your own Xcode app.
 Two parallel artifacts exist:
 
-1. **`LuminaFlex` static framework** (`:app:ios`) — a Compose UI shell factory
+1. **`Lumina` static framework** (`:app:ios`) — a Compose UI shell factory
    only (`MainViewController()`); CI links it but nothing runs it.
 2. **The CocoaPods pair** (the intended Xcode consumption path):
    [`shared/engine/lumina-ffi-ios/LuminaFfi.podspec`](shared/engine/lumina-ffi-ios/LuminaFfi.podspec)

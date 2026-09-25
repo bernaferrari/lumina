@@ -66,7 +66,7 @@ private enum LuminaVideoCodecKind: String {
     private var pending: [UInt64: DispatchSemaphore] = [:]
     private var latestFrame: LuminaDecodedFrame?
     private let lock = NSLock()
-    private let decodeQueue = DispatchQueue(label: "com.luminaflex.video-decode", qos: .userInteractive)
+    private let decodeQueue = DispatchQueue(label: "com.lumina.video-decode", qos: .userInteractive)
 
     @objc public func configure(capabilitiesJson: String) {
         activeCodec = LuminaVideoCodecKind(capabilitiesJson: capabilitiesJson)

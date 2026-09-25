@@ -318,7 +318,7 @@
     <string name="onb_relay_title">Relay for remote access</string>
     <string name="onb_relay_body">Add your relay URL so friends can reach you with a 9-digit ID when you're away from home Wi‑Fi.</string>
     <string name="onb_pin_title">Protect this device</string>
-    <string name="onb_pin_body">Set a PIN so only you can open LuminaFlex on this computer while screen sharing is enabled.</string>
+    <string name="onb_pin_body">Set a PIN so only you can open Lumina on this computer while screen sharing is enabled.</string>
     <string name="onb_pin_set_continue">PIN set — continue</string>
     <string name="onb_ready_title">You’re all set</string>
     <string name="onb_relay_share_body">Share this 9-digit ID and password so others can reach you through the relay.</string>
@@ -401,16 +401,16 @@
     <string name="ux_control_body">Use the desktop, bring up the keyboard, or switch windows with touch controls.</string>
     <string name="ux_setup_intro">Choose how to add the computer you want to control.</string>
     <string name="ux_nearby">Find nearby computers</string>
-    <string name="ux_nearby_body">Look for LuminaFlex computers on the same home or office network.</string>
+    <string name="ux_nearby_body">Look for Lumina computers on the same home or office network.</string>
     <string name="ux_nearby_short">Computers on this network</string>
     <string name="ux_pairing_link">Use a pairing link</string>
     <string name="ux_pairing_body">Use a private link from the person who set up the computer.</string>
     <string name="ux_pairing_short">Use a private invitation</string>
     <string name="ux_setup_computer">Set up a computer</string>
-    <string name="ux_setup_body">Start here if LuminaFlex is not installed yet.</string>
+    <string name="ux_setup_body">Start here if Lumina is not installed yet.</string>
     <string name="ux_more_options">More connection options</string>
     <string name="ux_other_body">Use an address, connection code, or an existing remote desktop service.</string>
-    <string name="ux_pairing_help">Paste the LuminaFlex pairing link shared by the person who set up the computer. If they sent a text file, open it and copy the complete link inside. You can review the computer before adding it.</string>
+    <string name="ux_pairing_help">Paste the Lumina pairing link shared by the person who set up the computer. If they sent a text file, open it and copy the complete link inside. You can review the computer before adding it.</string>
     <string name="ux_review_computer">Review computer</string>
     <string name="ux_confirm_computer">Confirm computer</string>
     <string name="ux_pairing_trust">Only continue if you recognize this computer and received the link directly from its owner.</string>
@@ -424,7 +424,7 @@
     <string name="ux_setup_beta_body">Public installers are not available yet. This build needs a matching host binary or a source build. Ask the person managing the computer to complete setup.</string>
     <string name="ux_host_guide">Open host setup guide</string>
     <string name="ux_setup_omarchy">On an Omarchy computer</string>
-    <string name="ux_setup_omarchy_body">With a matching release binary available, run the command below from the LuminaFlex project. Replace the binary path and YOUR_HOST with this computer’s network address.</string>
+    <string name="ux_setup_omarchy_body">With a matching release binary available, run the command below from the Lumina project. Replace the binary path and YOUR_HOST with this computer’s network address.</string>
     <string name="ux_setup_command">./scripts/setup-omarchy.sh --binary=/path/to/lumina-host-agent --address=YOUR_HOST:4433 --pairing=\"$HOME/lumina-pairing.txt\"</string>
     <string name="ux_copy_command">Copy setup command</string>
     <string name="ux_copied">Copied</string>
@@ -457,7 +457,7 @@
     <string name="ux_start_pairing">Create pairing PIN</string>
     <string name="ux_pairing_busy">Waiting for approval…</string>
     <string name="ux_app_pin">Enter your app PIN</string>
-    <string name="ux_app_pin_subtitle">Unlock LuminaFlex on this device. This is not your computer’s password.</string>
+    <string name="ux_app_pin_subtitle">Unlock Lumina on this device. This is not your computer’s password.</string>
     <string name="ux_unlock_help">Need help unlocking?</string>
     <string name="ux_unlock_help_body">Use biometrics if you enabled them, or enter the PIN you set on this device. There is no password reset for this local PIN. Contact your administrator for help recovering access. Removing app data can erase saved computers and credentials.</string>
     <string name="ux_picture_sound">Picture &amp; sound</string>
@@ -468,7 +468,7 @@
     <string name="ux_transfer_title">Continue on another device</string>
     <string name="ux_transfer_body">Enter the receiving device’s registered ID. It must be available through the same relay. The transfer is requested before the receiving device takes over.</string>
     <string name="ux_transfer_device">Receiving device ID</string>
-    <string name="ux_transfer_helper">Use the ID shown in LuminaFlex on the receiving device.</string>
+    <string name="ux_transfer_helper">Use the ID shown in Lumina on the receiving device.</string>
     <string name="ux_transfer_action">Request transfer</string>
     <string name="ux_connect_by_address">Connect by address</string>
     <string name="ux_more_ways_to_connect">More ways to connect</string>
@@ -480,7 +480,7 @@
     <string name="ux_computer_address_body">Already know its IP address or hostname? Enter it directly.</string>
     <string name="ux_computer_address_short">IP address or hostname</string>
     <string name="ux_pairing_link_placeholder">lumina://host?data=…</string>
-    <string name="ux_computer_address_help">For a computer already set up with LuminaFlex. Use the address its owner gave you, including any port number.</string>
+    <string name="ux_computer_address_help">For a computer already set up with Lumina. Use the address its owner gave you, including any port number.</string>
     <string name="ux_existing_service_help">Choose the service already set up on your computer.</string>
     <string name="ux_windows_remote_desktop">Windows Remote Desktop</string>
     <string name="ux_windows_remote_desktop_body">Connect to a PC using RDP.</string>
@@ -498,7 +498,7 @@
     <string name="ux_address_help_action">I don’t know the computer’s address</string>
     <string name="ux_setup_start">Start with the computer you want to control. If someone else manages it, ask them to help with setup.</string>
     <string name="ux_setup_ready_title">Get the computer ready</string>
-    <string name="ux_setup_ready_body">Keep it awake and ask its owner to install and start the LuminaFlex host. Automatic installation is not available in this build.</string>
+    <string name="ux_setup_ready_body">Keep it awake and ask its owner to install and start the Lumina host. Automatic installation is not available in this build.</string>
     <string name="ux_setup_link_title">Get a pairing link</string>
     <string name="ux_setup_link_body">Ask the person setting up the host for a private pairing link. If they send a text file, open it and copy the link inside. Don’t post the link publicly.</string>
     <string name="ux_setup_network_title">Make sure the devices can reach each other</string>

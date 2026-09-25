@@ -86,11 +86,11 @@ if (await subtleSupportsChaCha()) {
 }
 
 // Parity with rust/lumina_crypto::password_video_key:
-// HKDF-Extract(salt="lumina-flex-pw-v1", ikm=password) -> HKDF-Expand(info="lumina-flex-v1/video/s2c", 32).
+// HKDF-Extract(salt="lumina-pw-v1", ikm=password) -> HKDF-Expand(info="lumina-v1/video/s2c", 32).
 function rustPasswordVideoKey(password) {
-  const salt = Buffer.from("lumina-flex-pw-v1");
+  const salt = Buffer.from("lumina-pw-v1");
   const prk = createHmac("sha256", salt).update(Buffer.from(password)).digest();
-  const info = Buffer.from("lumina-flex-v1/video/s2c");
+  const info = Buffer.from("lumina-v1/video/s2c");
   const t1 = createHmac("sha256", prk).update(Buffer.concat([info, Buffer.from([1])])).digest();
   return t1.subarray(0, 32);
 }

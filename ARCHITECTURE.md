@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-LuminaFlex is a high-performance, cross-platform remote desktop built with **Kotlin
+Lumina is a high-performance, cross-platform remote desktop built with **Kotlin
 Multiplatform + Compose** (UI, orchestration, persistence) on top of a **Rust** core
 (capture, encode, transport, E2EE crypto). Its differentiators are a single native AV1
 pipeline tuned to beat Chrome Remote Desktop on LAN latency, end-to-end encryption where
@@ -86,7 +86,7 @@ flowchart TD
 | `lumina-relay` | Production relay: HTTP signaling + SQLite device registry + TURN bootstrap |
 | `lumina-host-agent` | Headless host agent binary (capture → encode → QUIC serve) |
 | `lumina-viewer` | Standalone QUIC + AV1 desktop viewer demo |
-| `lumina-web-gateway` | WebSocket bridge from browsers to LuminaFlex QUIC hosts |
+| `lumina-web-gateway` | WebSocket bridge from browsers to Lumina QUIC hosts |
 
 ## 4. Security Model
 
