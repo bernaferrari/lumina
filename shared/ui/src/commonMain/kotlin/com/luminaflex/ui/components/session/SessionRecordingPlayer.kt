@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.engine.protocol.PixelFormat
 import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.ui.components.OmarchyTextButton
@@ -320,54 +323,17 @@ private fun Controls(
  * recording count; tapping opens [SessionRecordingsSheet]. Render it only when
  * [recordings] is non-empty so it never adds noise to a fresh install.
  */
+/** A quiet link below the computer list; recordings are secondary to connecting. */
 @Composable
 fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onOpen,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.VideoLibrary,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Recordings",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                val count = recordings.size
-                Text(
-                    text = if (count == 1) "1 saved recording" else "$count saved recordings",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Open recordings",
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
+    val count = recordings.size
+    com.luminaflex.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 44.dp)) {
+        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (count == 1) "1 recording" else "$count recordings",
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+        )
     }
 }
 

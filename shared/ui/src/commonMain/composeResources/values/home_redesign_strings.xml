@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ux_add">Add</string>
+    <string name="ux_rename">Rename</string>
+    <string name="ux_open_remote_controls">Open remote controls</string>
+    <string name="ux_connection_method">Connection</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="ux_hide_details">Hide details</string>
+    <string name="ux_path_nearby">On this network</string>
+    <string name="ux_path_tailscale">Tailscale</string>
+    <string name="ux_path_private">Private network</string>
+    <string name="ux_path_internet">Internet</string>
+    <string name="ux_path_direct">Direct</string>
+    <string name="ux_path_saved">Saved address</string>
+    <string name="ux_recordings">Recordings</string>
+    <string name="add_address_or_invite">Address or invitation</string>
+    <string name="add_address_or_invite_detail">An address, tailnet name, or pairing link</string>
+    <string name="add_setup">Set up a computer</string>
+    <string name="add_setup_detail">Start sharing on the other computer</string>
+    <string name="add_other">Use VNC, RDP, or a code</string>
+    <string name="add_address_help">Type the computer’s address, or paste the invitation link from its sharing panel.</string>
+    <string name="add_address_placeholder">studio.local or lumina://…</string>
+    <string name="add_address_hint">Lumina uses port 4433 unless you add one, like studio.local:4433.</string>
+    <string name="add_paste">Paste</string>
+    <string name="add_setup_title">On the other computer</string>
+    <string name="add_setup_step_title">Turn on sharing.</string>
+    <string name="add_setup_step_body">Open Lumina there and choose Share this computer.</string>
+    <string name="add_setup_awake">Keep that computer awake, then come back here to connect.</string>
+    <string name="add_setup_find">Find the computer</string>
+    <string name="add_setup_find_detail">Look for it on this network</string>
+    <string name="add_setup_link">Use its pairing link</string>
+    <string name="add_setup_link_detail">Paste the link from its sharing panel</string>
+    <string name="add_confirm_title">Add this computer?</string>
+    <string name="add_confirm_body">Only add a computer you recognize. Its identity is checked every time you connect.</string>
+    <string name="add_other_title">More ways to connect</string>
+</resources>

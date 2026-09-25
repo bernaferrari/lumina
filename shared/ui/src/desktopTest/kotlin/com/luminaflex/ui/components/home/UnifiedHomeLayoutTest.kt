@@ -3,8 +3,8 @@ package com.luminaflex.ui.components.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -20,86 +20,159 @@ import com.luminaflex.ui.theme.omarchyWebsiteTheme
 import java.io.File
 import kotlin.test.*
 
+/** The home is one model at every size: bar, heading with find/add, one list of computers. */
 @OptIn(ExperimentalComposeUiApi::class)
 class UnifiedHomeLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.hasText(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
     private fun SemanticsNode.hasLabel(value: String) = hasText(value) || config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+    private fun ImageComposeScene.click(label: String) =
+        nodes().first { it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            .config[SemanticsActions.OnClick].action!!.invoke()
 
-    @Test fun populatedHomeUsesCompactRowsAndTheSameActionsAtEveryWidth() {
-        for ((width, height) in listOf(390 to 800, 1280 to 800, 844 to 390)) {
-            val calls = mutableListOf<String>()
-            val scene = ImageComposeScene(width, height, Density(1f)) {
-                LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:gruvbox")!!.colorScheme()) {
-                    LuminaOmarchyBackdrop {
-                        Column(Modifier.fillMaxSize()) {
-                            val desktopLayout = width >= 1000
-                            if (desktopLayout) {
-                                OmarchyDesktopHeader(
-                                    onShare = { calls.add("share") },
-                                    onOpenAddressBook = { calls.add("address-book") },
-                                    onOpenSettings = { calls.add("settings") },
-                                )
-                            }
-                            Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                OmarchyHome(
-                                hosts = listOf(
-                                    RemoteHost(
-                                        "studio",
-                                        "Studio computer",
-                                        Platform.LINUX,
-                                        presence = HostPresence(discoverySighting = DiscoverySighting.MDNS),
-                                    ),
-                                ),
-                                discovering = false, error = null,
-                                onAdd = { calls.add("add") }, onDiscover = { calls.add("discover") },
-                                onConnect = { calls.add(it.id) }, onDismissError = {},
-                                onShare = { calls.add("share") },
-                                onSearch = { calls.add("search") },
-                                desktopLayout = desktopLayout,
-                                modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 840.dp),
-                                )
-                            }
-                        }
-                    }
+    private val sizes = listOf(390 to 800, 844 to 390, 1280 to 800)
+
+    private val studio = RemoteHost(
+        "studio",
+        "Studio",
+        Platform.LINUX,
+        presence = HostPresence(discoverySighting = DiscoverySighting.MDNS),
+    )
+    private val laptop = RemoteHost("field", "Field laptop", Platform.LINUX)
+
+    private fun scene(
+        width: Int,
+        height: Int,
+        theme: String = "omarchy:miasma",
+        scale: Float = 1f,
+        content: @Composable (desktopLayout: Boolean) -> Unit,
+    ) = ImageComposeScene(width, height, Density(1f, scale)) {
+        LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme(theme)!!.colorScheme()) {
+            LuminaOmarchyBackdrop {
+                val desktopLayout = width >= 840
+                Column(Modifier.fillMaxSize()) {
+                    LuminaHomeBar(onShare = {}, onOpenSettings = {}, compact = width < 600)
+                    Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) { content(desktopLayout) }
                 }
+            }
+        }
+    }
+
+    private fun ImageComposeScene.saveAs(name: String) {
+        System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { directory ->
+            File(directory).mkdirs()
+            File(directory, "$name.png").writeBytes(render(System.nanoTime()).encodeToData()!!.bytes)
+        }
+    }
+
+    @Test fun populatedHomeUsesOneCompactListWithTheSameActionsAtEveryWidth() {
+        for ((width, height) in sizes) {
+            val calls = mutableListOf<String>()
+            val scene = scene(width, height) { desktopLayout ->
+                OmarchyHome(
+                    hosts = listOf(studio, laptop),
+                    error = null,
+                    onAdd = { calls.add("add") },
+                    onConnect = { calls.add(it.id) },
+                    onDismissError = {},
+                    onSearch = { calls.add("search") },
+                    reachability = mapOf("field" to HostOnlineStatus("field", online = false, lastSeenEpochMs = System.currentTimeMillis() - 26 * 3_600_000L)),
+                    hasOtherComputers = true,
+                    otherComputers = { divider ->
+                        divider()
+                        VncMachineRow(
+                            VncMachine(id = "mini", name = "Mac mini", host = "192.168.1.20"),
+                            onConnect = { calls.add("mini") },
+                            onWake = null, onEdit = {}, onRemove = {},
+                            desktopLayout = desktopLayout,
+                        )
+                    },
+                    desktopLayout = desktopLayout,
+                    modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp),
+                )
             }
             try {
                 Snapshot.sendApplyNotifications()
                 scene.render(System.nanoTime())
-                System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { directory ->
-                    File(directory).mkdirs()
-                    File(directory, "unified-home-${width}x$height.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
-                }
+                scene.saveAs("home-$width-$height")
                 val row = scene.nodes().first { node ->
-                    node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any { it.hasText("Studio computer") }
+                    node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any { it.hasText("Studio") }
                 }
-                assertTrue(row.boundsInRoot.height in 48f..140f, "Computer rows must not become oversized preview cards")
-                assertTrue(row.boundsInRoot.width <= if (width >= 1000) 800f else 840f)
-                assertEquals(1, scene.nodes().count { it.hasText("Studio computer") })
-                assertTrue(
-                    scene.nodes().any {
-                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true
-                    },
-                    "Branding must remain visible after discovery populates the home",
-                )
-                assertFalse(scene.nodes().any { it.hasText("Ready to connect") }, "Discovery alone is not authenticated reachability")
-                assertFalse(scene.nodes().any { it.hasText("Nearby") }, "Network presence is already described by the connection path")
-                for (label in listOf("Add computer", "Find nearby computers", "Share this computer")) {
-                    assertTrue(scene.nodes().any { it.hasLabel(label) }, label)
-                }
-                if (width >= 1000) {
-                    val add = scene.nodes().first { it.hasLabel("Add computer") }
-                    assertTrue(add.boundsInRoot.right > width - 320f, "Desktop add action aligns with the list edge")
-                    assertTrue(add.boundsInRoot.top < 240f, "Desktop add action sits beside the Computers heading")
-                    assertTrue(scene.nodes().any { it.hasLabel("Address book") }, "Desktop retains access to the address book")
-                }
-                row.config[SemanticsActions.OnClick].action!!.invoke()
-                assertEquals(listOf("studio"), calls)
+                assertTrue(row.boundsInRoot.height in 56f..96f, "Computer rows stay compact")
+                assertTrue(row.boundsInRoot.width <= 800f)
+                assertEquals(1, scene.nodes().count { it.hasText("Studio") })
+                assertTrue(scene.nodes().any { it.hasText("VNC") }, "Other protocols carry a visible badge")
+                assertTrue(scene.nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true })
+                assertTrue(scene.nodes().any { it.hasLabel("Share this computer") })
+                assertTrue(scene.nodes().any { it.hasLabel("Settings") })
+                assertFalse(scene.nodes().any { it.hasText("Find nearby computers") }, "Nearby lives inside Add, not beside the list")
+                assertFalse(scene.nodes().any { it.hasLabel("Address book") }, "Saved computers live in Settings")
+                val add = scene.nodes().first { it.hasText(if (width >= 840) "Add computer" else "Add") }
+                assertTrue(add.boundsInRoot.bottom <= row.boundsInRoot.top, "Add sits in the heading above the list")
+                scene.click("Studio")
+                scene.click("Find a computer")
+                scene.click(if (width >= 840) "Add computer" else "Add")
+                assertEquals(listOf("studio", "search", "add"), calls)
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test fun emptyHomeOffersOneActionAndASetupPathAtEveryWidth() {
+        for ((width, height) in sizes + (390 to 700)) {
+            var added = 0
+            var setup = 0
+            val scene = scene(width, height, theme = "omarchy:gruvbox", scale = if (height == 700) 1.6f else 1f) { desktopLayout ->
+                OmarchyHome(
+                    hosts = emptyList(), error = null,
+                    onAdd = { added++ }, onSetup = { setup++ }, onConnect = {}, onDismissError = {},
+                    desktopLayout = desktopLayout,
+                )
+            }
+            try {
+                Snapshot.sendApplyNotifications()
+                scene.render(System.nanoTime())
+                scene.saveAs("home-empty-$width-$height")
+                val add = scene.nodes().single { it.hasText("Add computer") }
+                val title = scene.nodes().single { it.hasText("Add your computer.") }
+                assertTrue(title.boundsInRoot.bottom <= add.boundsInRoot.top)
+                assertTrue(add.boundsInRoot.bottom < height, "The first action stays visible")
+                assertTrue(kotlin.math.abs(add.boundsInRoot.center.x - width / 2f) < 2f, "The first action is centered")
+                scene.click("Add computer")
+                scene.click("Set up the other computer")
+                assertEquals(1, added)
+                assertEquals(1, setup)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun connectionErrorsAreDismissibleAndExplainTheNextStep() {
+        var dismissed = false
+        val scene = scene(390, 800) { desktopLayout ->
+            OmarchyHome(
+                hosts = listOf(studio), error = "QUIC handshake timed out",
+                onAdd = {}, onConnect = {}, onDismissError = { dismissed = true },
+                desktopLayout = desktopLayout,
+            )
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+            scene.saveAs("home-error-390-800")
+            assertTrue(scene.nodes().any { it.hasText("Couldn’t connect") })
+            assertFalse(scene.nodes().any { it.hasText("QUIC handshake timed out") }, "Technical detail is on demand")
+            scene.click("Technical details")
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+            assertTrue(scene.nodes().any { it.hasText("QUIC handshake timed out") })
+            scene.click("Dismiss")
+            assertTrue(dismissed)
+        } finally {
+            scene.close()
         }
     }
 }

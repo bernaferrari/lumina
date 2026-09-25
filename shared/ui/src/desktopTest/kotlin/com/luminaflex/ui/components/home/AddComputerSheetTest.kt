@@ -65,18 +65,18 @@ class AddComputerSheetTest {
     @Test
     fun desktopChoicesStayBoundedAndNavigationDoesNotConnect() = withSheet { scene, calls ->
         scene.capture("lumina-onboarding")
-        val choice = scene.button("Computer address").boundsInRoot
+        val choice = scene.button("Address or invitation").boundsInRoot
         assertTrue(choice.width in 400f..520f, "Desktop choices must be compact, not stretched across the window")
         assertEquals(640f, choice.center.x, absoluteTolerance = 1f)
         assertTrue(choice.top >= 24f && choice.bottom <= 696f)
-        scene.click("Computer address")
-        assertTrue(scene.nodes().any { it.hasText("Connect by address") })
+        scene.click("Address or invitation")
+        assertTrue(scene.nodes().any { it.hasText("Address or invitation") })
         assertTrue(calls.isEmpty(), "Choosing an input method must not begin a connection")
     }
 
     @Test
     fun addressConnectTrimsTheSubmittedValue() = withSheet { scene, calls ->
-        scene.click("Computer address")
+        scene.click("Address or invitation")
         scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
             .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("  192.168.0.169  "))
         scene.draw()
@@ -116,7 +116,7 @@ class AddComputerSheetTest {
     fun compactLargeTextKeepsHeaderReachableAndFormScrollable() {
         listOf(390 to 640, 844 to 390).forEach { (width, height) ->
             withSheet(width = width, height = height, fontScale = 1.5f) { scene, _ ->
-                scene.click("Computer address")
+                scene.click("Address or invitation")
                 scene.capture("lumina-onboarding-${width}x$height")
                 val close = scene.nodes().single {
                     it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true

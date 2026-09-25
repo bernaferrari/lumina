@@ -45,7 +45,7 @@ class HostTransportMenuItemsTest {
                 val text = descendants(checked.single()).flatMap {
                     it.config.getOrNull(SemanticsProperties.Text).orEmpty()
                 }.map { it.text }
-                assertEquals(listOf("Transport: ${expected.userLabel()}"), text)
+                assertEquals(listOf(expected.userLabel()), text)
             }
             render()
             assertEquals(TransportPreference.entries.size, options().size)

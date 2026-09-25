@@ -100,10 +100,10 @@ class AddComputerFlowTest {
     }
 
     @Test fun pairingErrorClearsDuringCorrectionAndDoesNotLeakToAddressEntry() = Sheet().use { sheet ->
-        sheet.click("Use a pairing link")
-        sheet.input("not a pairing link")
+        sheet.click("Address or invitation")
+        sheet.input("lumina://not-a-pairing-link")
         sheet.click("Review computer")
-        assertEquals(listOf("preview:not a pairing link"), sheet.calls)
+        assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
         sheet.error = "Invalid pairing link"
         sheet.draw()
         assertTrue(sheet.hasText("Invalid pairing link"))
@@ -115,12 +115,12 @@ class AddComputerFlowTest {
         sheet.draw()
         assertTrue(sheet.hasText("This pairing link expired"))
         sheet.back()
-        sheet.click("Computer address")
-        assertFalse(sheet.hasText("This pairing link expired"), "Pairing errors must not contaminate a different connection method")
+        sheet.click("Set up a computer")
+        assertFalse(sheet.hasText("This pairing link expired"), "Pairing errors must not follow you to another page")
     }
 
     @Test fun busyPairingAndTrustConfirmationDoNotDispatchTwice() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click("Use a pairing link")
+        sheet.click("Address or invitation")
         sheet.input("lumina://host?data=test")
         sheet.pointerClick("Review computer")
         assertEquals(1, sheet.calls.size)
@@ -140,7 +140,7 @@ class AddComputerFlowTest {
         sheet.click("Find nearby computers")
         assertEquals(listOf("discover"), sheet.calls)
         sheet.back()
-        sheet.click("More connection options")
+        sheet.click("Use VNC, RDP, or a code")
         sheet.click("Windows Remote Desktop")
         sheet.click("VNC")
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
@@ -164,27 +164,25 @@ class AddComputerFlowTest {
     }
 
     @Test fun missingRelayShowsRecoveryWithoutPretendingToConnect() = Sheet(relayEnabled = false).use { sheet ->
-        sheet.click("More connection options")
+        sheet.click("Use VNC, RDP, or a code")
         assertFalse(sheet.hasText("Support code"))
         sheet.click("Connection code")
         assertTrue(sheet.hasText("Set up connection codes"))
         assertTrue(sheet.calls.isEmpty())
         sheet.click("Use a computer address")
-        assertTrue(sheet.hasText("Connect by address"))
+        assertTrue(sheet.hasText("Address or invitation"))
         assertTrue(sheet.calls.isEmpty())
     }
 
-    @Test fun setupHelpKeepsTechnicalStepsOptionalAndExpertAddressDirect() = Sheet().use { sheet ->
+    @Test fun setupHelpKeepsTechnicalStepsOptionalAndBackRetracesThePath() = Sheet().use { sheet ->
         fun hasSetupCommand() = sheet.nodes().any { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("./scripts/setup-omarchy.sh") } == true
         }
-        sheet.click("Setup help")
-        assertTrue(sheet.hasText("Get the computer ready"))
-        assertTrue(sheet.hasText("Get a pairing link"))
-        assertTrue(sheet.hasText("Make sure the devices can reach each other"))
+        sheet.click("Set up a computer")
+        assertTrue(sheet.hasText("On the other computer"))
+        assertTrue(sheet.hasText("Turn on sharing."))
         assertFalse(hasSetupCommand(), "The beginner path must not expose a shell command by default")
         assertFalse(sheet.hasText("Copy setup command"))
-        assertTrue(sheet.calls.isEmpty())
 
         sheet.click("Technical setup · Omarchy")
         assertTrue(hasSetupCommand())
@@ -193,17 +191,21 @@ class AddComputerFlowTest {
         sheet.click("Hide technical setup")
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
 
-        sheet.click("I have a pairing link")
-        assertTrue(sheet.hasText("Review computer"))
+        sheet.click("Use its pairing link")
         assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
-        assertTrue(sheet.button("Review computer").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button("Connect").config.contains(SemanticsProperties.Disabled))
+        sheet.input("lumina://host?data=abc")
+        assertTrue(sheet.hasText("Review computer"), "The action names what an invitation will do")
         assertTrue(sheet.calls.isEmpty(), "Getting help must not enroll or connect a computer")
 
         sheet.back()
-        sheet.click("Computer address")
-        assertTrue(sheet.hasText("Connect by address"))
-        assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
-        assertTrue(sheet.calls.isEmpty(), "Experts retain a one-click address path without the helper")
+        assertTrue(sheet.hasText("Turn on sharing."), "Back returns to the page that opened the form")
+        sheet.back()
+        assertTrue(sheet.hasText("Add computer"))
+        sheet.click("Address or invitation")
+        sheet.input(" studio.local ")
+        sheet.click("Connect")
+        assertEquals(listOf("address:studio.local"), sheet.calls, "Experts keep a direct address path")
     }
 
     @Test fun nearbyKeepsProgressErrorsAndResultsInsideTheAddFlow() = Sheet().use { sheet ->
@@ -231,7 +233,7 @@ class AddComputerFlowTest {
         sheet.click("Studio computer")
         assertEquals("host:studio", sheet.calls.last())
         sheet.click("Enter an address instead")
-        assertTrue(sheet.hasText("Connect by address"))
+        assertTrue(sheet.hasText("Address or invitation"))
         assertFalse(sheet.calls.contains("dismiss"))
     }
 
@@ -243,7 +245,9 @@ class AddComputerFlowTest {
         }
         Sheet().use { sheet ->
             assertTrue(sheet.hasText("Add computer"))
-            sheet.back()
+            assertFalse(sheet.nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Back") == true })
+            sheet.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true }
+                .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(listOf("dismiss"), sheet.calls)
         }
     }

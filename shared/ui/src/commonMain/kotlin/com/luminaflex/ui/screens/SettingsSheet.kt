@@ -3,6 +3,7 @@ package com.luminaflex.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.LightMode
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -66,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
@@ -169,6 +173,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     section: String? = null,
     onOpenSection: (String) -> Unit = {},
+    onOpenSavedComputers: (() -> Unit)? = null,
     viewModel: HomeViewModel = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
@@ -235,6 +240,7 @@ fun SettingsScreen(
             ) {
                 SettingsBody(
                     page = page,
+                    onOpenSavedComputers = onOpenSavedComputers,
                     onPageChanged = { destination ->
                         if (destination == SettingsPage.Overview) onBack() else onOpenSection(destination.route)
                     },
@@ -304,6 +310,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsBody(
     page: SettingsPage,
+    onOpenSavedComputers: (() -> Unit)? = null,
     onPageChanged: (SettingsPage) -> Unit,
     settings: HomeSettingsState,
     savedRelayUrl: String = settings.relayUrl,
@@ -362,7 +369,7 @@ private fun SettingsBody(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (page == SettingsPage.Overview) {
-            SettingsDirectory(onOpenPage = onPageChanged)
+            SettingsDirectory(onOpenPage = onPageChanged, onOpenSavedComputers = onOpenSavedComputers)
             SettingsSectionHeader(
                 title = "Connections",
                 subtitle = "Discovery and startup behavior",
@@ -1024,66 +1031,60 @@ private fun TrustedDevicesSettings(
 }
 
 @Composable
-private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val destinations =
-                listOf(
-                    SettingsPage.App,
-                    SettingsPage.Network,
-                    SettingsPage.Streaming,
-                    SettingsPage.Security,
-                    SettingsPage.TrustedDevices,
-                    SettingsPage.Advanced,
-                )
-            destinations.forEachIndexed { index, destination ->
-                SettingsDestinationRow(
-                    page = destination,
-                    index = index,
-                    count = destinations.size,
-                    onClick = { onOpenPage(destination) },
-                )
-            }
+private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedComputers: (() -> Unit)?) {
+    val destinations = listOf(
+        SettingsPage.App,
+        SettingsPage.Network,
+        SettingsPage.Streaming,
+        SettingsPage.Security,
+        SettingsPage.TrustedDevices,
+        SettingsPage.Advanced,
+    )
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(4.dp)),
+    ) {
+        if (onOpenSavedComputers != null) {
+            SettingsDestinationRow(
+                icon = Icons.Rounded.Computer,
+                title = "Saved computers",
+                summary = "Addresses, names, and colors.",
+                onClick = onOpenSavedComputers,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+        destinations.forEachIndexed { index, destination ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SettingsDestinationRow(
+                icon = destination.icon,
+                title = destination.title,
+                summary = destination.summary,
+                onClick = { onOpenPage(destination) },
+            )
         }
     }
 }
 
 @Composable
-private fun SettingsDestinationRow(page: SettingsPage, index: Int, count: Int, onClick: () -> Unit) {
-    Surface(
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-        shape = settingsGroupShape(index = index, count = count),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(page.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = page.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = page.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp))
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

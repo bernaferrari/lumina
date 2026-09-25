@@ -5,6 +5,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.*
@@ -26,14 +27,15 @@ class HomeSearchShortcutTest {
         var searchVisible by mutableStateOf(false)
         val scene = ImageComposeScene(840, 800, Density(1f)) {
             LuminaTheme {
-                Column {
-                HomeTopAppBar("", {}, {}, onSearch = { openings++; searchVisible = true }, scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior())
+                Column(Modifier.homeSearchShortcut {
+                    openings++
+                    searchVisible = true
+                }) {
+                LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
                 OmarchyHome(
                     hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
-                    discovering = false,
                     error = null,
                     onAdd = {},
-                    onDiscover = {},
                     onConnect = {},
                     onDismissError = {},
                     onSearch = {

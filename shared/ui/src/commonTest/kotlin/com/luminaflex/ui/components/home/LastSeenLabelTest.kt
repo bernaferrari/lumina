@@ -3,7 +3,7 @@ package com.luminaflex.ui.components.home
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class DeviceGridSectionTest {
+class LastSeenLabelTest {
     @Test
     fun formats_authenticated_last_seen_at_stable_boundaries() {
         val now = 604_800_000L

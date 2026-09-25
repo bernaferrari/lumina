@@ -215,7 +215,6 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             entryProvider {
                 entry<LuminaHomeRoute> {
                     HomeScreen(
-                        onOpenAddressBook = { backStack.add(LuminaAddressBookRoute) },
                         onOpenSettings = { backStack.add(LuminaSettingsRoute) },
                         homeResumeToken = homeResumeToken,
                         onShowMessage = { message ->
@@ -234,6 +233,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 entry<LuminaSettingsRoute>(metadata = detailTransitionMetadata) {
                     SettingsScreen(
                         onBack = navigateBack,
+                        onOpenSavedComputers = { backStack.add(LuminaAddressBookRoute) },
                         onOpenSection = { section ->
                             backStack.add(LuminaSettingsDetailRoute(section))
                         },

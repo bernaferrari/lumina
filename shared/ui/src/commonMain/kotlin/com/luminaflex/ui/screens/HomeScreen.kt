@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
@@ -40,15 +37,13 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.home.ComputerSearchDialog
 import com.luminaflex.ui.components.home.ComputerSearchEntry
-import com.luminaflex.ui.components.home.HomeTopAppBar
-import com.luminaflex.ui.components.home.OmarchyDesktopHeader
+import com.luminaflex.ui.components.home.LuminaHomeBar
 import com.luminaflex.ui.components.home.OmarchyHome
+import com.luminaflex.ui.components.home.homeSearchShortcut
 import com.luminaflex.ui.components.home.OmarchySetupSheet
 import com.luminaflex.ui.components.home.RdpMachineRow
 import com.luminaflex.ui.components.home.VncMachineRow
 import com.luminaflex.ui.components.home.computerSearchDetail
-import com.luminaflex.ui.components.home.rdpMachineListItems
-import com.luminaflex.ui.components.home.vncMachineListItems
 import com.luminaflex.ui.components.session.RecordingsHomeEntry
 import com.luminaflex.ui.components.session.SessionRecordingPlayer
 import com.luminaflex.ui.components.session.SessionRecordingsSheet
@@ -85,7 +80,6 @@ private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
-    onOpenAddressBook: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     homeResumeToken: Int = 0,
     onShowMessage: suspend (String) -> Unit = {},
@@ -113,7 +107,16 @@ fun HomeScreen(
     var showComputerSearch by remember { mutableStateOf(false) }
     var startWithNearby by remember { mutableStateOf(false) }
     var startWithServices by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var startWithSetup by remember { mutableStateOf(false) }
+
+    fun openAddComputer(nearby: Boolean = false, services: Boolean = false, setup: Boolean = false) {
+        viewModel.completeOnboarding()
+        startWithNearby = nearby
+        startWithServices = services
+        startWithSetup = setup
+        showOmarchySetup = true
+    }
+    val shareThisComputer = { if (!requestHostOnboarding()) showAndroidShareOnboarding = true }
 
     LaunchedEffect(homeResumeToken) {
         if (homeResumeToken > 0) {
@@ -160,9 +163,7 @@ fun HomeScreen(
         onBack = if (editingVnc == null) {
             {
                 viewModel.closeAddVncMachineSheet()
-                startWithNearby = false
-                startWithServices = true
-                showOmarchySetup = true
+                openAddComputer(services = true)
             }
         } else {
             null
@@ -183,9 +184,7 @@ fun HomeScreen(
         onBack = if (editingRdp == null) {
             {
                 viewModel.closeAddRdpMachineSheet()
-                startWithNearby = false
-                startWithServices = true
-                showOmarchySetup = true
+                openAddComputer(services = true)
             }
         } else {
             null
@@ -253,6 +252,7 @@ fun HomeScreen(
         OmarchySetupSheet(
             startWithNearby = startWithNearby,
             startWithServices = startWithServices,
+            startWithSetup = startWithSetup,
             preview = state.pairingPreview,
             error = state.pairingError,
             busy = state.pairingBusy,
@@ -331,38 +331,22 @@ fun HomeScreen(
                 onConnect = { viewModel.connectToRdpMachine(machine) },
             )
         }
-        ComputerSearchDialog(entries, onDismiss = { showComputerSearch = false }, onAdd = {
-            startWithServices = false
-            startWithNearby = false
-            showOmarchySetup = true
-        })
+        ComputerSearchDialog(entries, onDismiss = { showComputerSearch = false }, onAdd = { openAddComputer() })
     }
 
-    Box(Modifier.fillMaxSize()) {
+
+    Box(Modifier.fillMaxSize().homeSearchShortcut(if (hasSearchableComputers) ({ showComputerSearch = true }) else null)) {
         LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val desktopLayout = maxWidth >= 1000.dp
+                val desktopLayout = maxWidth >= 840.dp
                 Scaffold(
-                    modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                     containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
                     topBar = {
-                        if (desktopLayout) {
-                            OmarchyDesktopHeader(
-                                onShare = {
-                                    if (!requestHostOnboarding()) showAndroidShareOnboarding = true
-                                },
-                                onOpenAddressBook = onOpenAddressBook,
-                                onOpenSettings = onOpenSettings,
-                            )
-                        } else {
-                            HomeTopAppBar(
-                                statusMessage = "",
-                                onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                                onOpenAddressBook = onOpenAddressBook,
-                                onOpenSettings = onOpenSettings,
-                                scrollBehavior = scrollBehavior,
-                            )
-                        }
+                        LuminaHomeBar(
+                            onShare = shareThisComputer,
+                            onOpenSettings = onOpenSettings,
+                            compact = maxWidth < 600.dp,
+                        )
                     },
                 ) { padding ->
                     Box(
@@ -371,22 +355,12 @@ fun HomeScreen(
                     ) {
                         OmarchyHome(
                             hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
-                            discovering = state.isDiscovering,
                             reachability = hostReachability,
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
                             error = state.error,
-                            onAdd = {
-                                startWithServices = false
-                                startWithNearby = false
-                                showOmarchySetup = true
-                            },
-                            onDiscover = {
-                                startWithServices = false
-                                startWithNearby = true
-                                showOmarchySetup = true
-                                viewModel.discoverHosts(localOnly = true)
-                            },
+                            onAdd = { openAddComputer() },
+                            onSetup = { openAddComputer(setup = true) },
                             onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                             onConnect = { host -> viewModel.connectToHost(host.id) },
                             onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
@@ -397,106 +371,65 @@ fun HomeScreen(
                                 renameHostName = host.displayName
                             },
                             onRemove = { pendingDeleteHost = it },
-                            otherComputers = {
-                                if (recordings.isNotEmpty()) {
-                                    item { RecordingsHomeEntry(recordings = recordings, onOpen = { showRecordings = true }) }
-                                }
-                                if (state.isAutoConnecting) {
-                                    item {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            LuminaLoadingIndicator(size = 24.dp)
-                                            Text(state.statusMessage, style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
-                                }
-                                if (!desktopLayout) {
-                                    vncMachineListItems(
-                                        machines = state.vncMachines,
-                                        previewStore = previewStore,
-                                        onConnect = { viewModel.connectToVncMachine(it) },
-                                        onWake = { viewModel.wakeVncMachine(it) },
-                                        onEdit = { editingVnc = it },
-                                        onRemove = { pendingDeleteVnc = it },
-                                    )
-                                    rdpMachineListItems(
-                                        machines = state.rdpMachines,
-                                        previewStore = previewStore,
-                                        onConnect = { viewModel.connectToRdpMachine(it) },
-                                        onWake = { viewModel.wakeRdpMachine(it) },
-                                        onEdit = { editingRdp = it },
-                                        onRemove = { pendingDeleteRdp = it },
-                                    )
-                                }
-                            },
-                            desktopOtherComputers = {
+                            otherComputers = { divider ->
                                 state.vncMachines.forEachIndexed { index, machine ->
-                                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                                    if (index > 0) divider()
                                     VncMachineRow(
                                         machine = machine,
                                         onConnect = { viewModel.connectToVncMachine(machine) },
                                         onWake = machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } },
                                         onEdit = { editingVnc = machine },
                                         onRemove = { pendingDeleteVnc = machine },
-                                        desktopLayout = true,
-                                        groupedDesktopRow = true,
+                                        desktopLayout = desktopLayout,
                                     )
                                 }
-                                if (state.vncMachines.isNotEmpty() && state.rdpMachines.isNotEmpty()) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
-                                }
+                                if (state.vncMachines.isNotEmpty() && state.rdpMachines.isNotEmpty()) divider()
                                 state.rdpMachines.forEachIndexed { index, machine ->
-                                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                                    if (index > 0) divider()
                                     RdpMachineRow(
                                         machine = machine,
                                         onConnect = { viewModel.connectToRdpMachine(machine) },
                                         onWake = machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } },
                                         onEdit = { editingRdp = machine },
                                         onRemove = { pendingDeleteRdp = machine },
-                                        desktopLayout = true,
-                                        groupedDesktopRow = true,
+                                        desktopLayout = desktopLayout,
                                     )
                                 }
                             },
                             hasOtherComputers = state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty(),
-                            onShare = {
-                                if (!requestHostOnboarding()) showAndroidShareOnboarding = true
+                            footer = {
+                                if (state.isAutoConnecting) {
+                                    item(key = "auto-connecting") {
+                                        Row(
+                                            Modifier.padding(top = 20.dp, start = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            LuminaLoadingIndicator(size = 20.dp)
+                                            Text(
+                                                state.statusMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (recordings.isNotEmpty()) {
+                                    item(key = "recordings") {
+                                        RecordingsHomeEntry(
+                                            recordings = recordings,
+                                            onOpen = { showRecordings = true },
+                                            modifier = Modifier.padding(top = 16.dp),
+                                        )
+                                    }
+                                }
                             },
                             desktopLayout = desktopLayout,
-                            // The desktop list has 40dp internal gutters on each side.
-                            // 880dp outer width produces the reference's 800dp content column.
-                            modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 840.dp),
+                            modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp),
                         )
                     }
                 }
             }
-        }
-
-        // First-run onboarding wizard — only after config has hydrated (so returning
-        // users don't see a flash), never completed, and with no hosts yet saved.
-        if (state.configHydrated &&
-            !state.settings.onboardingCompleted &&
-            state.savedHosts.isEmpty() &&
-            state.hosts.isEmpty() &&
-            state.vncMachines.isEmpty() &&
-            state.rdpMachines.isEmpty() &&
-            state.pairingPreview == null &&
-            !state.pairingBusy &&
-            !showOmarchySetup
-        ) {
-            OnboardingWizard(
-                onDismiss = { viewModel.completeOnboarding() },
-                onConnectToComputer = {
-                    viewModel.completeOnboarding()
-                    showOmarchySetup = true
-                },
-                onShareComputer = {
-                    viewModel.completeOnboarding()
-                    if (!requestHostOnboarding()) showAndroidShareOnboarding = true
-                },
-            )
         }
 
         if (showAndroidShareOnboarding) {

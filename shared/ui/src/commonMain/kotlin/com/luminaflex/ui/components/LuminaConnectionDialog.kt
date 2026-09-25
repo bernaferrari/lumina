@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -45,9 +47,12 @@ fun LuminaConnectionDialog(
     DialogHostConstraints { maxWidth, maxHeight ->
         val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, maxPanelWidth)
         val panelHeight = (maxHeight - 32.dp).coerceAtLeast(120.dp)
+        // Properties stay constant: changing them rebuilds the dialog window. Busy state is enforced here instead.
+        val currentBusy by rememberUpdatedState(busy)
+        val currentDismiss by rememberUpdatedState(onDismiss)
         Dialog(
-            onDismissRequest = { if (!busy) onDismiss() },
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
+            onDismissRequest = { if (!currentBusy) currentDismiss() },
+            properties = remember { DialogProperties(usePlatformDefaultWidth = false) },
         ) {
             Surface(
                 modifier.imePadding().width(panelWidth).heightIn(min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp, max = fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight).onPreviewKeyEvent { event ->
@@ -62,35 +67,43 @@ fun LuminaConnectionDialog(
             ) {
                 Column {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                            .padding(start = if (onBack != null) 6.dp else 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (onBack != null) {
                             IconButton(onClick = onBack, enabled = !busy) {
-                                Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(20.dp))
+                                Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(18.dp))
                             }
                         }
-                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            title,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                        )
                         IconButton(onClick = onDismiss, enabled = !busy) {
-                            Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(20.dp))
+                            Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp))
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     Column(
                         Modifier.weight(
                             1f,
                             fill = fixedHeight != null,
                         ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(
-                            start = 22.dp,
-                            end = 22.dp,
+                            start = 20.dp,
+                            end = 20.dp,
                             top = 20.dp,
-                            bottom = if (footer == null) 22.dp else 12.dp,
+                            bottom = 20.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                         content = content,
                     )
                     if (footer != null) {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) { footer() }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.CenterEnd) { footer() }
                     }
                 }
             }
@@ -121,13 +134,23 @@ fun ConnectionFormField(
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() })
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() },
+        )
         OutlinedTextField(
             value, onValueChange,
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
+            // Never toggle `enabled`: disabling a focused field crashes Compose's style engine.
+            // A busy form becomes read-only and dimmed, and says so to accessibility services.
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).alpha(if (enabled) 1f else 0.6f).semantics {
+                contentDescription = label
+                if (!enabled) disabled()
+            },
             trailingIcon = trailingIcon,
-            placeholder = placeholder, singleLine = singleLine, enabled = enabled, minLines = minLines, maxLines = maxLines,
-            textStyle = MaterialTheme.typography.bodyLarge,
+            placeholder = placeholder, singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
             shape = RoundedCornerShape(4.dp),
             colors = omarchyTextFieldColors(),
             keyboardOptions = keyboardOptions,

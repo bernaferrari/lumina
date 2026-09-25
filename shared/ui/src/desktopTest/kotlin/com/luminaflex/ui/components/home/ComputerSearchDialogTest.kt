@@ -73,14 +73,12 @@ class ComputerSearchDialogTest {
             assertEquals(1, descriptions.count { it == "Cancel" })
         }
         var opened = false
-        val scene = ImageComposeScene(800, 160, Density(1f)) {
+        val scene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
-                HomeTopAppBar(
-                    statusMessage = "",
-                    onOpenAddressBook = {},
-                    onOpenSettings = {},
+                OmarchyHome(
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
+                    error = null, onAdd = {}, onConnect = {}, onDismissError = {},
                     onSearch = { opened = true },
-                    scrollBehavior = androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior(),
                 )
             }
         }
@@ -94,11 +92,12 @@ class ComputerSearchDialogTest {
             scene.close()
         }
 
-        val noSearchScene = ImageComposeScene(800, 160, Density(1f)) {
+        val noSearchScene = ImageComposeScene(800, 400, Density(1f)) {
             LuminaTheme {
-                HomeTopAppBar(
-                    statusMessage = "", onOpenAddressBook = {}, onOpenSettings = {}, onSearch = null,
-                    scrollBehavior = androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior(),
+                OmarchyHome(
+                    hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
+                    error = null, onAdd = {}, onConnect = {}, onDismissError = {},
+                    onSearch = null,
                 )
             }
         }

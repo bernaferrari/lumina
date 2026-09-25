@@ -57,6 +57,38 @@ internal object OmarchyHomeIcons {
         moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
     }
 
+    val Power = icon("OmarchyPower") {
+        moveTo(12f, 2f); verticalLineTo(12f)
+        moveTo(6f, 5f); arcTo(9f, 9f, 0f, true, false, 18f, 5f)
+    }
+
+    val Edit = icon("OmarchyEdit") {
+        moveTo(4f, 20f); horizontalLineTo(8f); lineTo(19f, 9f); lineTo(15f, 5f); lineTo(4f, 16f); close()
+        moveTo(13f, 7f); lineTo(17f, 11f)
+    }
+
+    val Route = icon("OmarchyRoute") {
+        moveTo(4f, 5f); horizontalLineTo(9f); verticalLineTo(10f); horizontalLineTo(4f); close()
+        moveTo(15f, 14f); horizontalLineTo(20f); verticalLineTo(19f); horizontalLineTo(15f); close()
+        moveTo(6.5f, 10f); verticalLineTo(16.5f); horizontalLineTo(15f)
+        moveTo(9f, 7.5f); horizontalLineTo(17.5f); verticalLineTo(14f)
+    }
+
+    val Remote = icon("OmarchyRemote") {
+        moveTo(7f, 2f); horizontalLineTo(17f); verticalLineTo(22f); horizontalLineTo(7f); close()
+        moveTo(10f, 18f); horizontalLineTo(14f)
+    }
+
+    val Warning = icon("OmarchyWarning") {
+        moveTo(12f, 3f); lineTo(2f, 21f); horizontalLineTo(22f); close()
+        moveTo(12f, 9f); verticalLineTo(14f)
+        moveTo(12f, 17f); lineTo(12.01f, 17f)
+    }
+
+    val Check = icon("OmarchyCheck") {
+        moveTo(4f, 12f); lineTo(9f, 17f); lineTo(20f, 6f)
+    }
+
     val Back = icon("OmarchyBack") {
         moveTo(19f, 12f); horizontalLineTo(5f)
         moveTo(12f, 5f); lineTo(5f, 12f); lineTo(12f, 19f)
