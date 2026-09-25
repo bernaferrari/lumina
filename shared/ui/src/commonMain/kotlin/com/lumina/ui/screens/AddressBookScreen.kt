@@ -231,6 +231,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
             onDismiss = { pendingDelete = null },
             title = stringResource(Res.string.ab_remove_title, host.displayName),
             confirmLabel = stringResource(Res.string.remove),
+            destructive = true,
             onConfirm = {
                 viewModel.removeFromAddressBook(host.id)
                 pendingDelete = null

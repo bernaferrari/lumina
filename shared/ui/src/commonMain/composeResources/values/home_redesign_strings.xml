@@ -33,4 +33,14 @@
     <string name="add_confirm_title">Add this computer?</string>
     <string name="add_confirm_body">Only add a computer you recognize. Its identity is checked every time you connect.</string>
     <string name="add_other_title">More ways to connect</string>
+    <string name="ux_details_short">Details</string>
+    <string name="add_setup_step1_title">Get Lumina on that computer</string>
+    <string name="add_setup_step1_body">Installers aren’t available yet. Follow the setup guide to install the Lumina host.</string>
+    <string name="add_setup_step2_title">Turn on sharing</string>
+    <string name="add_setup_step2_body">Open Lumina there, choose Share this computer, then Start sharing. Keep it awake.</string>
+    <string name="add_setup_step3_title">Find it from here</string>
+    <string name="add_setup_step3_body">On the same network it shows up nearby. Otherwise, use its pairing link.</string>
+    <string name="add_setup_guide">Open setup guide</string>
+    <string name="add_setup_terminal">Set up from a terminal</string>
+    <string name="add_setup_terminal_hide">Hide terminal setup</string>
 </resources>

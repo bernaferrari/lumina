@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.floor
-import kotlin.math.roundToInt
 
 // Original 5×7 lettering; no Omarchy logo asset is bundled with Lumina.
 private val luminaLetters = listOf(
@@ -27,7 +26,7 @@ private val luminaLetters = listOf(
 internal fun LuminaPixelWordmark(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
     Canvas(modifier.semantics { contentDescription = "Lumina" }) {
         // Snap cells to whole pixels so the letters stay crisp at every size.
-        val cell = minOf(size.width / 35f, size.height / 7f).roundToInt().coerceAtLeast(1).toFloat()
+        val cell = floor(minOf(size.width / 35f, size.height / 7f) + 0.001f).coerceAtLeast(1f)
         val left = floor((size.width - cell * 35f) / 2f)
         val top = floor((size.height - cell * 7f) / 2f)
         luminaLetters.forEachIndexed { letter, rows ->

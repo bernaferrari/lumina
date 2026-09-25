@@ -197,6 +197,7 @@ fun HomeScreen(
             onDismiss = { pendingDeleteVnc = null },
             title = "Remove ${machine.name}?",
             confirmLabel = "Remove",
+            destructive = true,
             onConfirm = {
                 viewModel.deleteVncMachine(machine)
                 pendingDeleteVnc = null
@@ -212,6 +213,7 @@ fun HomeScreen(
             onDismiss = { pendingDeleteRdp = null },
             title = "Remove ${machine.name}?",
             confirmLabel = "Remove",
+            destructive = true,
             onConfirm = {
                 viewModel.deleteRdpMachine(machine)
                 pendingDeleteRdp = null
@@ -227,6 +229,7 @@ fun HomeScreen(
             onDismiss = { pendingDeleteHost = null },
             title = "Remove ${host.displayName}?",
             confirmLabel = "Remove",
+            destructive = true,
             onConfirm = {
                 viewModel.removeSavedHost(host.id)
                 pendingDeleteHost = null

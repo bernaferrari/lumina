@@ -180,15 +180,16 @@ class AddComputerFlowTest {
         }
         sheet.click("Set up a computer")
         assertTrue(sheet.hasText("On the other computer"))
-        assertTrue(sheet.hasText("Turn on sharing."))
+        assertTrue(sheet.hasText("Turn on sharing"))
+        sheet.capture("add-setup")
         assertFalse(hasSetupCommand(), "The beginner path must not expose a shell command by default")
         assertFalse(sheet.hasText("Copy setup command"))
 
-        sheet.click("Technical setup · Omarchy")
+        sheet.click("Set up from a terminal")
         assertTrue(hasSetupCommand())
         assertTrue(sheet.hasText("Copy setup command"))
-        assertTrue(sheet.hasText("Open host setup guide"))
-        sheet.click("Hide technical setup")
+        assertTrue(sheet.hasText("Open setup guide"))
+        sheet.click("Hide terminal setup")
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
 
         sheet.click("Use its pairing link")
@@ -199,7 +200,7 @@ class AddComputerFlowTest {
         assertTrue(sheet.calls.isEmpty(), "Getting help must not enroll or connect a computer")
 
         sheet.back()
-        assertTrue(sheet.hasText("Turn on sharing."), "Back returns to the page that opened the form")
+        assertTrue(sheet.hasText("Turn on sharing"), "Back returns to the page that opened the form")
         sheet.back()
         assertTrue(sheet.hasText("Add computer"))
         sheet.click("Address or invitation")
