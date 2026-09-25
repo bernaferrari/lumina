@@ -96,20 +96,54 @@ mod tests {
         let config = StreamRuntimeConfig::new(100, 50, 0, 0, "DISPLAY_P3");
         assert_eq!(config.snapshot(), (100, 50, 0, 0, ColorMatrix::DisplayP3));
         let config = StreamRuntimeConfig::new(1920, 1080, 8000, 60, "bt709");
-        assert_eq!(config.snapshot(), (1920, 1080, 8000, 60, ColorMatrix::Bt709));
+        assert_eq!(
+            config.snapshot(),
+            (1920, 1080, 8000, 60, ColorMatrix::Bt709)
+        );
         // Color-space matching is case-insensitive.
         let config = StreamRuntimeConfig::new(640, 360, 1000, 30, "display_p3");
-        assert_eq!(config.snapshot(), (640, 360, 1000, 30, ColorMatrix::DisplayP3));
+        assert_eq!(
+            config.snapshot(),
+            (640, 360, 1000, 30, ColorMatrix::DisplayP3)
+        );
     }
 
     #[test]
     fn apply_clamps_floors_and_updates_the_snapshot() {
         let config = StreamRuntimeConfig::new(640, 360, 1000, 30, "bt709");
         for (max_width, max_height, bitrate_kbps, max_fps, color_space, expected) in [
-            (100u32, 50u32, 0u32, 0u32, "bt709", (320u32, 240u32, 1000u32, 1u32, ColorMatrix::Bt709)),
-            (320, 240, 1000, 1, "display_p3", (320, 240, 1000, 1, ColorMatrix::DisplayP3)),
-            (3840, 2160, 50000, 144, "DISPLAY_P3", (3840, 2160, 50000, 144, ColorMatrix::DisplayP3)),
-            (1920, 1080, 8000, 60, "srgb", (1920, 1080, 8000, 60, ColorMatrix::Bt709)),
+            (
+                100u32,
+                50u32,
+                0u32,
+                0u32,
+                "bt709",
+                (320u32, 240u32, 1000u32, 1u32, ColorMatrix::Bt709),
+            ),
+            (
+                320,
+                240,
+                1000,
+                1,
+                "display_p3",
+                (320, 240, 1000, 1, ColorMatrix::DisplayP3),
+            ),
+            (
+                3840,
+                2160,
+                50000,
+                144,
+                "DISPLAY_P3",
+                (3840, 2160, 50000, 144, ColorMatrix::DisplayP3),
+            ),
+            (
+                1920,
+                1080,
+                8000,
+                60,
+                "srgb",
+                (1920, 1080, 8000, 60, ColorMatrix::Bt709),
+            ),
         ] {
             config.apply(max_width, max_height, bitrate_kbps, max_fps, color_space);
             assert_eq!(
@@ -182,7 +216,9 @@ mod tests {
                 };
                 while !stop.load(Ordering::Relaxed) {
                     config.apply(values.0, values.1, values.2, values.3, values.4);
-                    applied.lock().push((values.0, values.1, values.2, values.3));
+                    applied
+                        .lock()
+                        .push((values.0, values.1, values.2, values.3));
                 }
             }));
         }

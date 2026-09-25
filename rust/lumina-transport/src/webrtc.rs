@@ -152,14 +152,9 @@ impl WebRtcConnection {
     /// interleaving two consumers on one encoded packet stream (which would
     /// split each decoder's reference chain).
     pub fn take_video_receiver(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
-        self.video_rx
-            .lock()
-            .take()
-            .ok_or_else(|| {
-                LuminaError::Transport(
-                    "webrtc video channel already has an active pump".into(),
-                )
-            })
+        self.video_rx.lock().take().ok_or_else(|| {
+            LuminaError::Transport("webrtc video channel already has an active pump".into())
+        })
     }
 
     pub async fn recv_control(&self) -> Result<Vec<u8>> {

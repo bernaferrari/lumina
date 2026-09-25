@@ -557,7 +557,9 @@ fn wheel_units(delta: i32) -> i16 {
 /// rejected instead of being silently truncated.
 fn checked_scancode(key_code: u32) -> Result<u8> {
     if key_code > 0xFF {
-        return Err(LuminaError::Other(format!("invalid key code {key_code:#x}")));
+        return Err(LuminaError::Other(format!(
+            "invalid key code {key_code:#x}"
+        )));
     }
     Ok(key_code as u8)
 }

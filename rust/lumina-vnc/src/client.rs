@@ -546,11 +546,7 @@ impl VncClient {
 
     fn decode_rectangle(&mut self, x: u16, y: u16, w: u16, h: u16, encoding: i32) -> Result<()> {
         match encoding {
-            ENCODING_RAW
-            | ENCODING_COPY_RECT
-            | ENCODING_RRE
-            | ENCODING_HEXTILE
-            | ENCODING_ZRLE
+            ENCODING_RAW | ENCODING_COPY_RECT | ENCODING_RRE | ENCODING_HEXTILE | ENCODING_ZRLE
             | ENCODING_TIGHT => self.validate_rect(x, y, w, h)?,
             _ => {}
         }
@@ -720,7 +716,8 @@ impl VncClient {
         if union_w > 0 && union_h > 0 {
             self.server.width = union_w.min(u16::MAX as u32) as u16;
             self.server.height = union_h.min(u16::MAX as u32) as u16;
-            self.framebuffer.resize(self.server.width, self.server.height)?;
+            self.framebuffer
+                .resize(self.server.width, self.server.height)?;
             self.viewport_w = self.viewport_w.min(self.server.width);
             self.viewport_h = self.viewport_h.min(self.server.height);
         }
@@ -843,9 +840,7 @@ impl VncClient {
         let mask_stride = (w as usize).div_ceil(8);
         let mask_bytes = mask_stride * h as usize;
         if pixel_bytes + mask_bytes > MAX_CURSOR_BYTES {
-            return Err(LuminaError::Other(format!(
-                "cursor {w}x{h} exceeds limit"
-            )));
+            return Err(LuminaError::Other(format!("cursor {w}x{h} exceeds limit")));
         }
         let mut pixels = vec![0u8; pixel_bytes];
         self.read_fully(&mut pixels)?;

@@ -8,8 +8,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::state::{
-    AppState, AuthQuery, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES,
-    RATE_MAX_DEFAULT,
+    AppState, AuthQuery, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES, RATE_MAX_DEFAULT,
 };
 use crate::util::{
     bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, resolve_authed_device,
@@ -62,7 +61,10 @@ pub(in crate::routes) async fn webrtc_signal_get(
                 .iter()
                 .filter(|entry| {
                     since.is_none_or(|floor| {
-                        entry.get("ts").and_then(Value::as_f64).is_some_and(|ts| ts > floor)
+                        entry
+                            .get("ts")
+                            .and_then(Value::as_f64)
+                            .is_some_and(|ts| ts > floor)
                     })
                 })
                 .cloned()

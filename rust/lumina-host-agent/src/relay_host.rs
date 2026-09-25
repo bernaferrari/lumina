@@ -309,6 +309,7 @@ pub fn spawn_relay_poll(
 /// One viewer: a single WebRTC connection subscribed to the shared broadcast
 /// encoder. Each viewer gets its own [`Encryptor`] (independent nonce counter)
 /// and its own control/data-channel loop, so fan-out adds no re-encoding cost.
+#[allow(clippy::too_many_arguments)]
 async fn run_viewer_session(
     pending: PendingSession,
     packet_tx: broadcast::Sender<EncodedVideoFrame>,
@@ -457,10 +458,10 @@ async fn run_viewer_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parking_lot::Mutex;
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::Ordering;
-    use parking_lot::Mutex;
 
     const DEVICE_CREDENTIAL: &[u8] = b"123456789";
 
@@ -519,7 +520,10 @@ mod tests {
         assert_eq!(pending.sessions.len(), 1);
         assert_eq!(pending.sessions[0].session_id, "s1");
         assert_eq!(pending.sessions[0].session_token, "t1");
-        assert_eq!(pending.sessions[0].relay_endpoint, "https://relay.example.test");
+        assert_eq!(
+            pending.sessions[0].relay_endpoint,
+            "https://relay.example.test"
+        );
         assert_eq!(pending.sessions[0].agreed_transport, "WEBRTC");
         assert_eq!(pending.sessions[0].e2ee_secret.as_deref(), Some("worm"));
         assert!(pending.sessions[0].ice_servers.is_empty());
@@ -549,9 +553,7 @@ mod tests {
             .is_empty());
         // One malformed row fails the whole envelope, exactly like the
         // previous inline `response.json::<PendingSessions>()` path.
-        assert!(
-            parse_pending_sessions(br#"{"sessions":[{"sessionId":"s1"}]}"#).is_none()
-        );
+        assert!(parse_pending_sessions(br#"{"sessions":[{"sessionId":"s1"}]}"#).is_none());
     }
 
     #[tokio::test]
@@ -600,19 +602,24 @@ mod tests {
             let sid = format!("passthrough-{transport}");
             assert_eq!(
                 intake.decide(&pending_session(&sid, transport, None), 2),
-                SessionDecision::Passthrough { first_sighting: true }
+                SessionDecision::Passthrough {
+                    first_sighting: true
+                }
             );
             assert_eq!(
                 intake.decide(&pending_session(&sid, transport, None), 2),
-                SessionDecision::Passthrough { first_sighting: false }
+                SessionDecision::Passthrough {
+                    first_sighting: false
+                }
             );
         }
 
         // Active / drop-cooldown / denylist suppression wins over every
         // other rule, including pass-through transports.
-        intake
-            .active
-            .insert("busy".to_owned(), tokio::spawn(async { ViewerOutcome::Handshaked }));
+        intake.active.insert(
+            "busy".to_owned(),
+            tokio::spawn(async { ViewerOutcome::Handshaked }),
+        );
         assert_eq!(
             intake.decide(&pending_session("busy", "WEBRTC", None), 2),
             SessionDecision::Suppressed
@@ -702,10 +709,7 @@ mod tests {
                 return Ok(());
             }
             buffer.extend_from_slice(&chunk[..read]);
-            if let Some(header_end) = buffer
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
-            {
+            if let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
                 let content_length = content_length_of(&buffer[..header_end]);
                 if buffer.len() >= header_end + 4 + content_length {
                     break;
@@ -843,13 +847,7 @@ mod tests {
         }
 
         // web-1 was handed to exactly one viewer whose handshake failed.
-        let web_spawns = || {
-            log.offer_polls
-                .lock()
-                .get("web-1")
-                .copied()
-                .unwrap_or(0)
-        };
+        let web_spawns = || log.offer_polls.lock().get("web-1").copied().unwrap_or(0);
         while web_spawns() == 0 {
             assert!(Instant::now() < deadline, "web-1 viewer was never spawned");
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -875,9 +873,9 @@ mod tests {
         // device with all=true.
         let paths = log.pending_paths.lock().clone();
         assert!(!paths.is_empty());
-        assert!(paths.iter().all(|path| {
-            path.contains("deviceId=test-device") && path.contains("all=true")
-        }));
+        assert!(paths
+            .iter()
+            .all(|path| { path.contains("deviceId=test-device") && path.contains("all=true") }));
         let auth = log.pending_auth.lock().clone();
         assert!(auth.iter().all(|value| value == "Bearer test-token"));
     }

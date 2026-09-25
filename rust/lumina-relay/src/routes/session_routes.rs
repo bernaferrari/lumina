@@ -679,7 +679,9 @@ pub(in crate::routes) async fn close_session(
         e.session_e2ee_secrets.remove(&id);
     }
     state.store.end_session(&id, now);
-    state.store.finalize_session_logs(&[id.clone()], now);
+    state
+        .store
+        .finalize_session_logs(std::slice::from_ref(&id), now);
     // Promote the next queued viewer when this was the device's last session
     // (multi-viewer fan-out keeps the others alive).
     let still_active = state

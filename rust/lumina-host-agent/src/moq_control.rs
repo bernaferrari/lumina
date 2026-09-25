@@ -195,9 +195,9 @@ mod control_framing_tests {
         }
 
         // Typed parsers see the exact input again after the wire round-trip.
-        let clipboard = roundtrip(&ControlMessage::clipboard_payload(&ClipboardPayload::text_only(
-            "hi",
-        )));
+        let clipboard = roundtrip(&ControlMessage::clipboard_payload(
+            &ClipboardPayload::text_only("hi"),
+        ));
         assert_eq!(clipboard.kind, MSG_CLIPBOARD);
         assert_eq!(
             clipboard.parse_clipboard().unwrap(),
@@ -206,7 +206,11 @@ mod control_framing_tests {
 
         let image_clipboard = roundtrip(&ControlMessage::clipboard_payload(&image_payload));
         assert_eq!(
-            image_clipboard.parse_clipboard().unwrap().image_bytes().unwrap(),
+            image_clipboard
+                .parse_clipboard()
+                .unwrap()
+                .image_bytes()
+                .unwrap(),
             png
         );
 
@@ -230,7 +234,12 @@ mod control_framing_tests {
         assert!(listing.payload.is_empty());
         assert_eq!(listing.encode().len(), 9, "empty payload is a bare header");
 
-        let chunk = roundtrip(&ControlMessage::file_chunk("transfer-1", 65_536, &[0x00, 0x80, 0xFF, 0x7F], true));
+        let chunk = roundtrip(&ControlMessage::file_chunk(
+            "transfer-1",
+            65_536,
+            &[0x00, 0x80, 0xFF, 0x7F],
+            true,
+        ));
         assert_eq!(chunk.kind, MSG_FILE_CHUNK);
         assert_eq!(
             chunk.parse_file_chunk().unwrap(),
@@ -291,6 +300,9 @@ mod control_framing_tests {
             &parsed.color_space,
         );
         // Floors clamp the hostile-low values; the color space sticks.
-        assert_eq!(runtime.snapshot(), (320, 240, 1000, 1, ColorMatrix::DisplayP3));
+        assert_eq!(
+            runtime.snapshot(),
+            (320, 240, 1000, 1, ColorMatrix::DisplayP3)
+        );
     }
 }

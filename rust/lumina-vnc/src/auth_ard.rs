@@ -149,7 +149,10 @@ fn mul_mod(a: u128, b: u128, modulus: u128) -> u128 {
     debug_assert!(modulus > 1);
     let mut product = mul_wide(a % modulus, b % modulus);
     rem_in_place(&mut product, modulus);
-    debug_assert!(product[2] == 0 && product[3] == 0, "result fits in 128 bits");
+    debug_assert!(
+        product[2] == 0 && product[3] == 0,
+        "result fits in 128 bits"
+    );
     product[0] as u128 | ((product[1] as u128) << 64)
 }
 

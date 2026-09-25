@@ -25,8 +25,9 @@ pub async fn send_file_to_viewer(
     // derived from `total_bytes`: a file that grew or shrank after open must
     // neither truncate a "complete" transfer nor end without an eof chunk.
     let mut chunker = FileChunker::new(FILE_CHUNK_SIZE);
-    while let Some((offset, eof, chunk)) =
-        chunker.next_chunk(&mut file).map_err(lumina_core::error::LuminaError::Io)?
+    while let Some((offset, eof, chunk)) = chunker
+        .next_chunk(&mut file)
+        .map_err(lumina_core::error::LuminaError::Io)?
     {
         stream
             .send_message(&ControlMessage::file_chunk(transfer_id, offset, chunk, eof))
@@ -59,8 +60,9 @@ pub async fn send_file_over_webrtc(
     // once the 9-byte frame + id/offset/eof overhead is added. eof stays
     // read-driven exactly like the QUIC path.
     let mut chunker = FileChunker::new(63 * 1024);
-    while let Some((offset, eof, chunk)) =
-        chunker.next_chunk(&mut file).map_err(lumina_core::error::LuminaError::Io)?
+    while let Some((offset, eof, chunk)) = chunker
+        .next_chunk(&mut file)
+        .map_err(lumina_core::error::LuminaError::Io)?
     {
         connection
             .send_control(&ControlMessage::file_chunk(transfer_id, offset, chunk, eof).encode())

@@ -134,14 +134,13 @@ pub async fn run_control_loop(
                         if audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
                             continue;
                         }
-                        let message = ControlMessage::audio_frame(
-                            &lumina_core::control::AudioFramePayload {
+                        let message =
+                            ControlMessage::audio_frame(&lumina_core::control::AudioFramePayload {
                                 timestamp_us: frame.timestamp_us,
                                 sample_rate: frame.sample_rate,
                                 channels: frame.channels,
                                 samples: frame.data,
-                            },
-                        );
+                            });
                         if let Err(error) = audio_sender.send_message(&message).await {
                             warn!("failed to send host audio frame: {error}");
                             break;
@@ -160,181 +159,181 @@ pub async fn run_control_loop(
 
     loop {
         tokio::select! {
-            message_result = stream.recv_message() => {
-                let message = match message_result {
-                    Ok(message) => message,
-                    Err(error) => {
-                        warn!("control stream closed: {error}");
-                        power_action::execute(on_disconnect);
-                        break;
-                    }
-                };
-                if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
-                    let (media, video_available) = companion_media
-                        .as_ref()
-                        .map(|(media, video_available)| (media, *video_available))
-                        .unwrap_or((&fallback_media, false));
-                    let response = crate::session_media::handle_companion(
-                        &message,
-                        media,
-                        permissions,
-                        video_available,
-                        &session_id,
-                        lease_registry,
-                        &mut companion_replay,
-                        &mut input,
-                    )
-                    .await;
-                    if let Some(response) = response {
-                        if response.error.is_none() && permissions.input
-                            && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
-                                .is_ok_and(|request| {
-                                    request.action.kind() != CompanionActionKind::Snapshot
-                                        && request.action.policy().permission.requires_input_lease()
-                                }) {
-                            last_input.store(now_millis(), Ordering::Relaxed);
+                message_result = stream.recv_message() => {
+                    let message = match message_result {
+                        Ok(message) => message,
+                        Err(error) => {
+                            warn!("control stream closed: {error}");
+                            power_action::execute(on_disconnect);
+                            break;
                         }
-                        let payload = serde_json::to_vec(&response)
-                            .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
-                        stream.send_message(&ControlMessage {
-                            kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
-                        }).await?;
+                    };
+                    if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
+                        let (media, video_available) = companion_media
+                            .as_ref()
+                            .map(|(media, video_available)| (media, *video_available))
+                            .unwrap_or((&fallback_media, false));
+                        let response = crate::session_media::handle_companion(
+                            &message,
+                            media,
+                            permissions,
+                            video_available,
+                            &session_id,
+                            lease_registry,
+                            &mut companion_replay,
+                            &mut input,
+                        )
+                        .await;
+                        if let Some(response) = response {
+                            if response.error.is_none() && permissions.input
+                                && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
+                                    .is_ok_and(|request| {
+                                        request.action.kind() != CompanionActionKind::Snapshot
+                                            && request.action.policy().permission.requires_input_lease()
+                                    }) {
+                                last_input.store(now_millis(), Ordering::Relaxed);
+                            }
+                            let payload = serde_json::to_vec(&response)
+                                .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
+                            stream.send_message(&ControlMessage {
+                                kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
+                            }).await?;
+                        }
+                        if let Some(event) = take_input_failure_message(&mut input) {
+                            stream.send_message(&event).await?;
+                        }
+                        release_input_if_control_lease_lost(
+                            &mut input,
+                            lease_registry,
+                            &session_id,
+                        );
+                        continue;
                     }
-                    if let Some(event) = take_input_failure_message(&mut input) {
-                        stream.send_message(&event).await?;
+                    // Any injected input refreshes the idle-timeout clock. Checked
+                    // before `message` is moved into the handler.
+                    if message.kind == MSG_INPUT {
+                        let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
+                        if !raw_input_authorized(permissions, owns_lease) {
+                            if !owns_lease {
+                                release_input_if_control_lease_lost(
+                                    &mut input,
+                                    lease_registry,
+                                    &session_id,
+                                );
+                            }
+                        // Keep the existing permission gate fail-closed and add
+                        // ownership as a second requirement. In particular, a
+                        // read-only session never reaches InputInjector.
+                            warn!(session = %session_id, "raw input rejected: companion control lease is not owned");
+                            continue;
+                        }
                     }
-                    release_input_if_control_lease_lost(
-                        &mut input,
-                        lease_registry,
-                        &session_id,
-                    );
-                    continue;
-                }
-                // Any injected input refreshes the idle-timeout clock. Checked
-                // before `message` is moved into the handler.
-                if message.kind == MSG_INPUT {
-                    let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
-                    if !raw_input_authorized(permissions, owns_lease) {
+                    if message.kind == MSG_INPUT && permissions.input {
+                        last_input.store(now_millis(), Ordering::Relaxed);
+                    }
+                    if control_message_requires_lease(message.kind) {
+                        let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
                         if !owns_lease {
                             release_input_if_control_lease_lost(
                                 &mut input,
                                 lease_registry,
                                 &session_id,
                             );
-                        }
-                    // Keep the existing permission gate fail-closed and add
-                    // ownership as a second requirement. In particular, a
-                    // read-only session never reaches InputInjector.
-                        warn!(session = %session_id, "raw input rejected: companion control lease is not owned");
-                        continue;
-                    }
-                }
-                if message.kind == MSG_INPUT && permissions.input {
-                    last_input.store(now_millis(), Ordering::Relaxed);
-                }
-                if control_message_requires_lease(message.kind) {
-                    let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
-                    if !owns_lease {
-                        release_input_if_control_lease_lost(
-                            &mut input,
-                            lease_registry,
-                            &session_id,
-                        );
-                        warn!(session = %session_id, kind = message.kind, "control mutation rejected: companion control lease is not owned");
-                        continue;
-                    }
-                }
-                if let Err(error) = handle_control_message(
-                    &mut stream,
-                    message,
-                    &display_index,
-                    &stream_config,
-                    &mut clipboard,
-                    &session_id,
-                    allow_power_actions,
-                    &connection,
-                    enable_vpn,
-                    permissions,
-                    &mut vpn,
-                    &mut input,
-                )
-                .await
-                {
-                    warn!("control handler error: {error}");
-                }
-            }
-            _ = clipboard_poll.tick() => {
-                release_input_if_control_lease_lost(
-                    &mut input,
-                    lease_registry,
-                    &session_id,
-                );
-                if let Some(event) = take_input_failure_message(&mut input) {
-                    stream.send_message(&event).await?;
-                }
-                if permissions.clipboard {
-                    if let Some(text) = read_host_clipboard_text() {
-                    let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
-                        || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
-                    if !already_synced {
-                        let length = text.len();
-                        clipboard.last_host_text = Some(text.clone());
-                        if let Err(error) = stream
-                            .send_message(&ControlMessage::clipboard(text))
-                            .await
-                        {
-                            warn!("failed to push host clipboard to viewer: {error}");
-                        } else {
-                            info!("clipboard synced to viewer ({length} chars)");
-                            audit::record_clipboard_sync(&session_id, "to_viewer");
+                            warn!(session = %session_id, kind = message.kind, "control mutation rejected: companion control lease is not owned");
+                            continue;
                         }
                     }
-                } else if let Some(image_payload) = read_host_clipboard_image() {
-                    let image_hash = image_payload
-                        .image_bytes()
-                        .as_deref()
-                        .map(hash_bytes);
-                    let already_synced = image_hash.is_some()
-                        && (clipboard.last_host_image_hash == image_hash
-                            || clipboard.last_viewer_image_hash == image_hash);
-                    if !already_synced {
-                        let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                        clipboard.last_host_image_hash = image_hash;
-                        // Clipboard images can be megabytes. Forward them on a
-                        // spawned task and allow at most one payload in
-                        // flight: while one is still writing, a newer poll
-                        // result supersedes it and is skipped instead of
-                        // queueing behind the control loop.
-                        if clipboard_image_in_flight
-                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                            .is_ok()
-                        {
-                            let sender = stream.split_sender();
-                            let in_flight = clipboard_image_in_flight.clone();
-                            let audit_session = session_id.clone();
-                            tokio::spawn(async move {
-                                let result = sender
-                                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
-                                    .await;
-                                in_flight.store(false, Ordering::Release);
-                                match result {
-                                    Ok(()) => {
-                                        info!("clipboard image synced to viewer ({byte_count} bytes)");
-                                        audit::record_clipboard_sync(&audit_session, "to_viewer");
+                    if let Err(error) = handle_control_message(
+                        &mut stream,
+                        message,
+                        &display_index,
+                        &stream_config,
+                        &mut clipboard,
+                        &session_id,
+                        allow_power_actions,
+                        &connection,
+                        enable_vpn,
+                        permissions,
+                        &mut vpn,
+                        &mut input,
+                    )
+                    .await
+                    {
+                        warn!("control handler error: {error}");
+                    }
+                }
+                _ = clipboard_poll.tick() => {
+                    release_input_if_control_lease_lost(
+                        &mut input,
+                        lease_registry,
+                        &session_id,
+                    );
+                    if let Some(event) = take_input_failure_message(&mut input) {
+                        stream.send_message(&event).await?;
+                    }
+                    if permissions.clipboard {
+                        if let Some(text) = read_host_clipboard_text() {
+                        let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
+                            || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
+                        if !already_synced {
+                            let length = text.len();
+                            clipboard.last_host_text = Some(text.clone());
+                            if let Err(error) = stream
+                                .send_message(&ControlMessage::clipboard(text))
+                                .await
+                            {
+                                warn!("failed to push host clipboard to viewer: {error}");
+                            } else {
+                                info!("clipboard synced to viewer ({length} chars)");
+                                audit::record_clipboard_sync(&session_id, "to_viewer");
+                            }
+                        }
+                    } else if let Some(image_payload) = read_host_clipboard_image() {
+                        let image_hash = image_payload
+                            .image_bytes()
+                            .as_deref()
+                            .map(hash_bytes);
+                        let already_synced = image_hash.is_some()
+                            && (clipboard.last_host_image_hash == image_hash
+                                || clipboard.last_viewer_image_hash == image_hash);
+                        if !already_synced {
+                            let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                            clipboard.last_host_image_hash = image_hash;
+                            // Clipboard images can be megabytes. Forward them on a
+                            // spawned task and allow at most one payload in
+                            // flight: while one is still writing, a newer poll
+                            // result supersedes it and is skipped instead of
+                            // queueing behind the control loop.
+                            if clipboard_image_in_flight
+                                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                                .is_ok()
+                            {
+                                let sender = stream.split_sender();
+                                let in_flight = clipboard_image_in_flight.clone();
+                                let audit_session = session_id.clone();
+                                tokio::spawn(async move {
+                                    let result = sender
+                                        .send_message(&ControlMessage::clipboard_payload(&image_payload))
+                                        .await;
+                                    in_flight.store(false, Ordering::Release);
+                                    match result {
+                                        Ok(()) => {
+                                            info!("clipboard image synced to viewer ({byte_count} bytes)");
+                                            audit::record_clipboard_sync(&audit_session, "to_viewer");
+                                        }
+                                        Err(error) => {
+                                            warn!("failed to push host clipboard image to viewer: {error}")
+                                        }
                                     }
-                                    Err(error) => {
-                                        warn!("failed to push host clipboard image to viewer: {error}")
-                                    }
-                                }
-                            });
-                        } else {
-                            info!("clipboard image update skipped: previous payload still in flight");
+                                });
+                            } else {
+                                info!("clipboard image update skipped: previous payload still in flight");
+                            }
                         }
                     }
                 }
             }
         }
-    }
     }
 
     Ok(())
