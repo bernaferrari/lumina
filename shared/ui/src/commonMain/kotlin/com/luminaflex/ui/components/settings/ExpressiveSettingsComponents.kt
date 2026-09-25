@@ -32,12 +32,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -405,4 +407,121 @@ internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -
             tint = MaterialTheme.colorScheme.primary,
         )
     }
+}
+
+/**
+ * A text setting as one row: the label on the left and a borderless field inline, so
+ * there is no box inside the group. Narrow windows stack the field under the label.
+ * [trailing] holds the row's action (Save, Remove) and only appears when it applies.
+ */
+@Composable
+internal fun SettingsInputRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    description: String? = null,
+    error: String? = null,
+    monospace: Boolean = true,
+    onSubmit: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val field: @Composable (Modifier) -> Unit = { modifier ->
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                letterSpacing = 0.sp,
+                color = colors.onSurface,
+                fontFamily = if (monospace) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+            ),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSubmit?.invoke() }),
+            modifier = modifier
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = label },
+            decorationBox = { inner ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(3.dp))
+                        .background(colors.onSurface.copy(alpha = if (focused) 0.07f else 0.045f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            placeholder,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.sp,
+                                letterSpacing = 0.sp,
+                                fontFamily = if (monospace) androidx.compose.ui.text.font.FontFamily.Monospace else null,
+                            ),
+                            color = colors.onSurfaceVariant.copy(alpha = 0.6f),
+                            maxLines = 1,
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
+    }
+    val underline = when {
+        error != null -> colors.error
+        else -> Color.Transparent
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().settingsContainer()) {
+        val stacked = maxWidth < 520.dp
+        Column(Modifier.drawWithContent {
+            drawContent()
+            if (underline != Color.Transparent) drawLine(underline, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 2f)
+        }) {
+            if (stacked) {
+                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingsRowText(label, description)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        field(Modifier.weight(1f).padding(vertical = 4.dp))
+                        trailing?.invoke()
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    SettingsRowText(label, description, Modifier.widthIn(max = 200.dp).weight(0.9f))
+                    field(Modifier.weight(1.4f).padding(vertical = 4.dp))
+                    trailing?.invoke()
+                }
+            }
+            if (error != null) {
+                Text(
+                    error,
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                    color = colors.error,
+                )
+            }
+        }
+    }
+}
+
+/** A text action for the end of a settings row (Save, Remove, Copy). */
+@Composable
+internal fun SettingsRowAction(label: String, onClick: () -> Unit, destructive: Boolean = false, enabled: Boolean = true) {
+    Text(
+        label,
+        Modifier.clip(SettingsShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 36.dp).padding(horizontal = 10.dp, vertical = 9.dp),
+        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+        color = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            destructive -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+        },
+    )
 }

@@ -54,30 +54,34 @@ class ConnectionServerSettingsTest {
             }
             try {
                 draw()
-                assertTrue(button("Save server").config.contains(SemanticsProperties.Disabled))
+                fun hasAction(label: String) = nodes().any { node ->
+                    node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
+                }
+                assertFalse(hasAction("Save"), "Nothing to save yet")
                 input("not an address")
-                assertTrue(button("Save server").config.contains(SemanticsProperties.Disabled))
+                assertFalse(hasAction("Save"), "An invalid address cannot be saved")
+                assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Enter an http:// or https:// address." } == true })
                 field().config[SemanticsActions.OnImeAction].action!!.invoke()
                 assertTrue(saveRequests.isEmpty())
                 input("https://relay.example.com")
                 assertTrue(saveRequests.isEmpty(), "Typing must not save configuration")
                 assertEquals("", savedAddress)
-                assertFalse(button("Save server").config.contains(SemanticsProperties.Disabled))
-                button("Save server").config[SemanticsActions.OnClick].action!!.invoke()
+                button("Save").config[SemanticsActions.OnClick].action!!.invoke()
                 draw()
                 assertEquals(listOf("https://relay.example.com"), saveRequests)
-                assertFalse(button("Save server").config.contains(SemanticsProperties.Disabled), "Do not claim Saved until persistence reports the new value")
+                assertTrue(hasAction("Save"), "Do not claim saved until persistence reports the new value")
                 savedAddress = "https://relay.example.com"
                 draw()
-                assertTrue(button("Saved").config.contains(SemanticsProperties.Disabled))
+                assertFalse(hasAction("Save"))
                 input("https://relay.example.com/")
-                assertTrue(button("Saved").config.contains(SemanticsProperties.Disabled), "A trailing slash must not create an unsaved change")
-                assertTrue(button("Remove server").boundsInRoot.right <= width)
+                assertFalse(hasAction("Save"), "A trailing slash must not create an unsaved change")
+                assertTrue(button("Remove").boundsInRoot.right <= width)
                 System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                     File(path).mkdirs()
                     File(path, "gruvbox-connection-server-$width.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
-                button("Remove server").config[SemanticsActions.OnClick].action!!.invoke()
+                button("Remove").config[SemanticsActions.OnClick].action!!.invoke()
                 assertEquals(1, removals)
                 input("https://another.example.com")
                 field().config[SemanticsActions.OnImeAction].action!!.invoke()

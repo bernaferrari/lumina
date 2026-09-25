@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.ui.components.OmarchyTextButton
 
@@ -67,6 +68,78 @@ internal fun SessionConnectionStage(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Connecting, as a dialog over the computer list. The session only takes over the window
+ * once it has a picture; until then Cancel simply returns to the list underneath.
+ */
+@Composable
+internal fun SessionConnectDialog(
+    title: String,
+    pathLabel: String?,
+    status: ConnectionStatus,
+    errorMessage: String?,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val failed = status == ConnectionStatus.ERROR
+    com.luminaflex.ui.components.LuminaConnectionDialog(
+        title = title,
+        onDismiss = onCancel,
+        maxPanelWidth = 420.dp,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (failed) {
+                    OmarchyTextButton(onClick = onCancel) { Text("Back") }
+                    com.luminaflex.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
+                        Icon(com.luminaflex.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(16.dp))
+                        Text("Try again", Modifier.padding(start = 8.dp))
+                    }
+                } else {
+                    com.luminaflex.ui.components.OmarchyOutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                if (failed) com.luminaflex.ui.components.home.OmarchyHomeIcons.Warning else com.luminaflex.ui.components.home.OmarchyHomeIcons.Computer,
+                null,
+                Modifier.size(24.dp),
+                tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                when {
+                    failed -> "Couldn’t connect"
+                    status == ConnectionStatus.NEGOTIATING -> "Securing the connection…"
+                    status == ConnectionStatus.RECONNECTING -> "Reconnecting…"
+                    else -> "Connecting…"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                when {
+                    failed -> errorMessage ?: "Check that the computer is awake and sharing is on."
+                    pathLabel != null -> pathLabel
+                    else -> "Looking for the best route"
+                },
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (!failed) {
+                LinearProgressIndicator(Modifier.padding(top = 6.dp).width(96.dp).height(2.dp))
             }
         }
     }

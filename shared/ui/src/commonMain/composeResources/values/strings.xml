@@ -32,7 +32,7 @@
     <string name="home_connectivity_copied">Connectivity settings copied (YAML)</string>
     <string name="home_connect_header">Connect to your computers</string>
     <string name="home_share_this_computer">Share this computer</string>
-    <string name="home_share_subtitle">Let someone else connect securely — we\'ll walk you through relay and trust.</string>
+    <string name="home_share_subtitle">Let someone else connect securely — we’ll walk you through relay and trust.</string>
 
     <string name="home_vnc_computers">VNC computers</string>
     <string name="home_windows_pcs">Windows PCs</string>
@@ -60,7 +60,7 @@
     <string name="address_book_title">Address Book</string>
     <string name="ab_back_cd">Back</string>
     <string name="ab_no_saved">No saved computers yet</string>
-    <string name="ab_no_saved_desc">Connect to a device and it\'s saved automatically, or add one manually.</string>
+    <string name="ab_no_saved_desc">Connect to a device and it’s saved automatically, or add one manually.</string>
     <string name="ab_add_title">Add computer</string>
     <string name="ab_edit_title">Edit computer</string>
     <string name="ab_remove_title">Remove %1$s?</string>
@@ -138,8 +138,8 @@
     <string name="settings_frame_rate_cap">Frame rate cap</string>
 
     <!-- Session screen -->
-    <string name="session_trust_host">Trust this host?</string>
-    <string name="session_trust_body">You\'re connecting to %1$s. Verify this certificate fingerprint matches the host before continuing.</string>
+    <string name="session_trust_host">Check this computer</string>
+    <string name="session_trust_body">Lumina hasn’t connected to %1$s before. If you can, check that this fingerprint matches the one shown on that computer.</string>
     <string name="session_trust_connect">Trust and connect</string>
     <string name="session_watch_only">Watch only</string>
     <string name="session_privacy_on">Privacy on</string>
@@ -152,7 +152,7 @@
     <string name="session_leave_cd">Leave session</string>
     <string name="session_hide_controls_cd">Hide controls</string>
     <string name="session_show_controls_cd">Show controls</string>
-    <string name="session_couldnt_connect">Couldn\'t connect</string>
+    <string name="session_couldnt_connect">Couldn’t connect</string>
     <string name="session_connect_help">Confirm the host is sharing, awake, and reachable on your network or relay.</string>
     <string name="session_go_back">Go back</string>
     <string name="session_try_again">Try again</string>
@@ -301,7 +301,7 @@
     <string name="status_connected">Connected</string>
     <string name="status_connecting">Connecting…</string>
     <string name="status_reconnecting">Reconnecting…</string>
-    <string name="status_error">Couldn\'t connect</string>
+    <string name="status_error">Couldn’t connect</string>
     <string name="status_not_connected">Not connected</string>
     <string name="connecting_decoding">Almost there — bringing your screen in…</string>
     <string name="connecting_reconnecting">Connection dropped — restoring your session…</string>
@@ -320,7 +320,7 @@
     <string name="onb_pin_title">Protect this device</string>
     <string name="onb_pin_body">Set a PIN so only you can open LuminaFlex on this computer while screen sharing is enabled.</string>
     <string name="onb_pin_set_continue">PIN set — continue</string>
-    <string name="onb_ready_title">You\'re all set</string>
+    <string name="onb_ready_title">You’re all set</string>
     <string name="onb_relay_share_body">Share this 9-digit ID and password so others can reach you through the relay.</string>
     <string name="onb_registering">Registering with relay…</string>
     <string name="onb_copy_id">Copy ID</string>

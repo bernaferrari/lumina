@@ -88,6 +88,7 @@ import com.luminaflex.ui.components.settings.SettingsActionRow
 import com.luminaflex.ui.components.settings.SettingsChoice
 import com.luminaflex.ui.components.settings.SettingsDisclosure
 import com.luminaflex.ui.components.settings.SettingsGroup
+import com.luminaflex.ui.components.settings.SettingsInputRow
 import com.luminaflex.ui.components.settings.SettingsGroupItem
 import com.luminaflex.ui.components.settings.SettingsRowText
 import com.luminaflex.ui.components.settings.SettingsSegmentedRow
@@ -468,8 +469,8 @@ internal fun SettingsBody(
             SettingsGroup {
                 SettingsTextField(
                     value = settings.allowCidrList,
-                    label = "Allowed IP ranges · empty allows all",
-                    placeholder = "192.168.1.0/24, 10.0.0.0/8",
+                    label = "Allowed IP ranges",
+                    placeholder = "Any · e.g. 192.168.1.0/24",
                     isError = cidrError != null,
                     errorText = cidrError.orEmpty(),
                     reserveSupportingSpace = true,
@@ -506,21 +507,21 @@ internal fun SettingsBody(
                 title = "Remote access",
                 subtitle = "Reach your computers beyond the local network.",
             )
-            ConnectionServerSettings(
-                address = settings.relayUrl,
-                savedAddress = savedRelayUrl,
-                onAddressChanged = onRelayUrlChanged,
-                onSave = onRelayUrlApplied,
-                onRemove = onRelayUrlRemoved,
-            )
-            SettingsSectionHeader(title = "Tailscale", subtitle = null)
-            SettingsToggle(
-                title = stringResource(Res.string.settings_tailscale),
-                description = "Reach devices through your private tailnet.",
-                checked = settings.tailscaleEnabled,
-                onCheckedChange = onTailscaleChanged,
-                shape = settingsGroupShape(index = 0, count = 1),
-            )
+            SettingsGroup {
+                ConnectionServerSettings(
+                    address = settings.relayUrl,
+                    savedAddress = savedRelayUrl,
+                    onAddressChanged = onRelayUrlChanged,
+                    onSave = onRelayUrlApplied,
+                    onRemove = onRelayUrlRemoved,
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_tailscale),
+                    description = "Reach devices through your private tailnet.",
+                    checked = settings.tailscaleEnabled,
+                    onCheckedChange = onTailscaleChanged,
+                )
+            }
             SettingsSectionHeader(
                 title = "Reliability",
                 subtitle = null,
@@ -1284,27 +1285,13 @@ private fun SettingsTextField(
     shape: Shape = settingsGroupShape(index = 0, count = 1),
     onValueChange: (String) -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().settingsContainer().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        ConnectionFormField(
-            value = value,
-            onValueChange = onValueChange,
-            label = label,
-            placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder) }) else null,
-            isError = isError,
-            supportingText = if (isError && !errorText.isNullOrBlank()) {
-                {
-                    Text(
-                        errorText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    SettingsInputRow(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        error = errorText?.takeIf { isError && it.isNotBlank() },
+    )
 }
 
 @Composable
