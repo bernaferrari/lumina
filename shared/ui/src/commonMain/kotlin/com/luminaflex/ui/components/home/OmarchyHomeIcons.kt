@@ -57,6 +57,41 @@ internal object OmarchyHomeIcons {
         moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
     }
 
+    val Back = icon("OmarchyBack") {
+        moveTo(19f, 12f); horizontalLineTo(5f)
+        moveTo(12f, 5f); lineTo(5f, 12f); lineTo(12f, 19f)
+    }
+
+    val Link = icon("OmarchyLink") {
+        moveTo(10f, 13f); lineTo(14f, 11f)
+        moveTo(9f, 7f); horizontalLineTo(7f)
+        curveTo(4.8f, 7f, 3f, 8.8f, 3f, 11f)
+        curveTo(3f, 13.2f, 4.8f, 15f, 7f, 15f)
+        horizontalLineTo(10f)
+        moveTo(14f, 9f); horizontalLineTo(17f)
+        curveTo(19.2f, 9f, 21f, 10.8f, 21f, 13f)
+        curveTo(21f, 15.2f, 19.2f, 17f, 17f, 17f)
+        horizontalLineTo(15f)
+    }
+
+    val Code = icon("OmarchyCode") {
+        moveTo(5f, 5f); horizontalLineTo(19f)
+        curveTo(20.1f, 5f, 21f, 5.9f, 21f, 7f)
+        verticalLineTo(17f)
+        curveTo(21f, 18.1f, 20.1f, 19f, 19f, 19f)
+        horizontalLineTo(5f)
+        curveTo(3.9f, 19f, 3f, 18.1f, 3f, 17f)
+        verticalLineTo(7f)
+        curveTo(3f, 5.9f, 3.9f, 5f, 5f, 5f)
+        close()
+        moveTo(7f, 10f); lineTo(7.01f, 10f)
+        moveTo(12f, 10f); lineTo(12.01f, 10f)
+        moveTo(17f, 10f); lineTo(17.01f, 10f)
+        moveTo(7f, 14f); lineTo(7.01f, 14f)
+        moveTo(12f, 14f); lineTo(12.01f, 14f)
+        moveTo(17f, 14f); lineTo(17.01f, 14f)
+    }
+
     val Nearby = icon("OmarchyNearby") {
         moveTo(12f, 12f); lineTo(12.01f, 12f)
         moveTo(12f, 8f)
