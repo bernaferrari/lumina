@@ -137,8 +137,8 @@ internal fun DesktopSharingPanel(
                     "Pair a device",
                     onPairDevice,
                     icon = OmarchyHomeIcons.Add,
-                    detail = if (running) "Create a private invitation for another device" else "Start sharing first",
-                    enabled = running && !busy,
+                    detail = if (running) "Create a private invitation for another device" else "Turns on sharing, then creates an invitation",
+                    enabled = !busy,
                 )
             }
         }
