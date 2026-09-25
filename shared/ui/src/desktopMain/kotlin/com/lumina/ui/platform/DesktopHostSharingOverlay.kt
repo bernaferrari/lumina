@@ -64,33 +64,12 @@ fun DesktopHostSharingOverlay() {
     DesktopSharingPanel(
         running = running,
         nearbyEnabled = nearbyEnabled,
-        nearbyStatus = when {
-            !nearbyEnabled -> "Hidden from nearby devices"
-            !running -> "Visible when sharing starts"
-            nearbyReady -> "Discoverable on your network"
-            else -> "Nearby discovery unavailable"
-        },
-        tailscaleStatus = when {
-            tailscaleCheckFailed -> "Couldn’t check Tailscale"
-            tailscale == null -> "Checking…"
-            tailscale?.setupState == TailscaleSetupState.CONNECTED -> if (running) tailscale?.localIp ?: "Connected" else "Connected"
-            tailscale?.setupState == TailscaleSetupState.SIGN_IN_REQUIRED -> "Sign in to Tailscale"
-            tailscale?.setupState == TailscaleSetupState.STOPPED -> "Tailscale is stopped"
-            tailscale?.setupState == TailscaleSetupState.NOT_INSTALLED -> "Not installed"
-            else -> "Couldn’t check Tailscale"
-        },
         tailscaleAddress = tailscale?.localIp?.takeIf { tailscale?.available == true },
+        tailscaleConnected = tailscale?.setupState == TailscaleSetupState.CONNECTED,
         connectionCode = connectivity.relayDeviceId?.takeIf { !connectivity.relayUrl.isNullOrBlank() && it.isNotBlank() },
-        relayStatus = if (connectivity.relayUrl.isNullOrBlank()) null else when {
-            homeState.isRegisteringRelayDevice -> "Setting up…"
-            connectivity.relayDeviceId.isNullOrBlank() -> "Set up when sharing starts"
-            running -> "Configured"
-            else -> "Available when sharing starts"
-        },
         busy = busy,
         error = error ?: hostStatus,
         permissionNote = hostOnboardingPermissionStep()?.body,
-        accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
         continuesInBackground = DesktopHostLauncher.continuesInBackground,
         fingerprint = fingerprint,
         onPairDevice = {

@@ -26,10 +26,10 @@ class DesktopSharingPanelTest {
         val scene = ImageComposeScene(900, 760) {
             LuminaTheme {
                 DesktopSharingPanel(
-                    running = false, nearbyEnabled = true, nearbyStatus = "Visible when sharing starts",
-                    tailscaleStatus = "Not installed", tailscaleAddress = null,
-                    connectionCode = null, relayStatus = null, busy = false, error = null, permissionNote = null,
-                    accessNote = "A password is required to connect.", onDismiss = {},
+                    running = false, nearbyEnabled = true,
+                    tailscaleAddress = null,
+                    connectionCode = null, busy = false, error = null, permissionNote = null,
+                    onDismiss = {},
                     onNearbyChange = { nearbyValue = it }, onCopyAddress = {}, onCopyCode = {},
                     onStartStop = { startCount++ },
                 )
@@ -66,10 +66,8 @@ class DesktopSharingPanelTest {
                     LuminaTheme(colorSchemeOverride = omarchyWebsiteThemes.single { it.id == "gruvbox" }.colorScheme()) {
                         DesktopSharingPanel(
                             running = running, nearbyEnabled = true,
-                            nearbyStatus = if (running) "Discoverable on your network" else "Visible when sharing starts",
-                            tailscaleStatus = "100.74.12.5", tailscaleAddress = "100.74.12.5",
-                            connectionCode = null, relayStatus = null, busy = false, error = null, permissionNote = null,
-                            accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
+                            tailscaleAddress = "100.74.12.5",
+                            connectionCode = null, busy = false, error = null, permissionNote = null,
                             continuesInBackground = true,
                             fingerprint = "9f2c41aa07be3d11c4e8905f6ad27b3c11e0f4a98d2c7b6e5f1a0c3d9e8b7a6f",
                             onPairDevice = {}, onDismiss = {}, onNearbyChange = {},
@@ -96,11 +94,20 @@ class DesktopSharingPanelTest {
                         File(path, "gruvbox-sharing-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                     }
-                    val fingerprintShown = nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text.startsWith("9F2C 41AA") } == true }
-                    assertEquals(running, fingerprintShown, "The fingerprint shows only while sharing, in the trust prompt's format")
-                    if (!running) assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Copy address" } == true })
-                    val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true }
-                    assertEquals(running, toggle.config.contains(SemanticsProperties.Disabled), "Visibility is locked while sharing")
+                    fun texts() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+                    // Off: one setting and two ways to begin. On: copyable addresses and pairing.
+                    assertEquals(!running, texts().contains("Visible nearby"), "The nearby setting shows only while sharing is off")
+                    assertEquals(running, texts().contains("Tailscale address"), "Addresses show only while sharing is on")
+                    assertTrue(texts().contains("Pair a device"))
+                    assertEquals(!running, texts().any { it.startsWith("Tailscale is connected") }, "Tailscale status shows as a quiet line before sharing")
+                    if (running) {
+                        assertFalse(texts().any { it.startsWith("9F2C 41AA") }, "The security code waits behind a link")
+                        nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Show security code" } == true } }
+                            .config[SemanticsActions.OnClick].action!!.invoke()
+                        scene.render(System.nanoTime())
+                        assertTrue(texts().any { it.startsWith("9F2C 41AA") }, "Shown in the trust prompt's format")
+                    }
                     System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                         File(path, "gruvbox-sharing-options-$width-$height-$running.png")
                             .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)

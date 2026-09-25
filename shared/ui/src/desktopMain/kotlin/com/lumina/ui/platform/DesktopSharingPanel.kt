@@ -16,6 +16,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -40,23 +44,20 @@ import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.components.settings.LuminaSwitch
 
 /**
- * Desktop's one sharing control panel. Status comes first, then every way another
- * device can reach this computer, each with its action inline. Nothing is hidden
- * behind disclosures; the notes that matter stay visible but quiet.
+ * Desktop's sharing panel. It only shows what can be acted on right now:
+ * while sharing is off, one setting and the two ways to begin; while it's on,
+ * the addresses you can copy and a way to pair. Notes fold into the status line.
  */
 @Composable
 internal fun DesktopSharingPanel(
     running: Boolean,
     nearbyEnabled: Boolean,
-    nearbyStatus: String,
-    tailscaleStatus: String,
     tailscaleAddress: String?,
+    tailscaleConnected: Boolean = tailscaleAddress != null,
     connectionCode: String?,
-    relayStatus: String?,
     busy: Boolean,
     error: String?,
     permissionNote: String?,
-    accessNote: String,
     continuesInBackground: Boolean = false,
     fingerprint: String? = null,
     onPairDevice: (() -> Unit)? = null,
@@ -67,96 +68,105 @@ internal fun DesktopSharingPanel(
     onCopyCode: () -> Unit,
     onStartStop: () -> Unit,
 ) {
+    var showFingerprint by remember { mutableStateOf(false) }
     LuminaConnectionDialog(
         title = "Share this computer",
         onDismiss = onDismiss,
         busy = busy,
-        maxPanelWidth = 480.dp,
+        maxPanelWidth = 460.dp,
         footer = {
-            if (running) {
-                OmarchyOutlinedButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(OmarchyHomeIcons.Power, null, Modifier.size(16.dp))
-                    Text(if (busy) "Stopping…" else "Stop sharing", Modifier.padding(start = 8.dp))
-                }
-            } else {
-                OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
-                    Text(if (busy) "Starting…" else "Start sharing", Modifier.padding(start = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (running) {
+                    OmarchyTextButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (busy) "Stopping…" else "Stop sharing")
+                    }
+                    if (onPairDevice != null) {
+                        OmarchyButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(OmarchyHomeIcons.Add, null, Modifier.size(16.dp))
+                            Text("Pair a device", Modifier.padding(start = 8.dp))
+                        }
+                    }
+                } else {
+                    if (onPairDevice != null) {
+                        OmarchyTextButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Pair a device")
+                        }
+                    }
+                    OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
+                        Text(if (busy) "Starting…" else "Start sharing", Modifier.padding(start = 8.dp))
+                    }
                 }
             }
         },
     ) {
-        SharingStatus(running)
-        SectionLabel("How other devices connect")
-        LuminaChoiceGroup {
-            val nearbyLocked = busy || running
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                    .toggleable(value = nearbyEnabled, enabled = !nearbyLocked, role = Role.Switch, onValueChange = onNearbyChange)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "Visible nearby"
-                        stateDescription = if (nearbyEnabled) "On" else "Off"
-                    }
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(OmarchyHomeIcons.Nearby, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                RowText(
-                    "Visible nearby",
-                    if (running) "$nearbyStatus · Stop sharing to change" else nearbyStatus,
-                    Modifier.weight(1f),
-                )
-                LuminaSwitch(checked = nearbyEnabled, enabled = !nearbyLocked)
-            }
-            LuminaChoiceDivider()
-            RouteRow(
-                icon = OmarchyHomeIcons.Signal,
-                title = "Tailscale",
-                detail = if (running && tailscaleAddress != null) tailscaleAddress else tailscaleStatus,
-                monospace = running && tailscaleAddress != null,
-            ) {
-                if (running && tailscaleAddress != null) {
-                    SmallAction("Copy address", onCopyAddress)
-                } else if (onSetupTailscale != null) {
-                    SmallAction("Set up", onSetupTailscale)
-                }
-            }
-            if (relayStatus != null) {
-                LuminaChoiceDivider()
-                val showCode = running && connectionCode != null
-                RouteRow(
-                    icon = OmarchyHomeIcons.Link,
-                    title = "Connection code",
-                    detail = if (showCode) connectionCode!!.chunked(3).joinToString(" ") else relayStatus,
-                    monospace = showCode,
-                ) {
-                    if (showCode) SmallAction("Copy details", onCopyCode)
-                }
-            }
-        }
-        if (onPairDevice != null) {
+        SharingStatus(
+            running,
+            if (running) {
+                listOfNotNull(
+                    "Paired devices can connect.",
+                    if (nearbyEnabled) "Visible on your network." else null,
+                    if (continuesInBackground) "Keeps sharing after you close Lumina." else "Stops when you quit Lumina.",
+                ).joinToString(" ")
+            } else {
+                "No one can connect right now."
+            },
+        )
+        if (!running) {
             LuminaChoiceGroup {
-                LuminaChoiceRow(
-                    "Pair a device",
-                    onPairDevice,
-                    icon = OmarchyHomeIcons.Add,
-                    detail = if (running) "Create a private invitation for another device" else "Turns on sharing, then creates an invitation",
-                    enabled = !busy,
-                )
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                        .toggleable(value = nearbyEnabled, enabled = !busy, role = Role.Switch, onValueChange = onNearbyChange)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Visible nearby"
+                            stateDescription = if (nearbyEnabled) "On" else "Off"
+                        }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RowText("Visible nearby", "Devices on your network can find it. They still need to pair.", Modifier.weight(1f))
+                    LuminaSwitch(checked = nearbyEnabled, enabled = !busy)
+                }
             }
-        }
-        if (running && fingerprint != null) {
-            SectionLabel("This computer’s fingerprint")
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
-                Note("A device connecting for the first time shows this code. If it doesn’t match, don’t trust that connection.")
+            if (tailscaleConnected) {
+                // Status, not a control: good to know before starting, nothing to do here.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    Icon(OmarchyHomeIcons.Signal, null, Modifier.padding(top = 1.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Note("Tailscale is connected, so paired devices can reach this computer from anywhere.")
+                }
             }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Note(accessNote)
-            Note(if (continuesInBackground) "Sharing continues after you close Lumina." else "Sharing stops when you quit Lumina.")
             permissionNote?.let { Note(it) }
+        } else {
+            // Only addresses someone can use; routes that aren't set up stay out of the way.
+            val showCode = connectionCode != null
+            if (tailscaleAddress != null || showCode) {
+                LuminaChoiceGroup {
+                    if (tailscaleAddress != null) {
+                        RouteRow(OmarchyHomeIcons.Signal, "Tailscale address", tailscaleAddress) { SmallAction("Copy", onCopyAddress) }
+                    }
+                    if (tailscaleAddress != null && showCode) LuminaChoiceDivider()
+                    if (showCode) {
+                        RouteRow(OmarchyHomeIcons.Link, "Connection code", connectionCode!!.chunked(3).joinToString(" ")) { SmallAction("Copy", onCopyCode) }
+                    }
+                }
+            }
+            if (tailscaleAddress == null && onSetupTailscale != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Note("To connect from outside this network,", Modifier.weight(1f, fill = false))
+                    SmallAction("set up Tailscale", onSetupTailscale)
+                }
+            }
+            if (fingerprint != null) {
+                if (showFingerprint) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Note("A device connecting for the first time shows this code. If it doesn’t match, don’t continue.")
+                        SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
+                    }
+                } else {
+                    SmallAction("Show security code") { showFingerprint = true }
+                }
+            }
         }
         error?.let {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
@@ -168,22 +178,22 @@ internal fun DesktopSharingPanel(
 }
 
 @Composable
-private fun SharingStatus(running: Boolean) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SharingStatus(running: Boolean, detail: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
         Box(
-            Modifier.size(10.dp).background(
+            Modifier.padding(top = 7.dp).size(10.dp).background(
                 if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 CircleShape,
             ),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 if (running) "Sharing is on" else "Sharing is off",
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
             )
             Text(
-                if (running) "Paired devices can connect while you’re signed in." else "Only devices you pair can connect.",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                detail,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -221,7 +231,6 @@ private fun RouteRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     detail: String,
-    monospace: Boolean,
     action: @Composable () -> Unit,
 ) {
     Row(
@@ -230,7 +239,7 @@ private fun RouteRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        RowText(title, detail, Modifier.weight(1f), monospace)
+        RowText(title, detail, Modifier.weight(1f), monospace = true)
         action()
     }
 }
@@ -243,9 +252,10 @@ private fun SmallAction(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Note(text: String) {
+private fun Note(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
+        modifier,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
