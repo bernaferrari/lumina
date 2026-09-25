@@ -28,7 +28,7 @@ actual fun HostModeButton(modifier: Modifier) {
     )
     val streaming = appConfig.streaming
     val profile = StreamQualityProfiles.resolve(streaming)
-    val running by DesktopHostLauncher.isRunning.collectAsState()
+    val running by DesktopHostLauncher.current.isRunning.collectAsState()
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -41,7 +41,7 @@ actual fun HostModeButton(modifier: Modifier) {
         )
         if (running) {
             FilledTonalButton(
-                onClick = { DesktopHostLauncher.stop() },
+                onClick = { DesktopHostLauncher.current.stop() },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             ) {

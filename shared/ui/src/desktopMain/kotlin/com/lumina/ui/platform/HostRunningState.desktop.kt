@@ -1,3 +1,3 @@
 package com.lumina.ui.platform
 
-actual fun isLocalHostRunning(): Boolean = DesktopHostLauncher.isRunning.value
+actual fun isLocalHostRunning(): Boolean = DesktopHostLauncher.current.isRunning.value

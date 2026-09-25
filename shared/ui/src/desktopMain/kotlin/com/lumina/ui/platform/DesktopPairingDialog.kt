@@ -60,7 +60,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                                 val directory = Files.createTempDirectory("lumina-pairing-").toFile()
                                 val output = File(directory, "pairing.json")
                                 try {
-                                    DesktopHostLauncher.exportPairing(address.trim(), output)
+                                    DesktopHostLauncher.current.exportPairing(address.trim(), output)
                                     output.readText()
                                 } finally {
                                     output.delete()
@@ -96,7 +96,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                 busy = true
                 error = null
                 try {
-                    choosePairingFile()?.let { DesktopHostLauncher.exportPairing(address.trim(), it) }
+                    choosePairingFile()?.let { DesktopHostLauncher.current.exportPairing(address.trim(), it) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {

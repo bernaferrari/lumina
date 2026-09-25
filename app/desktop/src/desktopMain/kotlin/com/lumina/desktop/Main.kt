@@ -6,11 +6,14 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.ui.di.startLuminaKoin
+import com.lumina.ui.platform.DesktopHostLauncher
 import com.lumina.ui.platform.LuminaDesktopShell
 
 fun main() = application {
     NativeLibraryLoader.ensureLoaded()
     startLuminaKoin()
+    // The sharing host agent lives in :host-agent, which only this app can see.
+    DesktopHostLauncher.install(DesktopHostAgentLauncher)
 
     val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
 

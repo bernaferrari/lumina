@@ -14,7 +14,7 @@ import org.jetbrains.skia.Image
 
 @Composable
 fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) {
-    val running by DesktopHostLauncher.isRunning.collectAsState()
+    val running by DesktopHostLauncher.current.isRunning.collectAsState()
     val trayState = rememberTrayState()
     val icon = remember { loadTrayIcon() }
 
@@ -31,7 +31,7 @@ fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) 
                 )
                 Item(
                     text = "Stop sharing",
-                    onClick = { DesktopHostLauncher.stop() },
+                    onClick = { DesktopHostLauncher.current.stop() },
                 )
             } else {
                 Item(
