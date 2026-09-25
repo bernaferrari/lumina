@@ -19,7 +19,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
@@ -122,11 +121,11 @@ fun LuminaRemoteKeyboardSheet(
                 }
             }
 
-            OutlinedTextField(
+            ConnectionFormField(
                 value = draft,
                 onValueChange = { draft = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Text to send") },
+                label = "Text to send",
+                singleLine = false,
                 placeholder = {
                     Text(
                         if (deliveryMode == RemoteTextDeliveryMode.PASTE) {

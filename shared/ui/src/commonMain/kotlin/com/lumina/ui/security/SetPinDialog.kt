@@ -1,18 +1,11 @@
 package com.lumina.ui.security
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,13 +13,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.components.ConnectionFormField
+import com.lumina.ui.components.FormFieldHint
+import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.LuminaExpressiveDialog
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -73,55 +67,27 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
         confirmEnabled = true,
         onConfirm = ::submit,
     ) {
-        Column {
-            Text(
-                text = "Pick 4–12 digits. You'll enter this when you open Lumina.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LuminaDialogText("Pick 4–12 digits. You’ll enter this when you open Lumina.")
+            ConnectionFormField(
+                value = pin,
+                onValueChange = { pin = it.filter(Char::isDigit).take(12) },
+                label = "PIN",
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }),
             )
-            Spacer(modifier = Modifier.height(12.dp))
-            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)) {
-                TextField(
-                    value = pin,
-                    onValueChange = {
-                        pin = it.filter(Char::isDigit).take(12)
-                    },
-                    label = { Text("PIN") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-                    colors = pinFieldColors(),
-                )
-                TextField(
-                    value = confirm,
-                    onValueChange = {
-                        confirm = it.filter(Char::isDigit).take(12)
-                    },
-                    label = { Text("Confirm PIN") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().height(64.dp).focusRequester(confirmFocus),
-                    shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                    colors = pinFieldColors(),
-                )
-            }
-            validationError?.let {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = it, color = MaterialTheme.colorScheme.error)
-            }
+            ConnectionFormField(
+                value = confirm,
+                onValueChange = { confirm = it.filter(Char::isDigit).take(12) },
+                label = "Confirm PIN",
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                onSubmit = ::submit,
+                focusRequester = confirmFocus,
+                isError = validationError != null,
+                supportingText = validationError?.let { { FormFieldHint(it, isError = true) } },
+            )
         }
     }
 }
-
-@Composable
-private fun pinFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-    focusedIndicatorColor = Color.Transparent,
-    unfocusedIndicatorColor = Color.Transparent,
-)

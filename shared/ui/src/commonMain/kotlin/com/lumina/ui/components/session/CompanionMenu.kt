@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.components.LuminaSearchField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CompanionFavorite
@@ -112,19 +111,11 @@ internal fun CompanionMenu(
                 1f,
             ).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape),
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text(if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…") },
-                shape = RectangleShape,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
-                trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton(onClick = { query = "" }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Clear menu search") } }
-                } else {
-                    null
-                },
+            LuminaSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                label = "Search menu",
+                placeholder = if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…",
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = foreground,
                     unfocusedTextColor = foreground,

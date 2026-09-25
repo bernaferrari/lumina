@@ -81,11 +81,12 @@ fun LuminaAddVncMachineSheet(
 
     var addressHadFocus by remember { mutableStateOf(false) }
     var addressBlurred by remember { mutableStateOf(false) }
-    val address = parseProtocolComputerAddress(host, "vnc", MachineEditorValidation.port(portText) ?: 5900)
+    // Read through state so a submit wired up in an earlier composition still validates the current form.
+    val address by rememberUpdatedState(parseProtocolComputerAddress(host, "vnc", MachineEditorValidation.port(portText) ?: 5900))
     val addressInvalid = addressBlurred && host.isNotBlank() && address == null
     val port = MachineEditorValidation.port(portText)
-    val sshPort = MachineEditorValidation.port(sshPortText)
-    val canSave =
+    val sshPort by rememberUpdatedState(MachineEditorValidation.port(sshPortText))
+    val canSave by rememberUpdatedState(
         MachineEditorValidation.canSaveVnc(
             host = host,
             portText = portText,
@@ -93,7 +94,8 @@ fun LuminaAddVncMachineSheet(
             sshHost = sshHost,
             sshUsername = sshUsername,
             sshPortText = sshPortText,
-        )
+        ),
+    )
 
     fun save() {
         addressBlurred = true
@@ -157,7 +159,7 @@ fun LuminaAddVncMachineSheet(
             onSubmit = ::save,
             onValueChange = { host = it },
             isError = addressInvalid,
-            supportingText = { if (addressInvalid) Text(stringResource(Res.string.protocol_invalid_address)) },
+            supportingText = { if (addressInvalid) FormFieldHint(stringResource(Res.string.protocol_invalid_address), isError = true) },
             label = stringResource(Res.string.protocol_computer_address),
             placeholder = { Text(stringResource(Res.string.protocol_vnc_host_example)) },
             singleLine = true,
@@ -190,7 +192,7 @@ fun LuminaAddVncMachineSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = portText.isNotEmpty() && port == null,
                 supportingText = {
-                    if (portText.isNotEmpty() && port == null) Text(stringResource(Res.string.protocol_invalid_port))
+                    if (portText.isNotEmpty() && port == null) FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -288,7 +290,7 @@ fun LuminaAddVncMachineSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = sshPortText.isNotEmpty() && sshPort == null,
                     supportingText = {
-                        if (sshPortText.isNotEmpty() && sshPort == null) Text(stringResource(Res.string.protocol_invalid_port))
+                        if (sshPortText.isNotEmpty() && sshPort == null) FormFieldHint(stringResource(Res.string.protocol_invalid_port), isError = true)
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )

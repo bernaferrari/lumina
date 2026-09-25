@@ -8,7 +8,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +21,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -144,7 +144,11 @@ internal fun LuminaDialogFrame(
     }
 }
 
-/** External labels remain visible; the label and field both expose the same accessible name. */
+/**
+ * The app's one text field. The label sits above the field and names it for accessibility;
+ * pass [showLabel] = false where the context already names it (a search box, a dialog title).
+ * [fieldModifier] reaches the input itself, for key handling.
+ */
 @Composable
 fun ConnectionFormField(
     value: String,
@@ -164,32 +168,124 @@ fun ConnectionFormField(
     focusRequester: FocusRequester? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     keyboardActions: KeyboardActions? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    showLabel: Boolean = true,
+    fieldModifier: Modifier = Modifier,
+    colors: TextFieldColors = omarchyTextFieldColors(),
 ) {
-    val focus = focusRequester ?: remember { FocusRequester() }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() },
-        )
+    FormFieldFrame(label, showLabel, enabled, focusRequester, supportingText, modifier) { inputModifier ->
         OutlinedTextField(
             value, onValueChange,
-            // Never toggle `enabled`: disabling a focused field crashes Compose's style engine.
-            // A busy form becomes read-only and dimmed, and says so to accessibility services.
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).alpha(if (enabled) 1f else 0.6f).semantics {
-                contentDescription = label
-                if (!enabled) disabled()
-            },
-            trailingIcon = trailingIcon,
+            modifier = inputModifier.then(fieldModifier),
+            leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             placeholder = placeholder, singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
-            shape = RoundedCornerShape(4.dp),
-            colors = omarchyTextFieldColors(),
+            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
             visualTransformation = visualTransformation,
             isError = isError,
+        )
+    }
+}
+
+/** [ConnectionFormField] for a [TextFieldValue], when the caller controls the selection. */
+@Composable
+fun ConnectionFormField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+    onSubmit: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    showLabel: Boolean = true,
+    fieldModifier: Modifier = Modifier,
+) {
+    FormFieldFrame(label, showLabel, enabled, focusRequester, null, modifier) { inputModifier ->
+        OutlinedTextField(
+            value, onValueChange,
+            modifier = inputModifier.then(fieldModifier),
+            singleLine = true, readOnly = !enabled,
+            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = omarchyTextFieldColors(),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
+        )
+    }
+}
+
+/** A search box: magnifier, a clear button once there's a query, and no visible label. */
+@Composable
+fun LuminaSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String = label,
+    focusRequester: FocusRequester? = null,
+    fieldModifier: Modifier = Modifier,
+    onSubmit: (() -> Unit)? = null,
+    colors: TextFieldColors = omarchyTextFieldColors(),
+) {
+    val focus = focusRequester ?: remember { FocusRequester() }
+    ConnectionFormField(
+        query, onQueryChange, label, modifier,
+        placeholder = { Text(placeholder, maxLines = 1) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
+        focusRequester = focus,
+        leadingIcon = { Icon(OmarchyHomeIcons.Search, null, Modifier.size(18.dp)) },
+        trailingIcon = if (query.isEmpty()) null else {
+            { IconButton(onClick = { onQueryChange(""); focus.requestFocus() }) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear), Modifier.size(18.dp)) } }
+        },
+        showLabel = false,
+        fieldModifier = fieldModifier,
+        colors = colors,
+    )
+}
+
+/** The line under a field: a hint, or what's wrong with the value when [isError]. */
+@Composable
+fun FormFieldHint(text: String, isError: Boolean = false) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun formFieldTextStyle() = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp)
+
+// Inline so the field is composed exactly as if written in place: no separately
+// remembered lambda that could hold on to a caller's earlier callbacks.
+@Composable
+private inline fun FormFieldFrame(
+    label: String,
+    showLabel: Boolean,
+    enabled: Boolean,
+    focusRequester: FocusRequester?,
+    noinline supportingText: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    field: @Composable (Modifier) -> Unit,
+) {
+    val focus = focusRequester ?: remember { FocusRequester() }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (showLabel) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() },
+            )
+        }
+        // Never toggle `enabled`: disabling a focused field crashes Compose's style engine.
+        // A busy form becomes read-only and dimmed, and says so to accessibility services.
+        field(
+            Modifier.fillMaxWidth().focusRequester(focus).alpha(if (enabled) 1f else 0.6f).semantics {
+                contentDescription = label
+                if (!enabled) disabled()
+            },
         )
         supportingText?.invoke()
     }
