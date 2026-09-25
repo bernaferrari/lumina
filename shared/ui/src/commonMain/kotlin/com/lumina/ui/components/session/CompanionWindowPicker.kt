@@ -125,6 +125,7 @@ internal fun CompanionWindowPicker(
             IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
         }
         LuminaSearchField(
+            autoFocus = true,
             query = query,
             onQueryChange = {
                 query = it

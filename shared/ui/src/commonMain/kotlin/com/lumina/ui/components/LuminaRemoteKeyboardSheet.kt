@@ -79,6 +79,7 @@ fun LuminaRemoteKeyboardSheet(
             onSelected = { deliveryMode = it },
         )
         ConnectionFormField(
+            autoFocus = true,
             value = draft,
             onValueChange = { draft = it },
             label = "Text to send",

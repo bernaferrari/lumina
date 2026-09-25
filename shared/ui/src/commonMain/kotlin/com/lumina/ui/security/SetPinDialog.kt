@@ -70,6 +70,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             LuminaDialogText("Pick 4–12 digits. You’ll enter this when you open Lumina.")
             ConnectionFormField(
+                autoFocus = true,
                 value = pin,
                 onValueChange = { pin = it.filter(Char::isDigit).take(12) },
                 label = "PIN",

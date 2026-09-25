@@ -112,6 +112,7 @@ internal fun CompanionMenu(
             ).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape),
         ) {
             LuminaSearchField(
+                autoFocus = true,
                 query = query,
                 onQueryChange = { query = it },
                 label = "Search menu",

@@ -172,8 +172,9 @@ fun ConnectionFormField(
     showLabel: Boolean = true,
     fieldModifier: Modifier = Modifier,
     colors: TextFieldColors = omarchyTextFieldColors(),
+    autoFocus: Boolean = false,
 ) {
-    FormFieldFrame(label, showLabel, enabled, focusRequester, supportingText, modifier) { inputModifier ->
+    FormFieldFrame(label, showLabel, enabled, focusRequester, supportingText, modifier, autoFocus) { inputModifier ->
         OutlinedTextField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
@@ -201,8 +202,9 @@ fun ConnectionFormField(
     focusRequester: FocusRequester? = null,
     showLabel: Boolean = true,
     fieldModifier: Modifier = Modifier,
+    autoFocus: Boolean = false,
 ) {
-    FormFieldFrame(label, showLabel, enabled, focusRequester, null, modifier) { inputModifier ->
+    FormFieldFrame(label, showLabel, enabled, focusRequester, null, modifier, autoFocus) { inputModifier ->
         OutlinedTextField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
@@ -226,6 +228,7 @@ fun LuminaSearchField(
     fieldModifier: Modifier = Modifier,
     onSubmit: (() -> Unit)? = null,
     colors: TextFieldColors = omarchyTextFieldColors(),
+    autoFocus: Boolean = false,
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
     ConnectionFormField(
@@ -241,6 +244,7 @@ fun LuminaSearchField(
         showLabel = false,
         fieldModifier = fieldModifier,
         colors = colors,
+        autoFocus = autoFocus,
     )
 }
 
@@ -267,9 +271,21 @@ private inline fun FormFieldFrame(
     focusRequester: FocusRequester?,
     noinline supportingText: (@Composable () -> Unit)?,
     modifier: Modifier,
+    autoFocus: Boolean,
     field: @Composable (Modifier) -> Unit,
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
+    if (autoFocus) {
+        val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+        LaunchedEffect(Unit) {
+            // Type straight away with a keyboard; on touch screens wait for a tap so the
+            // on-screen keyboard doesn't cover the dialog before it's been read.
+            if (!com.lumina.ui.platform.prefersOnScreenKeyboard || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) {
+                withFrameNanos { }
+                runCatching { focus.requestFocus() }
+            }
+        }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (showLabel) {
             Text(

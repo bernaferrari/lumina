@@ -324,6 +324,7 @@ internal fun AddressBookEntryDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ConnectionFormField(
+                autoFocus = true,
                 value = hostId,
                 onValueChange = { if (hostIdEditable) hostId = it },
                 label = stringResource(Res.string.ab_device_id),

@@ -50,6 +50,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
         footer = {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectionFormField(
+                    autoFocus = true,
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.weight(1f),
