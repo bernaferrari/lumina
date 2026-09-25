@@ -365,6 +365,7 @@ fun SessionScreen(
 
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
+                        videoOnly = state.sunshineOnly,
                         fullScreen = state.companionMode,
                         hostName = sessionTitle,
                         favorites = state.companionFavorites,

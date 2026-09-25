@@ -188,14 +188,13 @@ private fun relayOnboardingHintLine(config: LuminaConfig): String {
     }
 }
 
-fun connectivityPathLabel(path: ConnectivityPath): String = when (path) {
-    ConnectivityPath.TAILSCALE -> "Private network"
-    ConnectivityPath.MDNS -> "Nearby"
-    ConnectivityPath.RELAY -> "Internet"
-    ConnectivityPath.WIREGUARD -> "Private network"
-    ConnectivityPath.PRECONNECT -> "Saved"
-    ConnectivityPath.MANUAL -> "Saved"
-    ConnectivityPath.DIRECT_P2P -> "Direct"
+/** How a session reaches its computer, in words people use; null when there's nothing worth saying. */
+fun connectivityPathLabel(path: ConnectivityPath): String? = when (path) {
+    ConnectivityPath.TAILSCALE -> "Over Tailscale"
+    ConnectivityPath.MDNS -> "On this network"
+    ConnectivityPath.RELAY -> "Over the internet"
+    ConnectivityPath.WIREGUARD -> "Over your private network"
+    ConnectivityPath.PRECONNECT, ConnectivityPath.MANUAL, ConnectivityPath.DIRECT_P2P -> null
 }
 
 fun friendlyPlatformLabel(platform: Platform): String = when (platform) {

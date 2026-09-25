@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.*
 import com.lumina.ui.components.OmarchyAlertDialog
@@ -152,6 +153,8 @@ internal fun CompanionLiveRemote(
     onEnableVideo: () -> Unit = onRetry,
     onTools: () -> Unit = {},
     onMenu: () -> Unit = {},
+    /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
+    videoOnly: Boolean = false,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -302,9 +305,12 @@ internal fun CompanionLiveRemote(
                                 }
                                 !paired -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
-                                    Text(stringResource(Res.string.ux_screen_setup), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        stringResource(Res.string.ux_screen_setup_body),
+                                        if (videoOnly) "Pair with Sunshine" else stringResource(Res.string.ux_screen_setup),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        if (videoOnly) "Once, so this device can see and control the screen." else stringResource(Res.string.ux_screen_setup_body),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
                                     )
@@ -478,8 +484,15 @@ internal fun CompanionLiveRemote(
             title = { Text(stringResource(Res.string.ux_screen_setup)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(Res.string.ux_screen_pair_body, host ?: "your computer"))
-                    pairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall) }
+                    if (pairingPin == null) {
+                        Text(stringResource(Res.string.ux_screen_pair_body, host ?: "your computer"))
+                    } else {
+                        // Say exactly where the PIN goes: Sunshine's own web page, on the other computer.
+                        Text("On ${host ?: "that computer"}, open Sunshine’s page and enter this PIN under PIN:")
+                        Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
+                        com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
+                        Text("Lumina continues by itself once the PIN is accepted.", style = MaterialTheme.typography.bodySmall)
+                    }
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             },

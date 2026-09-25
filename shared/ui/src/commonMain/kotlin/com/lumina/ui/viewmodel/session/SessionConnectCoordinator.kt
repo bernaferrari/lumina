@@ -21,7 +21,23 @@ class SessionConnectCoordinator(
     private val vncMachineStore: VncMachineStore,
     private val configRepository: ConfigRepository,
     private val credentialVault: CredentialVault,
+    private val hostRepository: com.lumina.domain.repository.HostRepository,
 ) {
+    /** Remember a computer found by its Sunshine server, under the name Sunshine reports. */
+    suspend fun saveSunshineHost(address: String, name: String) {
+        hostRepository.upsertHost(
+            com.lumina.domain.model.RemoteHost(
+                id = sunshineHostId(address),
+                displayName = name.ifBlank { address },
+                platform = com.lumina.domain.model.Platform.LINUX,
+                online = true,
+                address = address,
+                port = 47989,
+                path = com.lumina.domain.model.ConnectivityPath.PRECONNECT,
+            ),
+        )
+    }
+
     suspend fun resolveProfile(hostId: String): ConnectionProfile {
         vncMachineStore.profileForHostId(hostId)?.let { return withVaultSshCredential(it) }
         val saved = sessionRepository.getProfiles().find { it.hostId == hostId || it.id == hostId }
@@ -81,3 +97,10 @@ class SessionConnectCoordinator(
 
     suspend fun rdpPassword(hostId: String): String? = credentialVault.password(hostId)
 }
+
+/** Computers reached only through their Sunshine server are saved as `sunshine://ADDRESS`. */
+internal const val SUNSHINE_HOST_PREFIX = "sunshine://"
+
+internal fun sunshineHostId(address: String) = SUNSHINE_HOST_PREFIX + address.trim()
+
+internal fun sunshineAddressOf(hostId: String): String? = hostId.takeIf { it.startsWith(SUNSHINE_HOST_PREFIX) }?.removePrefix(SUNSHINE_HOST_PREFIX)

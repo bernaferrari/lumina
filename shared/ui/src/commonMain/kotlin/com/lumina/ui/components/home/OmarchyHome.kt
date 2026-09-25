@@ -198,9 +198,12 @@ private fun LuminaHostRow(
         lastSeen != null -> stringResource(Res.string.home_status_last_seen, localizedLastSeenLabel(lastSeen))
         else -> homeConnectionPathLabel(host)
     }
+    val sunshine = host.id.startsWith("sunshine://")
     ComputerConnectionRow(
         title = host.displayName,
-        subtitle = "${friendlyPlatformLabel(host.platform)} · $where",
+        // Sunshine alone doesn't tell us the operating system, so show the address instead.
+        subtitle = if (sunshine) "${host.address ?: host.id.removePrefix("sunshine://")} · $where" else "${friendlyPlatformLabel(host.platform)} · $where",
+        badge = if (sunshine) "Sunshine" else null,
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
         onConnect = onConnect,

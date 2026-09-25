@@ -53,6 +53,7 @@ class SessionConnectCoordinatorTest {
             vncMachineStore = VncMachineStore(sessionRepository, NoOpHostRepository()),
             configRepository = configRepository,
             credentialVault = vault,
+            hostRepository = NoOpHostRepository(),
         )
     }
 

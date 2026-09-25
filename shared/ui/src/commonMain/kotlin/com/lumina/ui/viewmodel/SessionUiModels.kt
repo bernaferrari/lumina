@@ -99,6 +99,8 @@ data class SessionUiState(
     val pendingPermissionRequest: PendingPermissionRequest? = null,
     /** True when this session was opened as the video-free desktop companion. */
     val companionMode: Boolean = false,
+    /** The computer is reached only through its Sunshine server: video and input, no desktop controls. */
+    val sunshineOnly: Boolean = false,
     val companionDeckVisible: Boolean = false,
     val companionFavorites: List<com.lumina.domain.model.CompanionFavorite> = emptyList(),
     val companionDeckLayout: CompanionDeckLayout = CompanionDeckLayout.AUTO,

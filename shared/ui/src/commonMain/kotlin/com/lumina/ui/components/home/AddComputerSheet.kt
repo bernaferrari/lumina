@@ -80,7 +80,9 @@ internal fun OmarchySetupSheet(
         else -> AddComputerPage.Choices
     }
     var page by rememberSaveable { mutableStateOf(startPage) }
-    val history = remember { mutableStateListOf<AddComputerPage>() }
+    // A page opened straight from home still has the choices behind it, so Back never
+    // jumps out of the dialog from a page the person didn't start on.
+    val history = remember { mutableStateListOf<AddComputerPage>().apply { if (startPage != AddComputerPage.Choices) add(AddComputerPage.Choices) } }
     fun go(to: AddComputerPage) {
         history.add(page)
         page = to

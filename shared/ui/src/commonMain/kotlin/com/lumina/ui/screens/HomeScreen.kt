@@ -87,7 +87,7 @@ fun HomeScreen(
     previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
-    val hasSearchableComputers = (state.hosts + state.savedHosts).distinctBy { it.id }.isNotEmpty() ||
+    val hasSearchableComputers = homeComputers(state).isNotEmpty() ||
         state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty()
     val hostReachability by viewModel.hostReachability.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
@@ -309,7 +309,7 @@ fun HomeScreen(
     }
 
     if (showComputerSearch) {
-        val entries = (state.hosts + state.savedHosts).distinctBy { it.id }.map { host ->
+        val entries = homeComputers(state).map { host ->
             ComputerSearchEntry(
                 "lumina:${host.id}",
                 host.displayName,
@@ -354,7 +354,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         OmarchyHome(
-                            hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
+                            hosts = homeComputers(state).sortedByDescending { it.online },
                             reachability = hostReachability,
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
@@ -451,4 +451,17 @@ fun HomeScreen(
             onDismiss = { showRecordings = false },
         )
     }
+}
+
+/**
+ * Lumina computers for the list. A VNC or RDP computer is saved as a machine and also as a
+ * host record; it's shown once, as its machine row.
+ */
+private fun homeComputers(state: com.lumina.ui.viewmodel.HomeState): List<com.lumina.domain.model.RemoteHost> {
+    val machineIds = state.vncMachines.map { it.hostEndpointId() }.toSet() + state.rdpMachines.map { it.hostEndpointId() }
+    val all = (state.hosts + state.savedHosts).distinctBy { it.id }.filterNot { it.id in machineIds }
+    // Sunshine-only and Lumina entries for the same address are one computer; keep the Lumina one,
+    // which also uses Sunshine for its picture.
+    val luminaAddresses = all.filterNot { it.id.startsWith("sunshine://") }.mapNotNull { it.address?.lowercase() }.toSet()
+    return all.filterNot { it.id.startsWith("sunshine://") && (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in luminaAddresses }
 }

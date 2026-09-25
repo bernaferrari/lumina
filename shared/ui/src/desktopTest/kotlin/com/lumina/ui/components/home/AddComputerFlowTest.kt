@@ -240,11 +240,14 @@ class AddComputerFlowTest {
         assertFalse(sheet.calls.contains("dismiss"))
     }
 
-    @Test fun directNearbyBackReturnsToHomeAndRootAddCanGoBack() {
+    @Test fun directPagesGoBackToTheChoicesAndRootAddCanClose() {
+        // Opened straight on a page (nearby, or back from the Windows PC form), Back lands on the
+        // Add computer choices instead of closing the dialog.
         Sheet(startWithNearby = true).use { sheet ->
             assertTrue(sheet.hasText("Find nearby computers"))
             sheet.back()
-            assertEquals(listOf("dismiss"), sheet.calls)
+            assertTrue(sheet.calls.isEmpty())
+            assertTrue(sheet.hasText("It isn’t set up yet"))
         }
         Sheet().use { sheet ->
             assertTrue(sheet.hasText("Add computer"))

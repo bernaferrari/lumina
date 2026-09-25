@@ -83,6 +83,8 @@ internal fun SessionControlDeck(
     onDiagnosticReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
+    /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
+    videoOnly: Boolean = false,
 ) {
     if (!visible) return
     LaunchedEffect(Unit) {
@@ -497,7 +499,7 @@ internal fun SessionControlDeck(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
-                        if (snapshot?.supported == true) {
+                        if (snapshot?.supported == true || (videoOnly && snapshot != null)) {
                             Row(Modifier.weight(1f).fillMaxWidth()) {
                                 if (showSidebar) {
                                     key("window-sidebar") {
@@ -528,9 +530,10 @@ internal fun SessionControlDeck(
                                         onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
                                         onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                         mode = pointerMode, fitRequest = fitRequest,
-                                        unavailableReason = controlsUnavailableReason,
+                                        unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
                                         onOverview = { if (wideWindows) sidebarShown = !sidebarShown else toolPage = "overview" },
-                                        hideWindowStrip = showSidebar,
+                                        hideWindowStrip = showSidebar || videoOnly,
+                                        videoOnly = videoOnly,
                                         onTools = { toolPage = "deck" },
                                         onMenu = { toolPage = "menu" },
                                         immersive = immersive,
