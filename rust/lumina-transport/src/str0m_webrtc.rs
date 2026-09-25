@@ -296,7 +296,15 @@ impl Str0mConnection {
     }
 
     /// Send an encoded video packet over the `lumina-video` data channel.
+    /// Oversized frames (large keyframes) are split into SCTP-sized chunks
+    /// the viewer reassembles (see [`crate::video_fragment`]).
     pub async fn send_video(&self, payload: &[u8]) -> Result<()> {
+        if crate::video_fragment::needs_fragmentation(payload.len()) {
+            for chunk in crate::video_fragment::fragment_frame(payload) {
+                self.send_kind(ChanKind::Video, &chunk).await?;
+            }
+            return Ok(());
+        }
         self.send_kind(ChanKind::Video, payload).await
     }
 

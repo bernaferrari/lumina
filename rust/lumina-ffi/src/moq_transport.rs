@@ -9,7 +9,9 @@ use lumina_core::capabilities::TransportKind;
 use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
-use lumina_crypto::{password_video_key, Decryptor};
+use lumina_crypto::{
+    password_video_key, salted_password_video_key, split_moq_salt_prefix, Decryptor,
+};
 use lumina_moq::{
     client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
     DEFAULT_RELAY_PORT,
@@ -78,7 +80,7 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
     // Shared in-flight gate (same flag `connect()` arms before delegating here)
     // so concurrent connects cannot race past the `connected` check.
     let guard = crate::session_api::begin_connect_for(session)?;
-    let (session_id, host_addr, cert_path, negotiated_caps) = {
+    let (session_id, host_addr, cert_path, negotiated_caps, moq_credential) = {
         let state = ENGINE.lock();
         state
             .with_session(&guard.session, |session| {
@@ -95,6 +97,7 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
                     host_addr,
                     session.cert_path.clone(),
                     session.negotiated_caps.clone(),
+                    session.viewer_credential.clone().unwrap_or_default(),
                 ))
             })
             .ok_or(LuminaFfiError::NotInitialized)??
@@ -109,7 +112,22 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
     let runtime =
         Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
 
-    let (packet_tx, packet_rx) = mpsc::channel::<VideoPacket>(32);
+    let (subscriber_tx, subscriber_rx) = mpsc::channel::<VideoPacket>(32);
+    // E2EE MoQ streams seal payloads under a per-publish-session key whose
+    // salt rides on every encrypted packet, so the Decryptor cannot exist
+    // before the first packet arrives. Insert a keying stage that owns the
+    // decryptor and forwards plaintext to the pumps.
+    let (packet_tx, packet_rx) = if moq_credential.is_empty() {
+        (subscriber_tx, subscriber_rx)
+    } else {
+        let (keyed_tx, keyed_rx) = mpsc::channel::<VideoPacket>(32);
+        runtime.spawn(run_moq_keying_stage(
+            subscriber_rx,
+            keyed_tx.clone(),
+            moq_credential,
+        ));
+        (keyed_tx, keyed_rx)
+    };
     let packet_rx = Arc::new(Mutex::new(packet_rx));
 
     let relay_url_spawn = relay_url.clone();
@@ -202,14 +220,10 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
                 displays
             };
             session.latency_ms = latency_ms;
-            let moq_credential = session.viewer_credential.clone().unwrap_or_default();
-            session.decryptor = if moq_credential.is_empty() {
-                None
-            } else {
-                Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(
-                    &moq_credential,
-                )))))
-            };
+            // No eager decryptor for MoQ: the AEAD key depends on the
+            // per-publish-session salt announced inside the packet stream,
+            // so the keying stage above owns decryption instead.
+            session.decryptor = None;
             session.moq_active = true;
             session
                 .install_transport(&guard.session, NativeTransportKind::Moq)
@@ -226,6 +240,97 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
         host_addr
     );
     Ok(())
+}
+
+/// Lazily-keyed MoQ AEAD state.
+///
+/// The publisher seals video under a per-publish-session key derived from the
+/// shared credential plus a random salt announced on every encrypted payload.
+/// The salt (hence the key) is unknown until the first packet arrives, so the
+/// [`Decryptor`] is constructed on demand:
+///
+/// * a payload carrying the salt marker keys (or re-keys, after a publisher
+///   restart) the session;
+/// * an unmarked payload comes from a legacy pre-salt publisher — fall back
+///   to the raw password key (logged once). A spurious marker match on a
+///   legacy record (≈2^-32 per packet) fails AEAD and drops only that packet.
+struct MoqKeying {
+    credential: Vec<u8>,
+    decryptor: Option<Decryptor>,
+    salt: Option<[u8; 32]>,
+    legacy_logged: bool,
+}
+
+impl MoqKeying {
+    fn new(credential: Vec<u8>) -> Self {
+        Self {
+            credential,
+            decryptor: None,
+            salt: None,
+            legacy_logged: false,
+        }
+    }
+
+    /// Decrypt one encrypted MoQ payload, deriving or rotating the key as the
+    /// announced salt demands. `None` means drop the packet.
+    fn decrypt(&mut self, payload: &[u8]) -> Option<Vec<u8>> {
+        let record = match split_moq_salt_prefix(payload) {
+            Some((salt, record)) => {
+                if self.salt.as_ref() != Some(salt) {
+                    // First sight of this session's salt — or a restarted
+                    // publisher announcing a fresh one: re-key first.
+                    self.salt = Some(*salt);
+                    self.decryptor = Some(Decryptor::new(&salted_password_video_key(
+                        &self.credential,
+                        salt,
+                    )));
+                }
+                record
+            }
+            None => {
+                if self.decryptor.is_none() {
+                    self.decryptor = Some(Decryptor::new(&password_video_key(&self.credential)));
+                    if !self.legacy_logged {
+                        self.legacy_logged = true;
+                        tracing::warn!(
+                            "MOQ publisher carries no session salt; using legacy password key"
+                        );
+                    }
+                }
+                payload
+            }
+        };
+        self.decryptor
+            .as_ref()?
+            .decrypt_packet_unchecked(record)
+            .ok()
+    }
+}
+
+/// Decryption seam between the MoQ subscriber and the packet pumps. Owns the
+/// [`MoqKeying`] state, clears the `encrypted` flag, and forwards plaintext
+/// packets in arrival order. Undecryptable packets are dropped; the pumps'
+/// keyframe gating recovers the stream at the next keyframe.
+async fn run_moq_keying_stage(
+    mut packet_rx: mpsc::Receiver<VideoPacket>,
+    keyed_tx: mpsc::Sender<VideoPacket>,
+    credential: Vec<u8>,
+) {
+    let mut keying = MoqKeying::new(credential);
+    while let Some(mut packet) = packet_rx.recv().await {
+        if packet.encrypted {
+            match keying.decrypt(&packet.payload) {
+                Some(plaintext) => {
+                    packet.payload = plaintext;
+                    packet.encrypted = false;
+                }
+                None => continue,
+            }
+        }
+        if keyed_tx.send(packet).await.is_err() {
+            break;
+        }
+    }
 }
 
 pub(crate) fn spawn_moq_encoded_packet_pump(
@@ -392,5 +497,76 @@ pub(crate) fn spawn_moq_frame_pump(
             latency_ms,
         );
         tracing::warn!("MOQ frame pump requires software-decode feature");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_crypto::{
+        encrypt_video_payload, moq_salt_prefix, random_session_salt, salted_password_video_key,
+        Encryptor,
+    };
+
+    fn seal(credential: &[u8], salt: Option<&[u8; 32]>, plaintext: &[u8]) -> Vec<u8> {
+        let key = match salt {
+            Some(salt) => salted_password_video_key(credential, salt),
+            None => password_video_key(credential),
+        };
+        let mut encryptor = Encryptor::new(&key);
+        let record = encrypt_video_payload(&mut encryptor, plaintext).unwrap();
+        match salt {
+            Some(salt) => {
+                let mut payload = moq_salt_prefix(salt).to_vec();
+                payload.extend_from_slice(&record);
+                payload
+            }
+            None => record,
+        }
+    }
+
+    #[test]
+    fn salted_payload_round_trips_through_keying() {
+        let credential = b"device-password".to_vec();
+        let salt = random_session_salt().unwrap();
+        let payload = seal(&credential, Some(&salt), b"keyframe-bytes");
+        let mut keying = MoqKeying::new(credential);
+        assert_eq!(keying.decrypt(&payload).unwrap(), b"keyframe-bytes");
+    }
+
+    #[test]
+    fn legacy_unsalted_payload_still_decrypts() {
+        let credential = b"device-password".to_vec();
+        let payload = seal(&credential, None, b"legacy-frame");
+        let mut keying = MoqKeying::new(credential);
+        assert_eq!(keying.decrypt(&payload).unwrap(), b"legacy-frame");
+    }
+
+    #[test]
+    fn publisher_restart_rekeys_on_new_salt() {
+        let credential = b"device-password".to_vec();
+        let salt_a = random_session_salt().unwrap();
+        let salt_b = random_session_salt().unwrap();
+        let mut keying = MoqKeying::new(credential.clone());
+
+        // Two publish sessions, same credential, identical plaintext: the
+        // wire payloads differ because the keys differ...
+        let from_a = seal(&credential, Some(&salt_a), b"same-frame");
+        let from_b = seal(&credential, Some(&salt_b), b"same-frame");
+        assert_ne!(from_a, from_b);
+        // ...and the keying stage decrypts both back-to-back by re-keying.
+        assert_eq!(keying.decrypt(&from_a).unwrap(), b"same-frame");
+        assert_eq!(keying.decrypt(&from_b).unwrap(), b"same-frame");
+    }
+
+    #[test]
+    fn wrong_credential_drops_packets() {
+        let payload = seal(
+            b"device-password",
+            Some(&random_session_salt().unwrap()),
+            b"x",
+        );
+        let mut keying = MoqKeying::new(b"not-the-password".to_vec());
+        assert!(keying.decrypt(&payload).is_none());
     }
 }

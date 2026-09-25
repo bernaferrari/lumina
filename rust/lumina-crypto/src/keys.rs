@@ -168,6 +168,74 @@ pub fn password_video_key(credential: &[u8]) -> [u8; 32] {
         .expect("fill into a 32-byte buffer cannot fail");
     key
 }
+
+/// HKDF context string binding the MoQ per-publish-session salt derivation.
+pub const MOQ_SESSION_SALT_CONTEXT: &[u8] = b"lumina-moq-session-v1";
+
+/// Wire marker prefixing every salted MoQ video payload: `LMS1` || salt(32).
+pub const MOQ_SALT_MARKER: &[u8; 4] = b"LMS1";
+
+/// Length of the salt prefix on a salted MoQ payload: marker (4) + salt (32).
+pub const MOQ_SALT_PREFIX_LEN: usize = MOQ_SALT_MARKER.len() + 32;
+
+/// Generate a fresh 32-byte per-publish-session salt (CSPRNG).
+pub fn random_session_salt() -> Result<[u8; 32]> {
+    let rng = SystemRandom::new();
+    let mut salt = [0u8; 32];
+    rng.fill(&mut salt)
+        .map_err(|_| LuminaError::Crypto("failed to generate session salt".into()))?;
+    Ok(salt)
+}
+
+/// Effective video key for one MoQ publish session: the password-derived key
+/// re-keyed through HKDF with a per-session random salt.
+///
+/// Rationale: [`password_video_key`] is deterministic in the credential, and
+/// the AEAD nonce is a monotonic counter that restarts at 0 with every
+/// publisher process. Without a per-session key, a restart would replay
+/// (key, nonce) pairs — catastrophic for ChaCha20-Poly1305 confidentiality.
+/// Deriving the key through a fresh random salt makes every publish session
+/// use a distinct key, so counter restarts can never repeat a (key, nonce)
+/// pair. Like the unsalted path, this provides no forward secrecy.
+pub fn salted_password_video_key(credential: &[u8], session_salt: &[u8; 32]) -> [u8; 32] {
+    let mut hkdf_salt = Vec::with_capacity(MOQ_SESSION_SALT_CONTEXT.len() + session_salt.len());
+    hkdf_salt.extend_from_slice(MOQ_SESSION_SALT_CONTEXT);
+    hkdf_salt.extend_from_slice(session_salt);
+    let prk =
+        ring::hkdf::Salt::new(HKDF_SHA256, &hkdf_salt).extract(&password_video_key(credential));
+    let mut key = [0u8; 32];
+    let okm = prk
+        .expand(&[LABEL_VIDEO_S2C], KeyMaterial(32))
+        .expect("HKDF expand of 32 bytes is always valid");
+    okm.fill(&mut key)
+        .expect("fill into a 32-byte buffer cannot fail");
+    key
+}
+
+/// Build the wire prefix announcing a publish session's salt.
+pub fn moq_salt_prefix(session_salt: &[u8; 32]) -> [u8; MOQ_SALT_PREFIX_LEN] {
+    let mut prefix = [0u8; MOQ_SALT_PREFIX_LEN];
+    prefix[..MOQ_SALT_MARKER.len()].copy_from_slice(MOQ_SALT_MARKER);
+    prefix[MOQ_SALT_MARKER.len()..].copy_from_slice(session_salt);
+    prefix
+}
+
+/// Split a salted MoQ payload into `(salt, AEAD record)`.
+///
+/// `None` means the payload carries no salt marker (a legacy publisher). A
+/// legacy record's leading nonce bytes match the marker with probability
+/// ~2^-32 per packet; a spurious match merely fails AEAD authentication and
+/// the packet is dropped.
+pub fn split_moq_salt_prefix(payload: &[u8]) -> Option<(&[u8; 32], &[u8])> {
+    if payload.len() <= MOQ_SALT_PREFIX_LEN || payload[..MOQ_SALT_MARKER.len()] != *MOQ_SALT_MARKER
+    {
+        return None;
+    }
+    let salt: &[u8; 32] = payload[MOQ_SALT_MARKER.len()..MOQ_SALT_PREFIX_LEN]
+        .try_into()
+        .expect("marker length checked above");
+    Some((salt, &payload[MOQ_SALT_PREFIX_LEN..]))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +319,66 @@ mod tests {
         let attacker =
             SessionSecret::derive(&host, &client.public_key, b"wrong", &transcript).unwrap();
         assert!(!attacker.verify_auth_proof(ROLE_CLIENT, &client_proof));
+    }
+
+    #[test]
+    fn salted_sessions_never_share_keys() {
+        let credential = b"device-password";
+        let salt_a = random_session_salt().unwrap();
+        let salt_b = random_session_salt().unwrap();
+        assert_ne!(salt_a, salt_b, "CSPRNG salts must not collide");
+
+        let key_a = salted_password_video_key(credential, &salt_a);
+        let key_b = salted_password_video_key(credential, &salt_b);
+        // Same credential, different session => different AEAD key: a
+        // restarted publisher never repeats a (key, nonce) pair.
+        assert_ne!(key_a, key_b);
+        // Deterministic within one session (subscriber derives the same key).
+        assert_eq!(key_a, salted_password_video_key(credential, &salt_a));
+        // Distinct from the legacy unsalted key and across credentials.
+        assert_ne!(key_a, password_video_key(credential));
+        assert_ne!(key_a, salted_password_video_key(b"other", &salt_a));
+    }
+
+    #[test]
+    fn salted_sessions_encrypt_identically_but_differ() {
+        use crate::cipher::Encryptor;
+
+        let credential = b"device-password";
+        let plaintext = b"identical keyframe payload".to_vec();
+        let mut session_a = Encryptor::new(&salted_password_video_key(
+            credential,
+            &random_session_salt().unwrap(),
+        ));
+        let mut session_b = Encryptor::new(&salted_password_video_key(
+            credential,
+            &random_session_salt().unwrap(),
+        ));
+        // Both sessions start their nonce counter at 0; only the per-session
+        // key differs, so the ciphertexts must differ.
+        assert_ne!(
+            session_a.encrypt(&plaintext).unwrap(),
+            session_b.encrypt(&plaintext).unwrap()
+        );
+    }
+
+    #[test]
+    fn moq_salt_prefix_round_trips() {
+        let salt = random_session_salt().unwrap();
+        let mut payload = moq_salt_prefix(&salt).to_vec();
+        payload.extend_from_slice(&[0xAB; 64]);
+        let (split_salt, record) = split_moq_salt_prefix(&payload).unwrap();
+        assert_eq!(split_salt, &salt);
+        assert_eq!(record, &payload[MOQ_SALT_PREFIX_LEN..]);
+    }
+
+    #[test]
+    fn legacy_records_carry_no_salt_prefix() {
+        // nonce(12) || ciphertext: must not parse as a salted payload.
+        let mut legacy = vec![0x11; 12];
+        legacy.extend_from_slice(&[0x22; 32]);
+        assert!(split_moq_salt_prefix(&legacy).is_none());
+        // Marker without a full salt + record is not a salted payload either.
+        assert!(split_moq_salt_prefix(&moq_salt_prefix(&[7; 32])).is_none());
     }
 }
