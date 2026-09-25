@@ -69,7 +69,6 @@ internal fun OmarchySetupSheet(
     relayEnabled: Boolean,
     startWithNearby: Boolean = false,
     startWithServices: Boolean = false,
-    startWithSetup: Boolean = false,
     nearbyHosts: List<RemoteHost> = emptyList(),
     discovering: Boolean = false,
     discoveryError: String? = null,
@@ -78,7 +77,6 @@ internal fun OmarchySetupSheet(
     val startPage = when {
         startWithNearby -> AddComputerPage.Nearby
         startWithServices -> AddComputerPage.Other
-        startWithSetup -> AddComputerPage.Setup
         else -> AddComputerPage.Choices
     }
     var page by rememberSaveable { mutableStateOf(startPage) }

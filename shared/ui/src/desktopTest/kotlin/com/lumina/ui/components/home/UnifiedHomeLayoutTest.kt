@@ -118,14 +118,13 @@ class UnifiedHomeLayoutTest {
         }
     }
 
-    @Test fun emptyHomeOffersOneActionAndASetupPathAtEveryWidth() {
+    @Test fun emptyHomeOffersOneActionAtEveryWidth() {
         for ((width, height) in sizes + (390 to 700)) {
             var added = 0
-            var setup = 0
             val scene = scene(width, height, theme = "omarchy:gruvbox", scale = if (height == 700) 1.6f else 1f) { desktopLayout ->
                 OmarchyHome(
                     hosts = emptyList(),
-                    onAdd = { added++ }, onSetup = { setup++ }, onConnect = {},
+                    onAdd = { added++ }, onConnect = {},
                     desktopLayout = desktopLayout,
                 )
             }
@@ -139,9 +138,8 @@ class UnifiedHomeLayoutTest {
                 assertTrue(add.boundsInRoot.bottom < height, "The first action stays visible")
                 assertTrue(kotlin.math.abs(add.boundsInRoot.center.x - width / 2f) < 2f, "The first action is centered")
                 scene.click("Add computer")
-                scene.click("Set up the other computer")
                 assertEquals(1, added)
-                assertEquals(1, setup)
+                assertFalse(scene.nodes().any { it.hasText("Set up the other computer") }, "Setup lives inside Add computer")
             } finally {
                 scene.close()
             }

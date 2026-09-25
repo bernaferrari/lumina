@@ -440,7 +440,7 @@
     <string name="ux_searching">Looking nearby…</string>
     <string name="ux_home_empty">Your computers will appear here</string>
     <string name="ux_home_empty_title">No computers yet.</string>
-    <string name="ux_home_empty_subtitle">Add a computer to use it from here.</string>
+    <string name="ux_home_empty_subtitle">Nearby, by address, or set one up.</string>
     <string name="ux_connection_issue">Couldn’t connect</string>
     <string name="ux_connection_help">Check that the computer is awake, sharing is on, and both devices can reach each other.</string>
     <string name="ux_try_again">Try again</string>
@@ -494,7 +494,6 @@
     <string name="ux_address_placeholder">192.168.1.5</string>
     <string name="ux_address_hint">Examples: desktop.local or 192.168.1.5:4433. For VNC or RDP, use More connection options.</string>
     <string name="ux_setup_help_action">Setup help</string>
-    <string name="ux_setup_other_computer">Set up the other computer</string>
     <string name="ux_address_help_action">I don’t know the computer’s address</string>
     <string name="ux_setup_start">Start with the computer you want to control. If someone else manages it, ask them to help with setup.</string>
     <string name="ux_setup_ready_title">Get the computer ready</string>
