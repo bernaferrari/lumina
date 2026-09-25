@@ -1,0 +1,134 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.ui.components.LuminaTooltip
+
+/**
+ * The host's workspaces as Omarchy's bar shows them: numbered squares, the active one filled
+ * with the accent, empty ones dimmed. Tapping one switches the remote desktop to it.
+ */
+@Composable
+internal fun CompanionWorkspaceStrip(
+    snapshot: DesktopCompanionSnapshot?,
+    enabled: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val workspaces = snapshot?.workspaces.orEmpty().filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
+    if (workspaces.isEmpty()) return
+    Row(
+        modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        workspaces.forEach { workspace ->
+            val name = workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
+            val label = "Workspace ${workspace.id}" + (name?.let { " · $it" } ?: "")
+            LuminaTooltip("$label · Ctrl+Alt+${workspace.id.takeIf { it <= 9 } ?: "←/→"}") {
+                WorkspaceCell(workspace.id, workspace.active, workspace.windows > 0, enabled, label) { onSelect(workspace.id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceCell(id: Int, active: Boolean, occupied: Boolean, enabled: Boolean, label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (active) colors.primary else colors.surfaceContainerHigh.copy(alpha = 0f), tween(160))
+    val ink by animateColorAsState(
+        when {
+            active -> colors.onPrimary
+            occupied -> colors.onSurface
+            else -> colors.onSurfaceVariant.copy(alpha = 0.6f)
+        },
+        tween(160),
+    )
+    val shape = RoundedCornerShape(3.dp)
+    Box(
+        Modifier.heightIn(min = 30.dp).widthIn(min = 30.dp).clip(shape).background(fill)
+            .border(1.dp, if (active) colors.primary else colors.outlineVariant.copy(alpha = if (occupied) 0.9f else 0.4f), shape)
+            .selectable(selected = active, enabled = enabled && !active, role = Role.Tab, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                stateDescription = if (active) "Current" else if (occupied) "Has windows" else "Empty"
+            }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(id.toString(), color = ink, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp))
+    }
+}
+
+/** The workspace [delta] steps from the active one, wrapping around, or null without workspaces. */
+internal fun adjacentWorkspace(snapshot: DesktopCompanionSnapshot?, delta: Int): Int? {
+    val ids = snapshot?.workspaces.orEmpty().map { it.id }.filter { it > 0 }.distinct().sorted()
+    if (ids.isEmpty()) return null
+    val current = snapshot?.workspaces?.firstOrNull { it.active }?.id
+    val index = ids.indexOf(current).takeIf { it >= 0 } ?: return ids.first()
+    return ids[(index + delta).mod(ids.size)]
+}
+
+/** What a deck keyboard shortcut asks for. Ctrl+Alt keeps them clear of the remote's own bindings. */
+internal sealed interface DeckShortcut {
+    data class Workspace(val id: Int) : DeckShortcut
+    data class StepWorkspace(val delta: Int) : DeckShortcut
+    data object Palette : DeckShortcut
+    data object Windows : DeckShortcut
+}
+
+internal fun deckShortcut(event: KeyEvent): DeckShortcut? {
+    if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed || !event.isAltPressed || event.isShiftPressed) return null
+    return when (event.key) {
+        Key.DirectionLeft -> DeckShortcut.StepWorkspace(-1)
+        Key.DirectionRight -> DeckShortcut.StepWorkspace(1)
+        Key.Spacebar -> DeckShortcut.Palette
+        Key.W -> DeckShortcut.Windows
+        Key.One -> DeckShortcut.Workspace(1)
+        Key.Two -> DeckShortcut.Workspace(2)
+        Key.Three -> DeckShortcut.Workspace(3)
+        Key.Four -> DeckShortcut.Workspace(4)
+        Key.Five -> DeckShortcut.Workspace(5)
+        Key.Six -> DeckShortcut.Workspace(6)
+        Key.Seven -> DeckShortcut.Workspace(7)
+        Key.Eight -> DeckShortcut.Workspace(8)
+        Key.Nine -> DeckShortcut.Workspace(9)
+        else -> null
+    }
+}

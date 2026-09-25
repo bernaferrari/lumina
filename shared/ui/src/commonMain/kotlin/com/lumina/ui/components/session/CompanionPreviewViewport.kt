@@ -96,7 +96,7 @@ internal fun CompanionPreviewViewport(
                             videoSize = videoSize,
                             transform = liveTransform,
                             onTransform = onLiveTransform,
-                            onInput = { sunshineController?.sendInput(it.toSunshineInput()) },
+                            onInput = { gesture -> gesture.toSunshineInput()?.let { sunshineController?.sendInput(it) } },
                         )
                     } else {
                         Modifier

@@ -125,10 +125,13 @@ internal fun SessionControlDeck(
         }
     }
     var immersive by rememberSaveable { mutableStateOf(false) }
-    var workspaceMenu by remember { mutableStateOf(false) }
+    var paletteOpen by remember { mutableStateOf(false) }
     val pages = rememberSaveableStateHolder()
     val theme = companionTheme(snapshot?.theme)
-    val scheme = fineControlColorScheme(theme)
+    // A theme Lumina ships keeps its full palette; others come from the host's three colours.
+    val scheme = remember(snapshot?.theme) {
+        snapshot?.theme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent)?.colorScheme() }
+    } ?: fineControlColorScheme(theme)
     val fg = scheme.onSurface
     val accent = scheme.primary
     val bg = scheme.background
@@ -141,9 +144,25 @@ internal fun SessionControlDeck(
         sunshineState.phase != com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live video is not streaming."
         else -> null
     }
+    fun goToWorkspace(id: Int) {
+        val current = snapshot ?: return
+        companionWorkspaceTargetAction(current, enabled, id)?.let { onInvokeAction(it.scopedTo(current)) }
+    }
     MaterialTheme(colorScheme = scheme, typography = fineControlTypography()) {
+        if (paletteOpen && snapshot != null) {
+            CompanionCommandPalette(snapshot, enabled, onInvoke = onInvokeAction, onDismiss = { paletteOpen = false })
+        }
         Surface(
-            modifier.onKeyEvent { event ->
+            // Deck shortcuts are read before the video's keyboard capture, so they never reach the remote.
+            modifier.onPreviewKeyEvent { event ->
+                when (val shortcut = deckShortcut(event)) {
+                    null -> false
+                    is DeckShortcut.Workspace -> { goToWorkspace(shortcut.id); true }
+                    is DeckShortcut.StepWorkspace -> { adjacentWorkspace(snapshot, shortcut.delta)?.let(::goToWorkspace); true }
+                    DeckShortcut.Palette -> { if (snapshot?.supported == true) paletteOpen = true; true }
+                    DeckShortcut.Windows -> { sidebarShown = !sidebarShown; if (!sidebarShown) toolPage = null; true }
+                }
+            }.onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     when {
                         toolPage != null -> {
@@ -175,48 +194,24 @@ internal fun SessionControlDeck(
                                 Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(Modifier.weight(1f)) {
-                                    OmarchyTextButton(
-                                        onClick = { workspaceMenu = true },
-                                        colors = ButtonDefaults.textButtonColors(contentColor = fg),
-                                        contentPadding = PaddingValues(horizontal = 10.dp),
-                                        modifier = Modifier.widthIn(max = 280.dp).heightIn(min = 56.dp),
-                                    ) {
-                                        // Hug the text so the chevron sits right after the workspace name.
-                                        Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.Start) {
-                                            Text(
-                                                hostName ?: "Computer",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            val active = snapshot?.workspaces?.firstOrNull { it.active }
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Box(Modifier.size(6.dp).background(accent))
-                                                Text(
-                                                    active?.let { "${it.id} · ${it.name.ifBlank { "Workspace" }}" } ?: "Desktop",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = fg.copy(alpha = .8f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, "Choose workspace", Modifier.padding(start = 6.dp).size(16.dp), tint = fg.copy(alpha = .7f))
-                                    }
-                                    OmarchyDropdownMenu(workspaceMenu, { workspaceMenu = false }) {
-                                        snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
-                                            DropdownMenuItem(
-                                                text = { Text("${workspace.id}  ${workspace.name.ifBlank { "Workspace" }}") },
-                                                enabled = enabled,
-                                                trailingIcon = { if (workspace.active) Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, null) },
-                                                onClick = {
-                                                    workspaceMenu = false
-                                                    onInvokeAction(
-                                                        DesktopCompanionAction("workspace", workspace.id.toString()).scopedTo(snapshot),
-                                                    )
-                                                },
-                                            )
+                                Row(
+                                    Modifier.weight(1f).padding(start = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Text(
+                                        hostName ?: "Computer",
+                                        Modifier.widthIn(max = 180.dp),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    CompanionWorkspaceStrip(snapshot, enabled, onSelect = ::goToWorkspace, modifier = Modifier.weight(1f, fill = false))
+                                }
+                                if (snapshot?.supported == true) {
+                                    com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
+                                        IconButton(onClick = { paletteOpen = true }) {
+                                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Search, "Search windows and actions", Modifier.size(20.dp), tint = fg)
                                         }
                                     }
                                 }

@@ -227,7 +227,15 @@ internal fun CompanionLiveRemote(
                         if (inputEnabled) {
                             Modifier.sunshineGestures(mode, viewport, videoSize, transform, {
                                 transform = it
-                            }, { controller?.sendInput(it.toSunshineInput()) })
+                            }, { gesture ->
+                                if (gesture is SunshineGestureEvent.WorkspaceSwipe) {
+                                    adjacentWorkspace(snapshot, gesture.direction)
+                                        ?.let { companionWorkspaceTargetAction(snapshot, enabled, it) }
+                                        ?.let { invoke(it.scopedTo(snapshot)) }
+                                } else {
+                                    gesture.toSunshineInput()?.let { controller?.sendInput(it) }
+                                }
+                            })
                         } else {
                             Modifier
                         },

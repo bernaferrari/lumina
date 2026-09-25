@@ -125,7 +125,7 @@ internal fun CompanionWindowPicker(
             IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
         }
         LuminaSearchField(
-            autoFocus = true,
+            autoFocus = !compact, // The docked sidebar must not take keys from the remote screen.
             query = query,
             onQueryChange = {
                 query = it
