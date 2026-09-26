@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.LuminaAddRdpMachineSheet
 import com.lumina.ui.components.LuminaAddVncMachineSheet
 import com.lumina.ui.components.LuminaExpressiveDialog
@@ -56,6 +57,7 @@ import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.homeComputers
+import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,6 +119,7 @@ fun HomeScreen(
     var showComputerSearch by rememberSaveable { mutableStateOf(false) }
     var startWithNearby by rememberSaveable { mutableStateOf(false) }
     var startWithServices by rememberSaveable { mutableStateOf(false) }
+    var startWithAddress by rememberSaveable { mutableStateOf(false) }
     // Edited and pending entities are kept as ids and re-resolved from state, so the
     // dialogs survive recomposition without saving the objects themselves.
     val editingVnc = editingVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
@@ -125,12 +128,20 @@ fun HomeScreen(
     val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
     val pendingDeleteHost = pendingDeleteHostId?.let { id -> computers.firstOrNull { it.id == id } }
 
-    fun openAddComputer(nearby: Boolean = false, services: Boolean = false) {
+    fun openAddComputer(nearby: Boolean = false, services: Boolean = false, address: Boolean = false) {
         viewModel.completeOnboarding()
         startWithNearby = nearby
         startWithServices = services
+        startWithAddress = address
         showOmarchySetup = true
     }
+
+    // A tailnet candidate is presence, not a Lumina endpoint: connecting to one
+    // offers explicit address entry instead of a session against a guessed port.
+    fun connectFromHome(host: RemoteHost, companionMode: Boolean = false) {
+        if (isTailnetCandidate(host)) openAddComputer(address = true) else viewModel.connectToHost(host.id, companionMode)
+    }
+
     val shareThisComputer = { if (!requestHostOnboarding()) showAndroidShareOnboarding = true }
 
     LaunchedEffect(homeResumeToken) {
@@ -270,6 +281,7 @@ fun HomeScreen(
         OmarchySetupSheet(
             startWithNearby = startWithNearby,
             startWithServices = startWithServices,
+            startWithAddress = startWithAddress,
             preview = state.pairingPreview,
             error = state.pairingError,
             busy = state.pairingBusy,
@@ -303,6 +315,7 @@ fun HomeScreen(
                 viewModel.completeOnboarding()
                 startWithNearby = false
                 startWithServices = false
+                startWithAddress = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
             },
@@ -310,6 +323,7 @@ fun HomeScreen(
                 viewModel.completeOnboarding()
                 startWithNearby = false
                 startWithServices = false
+                startWithAddress = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddVncMachineSheet()
@@ -318,6 +332,7 @@ fun HomeScreen(
                 viewModel.completeOnboarding()
                 startWithNearby = false
                 startWithServices = false
+                startWithAddress = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddRdpMachineSheet()
@@ -331,7 +346,7 @@ fun HomeScreen(
                 "lumina:${host.id}",
                 host.displayName,
                 host.computerSearchDetail(),
-                onConnect = { viewModel.connectToHost(host.id) },
+                onConnect = { connectFromHome(host) },
             )
         } + state.vncMachines.map { machine ->
             ComputerSearchEntry(
@@ -378,8 +393,8 @@ fun HomeScreen(
                             defaultTransport = state.settings.transportPreference,
                             onAdd = { openAddComputer() },
                             onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                            onConnect = { host -> viewModel.connectToHost(host.id) },
-                            onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
+                            onConnect = { host -> connectFromHome(host) },
+                            onOpenCompanion = { host -> connectFromHome(host, companionMode = true) },
                             onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
                             onRename = { host ->
                                 renameHostId = host.id

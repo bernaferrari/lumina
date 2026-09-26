@@ -410,7 +410,7 @@ fun LuminaSessionFloatingToolbar(
 /** "More": every session tool, grouped, in the shared dialog frame. Disconnect sits apart at the end. */
 @Composable
 private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: () -> Unit) {
-    val groups = actions.groupBy { it.group }.toSortedMap().toList()
+    val groups = actions.groupBy { it.group }.entries.sortedBy { it.key }.map { it.key to it.value }
     DialogHostConstraints { hostWidth, _ ->
         val twoColumns = hostWidth >= 760.dp
         LuminaConnectionDialog(title = "Session", onDismiss = onDismiss, maxPanelWidth = if (twoColumns) 720.dp else 440.dp) {

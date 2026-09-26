@@ -65,9 +65,17 @@ pub(crate) async fn handle_companion(
     // the client attached to the action, so an acknowledgment can be matched
     // to the exact submission that caused it.
     let operation_id = request.action.action_id.clone();
-    let mut response =
-        dispatch_companion(request, media, permissions, video_available, session_id, leases, replay_cache, input)
-            .await?;
+    let mut response = dispatch_companion(
+        request,
+        media,
+        permissions,
+        video_available,
+        session_id,
+        leases,
+        replay_cache,
+        input,
+    )
+    .await?;
     response.operation_id = operation_id;
     Some(response)
 }

@@ -920,6 +920,11 @@ RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer(RustBuffer 
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer_to(RustBuffer path, RustBuffer direction, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
+void uniffi_lumina_ffi_fn_func_vnc_stop_file_progress_pump(RustBuffer session_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
 int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull out_status
@@ -929,6 +934,12 @@ int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull o
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
 int8_t uniffi_lumina_ffi_fn_func_host_is_viewer_connected(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SELECTED_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SELECTED_DISPLAY
+uint32_t uniffi_lumina_ffi_fn_func_host_selected_display(RustCallStatus *_Nonnull out_status
 
 );
 #endif
@@ -1541,6 +1552,16 @@ void uniffi_lumina_ffi_fn_func_webrtc_start_encoded_frame_pump(uint64_t callback
 void uniffi_lumina_ffi_fn_func_webrtc_start_frame_pump(uint64_t frame_callback, uint64_t metrics_callback, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_STOP_CONTROL_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_STOP_CONTROL_PUMP
+void uniffi_lumina_ffi_fn_func_webrtc_stop_control_pump(RustBuffer session_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_STOP_ENCODED_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_STOP_ENCODED_FRAME_PUMP
+void uniffi_lumina_ffi_fn_func_webrtc_stop_encoded_frame_pump(RustBuffer session_id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUSTBUFFER_ALLOC
 RustBuffer ffi_lumina_ffi_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -2023,6 +2044,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_stop_file_progress_pump(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
 uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
@@ -2032,6 +2059,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
 uint16_t uniffi_lumina_ffi_checksum_func_host_is_viewer_connected(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SELECTED_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SELECTED_DISPLAY
+uint16_t uniffi_lumina_ffi_checksum_func_host_selected_display(void
 
 );
 #endif
@@ -2713,6 +2746,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_STOP_CONTROL_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_STOP_CONTROL_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_stop_control_pump(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_STOP_ENCODED_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_STOP_ENCODED_FRAME_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_stop_encoded_frame_pump(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_ACTIVATE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_ACTIVATE
 uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_activate(void
@@ -3073,3 +3118,4 @@ uint32_t ffi_lumina_ffi_uniffi_contract_version(void
 
 );
 #endif
+

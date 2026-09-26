@@ -23,7 +23,11 @@ anyhow = { workspace = true, optional = true }
 screencapturekit = { version = "11.0.0", optional = true }
 parking_lot = { version = "0.12", optional = true }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# `scrap`'s build script picks its Quartz backend from the *host* OS, so any
+# Apple-hosted cross build (iOS included) would emit macOS CoreGraphics display
+# calls that the iOS SDK cannot link. Host capture there is owned by the platform
+# sharing path, exactly like Android.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 scrap = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
