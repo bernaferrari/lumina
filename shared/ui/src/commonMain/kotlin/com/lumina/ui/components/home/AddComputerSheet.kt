@@ -71,6 +71,10 @@ internal fun OmarchySetupSheet(
     startWithNearby: Boolean = false,
     startWithServices: Boolean = false,
     startWithAddress: Boolean = false,
+    /** A tailnet candidate's known address: seeds the address page once, never auto-connects. */
+    initialAddress: String = "",
+    /** The candidate's known name, shown beside the prefill so the person sees which peer it came from. */
+    initialName: String = "",
     nearbyHosts: List<RemoteHost> = emptyList(),
     discovering: Boolean = false,
     discoveryError: String? = null,
@@ -99,7 +103,10 @@ internal fun OmarchySetupSheet(
         page = to
     }
     var pairingErrorDismissed by remember(error) { mutableStateOf(false) }
-    var address by rememberSaveable { mutableStateOf("") }
+    // Seeded once per prefill value: opening the sheet for a candidate fills
+    // the field, while recompositions of the same open sheet never reset what
+    // the person has typed (and a reopened sheet starts from its own prefill).
+    var address by rememberSaveable(initialAddress) { mutableStateOf(initialAddress) }
     var clipboardEmpty by remember { mutableStateOf(false) }
     fun submitAddress() {
         val value = address.trim()
@@ -251,6 +258,11 @@ internal fun OmarchySetupSheet(
                     busy = busy,
                     clipboardEmpty = clipboardEmpty,
                     onSubmit = ::submitAddress,
+                    prefillNote = when {
+                        initialAddress.isBlank() -> null
+                        initialName.isNotBlank() -> stringResource(Res.string.add_address_prefill_from, initialName)
+                        else -> stringResource(Res.string.add_address_prefill)
+                    },
                 )
                 AddComputerPage.Setup -> SetupOtherComputer()
                 AddComputerPage.Other -> {
@@ -328,11 +340,20 @@ private fun AddressOrInvitation(
     busy: Boolean,
     clipboardEmpty: Boolean,
     onSubmit: () -> Unit,
+    /** Where a prefilled address came from, so the prefill is legible and checkable. */
+    prefillNote: String? = null,
 ) {
     val focus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     LaunchedEffect(Unit) {
         if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) focus.requestFocus()
+    }
+    prefillNote?.let { note ->
+        Text(
+            note,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     LuminaDialogText(stringResource(Res.string.add_address_help))
     ConnectionFormField(

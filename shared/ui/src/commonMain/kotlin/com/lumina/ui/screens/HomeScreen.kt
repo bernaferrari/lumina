@@ -120,6 +120,10 @@ fun HomeScreen(
     var startWithNearby by rememberSaveable { mutableStateOf(false) }
     var startWithServices by rememberSaveable { mutableStateOf(false) }
     var startWithAddress by rememberSaveable { mutableStateOf(false) }
+    // The candidate prefill for the address page: set when a tailnet candidate
+    // row routes into explicit address entry, cleared with the other start flags.
+    var setupInitialAddress by rememberSaveable { mutableStateOf("") }
+    var setupInitialName by rememberSaveable { mutableStateOf("") }
     // Edited and pending entities are kept as ids and re-resolved from state, so the
     // dialogs survive recomposition without saving the objects themselves.
     val editingVnc = editingVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
@@ -128,18 +132,36 @@ fun HomeScreen(
     val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
     val pendingDeleteHost = pendingDeleteHostId?.let { id -> computers.firstOrNull { it.id == id } }
 
-    fun openAddComputer(nearby: Boolean = false, services: Boolean = false, address: Boolean = false) {
+    fun openAddComputer(
+        nearby: Boolean = false,
+        services: Boolean = false,
+        address: Boolean = false,
+        initialAddress: String = "",
+        initialName: String = "",
+    ) {
         viewModel.completeOnboarding()
         startWithNearby = nearby
         startWithServices = services
         startWithAddress = address
+        setupInitialAddress = initialAddress
+        setupInitialName = initialName
         showOmarchySetup = true
     }
 
     // A tailnet candidate is presence, not a Lumina endpoint: connecting to one
-    // offers explicit address entry instead of a session against a guessed port.
+    // offers explicit address entry instead of a session against a guessed port —
+    // but its known address and name seed the form, so the person confirms a
+    // filled-in address rather than retyping one. Still no auto-connect, no trust.
     fun connectFromHome(host: RemoteHost, companionMode: Boolean = false) {
-        if (isTailnetCandidate(host)) openAddComputer(address = true) else viewModel.connectToHost(host.id, companionMode)
+        if (isTailnetCandidate(host)) {
+            openAddComputer(
+                address = true,
+                initialAddress = host.address.orEmpty(),
+                initialName = host.displayName.takeIf { it.isNotBlank() } ?: "",
+            )
+        } else {
+            viewModel.connectToHost(host.id, companionMode)
+        }
     }
 
     val shareThisComputer = { if (!requestHostOnboarding()) showAndroidShareOnboarding = true }
@@ -283,6 +305,8 @@ fun HomeScreen(
             startWithServices = startWithServices,
             startWithAddress = startWithAddress,
             preview = state.pairingPreview,
+            initialAddress = setupInitialAddress,
+            initialName = setupInitialName,
             error = state.pairingError,
             busy = state.pairingBusy,
             relayEnabled = !state.relayUrl.isNullOrBlank(),
@@ -316,6 +340,8 @@ fun HomeScreen(
                 startWithNearby = false
                 startWithServices = false
                 startWithAddress = false
+                setupInitialAddress = ""
+                setupInitialName = ""
                 showOmarchySetup = false
                 viewModel.dismissPairing()
             },
@@ -324,6 +350,8 @@ fun HomeScreen(
                 startWithNearby = false
                 startWithServices = false
                 startWithAddress = false
+                setupInitialAddress = ""
+                setupInitialName = ""
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddVncMachineSheet()
@@ -333,6 +361,8 @@ fun HomeScreen(
                 startWithNearby = false
                 startWithServices = false
                 startWithAddress = false
+                setupInitialAddress = ""
+                setupInitialName = ""
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddRdpMachineSheet()

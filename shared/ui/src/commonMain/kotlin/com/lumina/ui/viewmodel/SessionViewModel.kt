@@ -48,6 +48,7 @@ import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamController
+import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
@@ -77,6 +78,7 @@ import com.lumina.ui.viewmodel.session.SessionTextSubmission
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
+import com.lumina.ui.viewmodel.session.VIDEO_STALL_WATCH_TICK_MS
 import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
 import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
@@ -87,6 +89,7 @@ import com.lumina.ui.viewmodel.session.literalTextLimitReason
 import com.lumina.ui.viewmodel.session.markTextSentUnacknowledged
 import com.lumina.ui.viewmodel.session.recordTextSubmission
 import com.lumina.ui.viewmodel.session.staleDestinationReason
+import com.lumina.ui.viewmodel.session.stallDecision
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
 import com.lumina.ui.viewmodel.session.textSubmissionCapacityReason
@@ -95,6 +98,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +115,7 @@ import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 @Factory
 class SessionViewModel(
@@ -231,6 +236,51 @@ class SessionViewModel(
     @Volatile
     private var lastFrameViewport: ViewportPreset? = null
 
+    /**
+     * Live video-stall side-channel, mirroring [frameFlow]: stall flips are
+     * low-frequency but must never queue behind Orbit intents, and the chrome
+     * that renders them must not wait on a [SessionUiState] reduce. True only
+     * while the connection itself is CONNECTED and a wanted video path
+     * (native stream, or an enabled live Sunshine stream) went quiet past
+     * [com.lumina.ui.viewmodel.session.VIDEO_STALL_THRESHOLD_MS] — a
+     * disconnect or error already has honest states of its own, so the only
+     * reason this channel can carry is "frames stopped while connected".
+     */
+    private val videoStalledSink = MutableStateFlow(false)
+    val videoStalled: StateFlow<Boolean> = videoStalledSink.asStateFlow()
+
+    /** Last decoded-frame arrival, monotonic ms; written from the engine observer threads. */
+    @Volatile
+    private var lastVideoFrameAtMs = 0L
+
+    /**
+     * Last metrics-tick arrival, monotonic ms. The metrics heartbeat is the
+     * secondary liveness signal for the native path (see
+     * [com.lumina.ui.viewmodel.session.stallDecision]).
+     */
+    @Volatile
+    private var lastVideoMetricsAtMs = 0L
+
+    /**
+     * Monotonic clock for the stall watcher, one origin for the VM's lifetime.
+     * A var so tests can drive it; production never replaces it.
+     */
+    private val videoStallClockOrigin = TimeSource.Monotonic.markNow()
+    internal var videoStallNowMs: () -> Long = { videoStallClockOrigin.elapsedNow().inWholeMilliseconds }
+
+    /**
+     * Clears the frame clock and stall flag. Used wherever a video path
+     * (re)starts ([armNow] = true — a wanted path that never produces a signal
+     * past the threshold is itself an interruption) and wherever the session
+     * tears a path down, so a stale stall never outlives its stream.
+     */
+    private fun resetVideoStallWatch(armNow: Boolean) {
+        val now = if (armNow) videoStallNowMs() else 0L
+        lastVideoFrameAtMs = now
+        lastVideoMetricsAtMs = now
+        videoStalledSink.value = false
+    }
+
     init {
         scope.launch {
             configRepository.observeConfig().collectLatest { config ->
@@ -303,6 +353,55 @@ class SessionViewModel(
         }
     }
 
+    /** Sunshine phases in which video was wanted and a stream is live or starting: only these can stall. */
+    private val sunshineVideoLivePhases =
+        setOf(
+            SunshineStreamPhase.WAITING_FOR_SURFACE,
+            SunshineStreamPhase.CONNECTING,
+            SunshineStreamPhase.STREAMING,
+        )
+
+    init {
+        scope.launch {
+            // The Sunshine controller's own state is the frame clock for its
+            // platform-decoded stream: a decoded-frames bump is a frame
+            // arrival, and a phase change restarts the clock (a fresh connect
+            // attempt is not a stall, no matter how long the previous one sat).
+            var lastPhase = sunshineStreamController.state.value.phase
+            var lastDecoded = -1L
+            sunshineStreamController.state.collect { stream ->
+                if (stream.decodedFrames != lastDecoded || stream.phase != lastPhase) {
+                    lastDecoded = stream.decodedFrames
+                    lastPhase = stream.phase
+                    lastVideoFrameAtMs = videoStallNowMs()
+                }
+            }
+        }
+        scope.launch {
+            // Stall watcher: one state read per tick, no Orbit traffic; only
+            // the boolean flip ever escapes. The plain reads of engine/
+            // companionSession are fine to glimpse one tick late — the
+            // watcher only arms on them, it never mutates.
+            while (true) {
+                delay(VIDEO_STALL_WATCH_TICK_MS)
+                val state = container.stateFlow.value
+                val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+                val nativeVideoWanted = connected && !companionSession && engine != null
+                val sunshineVideoWanted = connected &&
+                    state.sunshineVideoEnabled &&
+                    sunshineStreamController.state.value.phase in sunshineVideoLivePhases
+                val stalled = stallDecision(
+                    connected = connected,
+                    videoWanted = nativeVideoWanted || sunshineVideoWanted,
+                    lastFrameAtMs = lastVideoFrameAtMs,
+                    lastMetricsAtMs = lastVideoMetricsAtMs,
+                    nowMs = videoStallNowMs(),
+                )
+                if (videoStalledSink.value != stalled) videoStalledSink.value = stalled
+            }
+        }
+    }
+
     /** Config snapshot used by the in-flight auto-reconnect decision chain. */
     @Volatile
     private var lastAutoReconnectConfig: LuminaConfig? = null
@@ -347,6 +446,8 @@ class SessionViewModel(
             scope = scope,
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
+                // Metrics are the stall watcher's secondary liveness heartbeat.
+                lastVideoMetricsAtMs = videoStallNowMs()
                 adaptiveQuality?.updateMetrics(metrics)
                 metricsSink.value = metrics
                 // SessionUiState.metrics still feeds session diagnostics and the
@@ -360,6 +461,8 @@ class SessionViewModel(
                 }
             },
             onFrame = { frame, presets, resolved ->
+                // Every decoded frame refreshes the stall clock (primary liveness).
+                lastVideoFrameAtMs = videoStallNowMs()
                 sessionMedia.maybeRecordVideoFrame(frame)
                 // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
                 // and must not contend with input intents. Only RemoteDesktopCanvas observes
@@ -1104,6 +1207,10 @@ class SessionViewModel(
                         )
                     }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // Arm the stall clock from stream start: a wanted video path
+                    // that never produces a frame or metrics tick past the
+                    // threshold is itself an interruption.
+                    resetVideoStallWatch(armNow = true)
                     if (state.sunshineVideoEnabled && companionSession) sunshineOrchestrator.startStream(autoStart = true)
                     // The semantic deck is useful alongside video as well as in
                     // control-only mode; fetch its snapshot whenever the session
@@ -1328,6 +1435,8 @@ class SessionViewModel(
         clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
+        // The old stream's frame clock is meaningless for the attempt ahead.
+        resetVideoStallWatch(armNow = false)
         intent {
             reduce {
                 state.copy(
@@ -1398,6 +1507,7 @@ class SessionViewModel(
         clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
+        resetVideoStallWatch(armNow = false)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.DISCONNECTED,
@@ -1433,6 +1543,7 @@ class SessionViewModel(
             clearCollaboratorCursors()
             lastFramePresets = null
             lastFrameViewport = null
+            resetVideoStallWatch(armNow = false)
             interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
             sunshineOrchestrator.stopForDisconnect()
             autoReconnectJob?.cancel()

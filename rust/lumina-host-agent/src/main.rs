@@ -2326,6 +2326,22 @@ fn open_encoder(
 }
 
 #[cfg(test)]
+/// Test helper: an all-true host permission set for intersection tests.
+#[cfg(test)]
+fn sample_permissions() -> control::HostPermissions {
+    control::HostPermissions {
+        view: true,
+        input: true,
+        clipboard: true,
+        files: true,
+        app_launch: true,
+        theme: true,
+        system: true,
+        admin: true,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3047,24 +3063,9 @@ mod tests {
         // A scope cannot widen a host that kept the flag off, and a flag
         // cannot grant a scope the device was not paired with.
         let without_scope =
-            control::effective_permissions(&host, &vec!["view".to_owned()], &sample_permissions());
+            control::effective_permissions(&host, &["view".to_owned()], &sample_permissions());
         assert!(!without_scope.app_launch);
         assert!(!without_scope.theme);
         assert!(!without_scope.system);
-    }
-}
-
-/// Test helper: an all-true host permission set for intersection tests.
-#[cfg(test)]
-fn sample_permissions() -> control::HostPermissions {
-    control::HostPermissions {
-        view: true,
-        input: true,
-        clipboard: true,
-        files: true,
-        app_launch: true,
-        theme: true,
-        system: true,
-        admin: true,
     }
 }

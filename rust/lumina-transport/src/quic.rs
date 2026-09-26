@@ -537,13 +537,13 @@ async fn pick_outbound(
 /// control record. Implemented by the production send half and by test
 /// sinks (hanging, healthy, dead) so the lane guarantees are unit-testable
 /// without a QUIC stream.
-trait OutboundRecordSink {
+trait OutboundRecordSink: Send {
     fn write_record(&mut self, message: ControlMessage) -> impl Future<Output = Result<()>> + Send;
 }
 
 impl OutboundRecordSink for ControlSendHalf {
-    fn write_record(&mut self, message: ControlMessage) -> impl Future<Output = Result<()>> + Send {
-        async move { self.send_message(&message).await }
+    async fn write_record(&mut self, message: ControlMessage) -> Result<()> {
+        self.send_message(&message).await
     }
 }
 
@@ -964,11 +964,8 @@ mod outbound_tests {
     struct HangingSink;
 
     impl OutboundRecordSink for HangingSink {
-        fn write_record(
-            &mut self,
-            _message: ControlMessage,
-        ) -> impl Future<Output = Result<()>> + Send {
-            std::future::pending()
+        async fn write_record(&mut self, _message: ControlMessage) -> Result<()> {
+            std::future::pending().await
         }
     }
 
@@ -976,11 +973,8 @@ mod outbound_tests {
     struct HealthySink;
 
     impl OutboundRecordSink for HealthySink {
-        fn write_record(
-            &mut self,
-            _message: ControlMessage,
-        ) -> impl Future<Output = Result<()>> + Send {
-            async { Ok(()) }
+        async fn write_record(&mut self, _message: ControlMessage) -> Result<()> {
+            Ok(())
         }
     }
 
@@ -988,11 +982,8 @@ mod outbound_tests {
     struct DeadSink;
 
     impl OutboundRecordSink for DeadSink {
-        fn write_record(
-            &mut self,
-            _message: ControlMessage,
-        ) -> impl Future<Output = Result<()>> + Send {
-            async { Err(LuminaError::Transport("stream closed".into())) }
+        async fn write_record(&mut self, _message: ControlMessage) -> Result<()> {
+            Err(LuminaError::Transport("stream closed".into()))
         }
     }
 

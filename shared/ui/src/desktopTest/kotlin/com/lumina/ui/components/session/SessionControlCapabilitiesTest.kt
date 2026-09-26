@@ -116,11 +116,19 @@ class SessionControlCapabilitiesTest {
             identityAvailable: Boolean = true,
             phase: SunshineStreamPhase = SunshineStreamPhase.IDLE,
             error: String? = null,
-        ) = sunshineDeckSubstate(videoOnly, companionControls, videoEnabled, identityAvailable, phase, error)
+            videoStalled: Boolean = false,
+        ) = sunshineDeckSubstate(videoOnly, companionControls, videoEnabled, identityAvailable, phase, error, videoStalled)
 
-        // Streaming: connected, plainly said — and nothing else to explain.
+        // A live stall (frames stopped, connection still up) outranks "Connected".
+        assertEquals(
+            "Video interrupted",
+            substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
+        )
+        assertEquals(
+            "Desktop controls connected · Video interrupted",
+            substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
+        )
         assertEquals("Connected", substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
-        assertEquals("Connected", substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING))
         // Companion controls with the video off or failed: they stay connected.
         assertEquals(
             "Desktop controls connected · Video off",

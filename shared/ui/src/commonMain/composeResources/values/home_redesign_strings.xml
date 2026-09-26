@@ -22,6 +22,8 @@
     <string name="add_address_help">Type the computer’s address, or paste the invitation link from its sharing panel.</string>
     <string name="add_address_placeholder">studio.local or lumina://…</string>
     <string name="add_address_hint">Lumina uses port 4433 unless you add one, like studio.local:4433.</string>
+    <string name="add_address_prefill_from">From the tailnet peer “%1$s” — check the address before connecting.</string>
+    <string name="add_address_prefill">From a tailnet peer — check the address before connecting.</string>
     <string name="add_paste">Paste</string>
     <string name="add_setup_title">On the other computer</string>
     <string name="add_setup_step_title">Turn on sharing.</string>

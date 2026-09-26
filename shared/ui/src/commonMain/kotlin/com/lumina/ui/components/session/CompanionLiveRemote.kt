@@ -189,6 +189,12 @@ internal fun CompanionLiveRemote(
     onMenu: () -> Unit = {},
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
+    /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
+    videoStalled: Boolean = false,
+    /** Recovery for the stall card; null hides the affordance. */
+    onRetryVideo: (() -> Unit)? = null,
+    /** True when recovery requires a full session reconnect — the label must say so. */
+    retryVideoReconnectsSession: Boolean = false,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -303,7 +309,7 @@ internal fun CompanionLiveRemote(
                     }
                 }
                 videoSurface?.invoke()
-                if (!live && videoSurface == null) {
+                if (videoSurface == null && (!live || videoStalled)) {
                     Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
                         Column(
                             Modifier.fillMaxSize().padding(24.dp),
@@ -312,6 +318,26 @@ internal fun CompanionLiveRemote(
                         ) {
                             val failure = error ?: stream.error
                             when {
+                                videoStalled -> {
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
+                                    Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                                    Text(
+                                        if (retryVideoReconnectsSession) {
+                                            "The picture stopped updating. Controls still work; this reconnects the whole session."
+                                        } else {
+                                            "The picture stopped updating, but every control still works."
+                                        },
+                                        modifier = Modifier.widthIn(max = 300.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    onRetryVideo?.let { retry ->
+                                        OmarchyTextButton(onClick = retry) {
+                                            Text(if (retryVideoReconnectsSession) "Reconnect" else "Retry video")
+                                        }
+                                    }
+                                }
                                 !videoWanted -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
                                     Text("Video is off", style = MaterialTheme.typography.titleMedium)
