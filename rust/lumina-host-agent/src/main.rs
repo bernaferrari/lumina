@@ -74,6 +74,21 @@ const TRUST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// service as stopped with a reason (it keeps retrying regardless).
 const CAPTURE_FAILURE_REPORT_AT: u32 = 5;
 
+/// After how many consecutive encode failures the capture worker reports the
+/// video service as failed with a reason (it keeps retrying regardless).
+const ENCODE_FAILURE_REPORT_AT: u32 = 10;
+
+/// Minimum spacing between viewer-driven reconfiguration attempts once one
+/// has failed: the requested config keeps differing from the committed one,
+/// and reopening the pipeline + encoder every frame would burn a core.
+const RECONFIG_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// While the video service is failed and no viewer is subscribed, re-attempt
+/// the full pipeline open on this cadence so a recovered display or encoder
+/// brings video back without waiting for a new viewer to trip over the
+/// corpse. Bounded work: one attempt per interval, none once recovered.
+const RECOVERY_PROBE_INTERVAL: Duration = Duration::from_secs(5);
+
 /// Honest readiness of the shared capture/encode worker, published in the
 /// sharing state file (state.json).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +185,11 @@ impl SharingState {
         self.inner.video.lock().state != VideoServiceState::Failed
     }
 
+    /// Current video status snapshot (test- and rule-facing).
+    fn video(&self) -> VideoServiceStatus {
+        self.inner.video.lock().clone()
+    }
+
     /// True once the capture/encode worker has proven readiness (test-facing).
     #[cfg(test)]
     fn video_ready(&self) -> bool {
@@ -233,6 +253,22 @@ fn capture_open_failure_status(
     })
 }
 
+/// Readiness rule for the shared capture/encode worker: `ready` means
+/// encoded output was actually produced and delivered — never merely that
+/// the encoder opened. One delivered frame is the bound (the smallest count
+/// for which the claim is true); a frame that only fed the encoder's
+/// one-frame lookahead (zero packets) leaves the current status untouched.
+fn video_status_after_encode(
+    current: VideoServiceStatus,
+    delivered_packets: usize,
+) -> VideoServiceStatus {
+    if delivered_packets > 0 {
+        VideoServiceStatus::ready()
+    } else {
+        current
+    }
+}
+
 /// Map a capture worker termination to the published video status. The
 /// encode loop never returns normally, so any exit — clean return, startup
 /// error, or panic caught at the thread boundary — means video is down
@@ -279,6 +315,81 @@ fn static_capture_action(
     } else {
         StaticCaptureAction::Skip
     }
+}
+
+/// The capture/encoder configuration the capture/encode loop is currently
+/// committed to. A viewer-driven reconfiguration swaps this **atomically**:
+/// the replacement pipeline and encoder are both opened first, and all
+/// fields (plus the objects they describe) switch together or not at all.
+/// On a failed reopen the struct keeps describing the OLD pipeline, so the
+/// published config never lies about what is streaming, and the still-pending
+/// request retries on the [`RECONFIG_RETRY_INTERVAL`] cadence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActivePipeline {
+    display: usize,
+    max_width: u32,
+    max_height: u32,
+    bitrate_kbps: u32,
+    fps: u32,
+    matrix: lumina_encode::yuv::ColorMatrix,
+}
+
+impl ActivePipeline {
+    fn differs_from(
+        &self,
+        display: usize,
+        max_width: u32,
+        max_height: u32,
+        bitrate_kbps: u32,
+        fps: u32,
+        matrix: lumina_encode::yuv::ColorMatrix,
+    ) -> bool {
+        self.display != display
+            || self.max_width != max_width
+            || self.max_height != max_height
+            || self.bitrate_kbps != bitrate_kbps
+            || self.fps != fps
+            || self.matrix != matrix
+    }
+}
+
+/// Pure reconfiguration decision: which config is committed after a
+/// reconfiguration attempt. A successful replacement open commits the
+/// requested config; a failed one keeps the previous config (and with it the
+/// previous encoder — the two are only ever swapped together).
+fn reconfig_decision(
+    requested: &ActivePipeline,
+    active: &ActivePipeline,
+    opened: bool,
+) -> ActivePipeline {
+    if opened {
+        *requested
+    } else {
+        *active
+    }
+}
+
+/// Consecutive-encode-failure threshold crossing, mirroring
+/// [`capture_open_failure_status`]: below the threshold the worker keeps
+/// trying silently; at it the video service is reported failed with the
+/// underlying error.
+fn encode_failure_status(encode_failures: u32, error: &str) -> Option<VideoServiceStatus> {
+    (encode_failures >= ENCODE_FAILURE_REPORT_AT)
+        .then(|| VideoServiceStatus::failed(format!("video encode failed repeatedly ({error})")))
+}
+
+/// A pending viewer-driven reconfiguration is retried at most once per
+/// [`RECONFIG_RETRY_INTERVAL`], and only while the request still differs
+/// from the committed config.
+fn reconfig_retry_due(config_differs: bool, since_last_attempt: Duration) -> bool {
+    config_differs && since_last_attempt >= RECONFIG_RETRY_INTERVAL
+}
+
+/// While the worker is failed, the idle loop (zero video subscribers)
+/// re-attempts the full pipeline open once per [`RECOVERY_PROBE_INTERVAL`].
+/// A healthy or initializing worker never probes.
+fn recovery_probe_due(video_failed: bool, since_last_probe: Duration) -> bool {
+    video_failed && since_last_probe >= RECOVERY_PROBE_INTERVAL
 }
 
 /// Monotonic counter for direct-QUIC session ids used in audit records.
@@ -1125,6 +1236,19 @@ async fn main() -> anyhow::Result<()> {
         // Honest capability advertising: video is offered while the worker is
         // initializing or ready, and withheld once it has failed so control
         // remains available without pretending to stream.
+        //
+        // Residual (documented rather than half-wired): this is an
+        // admission-time snapshot. A session admitted while video was
+        // initializing/ready does NOT observe a later Failed transition —
+        // its video stream simply stops producing frames while control (and
+        // the companion protocol) keep working until the worker recovers
+        // (see the recovery probe in `run_capture_encode_loop`) or the
+        // session ends. Wiring live health into sessions would mean either
+        // closing the connection on Failed — which contradicts the
+        // control-only-keeps-working failure design — or defining
+        // per-session media degradation semantics in the companion protocol;
+        // both are deliberate product decisions, not mechanical ones. New
+        // sessions re-evaluate this flag at their own admission.
         let video_available = !args.companion_only && sharing_state.video_offered();
         direct_sessions.spawn(async move {
         let _slot = slot;
@@ -1604,26 +1728,28 @@ fn run_capture_encode_loop(
 ) -> Result<(), String> {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
-    let mut active_display = display_index.load(Ordering::SeqCst);
-    let mut active_max_width = max_width;
-    let mut active_max_height = max_height;
-    let mut active_bitrate = bitrate_kbps;
-    let mut active_fps = fps;
-    let mut active_matrix = color_matrix;
+    let mut active = ActivePipeline {
+        display: display_index.load(Ordering::SeqCst),
+        max_width,
+        max_height,
+        bitrate_kbps,
+        fps,
+        matrix: color_matrix,
+    };
     let mut capture = open_capture_pipeline(
-        active_display,
-        active_fps,
+        active.display,
+        active.fps,
         source,
         camera_index,
         &sharing_state,
     );
     let mut encoder = match open_encoder(
         video_codec,
-        active_fps,
-        active_bitrate,
-        active_max_width,
-        active_max_height,
-        active_matrix,
+        active.fps,
+        active.bitrate_kbps,
+        active.max_width,
+        active.max_height,
+        active.matrix,
         speed_preset,
     ) {
         Ok(encoder) => encoder,
@@ -1637,8 +1763,12 @@ fn run_capture_encode_loop(
             ));
         }
     };
-    // Capture pipeline and encoder are open: video is truthfully ready.
-    sharing_state.set_video(VideoServiceStatus::ready());
+    // Capture pipeline and encoder are open, but readiness is only claimed
+    // once encoded output has actually been produced (see the ready rule at
+    // the encode step below). Publishing `initializing` also clears any
+    // failed status left over from the bounded startup retry loop above.
+    let mut video_failed = false;
+    sharing_state.set_video(VideoServiceStatus::initializing());
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
     let mut next_frame = Instant::now();
@@ -1655,6 +1785,13 @@ fn run_capture_encode_loop(
     let mut open_failures = 0u32;
     // Consecutive capture_frame failures; same reporting threshold.
     let mut frame_failures = 0u32;
+    // Consecutive encode failures; reported as a failed video service past
+    // ENCODE_FAILURE_REPORT_AT while the worker keeps retrying.
+    let mut encode_failures = 0u32;
+    // Pacing timestamps for the bounded reconfiguration and recovery-probe
+    // retry loops below.
+    let mut last_reconfig_attempt = Instant::now();
+    let mut last_recovery_probe = Instant::now();
 
     loop {
         if packet_tx.receiver_count() == 0 {
@@ -1662,57 +1799,149 @@ fn run_capture_encode_loop(
             // Keep the worker alive for a later connection, without capturing.
             force_keyframe = true;
             next_frame = Instant::now();
+            if recovery_probe_due(video_failed, last_recovery_probe.elapsed()) {
+                last_recovery_probe = Instant::now();
+                // Bounded recovery probe: a failed pipeline with no viewers
+                // must still heal itself (reattached display, freed encoder
+                // resources) instead of sleeping until the next viewer trips
+                // over the corpse. One full open attempt per interval, none
+                // once recovered.
+                let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
+                    stream_config.snapshot();
+                let requested_display = display_index.load(Ordering::SeqCst);
+                let probe = try_open_capture_pipeline(requested_display, fps, source, camera_index)
+                    .and_then(|pipeline| {
+                        open_encoder(
+                            video_codec,
+                            fps,
+                            bitrate_kbps,
+                            max_width,
+                            max_height,
+                            color_matrix,
+                            speed_preset,
+                        )
+                        .map(|encoder| (pipeline, encoder))
+                        .map_err(|error| error.to_string())
+                    });
+                match probe {
+                    Ok((pipeline, new_encoder)) => {
+                        capture = pipeline;
+                        encoder = new_encoder;
+                        active = ActivePipeline {
+                            display: requested_display,
+                            max_width,
+                            max_height,
+                            bitrate_kbps,
+                            fps,
+                            matrix: color_matrix,
+                        };
+                        frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+                        next_frame = Instant::now();
+                        previous = None;
+                        differ.reset();
+                        force_keyframe = true;
+                        open_failures = 0;
+                        frame_failures = 0;
+                        encode_failures = 0;
+                        video_failed = false;
+                        // Not `ready`: with no subscriber nothing has been
+                        // encoded yet. The first viewer's first frame will
+                        // prove the reopened pipeline end to end.
+                        sharing_state.set_video(VideoServiceStatus::initializing());
+                        info!(
+                            "recovery probe reopened the video pipeline (display {requested_display})"
+                        );
+                    }
+                    Err(error) => {
+                        debug!(
+                            "recovery probe still failing (display {requested_display}: {error}); \
+                             next attempt in {:?}",
+                            RECOVERY_PROBE_INTERVAL
+                        );
+                    }
+                }
+            }
             thread::sleep(Duration::from_millis(100));
             continue;
         }
         force_keyframe |= stream_config.take_keyframe_request();
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
         let requested_display = display_index.load(Ordering::SeqCst);
-        if requested_display != active_display
-            || max_width != active_max_width
-            || max_height != active_max_height
-            || bitrate_kbps != active_bitrate
-            || fps != active_fps
-            || color_matrix != active_matrix
-        {
+        let reconfig_requested = active.differs_from(
+            requested_display,
+            max_width,
+            max_height,
+            bitrate_kbps,
+            fps,
+            color_matrix,
+        );
+        if reconfig_retry_due(reconfig_requested, last_reconfig_attempt.elapsed()) {
+            last_reconfig_attempt = Instant::now();
             let target_display = requested_display;
+            // Transactional reconfiguration: build BOTH replacements before
+            // committing either. On any failure the previously committed
+            // pipeline, encoder and config survive together — the published
+            // config keeps describing the running encoder — and the pending
+            // request retries on the paced cadence above. (frame_interval
+            // only moves on a successful commit: it must pace the pipeline
+            // that is actually running.)
             match try_open_capture_pipeline(target_display, fps, source, camera_index) {
                 Ok(pipeline) => {
-                    capture = pipeline;
-                    active_display = target_display;
-                    active_max_width = max_width;
-                    active_max_height = max_height;
-                    active_bitrate = bitrate_kbps;
-                    active_fps = fps;
-                    active_matrix = color_matrix;
-                    open_failures = 0;
                     match open_encoder(
                         video_codec,
-                        active_fps,
-                        active_bitrate,
-                        active_max_width,
-                        active_max_height,
-                        active_matrix,
+                        fps,
+                        bitrate_kbps,
+                        max_width,
+                        max_height,
+                        color_matrix,
                         speed_preset,
                     ) {
                         Ok(new_encoder) => {
+                            let requested = ActivePipeline {
+                                display: target_display,
+                                max_width,
+                                max_height,
+                                bitrate_kbps,
+                                fps,
+                                matrix: color_matrix,
+                            };
+                            active = reconfig_decision(&requested, &active, true);
+                            capture = pipeline;
                             encoder = new_encoder;
+                            frame_interval =
+                                Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+                            next_frame = Instant::now();
                             previous = None;
                             differ.reset();
                             force_keyframe = true;
+                            open_failures = 0;
+                            encode_failures = 0;
+                            video_failed = false;
+                            // The new pipeline is unproven until it encodes.
+                            sharing_state.set_video(VideoServiceStatus::initializing());
                             info!(
-                                "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
-                                active_bitrate, active_fps, active_matrix
+                                "stream config updated — display={} {}x{} {}kbps {}fps {:?}",
+                                active.display,
+                                active.max_width,
+                                active.max_height,
+                                active.bitrate_kbps,
+                                active.fps,
+                                active.matrix
                             );
                         }
                         Err(error) => {
-                            // Do not kill the capture thread on viewer-driven reconfig.
-                            // Keep streaming with the previous encoder until a reopen succeeds.
+                            // Encoder open failed: keep BOTH the previous
+                            // encoder and the committed config (they still
+                            // describe each other). The freshly opened
+                            // pipeline is dropped — committing it alone
+                            // would leave the loop capturing a display its
+                            // encoder was never reconfigured for. The still-
+                            // pending request retries on the paced cadence.
                             warn!(
-                                "encoder reopen failed ({error}); keeping previous encoder \
-                                 (display={active_display} {active_max_width}x{active_max_height})"
+                                "encoder reopen failed ({error}); keeping previous capture \
+                                 pipeline, encoder and config (display={} {}x{})",
+                                active.display, active.max_width, active.max_height
                             );
-                            force_keyframe = true;
                         }
                     }
                 }
@@ -1732,6 +1961,7 @@ fn run_capture_encode_loop(
                         // retrying the requested output identity and report
                         // the stopped state with its reason. Re-targeting
                         // happens only through an explicit viewer selection.
+                        video_failed = true;
                         sharing_state.set_video(status);
                     }
                     // Keep serving the previous pipeline until a reopen succeeds.
@@ -1740,28 +1970,28 @@ fn run_capture_encode_loop(
                 }
             }
         }
-        // The static-frame skip paths below pace off `frame_interval`; keep it
-        // in sync with viewer-driven fps changes even when the pipeline is not
-        // reopened (its internal target_fps only masks the change for real
-        // frames).
-        if fps != active_fps {
-            frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
-            next_frame = Instant::now();
-        }
 
         let mut raw_frame = match capture.capture_frame() {
             Ok(frame) => {
-                frame_failures = 0;
-                // Frames flow again (or never stopped): recover readiness.
-                sharing_state.set_video(VideoServiceStatus::ready());
+                if frame_failures > 0 {
+                    // Frames flow again after a reported outage: force a
+                    // keyframe so the recovered frame is actually encoded
+                    // and readiness re-proven (see the ready rule at the
+                    // encode step) instead of staying `failed` on a desktop
+                    // that happens to be identical to the pre-outage one.
+                    force_keyframe = true;
+                    frame_failures = 0;
+                }
                 frame
             }
             Err(error) => {
                 frame_failures = frame_failures.saturating_add(1);
                 warn!("screen frame unavailable ({error}); retrying in 1s");
                 if frame_failures >= CAPTURE_FAILURE_REPORT_AT {
+                    video_failed = true;
                     sharing_state.set_video(VideoServiceStatus::failed(format!(
-                        "screen frame unavailable (display {active_display}: {error})"
+                        "screen frame unavailable (display {}: {error})",
+                        active.display
                     )));
                 }
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
@@ -1769,30 +1999,31 @@ fn run_capture_encode_loop(
             }
         };
         if let Some(recovered_display) = capture.active_display_index() {
-            if recovered_display != active_display {
+            if recovered_display != active.display {
                 info!(
-                    "capture output re-enumerated: display {active_display} -> {recovered_display}"
+                    "capture output re-enumerated: display {} -> {recovered_display}",
+                    active.display
                 );
-                active_display = recovered_display;
+                active.display = recovered_display;
                 display_index.store(recovered_display, Ordering::SeqCst);
                 previous = None;
                 differ.reset();
                 force_keyframe = true;
             }
         }
-        let zero_copy = raw_frame.prefers_zero_copy_encode(active_max_width, active_max_height);
+        let zero_copy = raw_frame.prefers_zero_copy_encode(active.max_width, active.max_height);
         if !zero_copy {
             raw_frame.ensure_cpu_pixels();
-            if let Some(ref mut prev) = previous {
+            if let Some(prev) = &mut previous {
                 prev.ensure_cpu_pixels();
             }
         }
-        let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height)
+        let Ok(mut frame) = downscale_for_encode(raw_frame, active.max_width, active.max_height)
         else {
             continue;
         };
         if source == Source::Screen {
-            output_mapping::publish_capture_frame(active_display, frame.width, frame.height);
+            output_mapping::publish_capture_frame(active.display, frame.width, frame.height);
         }
 
         if crate::curtain::is_curtain_enabled() {
@@ -1800,8 +2031,9 @@ fn run_capture_encode_loop(
         }
 
         // --- Tile-based frame differencing (static-desktop skip) -------------
-        // The FrameDiffer hashes the frame into 32×32 tiles and reports only
-        // the tiles that changed since the last capture. A fully static desktop
+        // The FrameDiffer compares the frame into 32×32 tiles by exact byte
+        // equality and reports only the tiles that changed since the last
+        // capture. A fully static desktop
         // yields zero dirty regions → we skip the encode entirely (no YUV
         // conversion, no encoder work, no packet allocation). On a differ error
         // we fall back to "everything dirty" so the frame is still encoded.
@@ -1870,13 +2102,24 @@ fn run_capture_encode_loop(
             encoder.encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
         };
         if let Err(error) = encode_result {
-            warn!("video encode failed: {error}");
+            encode_failures = encode_failures.saturating_add(1);
+            warn!("video encode failed ({error}); attempt {encode_failures}");
+            // A post-ready encoder that keeps failing must not stay Ready
+            // forever: past the bounded streak the service is reported
+            // failed with its reason while the worker keeps retrying.
+            if let Some(status) = encode_failure_status(encode_failures, &error.to_string()) {
+                video_failed = true;
+                sharing_state.set_video(status);
+            }
             packet_buf.clear();
             *packet_pool.lock() = packet_buf;
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
         }
+        // The encode call itself succeeded (even if the one-frame lookahead
+        // has not released its packet yet): the failure streak resets.
+        encode_failures = 0;
         let encode_us = encode_started.elapsed().as_micros() as u64;
         lumina_core::pipeline_latency::record_sample(
             lumina_core::pipeline_latency::PipelineSample {
@@ -1896,11 +2139,21 @@ fn run_capture_encode_loop(
         for encoded in &mut packet_buf {
             encoded.timestamp_us = frame_timestamp_us;
         }
+        let delivered = packet_buf.len();
         for encoded in packet_buf.drain(..) {
             // The final viewer may leave between receiver_count and send.
             // The next loop iteration will idle until another viewer arrives.
             let _ = packet_tx.send(encoded);
         }
+        // Readiness rule (see `video_status_after_encode`): `ready` means
+        // encoded output was actually produced and delivered — never merely
+        // that the encoder opened. One delivered frame also re-proves the
+        // pipeline after any recovered failure. set_video is change-gated,
+        // so the steady state writes nothing.
+        if delivered > 0 {
+            video_failed = false;
+        }
+        sharing_state.set_video(video_status_after_encode(sharing_state.video(), delivered));
         *packet_pool.lock() = packet_buf;
 
         next_frame += frame_interval;
@@ -2208,6 +2461,132 @@ mod tests {
         assert_eq!(
             static_capture_action(false, false, PendingOutput::Held),
             StaticCaptureAction::Encode
+        );
+    }
+
+    #[test]
+    fn encode_failures_report_failed_state_past_threshold() {
+        // Below the threshold the worker keeps retrying silently.
+        for failures in 0..ENCODE_FAILURE_REPORT_AT {
+            assert_eq!(encode_failure_status(failures, "boom"), None);
+        }
+        // At and past the threshold the video service is failed with the reason.
+        let status = encode_failure_status(ENCODE_FAILURE_REPORT_AT, "boom").expect("status");
+        assert_eq!(status.state, VideoServiceState::Failed);
+        let reason = status.reason.expect("reason");
+        assert!(
+            reason.contains("video encode failed repeatedly"),
+            "{reason}"
+        );
+        assert!(reason.contains("boom"), "{reason}");
+        let later =
+            encode_failure_status(ENCODE_FAILURE_REPORT_AT + 5, "still boom").expect("status");
+        assert_eq!(later.state, VideoServiceState::Failed);
+    }
+
+    fn sample_pipeline(display: usize) -> ActivePipeline {
+        ActivePipeline {
+            display,
+            max_width: 1920,
+            max_height: 1080,
+            bitrate_kbps: 12_000,
+            fps: 30,
+            matrix: lumina_encode::yuv::ColorMatrix::Bt709,
+        }
+    }
+
+    #[test]
+    fn failed_reconfig_preserves_previous_encoder_and_config() {
+        // A failed replacement open must keep the committed config — and
+        // with it the previous encoder, since the two only ever swap
+        // together — so the published state never describes a pipeline that
+        // is not the one running.
+        let active = sample_pipeline(0);
+        let requested = sample_pipeline(2);
+        assert_ne!(active, requested);
+        assert_eq!(
+            reconfig_decision(&requested, &active, false),
+            active,
+            "failed reopen must preserve BOTH previous encoder and config"
+        );
+        assert_eq!(
+            reconfig_decision(&requested, &active, true),
+            requested,
+            "successful reopen commits the requested config"
+        );
+        // The pending request keeps differing from the committed config,
+        // which is exactly what drives the paced retry.
+        assert!(active.differs_from(
+            requested.display,
+            requested.max_width,
+            requested.max_height,
+            requested.bitrate_kbps,
+            requested.fps,
+            requested.matrix
+        ));
+        assert!(!active.differs_from(
+            active.display,
+            active.max_width,
+            active.max_height,
+            active.bitrate_kbps,
+            active.fps,
+            active.matrix
+        ));
+    }
+
+    #[test]
+    fn reconfig_retry_is_paced_only_while_config_differs() {
+        assert!(
+            !reconfig_retry_due(false, RECONFIG_RETRY_INTERVAL * 10),
+            "no request pending → no retry"
+        );
+        assert!(
+            !reconfig_retry_due(true, RECONFIG_RETRY_INTERVAL - Duration::from_millis(1)),
+            "backoff not elapsed → no retry"
+        );
+        assert!(reconfig_retry_due(true, RECONFIG_RETRY_INTERVAL));
+        assert!(reconfig_retry_due(true, RECONFIG_RETRY_INTERVAL * 10));
+    }
+
+    #[test]
+    fn recovery_probe_runs_only_when_failed_and_bounded() {
+        assert!(
+            !recovery_probe_due(false, RECOVERY_PROBE_INTERVAL * 10),
+            "a healthy worker never probes"
+        );
+        assert!(
+            !recovery_probe_due(true, RECOVERY_PROBE_INTERVAL - Duration::from_millis(1)),
+            "probe cadence must bound the retry rate"
+        );
+        assert!(recovery_probe_due(true, RECOVERY_PROBE_INTERVAL));
+        assert!(recovery_probe_due(true, RECOVERY_PROBE_INTERVAL * 60));
+    }
+
+    #[test]
+    fn ready_means_encoded_output_produced() {
+        // An open-but-unproven worker stays initializing: neither the
+        // encoder opening nor a frame that only fed the one-frame lookahead
+        // (zero delivered packets) may claim readiness.
+        let initializing = VideoServiceStatus::initializing();
+        assert_eq!(
+            video_status_after_encode(initializing.clone(), 0),
+            initializing
+        );
+        // The first delivered packet is exactly when ready becomes true.
+        assert_eq!(
+            video_status_after_encode(initializing, 1),
+            VideoServiceStatus::ready()
+        );
+        assert_eq!(
+            video_status_after_encode(VideoServiceStatus::ready(), 3),
+            VideoServiceStatus::ready()
+        );
+        // A recovered failure also only flips back on delivered output.
+        let failed = VideoServiceStatus::failed("screen frame unavailable (display 1: no signal)");
+        assert_eq!(video_status_after_encode(failed.clone(), 0), failed);
+        assert_eq!(
+            video_status_after_encode(failed, 2),
+            VideoServiceStatus::ready()
         );
     }
 

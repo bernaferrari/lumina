@@ -3,8 +3,14 @@
 //! Cheats:
 //! - `sqrt(motion)` bitrate curve: static UIs spend ~35% of peak bitrate
 //! - Tile count scales with motion: fewer tiles when static = less sync overhead
-//! - Chroma plane reuse when luma motion < 8% (IDE/text cursor updates)
 //! - Aggressive speed_settings: no lookahead, no CDEF/LRF/multiref
+//!
+//! Chroma-plane reuse during low luma motion was removed: the trigger was
+//! purely luma-based, so a color-only change (identical luma, different
+//! chroma) would have had its U/V planes silently frozen at a stale baseline
+//! and never reached the viewer. Making the reuse provably correct would
+//! require proving the current chroma equals the baseline — at which point
+//! reusing it is a no-op. The encoder always sends real chroma.
 
 use crate::motion::MotionMetrics;
 
@@ -13,7 +19,6 @@ pub struct FastAv1Tuning {
     pub speed_preset: u8,
     pub tile_count: usize,
     pub bitrate_kbps: u32,
-    pub reuse_chroma: bool,
 }
 
 /// Derive encoder knobs from motion score using sqrt compression (Weber-Fechner-ish).
@@ -42,7 +47,6 @@ pub fn tune_for_motion(
         speed_preset,
         tile_count,
         bitrate_kbps,
-        reuse_chroma: motion < 0.08,
     }
 }
 
@@ -60,10 +64,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn static_scene_cuts_bitrate_and_enables_chroma_reuse() {
+    fn static_scene_cuts_bitrate_and_tiles() {
         let tuning = tune_for_motion(12_000, 10, 0.02, 8);
         assert!(tuning.bitrate_kbps < 6_000);
-        assert!(tuning.reuse_chroma);
         assert!(tuning.tile_count <= 4);
     }
 
@@ -71,6 +74,5 @@ mod tests {
     fn full_motion_uses_peak_bitrate() {
         let tuning = tune_for_motion(12_000, 10, 1.0, 8);
         assert_eq!(tuning.bitrate_kbps, 12_000);
-        assert!(!tuning.reuse_chroma);
     }
 }

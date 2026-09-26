@@ -1044,9 +1044,9 @@ mod tests {
         let original: Vec<u8> = (0..2 * 2 * 3).map(|index| (index * 37) as u8).collect();
         // Apply the forward gradient filter: D = V - clamp(V[i-1,j] + V[i,j-1] - V[i-1,j-1]).
         let mut filtered = original.clone();
-        let mut above = vec![0u16; 2 * 3];
+        let mut above = [0u16; 6];
         for row in 0..2usize {
-            let mut left = vec![0u16; 3];
+            let mut left = [0u16; 3];
             for col in 0..2usize {
                 for channel in 0..3usize {
                     let index = (row * 2 + col) * 3 + channel;
@@ -1081,7 +1081,7 @@ mod tests {
     #[test]
     fn tight_rejects_inflate_overrun_and_bad_control() {
         let mut framebuffer = Framebuffer::new(4, 4, PixelFormat::RGBA_32).unwrap();
-        let oversized = zlib_compress(&vec![7u8; 49]);
+        let oversized = zlib_compress(&[7u8; 49]);
         let mut data = vec![0x00];
         push_compact_length(&mut data, oversized.len());
         data.extend_from_slice(&oversized);
@@ -1115,13 +1115,7 @@ mod tests {
         decode_rre(&mut framebuffer, 0, 0, 8, 8, &data, 0).unwrap();
         // Background everywhere except the in-bounds subrect.
         assert_eq!(&framebuffer.data[0..4], &[0, 0, 0, 0]);
-        assert_eq!(
-            &framebuffer.data[(1 * 8 + 1) * 4..(1 * 8 + 1) * 4 + 4],
-            &[9, 8, 7, 6]
-        );
-        assert_eq!(
-            &framebuffer.data[(1 * 8 + 2) * 4..(1 * 8 + 2) * 4 + 4],
-            &[9, 8, 7, 6]
-        );
+        assert_eq!(&framebuffer.data[36..40], &[9, 8, 7, 6]);
+        assert_eq!(&framebuffer.data[40..44], &[9, 8, 7, 6]);
     }
 }

@@ -171,45 +171,6 @@ fn cors_layer_for_origins(origins: Vec<HeaderValue>) -> CorsLayer {
         .max_age(std::time::Duration::from_secs(600))
 }
 
-#[cfg(test)]
-mod cors_tests {
-    use axum::body::Body;
-    use axum::http::{header, Request, StatusCode};
-    use axum::routing::put;
-    use axum::Router;
-    use tower::ServiceExt;
-
-    use super::cors_layer_for_origins;
-
-    #[tokio::test]
-    async fn preflight_allows_session_notes_put() {
-        let app = Router::new()
-            .route(
-                "/v1/sessions/example/notes",
-                put(|| async { StatusCode::OK }),
-            )
-            .layer(cors_layer_for_origins(vec!["https://viewer.example"
-                .parse()
-                .unwrap()]));
-        let request = Request::builder()
-            .method("OPTIONS")
-            .uri("/v1/sessions/example/notes")
-            .header(header::ORIGIN, "https://viewer.example")
-            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
-            .body(Body::empty())
-            .unwrap();
-
-        let response = app.oneshot(request).await.unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(response
-            .headers()
-            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT")));
-    }
-}
-
 /// Append a session-history row. Bounded to `MAX_SESSION_HISTORY` (newest kept)
 /// by the store on insert. Shared by the session-opening handlers in
 /// [`device_routes`], [`security_routes`], and [`api_routes`].
@@ -249,5 +210,44 @@ pub fn test_state() -> AppState {
         oidc: None,
         sso_store: Arc::new(SsoStore::in_memory().expect("in-memory SSO store")),
         sso_required_groups: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use axum::routing::put;
+    use axum::Router;
+    use tower::ServiceExt;
+
+    use super::cors_layer_for_origins;
+
+    #[tokio::test]
+    async fn preflight_allows_session_notes_put() {
+        let app = Router::new()
+            .route(
+                "/v1/sessions/example/notes",
+                put(|| async { StatusCode::OK }),
+            )
+            .layer(cors_layer_for_origins(vec!["https://viewer.example"
+                .parse()
+                .unwrap()]));
+        let request = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/sessions/example/notes")
+            .header(header::ORIGIN, "https://viewer.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
+            .body(Body::empty())
+            .unwrap();
+
+        let response = app.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT")));
     }
 }

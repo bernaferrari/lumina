@@ -167,13 +167,25 @@ pub async fn run_control_loop(
     // process. Reconnects receive a new session id and a fresh cache.
     let mut companion_replay = crate::companion_replay::CompanionReplayCache::new(&session_id);
 
-    // Audio is latency-tolerant bulk traffic. Drain it on a dedicated task
-    // holding a split sender so a stalled audio write can never block the
-    // control loop, which stays reserved for latency-sensitive messages.
-    // The task ends with the broadcast channel or on the first send error
-    // (a dead control stream also fails the loop's own recv shortly after).
+    // Audio is latency-tolerant bulk traffic on the SAME control stream
+    // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
+    // coordinated wire-protocol bump across every consumer: the browser
+    // viewer via the web gateway, the Android FFI pumps, and the WebRTC
+    // path all parse audio as control messages and drain only the control
+    // stream). Isolation inside that wire: frames are enqueued — never
+    // awaited — on the outbound writer's demoted, bounded, drop-oldest
+    // lane, so a stalled consumer can only drop audio frames while the
+    // writer keeps draining queued control messages (responses, lease
+    // acks) first. Residual: while the shared stream's flow-control
+    // window is fully exhausted even prioritized control records wait for
+    // window space; removing that head-of-line requires the
+    // dedicated-stream protocol bump above.
+    //
+    // The task ends with the broadcast channel (audio capture stopped);
+    // if the control stream dies the demoted queue simply stops draining —
+    // bounded, and the session unwinds through its own control loop.
     {
-        let audio_sender = stream.split_sender();
+        let audio_outbound = stream.split_audio_sender();
         let audio_media = companion_media.as_ref().map(|(media, _)| media.clone());
         tokio::spawn(async move {
             loop {
@@ -182,17 +194,14 @@ pub async fn run_control_loop(
                         if audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
                             continue;
                         }
-                        let message =
-                            ControlMessage::audio_frame(&lumina_core::control::AudioFramePayload {
+                        audio_outbound.try_send(ControlMessage::audio_frame(
+                            &lumina_core::control::AudioFramePayload {
                                 timestamp_us: frame.timestamp_us,
                                 sample_rate: frame.sample_rate,
                                 channels: frame.channels,
                                 samples: frame.data,
-                            });
-                        if let Err(error) = audio_sender.send_message(&message).await {
-                            warn!("failed to send host audio frame: {error}");
-                            break;
-                        }
+                            },
+                        ));
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,

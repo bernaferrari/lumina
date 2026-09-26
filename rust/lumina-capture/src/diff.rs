@@ -1,20 +1,28 @@
 //! Tile-based frame differencing for static-desktop skip optimization.
 //!
-//! The screen is partitioned into `TILE_SIZE`×`TILE_SIZE` cells. For each tile a
-//! cheap checksum (the wrapping sum of its raw pixel bytes) is computed. Two
-//! frames are compared tile-by-tile; tiles whose checksum differs — and only
-//! those — are reported back as [`DirtyRect`] regions.
+//! The screen is partitioned into `TILE_SIZE`×`TILE_SIZE` cells. Tiles are
+//! compared against the previous frame with **exact byte equality**
+//! (memcmp-style row comparisons with early exit): any byte that changes — in
+//! any channel, at any position — marks its tile dirty, and only dirty tiles
+//! are reported back as [`DirtyRect`] regions.
 //!
 //! On a typical static desktop the vast majority of tiles are unchanged between
 //! captures, so an encoder consuming the returned rects can skip re-encoding
-//! the static regions. The checksum is intentionally non-cryptographic: it only
-//! needs a negligible false-negative rate for visible change, which a byte-sum
-//! over ~4 KiB of pixel data provides cheaply.
+//! the static regions. Exact comparison is deliberately used instead of a
+//! cheap arithmetic checksum: a byte *sum* is invariant to a red↔green channel
+//! swap and to same-tile pixel movement, both of which are real visible
+//! changes the static-desktop skip would have frozen on the viewer. Slice
+//! equality on `[u8]` lowers to `memcmp`, so the per-tile cost stays
+//! SIMD-friendly and early-exits on the first differing row.
 //!
-//! Packed RGBA/BGRA frames hash every channel byte; NV12 frames hash the luma
-//! plane plus a coarse interleaved-chroma term (a luma-only hash would miss
-//! color-only changes). Partial edge tiles are handled correctly by clamping
-//! to the frame dimensions.
+//! Packed RGBA/BGRA frames compare every channel byte; NV12 frames compare the
+//! luma rows plus the covering interleaved-chroma rows (a luma-only compare
+//! would miss color-only changes). Partial edge tiles are handled correctly by
+//! clamping to the frame dimensions. Stride padding between rows is never
+//! compared.
+//!
+//! The comparison baseline is the previous frame's bytes (kept in [`TileGrid`]),
+//! not a digest of them.
 
 use crate::frame::{CapturedFrame, PixelFormat};
 use lumina_core::error::{LuminaError, Result};
@@ -31,92 +39,71 @@ pub struct DirtyRect {
     pub height: u32,
 }
 
-/// A frame decomposed into per-tile checksums. Cheap to build and store, and
-/// the natural comparison baseline for the next captured frame.
+/// The exact-byte baseline of one captured frame, tiled. Holding the frame
+/// bytes (not a digest) is what makes the comparison exact; the copy is taken
+/// once per frame and its allocation is reused by [`FrameDiffer`] across
+/// frames.
 #[derive(Debug, Clone)]
 pub struct TileGrid {
     width: u32,
     height: u32,
     cols: u32,
     rows: u32,
-    hashes: Vec<u64>,
+    stride: usize,
+    bytes_per_pixel: usize,
+    /// Rows of interleaved chroma that follow the luma plane (NV12 only).
+    chroma_rows: usize,
+    /// Exact copy of the frame's comparable bytes.
+    data: Vec<u8>,
 }
 
 impl TileGrid {
     /// Compute the tile grid for a captured frame.
     pub fn from_frame(frame: &CapturedFrame) -> Result<Self> {
-        let (bytes_per_pixel, plane_height) = frame_layout(frame);
-        let stride = frame.stride as usize;
-        let width_bytes = frame.width as usize * bytes_per_pixel;
-        // NV12 packs the interleaved chroma plane after `plane_height` luma
-        // rows (same stride, half the rows); it must be present too.
-        let chroma_rows = chroma_plane_rows(frame);
-        let required = stride
-            .saturating_mul(plane_height)
-            .saturating_add(stride.saturating_mul(chroma_rows));
-        if frame.data.len() < required {
-            return Err(LuminaError::Capture(
-                "frame buffer shorter than stride × plane height".into(),
-            ));
-        }
-        if stride < width_bytes {
-            return Err(LuminaError::Capture(
-                "frame stride smaller than width × bytes-per-pixel".into(),
-            ));
-        }
+        let layout = FrameLayout::of(frame)?;
+        Ok(Self::new(frame, &layout))
+    }
 
-        let cols = frame.width.div_ceil(TILE_SIZE);
-        let rows = frame.height.div_ceil(TILE_SIZE);
-        let mut hashes = Vec::with_capacity(usize::try_from(cols * rows).unwrap_or(0));
-        for ty in 0..rows {
-            for tx in 0..cols {
-                let mut hash = tile_checksum(
-                    &frame.data,
-                    stride,
-                    tx,
-                    ty,
-                    bytes_per_pixel,
-                    frame.width,
-                    frame.height,
-                );
-                if chroma_rows > 0 {
-                    // Fold a coarse chroma term into the tile hash: without
-                    // it, a color-only change (identical luma, different
-                    // chroma) hashes to the same tile and the static-desktop
-                    // skip would freeze the on-screen colors.
-                    hash = mix_chroma_term(
-                        hash,
-                        nv12_tile_chroma_checksum(
-                            &frame.data,
-                            stride,
-                            tx,
-                            ty,
-                            frame.width,
-                            frame.height,
-                        ),
-                    );
-                }
-                hashes.push(hash);
-            }
-        }
-        Ok(Self {
+    fn new(frame: &CapturedFrame, layout: &FrameLayout) -> Self {
+        Self {
             width: frame.width,
             height: frame.height,
-            cols,
-            rows,
-            hashes,
-        })
+            cols: layout.cols,
+            rows: layout.rows,
+            stride: layout.stride,
+            bytes_per_pixel: layout.bytes_per_pixel,
+            chroma_rows: layout.chroma_rows,
+            data: frame.data.clone(),
+        }
+    }
+
+    /// Adopt `frame` as the new baseline, reusing this grid's byte
+    /// allocation (`clone_from` keeps the capacity, so the steady-state
+    /// refill performs no heap allocation).
+    fn adopt(&mut self, frame: &CapturedFrame, layout: &FrameLayout) {
+        self.width = frame.width;
+        self.height = frame.height;
+        self.cols = layout.cols;
+        self.rows = layout.rows;
+        self.stride = layout.stride;
+        self.bytes_per_pixel = layout.bytes_per_pixel;
+        self.chroma_rows = layout.chroma_rows;
+        self.data.clone_from(&frame.data);
     }
 
     /// Tiles of `other` that differ from `self`. Returns the minimal set of
     /// pixel-space [`DirtyRect`]s: horizontally-adjacent dirty tiles in the same
     /// tile row are coalesced into a single wider rect.
     pub fn dirty_regions(&self, other: &Self) -> Vec<DirtyRect> {
-        // A resolution change invalidates every tile — the whole frame is dirty.
+        // A resolution or layout change invalidates every tile — the whole
+        // frame is dirty.
         if self.cols != other.cols
             || self.rows != other.rows
             || self.width != other.width
             || self.height != other.height
+            || self.stride != other.stride
+            || self.bytes_per_pixel != other.bytes_per_pixel
+            || self.chroma_rows != other.chroma_rows
         {
             return vec![DirtyRect {
                 x: 0,
@@ -125,30 +112,87 @@ impl TileGrid {
                 height: other.height,
             }];
         }
+        self.dirty_regions_vs_bytes(&other.data)
+    }
 
+    /// Exact byte comparison of this baseline against `frame`'s bytes. A
+    /// stride or format change re-maps every tile offset, so it is reported
+    /// as a full redraw rather than compared.
+    fn dirty_regions_vs(&self, frame: &CapturedFrame) -> Result<Vec<DirtyRect>> {
+        let layout = FrameLayout::of(frame)?;
+        if self.stride != layout.stride
+            || self.bytes_per_pixel != layout.bytes_per_pixel
+            || self.chroma_rows != layout.chroma_rows
+            || self.cols != layout.cols
+            || self.rows != layout.rows
+            || self.width != frame.width
+            || self.height != frame.height
+        {
+            return Ok(vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: frame.width,
+                height: frame.height,
+            }]);
+        }
+        Ok(self.dirty_regions_vs_bytes(&frame.data))
+    }
+
+    /// Compare tile-by-tile against `data` assumed to share this grid's
+    /// layout. Bounds were validated when each side was built.
+    fn dirty_regions_vs_bytes(&self, data: &[u8]) -> Vec<DirtyRect> {
         let mut rects = Vec::new();
-        for ty in 0..other.rows {
+        for ty in 0..self.rows {
             let mut run_start: Option<u32> = None;
-            for tx in 0..other.cols {
-                let idx = usize::try_from(ty * other.cols + tx).unwrap_or(usize::MAX);
-                let dirty = self
-                    .hashes
-                    .get(idx)
-                    .zip(other.hashes.get(idx))
-                    .is_some_and(|(a, b)| a != b);
+            for tx in 0..self.cols {
+                let dirty = !self.tile_equal(data, tx, ty);
                 if dirty {
                     if run_start.is_none() {
                         run_start = Some(tx);
                     }
                 } else if let Some(start) = run_start.take() {
-                    rects.push(tile_run_rect(start, tx, ty, other));
+                    rects.push(tile_run_rect(start, tx, ty, self));
                 }
             }
             if let Some(start) = run_start {
-                rects.push(tile_run_rect(start, other.cols, ty, other));
+                rects.push(tile_run_rect(start, self.cols, ty, self));
             }
         }
         rects
+    }
+
+    /// Exact byte equality of one (possibly edge-clamped) tile between the
+    /// baseline and `data`. Packed formats compare the tile's RGBA/BGRA byte
+    /// window row by row; NV12 additionally compares the covering
+    /// interleaved-chroma rows. Row slices compare via `memcmp`, early-exit
+    /// on the first differing row.
+    #[inline]
+    fn tile_equal(&self, data: &[u8], tile_x: u32, tile_y: u32) -> bool {
+        let luma_equal = tile_luma_bytes_equal(
+            &self.data,
+            data,
+            self.stride,
+            tile_x,
+            tile_y,
+            self.bytes_per_pixel,
+            self.width,
+            self.height,
+        );
+        if !luma_equal {
+            return false;
+        }
+        if self.chroma_rows == 0 {
+            return true;
+        }
+        nv12_tile_chroma_bytes_equal(
+            &self.data,
+            data,
+            self.stride,
+            tile_x,
+            tile_y,
+            self.width,
+            self.height,
+        )
     }
 }
 
@@ -171,19 +215,23 @@ impl FrameDiffer {
         Self::default()
     }
 
-    /// Diff `frame` against the previously-seen frame, then remember it.
+    /// Diff `frame` against the previously-seen frame, then remember it. The
+    /// stored baseline keeps its byte allocation across frames.
     pub fn diff(&mut self, frame: &CapturedFrame) -> Result<Vec<DirtyRect>> {
-        let grid = TileGrid::from_frame(frame)?;
-        let rects = match &self.prev {
-            Some(prev) => prev.dirty_regions(&grid),
+        let rects = match self.prev.as_ref() {
+            Some(prev) => prev.dirty_regions_vs(frame)?,
             None => vec![DirtyRect {
                 x: 0,
                 y: 0,
-                width: grid.width,
-                height: grid.height,
+                width: frame.width,
+                height: frame.height,
             }],
         };
-        self.prev = Some(grid);
+        match self.prev.as_mut() {
+            // Reuse the previous baseline's allocation.
+            Some(prev) => prev.adopt(frame, &FrameLayout::of(frame)?),
+            None => self.prev = Some(TileGrid::from_frame(frame)?),
+        }
         Ok(rects)
     }
 
@@ -193,13 +241,54 @@ impl FrameDiffer {
     }
 }
 
+/// Validated tiling layout shared by the baseline and the compared frame.
+struct FrameLayout {
+    cols: u32,
+    rows: u32,
+    stride: usize,
+    bytes_per_pixel: usize,
+    /// Rows of interleaved chroma that follow the luma plane (NV12 only).
+    chroma_rows: usize,
+}
+
+impl FrameLayout {
+    fn of(frame: &CapturedFrame) -> Result<Self> {
+        let (bytes_per_pixel, plane_height) = frame_layout(frame);
+        let stride = frame.stride as usize;
+        let width_bytes = frame.width as usize * bytes_per_pixel;
+        // NV12 packs the interleaved chroma plane after `plane_height` luma
+        // rows (same stride, half the rows); it must be present too.
+        let chroma_rows = chroma_plane_rows(frame);
+        let required = stride
+            .saturating_mul(plane_height)
+            .saturating_add(stride.saturating_mul(chroma_rows));
+        if frame.data.len() < required {
+            return Err(LuminaError::Capture(
+                "frame buffer shorter than stride × plane height".into(),
+            ));
+        }
+        if stride < width_bytes {
+            return Err(LuminaError::Capture(
+                "frame stride smaller than width × bytes-per-pixel".into(),
+            ));
+        }
+        Ok(Self {
+            cols: frame.width.div_ceil(TILE_SIZE),
+            rows: frame.height.div_ceil(TILE_SIZE),
+            stride,
+            bytes_per_pixel,
+            chroma_rows,
+        })
+    }
+}
+
 /// Bytes-per-pixel and the height of the luma plane for a format.
 fn frame_layout(frame: &CapturedFrame) -> (usize, usize) {
     match frame.format {
         PixelFormat::Rgba | PixelFormat::Bgra => (4, frame.height as usize),
-        // NV12 is planar; the luma plane is the strongest motion signal, and
-        // the interleaved chroma plane is folded in separately (see
-        // [`nv12_tile_chroma_checksum`]) so color-only changes still register.
+        // NV12 is planar; luma is compared exactly and the interleaved
+        // chroma plane separately (see [`nv12_tile_chroma_bytes_equal`]) so
+        // color-only changes still register.
         PixelFormat::Nv12 => (1, frame.height as usize),
     }
 }
@@ -213,60 +302,21 @@ fn chroma_plane_rows(frame: &CapturedFrame) -> usize {
     }
 }
 
-/// Fold a coarse chroma term into a tile's luma checksum. The odd multiplier
-/// decorrelates the two sums so an equal-and-opposite luma delta cannot
-/// silently cancel a chroma change.
+/// Exact equality of one tile's luma (or packed RGBA/BGRA) byte window. Only
+/// the tile's byte range inside each row is compared — stride padding is
+/// never inspected.
 #[inline]
-fn mix_chroma_term(luma: u64, chroma: u64) -> u64 {
-    luma.wrapping_add(chroma.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-}
-
-/// Sum of the interleaved UV bytes covering one luma tile. The chroma plane
-/// starts at `stride × height`, shares the luma stride, and subsamples 2× in
-/// each axis, so a 32×32 luma tile maps to a 32-byte × 16-row UV block
-/// (half the luma bytes — cheap enough for the hot capture path).
-#[inline]
-fn nv12_tile_chroma_checksum(
-    data: &[u8],
-    stride: usize,
-    tile_x: u32,
-    tile_y: u32,
-    width: u32,
-    height: u32,
-) -> u64 {
-    let uv_offset = stride.saturating_mul(height as usize);
-    let uv_rows = height as usize / 2;
-    // Chroma columns subsample 2× (two interleaved bytes per 2-px luma run);
-    // clamp the byte range to whole UV sample pairs at the right edge.
-    let start_x = (tile_x * TILE_SIZE) as usize;
-    let end_x = (((tile_x + 1) * TILE_SIZE).min(width) & !1) as usize;
-    let start_y = (tile_y * TILE_SIZE / 2) as usize;
-    let end_y = (((tile_y + 1) * TILE_SIZE / 2).min(uv_rows as u32)) as usize;
-
-    let mut sum: u64 = 0;
-    for row in start_y..end_y {
-        let row_start = uv_offset + row * stride + start_x;
-        let row_end = uv_offset + row * stride + end_x;
-        sum = sum.wrapping_add(
-            data.get(row_start..row_end)
-                .map(|slice| slice.iter().map(|&b| b as u64).sum::<u64>())
-                .unwrap_or(0),
-        );
-    }
-    sum
-}
-
-/// Sum of the raw bytes inside one (possibly edge-clamped) tile.
-#[inline]
-fn tile_checksum(
-    data: &[u8],
+#[allow(clippy::too_many_arguments)]
+fn tile_luma_bytes_equal(
+    a: &[u8],
+    b: &[u8],
     stride: usize,
     tile_x: u32,
     tile_y: u32,
     bytes_per_pixel: usize,
     width: u32,
     height: u32,
-) -> u64 {
+) -> bool {
     let start_x_px = tile_x * TILE_SIZE;
     let end_x_px = (start_x_px + TILE_SIZE).min(width);
     let start_y = tile_y * TILE_SIZE;
@@ -274,18 +324,47 @@ fn tile_checksum(
 
     let start_x = start_x_px as usize * bytes_per_pixel;
     let end_x = end_x_px as usize * bytes_per_pixel;
-    let mut sum: u64 = 0;
     for y in start_y..end_y {
-        let row_start = y as usize * stride + start_x;
-        let row_end = y as usize * stride + end_x;
-        // Safety bounds already validated against `data.len()` in `from_frame`.
-        sum = sum.wrapping_add(
-            data.get(row_start..row_end)
-                .map(|slice| slice.iter().map(|&b| b as u64).sum::<u64>())
-                .unwrap_or(0),
-        );
+        let row = y as usize * stride;
+        // Bounds validated against both buffers in `FrameLayout::of`.
+        if a[row + start_x..row + end_x] != b[row + start_x..row + end_x] {
+            // First differing row decides the tile (memcmp early exit).
+            return false;
+        }
     }
-    sum
+    true
+}
+
+/// Exact equality of the interleaved UV bytes covering one luma tile. The
+/// chroma plane starts at `stride × height`, shares the luma stride, and
+/// subsamples 2× in each axis, so a 32×32 luma tile maps to a 32-byte ×
+/// 16-row UV block. Chroma columns subsample 2× (two interleaved bytes per
+/// 2-px luma run); the byte range is clamped to whole UV sample pairs at the
+/// right edge.
+#[inline]
+fn nv12_tile_chroma_bytes_equal(
+    a: &[u8],
+    b: &[u8],
+    stride: usize,
+    tile_x: u32,
+    tile_y: u32,
+    width: u32,
+    height: u32,
+) -> bool {
+    let uv_offset = stride.saturating_mul(height as usize);
+    let uv_rows = height as usize / 2;
+    let start_x = (tile_x * TILE_SIZE) as usize;
+    let end_x = (((tile_x + 1) * TILE_SIZE).min(width) & !1) as usize;
+    let start_y = (tile_y * TILE_SIZE / 2) as usize;
+    let end_y = (((tile_y + 1) * TILE_SIZE / 2).min(uv_rows as u32)) as usize;
+
+    for row in start_y..end_y {
+        let offset = uv_offset + row * stride;
+        if a[offset + start_x..offset + end_x] != b[offset + start_x..offset + end_x] {
+            return false;
+        }
+    }
+    true
 }
 
 /// Pixel rect for a horizontal run of dirty tiles `[start_tile_x, end_tile_x)`.
@@ -310,6 +389,28 @@ mod tests {
     fn rgba_frame(width: u32, height: u32, fill: u8) -> CapturedFrame {
         let stride = width * 4;
         let data = vec![fill; (stride * height) as usize];
+        CapturedFrame {
+            width,
+            height,
+            stride,
+            timestamp_us: 0,
+            data,
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+
+    /// A solid RGBA frame of one exact color.
+    fn rgba_solid(width: u32, height: u32, r: u8, g: u8, b: u8) -> CapturedFrame {
+        let stride = width * 4;
+        let mut data = vec![0u8; (stride * height) as usize];
+        for px in data.chunks_exact_mut(4) {
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+            px[3] = 255;
+        }
         CapturedFrame {
             width,
             height,
@@ -347,6 +448,57 @@ mod tests {
         let b = rgba_frame(64, 64, 0xAA);
         let dirty = dirty_regions(&a, &b).expect("grid build");
         assert!(dirty.is_empty(), "expected zero dirty rects, got {dirty:?}");
+    }
+
+    #[test]
+    fn channel_swap_is_detected() {
+        // Solid red vs solid green: every channel byte differs positionally,
+        // but the per-pixel byte SUM is identical (510 per pixel either way) —
+        // the exact comparison must still mark every tile dirty.
+        let red = rgba_solid(64, 64, 255, 0, 0);
+        let green = rgba_solid(64, 64, 0, 255, 0);
+        let dirty = dirty_regions(&red, &green).expect("grid build");
+        // Two tile rows, each coalesced across the full width.
+        assert_eq!(
+            dirty,
+            vec![
+                DirtyRect {
+                    x: 0,
+                    y: 0,
+                    width: 64,
+                    height: 32
+                },
+                DirtyRect {
+                    x: 0,
+                    y: 32,
+                    width: 64,
+                    height: 32
+                },
+            ],
+            "a red→green channel swap must dirty the whole frame: {dirty:?}"
+        );
+    }
+
+    #[test]
+    fn intra_tile_pixel_movement_is_detected() {
+        // One white pixel moves from (1,0) to (2,0), both inside the
+        // top-left tile on a black background: the byte multiset (and thus
+        // any sum) is unchanged, but the exact comparison sees it.
+        let mut a = rgba_frame(64, 64, 0x00);
+        let mut b = rgba_frame(64, 64, 0x00);
+        a.data[4..8].fill(0xFF);
+        b.data[8..12].fill(0xFF);
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32
+            }],
+            "same-tile pixel movement must dirty its tile: {dirty:?}"
+        );
     }
 
     #[test]
@@ -423,6 +575,7 @@ mod tests {
             "{dirty:?}"
         );
     }
+
     #[test]
     fn partial_edge_column_is_clamped() {
         // 48×32 → two tile columns (32 + 16) in a single row. The merged rect
@@ -460,6 +613,33 @@ mod tests {
     }
 
     #[test]
+    fn stride_change_marks_everything_dirty() {
+        // Same pixels, larger stride (with the padding bytes present): tile
+        // byte windows move, so the whole frame is reported dirty instead of
+        // comparing shifted offsets.
+        let a = rgba_frame(64, 64, 0x00);
+        let stride = 64 * 4 + 16;
+        let mut b = CapturedFrame {
+            width: 64,
+            height: 64,
+            stride,
+            timestamp_us: 0,
+            data: vec![0x00; (stride * 64) as usize],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        for row in 0..64u32 {
+            let start = row as usize * stride as usize;
+            b.data[start..start + 64 * 4].fill(0x00);
+        }
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(dirty.len(), 1);
+        assert_eq!(dirty[0].width, 64);
+        assert_eq!(dirty[0].height, 64);
+    }
+
+    #[test]
     fn frame_differ_forces_full_redraw_on_first_frame() {
         let mut differ = FrameDiffer::new();
         let first = rgba_frame(64, 64, 0x00);
@@ -477,6 +657,18 @@ mod tests {
         let b = rgba_frame(64, 64, 0x00);
         let dirty = differ.diff(&b).expect("grid build");
         assert!(dirty.is_empty(), "{dirty:?}");
+    }
+
+    #[test]
+    fn frame_differ_detects_channel_swap_across_frames() {
+        let mut differ = FrameDiffer::new();
+        differ
+            .diff(&rgba_solid(64, 64, 255, 0, 0))
+            .expect("grid build");
+        let dirty = differ
+            .diff(&rgba_solid(64, 64, 0, 255, 0))
+            .expect("grid build");
+        assert!(!dirty.is_empty(), "channel swap must not be skipped");
     }
 
     #[test]
@@ -498,6 +690,29 @@ mod tests {
             let start = uv_offset + row * 64;
             b.data[start..start + 32].fill(0xC0);
         }
+        let dirty = dirty_regions(&a, &b).expect("grid build");
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 32,
+                height: 32
+            }],
+            "{dirty:?}"
+        );
+    }
+
+    #[test]
+    fn nv12_chroma_swap_preserving_byte_sum_is_detected() {
+        // Swapping two adjacent UV bytes inside one tile leaves the byte sum
+        // (and any checksum built on it) unchanged while visibly changing the
+        // color of the covered 2×1 luma block — exact comparison catches it.
+        let a = nv12_frame(64, 64, 0x40, 0x80);
+        let mut b = nv12_frame(64, 64, 0x40, 0x80);
+        let uv_offset = (64 * 64) as usize;
+        b.data[uv_offset] = 0x90;
+        b.data[uv_offset + 1] = 0x80;
         let dirty = dirty_regions(&a, &b).expect("grid build");
         assert_eq!(
             dirty,
@@ -559,7 +774,7 @@ mod tests {
     #[test]
     fn nv12_truncated_chroma_plane_is_rejected() {
         let mut frame = nv12_frame(64, 64, 0x40, 0x80);
-        // Drop the chroma plane: from_frame must refuse instead of hashing
+        // Drop the chroma plane: from_frame must refuse instead of comparing
         // out-of-bounds bytes.
         frame.data.truncate((64 * 64) as usize + 64);
         let error = TileGrid::from_frame(&frame).unwrap_err();
