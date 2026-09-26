@@ -16,6 +16,7 @@ import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** The backdrop reacts to the pointer but never takes clicks from the content above it. */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -45,6 +46,27 @@ class OmarchyPixelFieldTest {
             val after = frame(400_000_000)
             assertEquals(1, clicks, "The field observes the press without consuming the button's click")
             assertFalse(before.contentEquals(after), "A press sends a visible ripple through the field")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun restIsStationaryWithoutAnIdleLoop() {
+        val scene = ImageComposeScene(600, 400, Density(1f)) {
+            LuminaTheme {
+                LuminaOmarchyBackdrop { Box(Modifier.size(600.dp, 400.dp)) }
+            }
+        }
+        try {
+            fun frame(nanos: Long): ByteArray {
+                Snapshot.sendApplyNotifications()
+                return scene.render(nanos).encodeToData()!!.bytes
+            }
+            val first = frame(0)
+            val later = frame(5_000_000_000L)
+            val muchLater = frame(60_000_000_000L)
+            assertTrue(first.contentEquals(later), "No pointer activity: the field holds still")
+            assertTrue(first.contentEquals(muchLater), "No idle twinkle loop runs at rest")
         } finally {
             scene.close()
         }

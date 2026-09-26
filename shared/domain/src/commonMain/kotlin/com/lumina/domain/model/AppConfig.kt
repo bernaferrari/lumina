@@ -25,6 +25,11 @@ data class AppSettings(
     val savedLayouts: Map<String, String> = emptyMap(),
     /** Android: promoted ongoing / live-update style host notification. */
     val hostLiveNotification: Boolean = true,
+    /**
+     * Consent for host-notification banner popups during a session. Off by default:
+     * the quiet indicator and its inbox are shown either way.
+     */
+    val notificationBanners: Boolean = false,
     /** Reconnect to [ViewerSettings.lastConnectedHostId] when the app opens. */
     val autoConnectEnabled: Boolean = false,
     /** When true, session screen retries once after a transient disconnect. */
@@ -205,6 +210,17 @@ data class FeatureFlags(
     val aiAssist: Boolean = false,
     val printing: Boolean = false,
     val usbPassthrough: Boolean = false,
+    /**
+     * Experimental "screen for this device" actions (the LUMINA-1 headless output):
+     * "Make a screen for this device", "Open on this device", "Back to the computer's
+     * screen". Config-file only, default off; the host-side plumbing stays intact.
+     */
+    val virtualDisplayLab: Boolean = false,
+    /**
+     * Experimental lock-screen password box that types into hyprlock over the stream.
+     * Config-file only, default off; the locked indicator and the stream keyboard remain.
+     */
+    val unlockLab: Boolean = false,
     /** Enables interaction event logs, verbose host output, and other debug surfaces. */
     val developerMode: Boolean = false,
 )

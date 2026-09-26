@@ -436,6 +436,10 @@ fun SessionScreen(
                             onUndo = { viewModel.undoDesktopMove() },
                             diagnosticReport = diagnosticReport,
                             diagnosticsAdvanced = config.features.developerMode,
+                            virtualDisplayLab = config.features.virtualDisplayLab,
+                            unlockLab = config.features.unlockLab,
+                            notificationBanners = config.app.notificationBanners,
+                            onNotificationBannersChange = { enabled -> viewModel.setNotificationBanners(enabled) },
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
                             modifier =

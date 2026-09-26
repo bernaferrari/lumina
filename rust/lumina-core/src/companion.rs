@@ -517,6 +517,11 @@ pub struct DesktopCompanionSnapshot {
     /// the notification daemon can't be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notifications: Vec<CompanionNotification>,
+    /// False when the notification daemon could not be read (makoctl missing, timed
+    /// out, oversized, or an unrecognized listing shape) — provider unavailable, not
+    /// silently empty. Older hosts omit the field; `default_true` keeps them readable.
+    #[serde(default = "default_true", skip_serializing_if = "std::ops::Not::not")]
+    pub notifications_available: bool,
     #[serde(default)]
     pub menu: Vec<CompanionMenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -544,6 +549,10 @@ pub struct DesktopCompanionSnapshot {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -946,6 +955,7 @@ mod tests {
                 virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
+                notifications_available: true,
                 menu: vec![CompanionMenuItem {
                     id: "app".into(),
                     parent_id: None,
@@ -1066,6 +1076,7 @@ mod tests {
                 virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
+                notifications_available: true,
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],
@@ -1116,6 +1127,7 @@ mod tests {
                 virtual_display: None,
                 locked: false,
                 notifications: Vec::new(),
+                notifications_available: true,
                 menu: vec![],
                 operation: None,
                 capabilities: vec![],

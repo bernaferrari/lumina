@@ -356,7 +356,8 @@ private fun PickerWindowRow(
                     onSelect()
                 })
                 val displayTarget = LocalClientDisplayTarget.current
-                if (enabled && snapshot.supported) {
+                // The client-sized output is experimental (features.virtualDisplayLab, default off).
+                if (enabled && snapshot.supported && LocalVirtualDisplayLab.current) {
                     DropdownMenuItem(text = { Text("Open on this device") }, onClick = {
                         options = false
                         invoke(appModeAction(snapshot, window.address, displayTarget).scopedTo(snapshot))

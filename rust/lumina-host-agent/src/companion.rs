@@ -823,6 +823,13 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             &companion_workspaces::declared_ids(),
             active_id,
         );
+        // An unreadable notification daemon is reported as provider-unavailable,
+        // never as a silently quiet desktop (RVW-W).
+        let (notifications, notifications_available) = match read_notifications() {
+            Some(list) => (list, true),
+            None => (Vec::new(), false),
+        };
+
 
         Ok(DesktopCompanionSnapshot {
             schema: 1,
@@ -844,7 +851,8 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
                 .ok()
                 .and_then(|m| find_virtual_display(&m)),
             locked: lock_screen_active(),
-            notifications: read_notifications(),
+            notifications,
+            notifications_available,
             menu: companion_menu::build(),
             operation: companion_operation::current(),
             capabilities,
@@ -1693,6 +1701,10 @@ fn app_mode_commands(address: &str) -> Vec<String> {
     vec![
         format!("dispatch focuswindow address:{address}"),
         format!("dispatch movewindow mon:{VIRTUAL_DISPLAY}"),
+        // "fullscreen 0" clears fullscreen explicitly on current Hyprland; the
+        // app-mode action routes through this generic dispatcher string, and on
+        // legacy builds without the argument it degrades to a toggle (RVW-H).
+        // Either way the window is alone on the client output.
         "dispatch fullscreen 0".to_owned(),
     ]
 }
@@ -1817,22 +1829,77 @@ fn lock_screen_active() -> bool {
         })
 }
 
-/// Current mako notifications, newest first. Best effort: mako's JSON listing
-/// (`makoctl list`, D-Bus `aa{sv}` shape) is parsed; any failure yields none.
+/// Cap on the `makoctl list` output we are willing to read: a daemon gone wild
+/// must not balloon the companion snapshot.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MAX_NOTIFICATION_LIST_BYTES: usize = 1024 * 1024;
+
+/// Current mako notifications, newest first. `None` means the provider is
+/// unavailable — makoctl missing or failing, a hung (2s bound) or oversized
+/// (> 1 MiB) listing, or an output that is not mako's JSON shape — which the
+/// snapshot reports instead of pretending the desktop is simply quiet.
 /// TODO: newer mako prints text from `makoctl list`; read org.freedesktop.Notifications instead.
 #[cfg(target_os = "linux")]
-fn read_notifications() -> Vec<lumina_core::companion::CompanionNotification> {
-    let output = std::process::Command::new("makoctl")
+fn read_notifications() -> Option<Vec<lumina_core::companion::CompanionNotification>> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new("makoctl")
         .arg("list")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    match output {
-        Ok(out) if out.status.success() => serde_json::from_slice::<Value>(&out.stdout)
-            .map(|value| parse_mako_notifications(&value))
-            .unwrap_or_default(),
-        _ => Vec::new(),
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => return None,
+        }
+    };
+    // Read at most the cap, plus one byte to detect the overrun.
+    let mut bytes = Vec::new();
+    if child
+        .stdout
+        .take()?
+        .take(MAX_NOTIFICATION_LIST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > MAX_NOTIFICATION_LIST_BYTES
+        || !status.success()
+    {
+        return None;
     }
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    mako_listing_notifications(&value)
+}
+
+/// Pure decision over a `makoctl list` payload: the notifications when the shape
+/// is mako's JSON listing (D-Bus `aa{sv}` under `data`), or `None` when it
+/// isn't — e.g. newer mako's text output — so the client sees the provider as
+/// unavailable rather than silently empty.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn mako_listing_notifications(
+    value: &Value,
+) -> Option<Vec<lumina_core::companion::CompanionNotification>> {
+    let outer = value.get("data")?.as_array()?;
+    let rows = match outer.first() {
+        Some(first) => first.as_array()?,
+        // No first row at all is still mako's shape, just listing nothing.
+        None => return Some(Vec::new()),
+    };
+    if rows.is_empty() {
+        return Some(Vec::new());
+    }
+    Some(parse_mako_notifications(value))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -2033,6 +2100,30 @@ mod tests {
     }
 
     #[test]
+    fn mako_availability_is_decided_by_the_listing_shape() {
+        let listing = serde_json::json!({"type": "aa{sv}", "data": [[
+            {"app-name": {"type": "s", "data": "Signal"}, "id": {"type": "u", "data": 42}}
+        ]]});
+        let parsed = mako_listing_notifications(&listing).expect("mako's JSON listing is available");
+        assert_eq!(parsed.len(), 1);
+        // An empty listing is a valid, available state — not an outage.
+        assert!(mako_listing_notifications(&serde_json::json!({"data": [[]]}))
+            .unwrap()
+            .is_empty());
+        assert!(
+            mako_listing_notifications(&serde_json::json!({"data": []}))
+                .unwrap()
+                .is_empty()
+        );
+        // Anything else — newer mako's text output, wrong shapes — is provider
+        // unavailable, never silently empty.
+        assert!(mako_listing_notifications(&serde_json::json!("plain text")).is_none());
+        assert!(mako_listing_notifications(&serde_json::json!({"data": "text"})).is_none());
+        assert!(mako_listing_notifications(&serde_json::json!({"data": [{"x": 1}]})).is_none());
+        assert!(mako_listing_notifications(&serde_json::json!({"other": [[]]})).is_none());
+    }
+
+    #[test]
     fn keybinds_list_default_submap_keys_with_descriptions() {
         let binds = serde_json::json!([
             {"modmask": 64, "key": "RETURN", "dispatcher": "exec", "arg": "uwsm app -- alacritty", "description": "Terminal", "submap": ""},
@@ -2167,6 +2258,7 @@ mod tests {
             virtual_display: None,
             locked: false,
             notifications: Vec::new(),
+            notifications_available: true,
             menu: vec![],
             operation: None,
             capabilities: vec![],

@@ -28,7 +28,9 @@ class LockAndNotificationsTest {
 
     @Test fun lockScreenTypesThePasswordAndClearsIt() {
         val typed = mutableListOf<String>()
-        val scene = ImageComposeScene(800, 600, Density(1f)) { LuminaTheme { CompanionLockScreen("Omarchy", onUnlock = { typed += it }) } }
+        val scene = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme { CompanionLockScreen("Omarchy", onUnlock = { typed += it }, allowPasswordEntry = true) }
+        }
         try {
             repeat(3) { scene.render(it * 16_000_000L) }
             assertTrue("Omarchy is locked" in scene.texts())
@@ -63,6 +65,22 @@ class LockAndNotificationsTest {
         }
     }
 
+    @Test fun lockScreenHidesThePasswordFieldUnlessTheLabFlagIsOn() {
+        val typed = mutableListOf<String>()
+        val scene = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme { CompanionLockScreen("Omarchy", onUnlock = { typed += it }) }
+        }
+        try {
+            scene.render()
+            assertTrue("Omarchy is locked" in scene.texts())
+            // The honest locked state stays; typing moves to the streamed screen.
+            assertTrue("Type your password on the stream keyboard to unlock." in scene.texts())
+            assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsActions.SetText) != null })
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun onlyNewNotificationsAppear() {
         var list by mutableStateOf(listOf(DesktopCompanionNotification(1, "Mail", "Old message")))
         val scene = ImageComposeScene(800, 600, Density(1f)) { LuminaTheme { CompanionNotificationToasts(list) } }
@@ -79,6 +97,62 @@ class LockAndNotificationsTest {
             }
         } finally {
             scene.close()
+        }
+    }
+
+    @Test fun notificationsStayQuietUntilTheInboxIsOpened() {
+        var banners by mutableStateOf(false)
+        val scene = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme {
+                CompanionNotifications(
+                    notifications = listOf(DesktopCompanionNotification(1, "Signal", "Ana", "Lunch?")),
+                    available = true,
+                    bannersEnabled = banners,
+                    onBannersEnabledChange = { banners = it },
+                )
+            }
+        }
+        try {
+            repeat(3) { scene.render(it * 16_000_000L) }
+            assertTrue(scene.nodes().any { it.config.getOrNull(SemanticsActions.OnClick) != null }, "The quiet indicator is offered")
+            assertFalse("Lunch?" in scene.texts(), "Bodies stay out of sight without consent")
+            scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(10) { scene.render(100_000_000L + it * 64_000_000L) }
+            assertTrue("Lunch?" in scene.texts(), "The inbox lists the host's notifications")
+            assertTrue("Banner popups" in scene.texts(), "The one consent toggle lives in the inbox")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun emptyNotificationsAreValidAndOutagesAreDistinct() {
+        val quiet = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme { CompanionNotifications(emptyList(), available = true, bannersEnabled = false, onBannersEnabledChange = {}) }
+        }
+        try {
+            quiet.render()
+            quiet.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(4) { quiet.render(16_000_000L + it * 64_000_000L) }
+            assertTrue("No notifications" in quiet.texts())
+            assertFalse("couldn’t be read" in quiet.texts())
+        } finally {
+            quiet.close()
+        }
+        val outage = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme { CompanionNotifications(emptyList(), available = false, bannersEnabled = false, onBannersEnabledChange = {}) }
+        }
+        try {
+            outage.render()
+            assertTrue("Unavailable" in outage.texts(), "The indicator shows the provider state")
+            outage.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(4) { outage.render(16_000_000L + it * 64_000_000L) }
+            assertTrue("The computer’s notifications couldn’t be read." in outage.texts())
+            assertFalse("No notifications" in outage.texts(), "An outage is not an empty inbox")
+        } finally {
+            outage.close()
         }
     }
 }

@@ -73,30 +73,37 @@ internal enum class PaletteKind(val label: String) {
     Keybind("Keys"),
 }
 
-/** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts. */
-internal fun companionPaletteEntries(snapshot: DesktopCompanionSnapshot, displayTarget: String? = null): List<PaletteEntry> = buildList {
-    if (snapshot.virtualDisplay != null) {
-        add(
-            PaletteEntry(
-                "screen:off",
-                PaletteKind.Action,
-                "Back to the computer’s screen",
-                "Remove the screen made for this device",
-                virtualDisplayOffAction(),
-                "display monitor",
-            ),
-        )
-    } else if (displayTarget != null) {
-        add(
-            PaletteEntry(
-                "screen:on",
-                PaletteKind.Action,
-                "Make a screen for this device",
-                "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer",
-                virtualDisplayAction(displayTarget),
-                "display monitor fit",
-            ),
-        )
+/** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts.
+ * The virtual-output entries ride the experimental `virtualDisplayLab` config flag (default off). */
+internal fun companionPaletteEntries(
+    snapshot: DesktopCompanionSnapshot,
+    displayTarget: String? = null,
+    virtualDisplayLab: Boolean = false,
+): List<PaletteEntry> = buildList {
+    if (virtualDisplayLab) {
+        if (snapshot.virtualDisplay != null) {
+            add(
+                PaletteEntry(
+                    "screen:off",
+                    PaletteKind.Action,
+                    "Back to the computer’s screen",
+                    "Remove the screen made for this device",
+                    virtualDisplayOffAction(),
+                    "display monitor",
+                ),
+            )
+        } else if (displayTarget != null) {
+            add(
+                PaletteEntry(
+                    "screen:on",
+                    PaletteKind.Action,
+                    "Make a screen for this device",
+                    "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer",
+                    virtualDisplayAction(displayTarget),
+                    "display monitor fit",
+                ),
+            )
+        }
     }
     val workspaceNames = snapshot.workspaces.associate { it.id to it.name }
     snapshot.windows.distinctBy { it.address }.forEach { window ->
@@ -223,7 +230,10 @@ internal fun CompanionCommandPalette(
 ) {
     var query by remember { mutableStateOf("") }
     val displayTarget = LocalClientDisplayTarget.current
-    val entries = remember(snapshot, displayTarget) { companionPaletteEntries(snapshot, displayTarget) }
+    val virtualDisplayLab = LocalVirtualDisplayLab.current
+    val entries = remember(snapshot, displayTarget, virtualDisplayLab) {
+        companionPaletteEntries(snapshot, displayTarget, virtualDisplayLab)
+    }
     val results = remember(entries, query) { filterPalette(entries, query) }
     var selected by remember { mutableIntStateOf(0) }
     LaunchedEffect(query) { selected = 0 }

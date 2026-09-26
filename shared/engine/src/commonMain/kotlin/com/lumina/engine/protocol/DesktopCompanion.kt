@@ -169,6 +169,12 @@ data class DesktopCompanionSnapshot(
     val locked: Boolean = false,
     /** The host's current desktop notifications, newest first. */
     val notifications: List<DesktopCompanionNotification> = emptyList(),
+    /**
+     * False when the host could not read its notification daemon (makoctl missing,
+     * timed out, oversized, or an unrecognized listing shape). Older hosts omit the
+     * field and are treated as available — possibly with an empty list.
+     */
+    @SerialName("notifications_available") val notificationsAvailable: Boolean = true,
     val menu: List<DesktopCompanionMenuItem> = emptyList(),
     val operation: DesktopCompanionOperation? = null,
     val capabilities: List<String> = emptyList(),
