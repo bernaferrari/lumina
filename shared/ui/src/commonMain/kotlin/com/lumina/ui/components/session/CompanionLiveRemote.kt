@@ -161,7 +161,7 @@ internal fun CompanionLiveRemote(
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
-    onSubmitText: (target: String, text: String) -> Unit = { _, _ -> },
+    onSubmitText: (target: String, text: String) -> String? = { _, _ -> null },
     onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
     onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
     /** True while the session accepts companion text submissions (route liveness). */
@@ -520,12 +520,15 @@ internal fun CompanionLiveRemote(
                 },
                 // Delivery bookkeeping is session-owned (N03): the correlated
                 // companion result or the literal route's sent-quiet record
-                // drives Retry/Send again/Edit, keyed by operation id.
+                // drives Retry/Send again/Edit, keyed by operation id. A
+                // rejected submission returns its reason here so the composer
+                // keeps the draft and shows it inline.
                 pending = textSubmissions[keyboardTarget].orEmpty(),
                 onSubmitText = keyboardGate.enabled.takeIf { _ ->
                     "paste_text" in snapshot.capabilities && textSubmitAvailable
                 }?.let { _ -> { text -> onSubmitText(keyboardTarget, text) } },
                 onRetryText = { opId -> onRetryText(keyboardTarget, opId) },
+                onDiscardText = { opId -> onDismissText(keyboardTarget, opId) },
                 onEditText = { record ->
                     // Edit pulls the record's text back into THIS target's draft
                     // slot; a different target's draft is never clobbered.

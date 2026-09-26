@@ -143,6 +143,8 @@ class LegacyConfigDirMigrationTest {
             )
             val journal = Files.readString(roots.current.resolve(journalName))
             assertTrue(journal.contains("refused"), "the journal notes the refusal: <$journal>")
+            assertTrue(journal.contains("as a unit"), "the guidance demands unit recovery: <$journal>")
+            assertFalse(journal.contains("copying the old key"), "the guidance never suggests copying the key in: <$journal>")
             assertTrue(Files.exists(roots.legacy), "legacy dir survives the refusal")
         } finally {
             roots.cleanup()
@@ -170,6 +172,8 @@ class LegacyConfigDirMigrationTest {
             assertTrue(Files.isRegularFile(roots.legacy.resolve("config.json")), "legacy config stays behind")
             val journal = Files.readString(roots.current.resolve(journalName))
             assertTrue(journal.contains("refused"), "the journal notes the refusal: <$journal>")
+            assertTrue(journal.contains("as a unit"), "the guidance demands unit recovery: <$journal>")
+            assertFalse(journal.contains("copying the old key"), "the guidance never suggests copying the key in: <$journal>")
         } finally {
             roots.cleanup()
         }

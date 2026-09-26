@@ -188,6 +188,8 @@ mod tests {
                 generation: Some(7),
                 revision: Some(11),
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         }
     }
@@ -200,6 +202,7 @@ mod tests {
             outcome: Some(CompanionActionOutcome::Accepted),
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         }
     }
 

@@ -90,7 +90,19 @@ internal fun CompanionRemotePad(
         onDismiss = { showKeyboard = false },
         onInput = { sunshineController?.sendInput(it) },
         onSubmitText = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) {
-            { text -> latestInvoke(DesktopCompanionAction("paste_text", text)) }
+            // Target-bound paste: bind to the focused-window identity so a
+            // focus race is refused by the host instead of landing elsewhere.
+            { text ->
+                val focused = latestSnapshot.windows.firstOrNull { it.focused }
+                val generation = latestSnapshot.generation.takeIf { it > 0 }
+                latestInvoke(
+                    DesktopCompanionAction("paste_text", text).copy(
+                        expectedTarget = focused?.address,
+                        expectedTargetGeneration = focused?.address?.let { generation },
+                    ),
+                )
+                null
+            }
         } else {
             null
         },

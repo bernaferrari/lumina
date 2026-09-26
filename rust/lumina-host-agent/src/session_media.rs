@@ -264,6 +264,7 @@ fn handle_lease_command(
             outcome: Some(CompanionActionOutcome::Applied),
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         },
         Err(error) => CompanionResponse::rejected(request_id, error.message()),
     }
@@ -310,6 +311,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         }
     }
@@ -373,6 +376,8 @@ mod tests {
                 generation: Some(0),
                 revision: Some(1),
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let message = ControlMessage::companion_request(&request);
@@ -454,6 +459,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized);
@@ -498,6 +505,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized_text);
@@ -523,6 +532,59 @@ mod tests {
         // The typed error carries the limit value; the envelope limit was not hit.
         assert!(response.error.as_deref().unwrap().contains("3500"));
         assert!(!response.error.as_deref().unwrap().contains("4096"));
+    }
+
+    #[tokio::test]
+    async fn target_bound_paste_never_dispatches_when_the_destination_cannot_be_confirmed() {
+        let (media, _media_rx) = watch::channel(false);
+        let session_id = "stale-dest-session";
+        let now = crate::now_millis();
+        let leases = companion_lease::CompanionLeaseRegistry::default();
+        leases.acquire(session_id, 5_000, now).unwrap();
+        let mut replay_cache = CompanionReplayCache::new(session_id);
+        let mut input = InputInjector::new();
+        let mut notification_content = false;
+        // A clearly-fake bound address: no compositor reports this focus, so
+        // the destination can never be confirmed and the paste must not run.
+        let request = CompanionRequest {
+            request_id: "stale-dest-1".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                action_id: Some("text-op-9".into()),
+                target: Some("hello".into()),
+                generation: None,
+                revision: None,
+                notification_content: None,
+                expected_target: Some("0x5ta1e".into()),
+                expected_target_generation: Some(7),
+            },
+        };
+        let message = ControlMessage::companion_request(&request);
+
+        let response = handle_companion(
+            &message,
+            &media,
+            permissions(),
+            true,
+            session_id,
+            &leases,
+            &mut replay_cache,
+            &mut input,
+            &mut notification_content,
+        )
+        .await
+        .unwrap();
+
+        // Whatever the compositor situation, an unconfirmable or stale
+        // destination never pastes: no snapshot, an explicit error, and —
+        // when the typed refusal fired — the current focus it named. The
+        // client's operation id is always echoed for correlation.
+        assert!(response.snapshot.is_none(), "no paste executed");
+        assert!(response.error.is_some());
+        if let Some(stale) = response.stale_destination.as_ref() {
+            assert_ne!(stale.current_target.as_deref(), Some("0x5ta1e"));
+        }
+        assert_eq!(response.operation_id.as_deref(), Some("text-op-9"));
     }
 
     #[tokio::test]

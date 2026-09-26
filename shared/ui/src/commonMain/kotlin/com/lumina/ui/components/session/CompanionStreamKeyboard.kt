@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,13 +10,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,6 +30,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
+import com.lumina.ui.viewmodel.session.literalTextLimitReason
 import org.jetbrains.compose.resources.stringResource
 
 /** Every key press releases its modifiers, so cancellation cannot leave them held. */
@@ -141,6 +146,11 @@ internal fun streamKeyboardFocusAction(visible: Boolean, textEntryAvailable: Boo
  * operation id — a late acknowledgment for one submission never clears
  * another. The panel survives close/reopen because the records live in the
  * session, not this composable.
+ *
+ * Submissions are reject-first: [onSubmitText] returns null when the text was
+ * accepted (the draft then clears) or the rejection reason when it was not —
+ * the draft SURVIVES and the reason shows inline, so oversized text or a full
+ * delivery history can never silently drop what the user typed.
  */
 @Composable
 internal fun CompanionStreamKeyboard(
@@ -153,12 +163,14 @@ internal fun CompanionStreamKeyboard(
     targetKey: Any? = null,
     /** This target's session-owned submissions, oldest first. */
     pending: List<SessionTextSubmission> = emptyList(),
-    /** Routes composed text through the session's delivery bookkeeping. */
-    onSubmitText: ((String) -> Unit)? = null,
+    /** Routes composed text through the session's delivery bookkeeping; returns the rejection reason or null. */
+    onSubmitText: ((String) -> String?)? = null,
     /** Retry or "Send again" for one record — the session re-submits with a new operation id. */
     onRetryText: (String) -> Unit = {},
     /** Edit pulls one record's text back into the draft and dismisses the record. */
     onEditText: (SessionTextSubmission) -> Unit = {},
+    /** Discard removes one record without touching the draft. */
+    onDiscardText: (String) -> Unit = {},
     /** Readable target identity for the fixed header: window title or computer name (N09). */
     targetLabel: String? = null,
 ) {
@@ -173,6 +185,7 @@ internal fun CompanionStreamKeyboard(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var composing by remember(targetKey, visible) { mutableStateOf(false) }
+    var submitError by remember(targetKey) { mutableStateOf<String?>(null) }
     fun clearFocus() {
         focusManager.clearFocus(force = true)
         keyboard?.hide()
@@ -189,8 +202,25 @@ internal fun CompanionStreamKeyboard(
     fun submit() {
         if (draft.isEmpty()) return
         val submitted = draft
+        if (onSubmitText != null) {
+            val rejection = onSubmitText(submitted)
+            if (rejection != null) {
+                // Rejected: the draft must survive so the user can shorten,
+                // clear history, or switch targets and try again.
+                submitError = rejection
+                return
+            }
+        } else {
+            // No session callback (raw literal chord path): validate the same
+            // 16 KiB bound locally so an oversized draft is refused loudly.
+            literalTextLimitReason(submitted)?.let { reason ->
+                submitError = reason
+                return
+            }
+            onChord(streamTextSubmission(submitted))
+        }
+        submitError = null
         onDraftChange("")
-        onSubmitText?.invoke(submitted) ?: onChord(streamTextSubmission(submitted))
     }
     // The total panel is bounded by the available height (N09): header and the
     // pending footer stay fixed, the body takes what remains and scrolls on
@@ -237,6 +267,7 @@ internal fun CompanionStreamKeyboard(
                             value = draft,
                             onValueChange = {
                                 if (it.encodeToByteArray().size <= 16 * 1024) {
+                                    submitError = null
                                     onDraftChange(it)
                                 }
                             },
@@ -248,90 +279,183 @@ internal fun CompanionStreamKeyboard(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { submit() }),
                         )
+                        submitError?.let { error ->
+                            Text(
+                                error,
+                                Modifier.padding(horizontal = 8.dp).fillMaxWidth(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         OmarchyTextButton(onClick = ::submit, enabled = draft.isNotEmpty(), modifier = Modifier.align(Alignment.End)) {
                             Text(fineSendText)
                         }
                     }
                 }
-                // The pending records stay put too: an unconfirmed submission and its
-                // actions stay reachable however long the keyboard body scrolls.
-                PendingTextRecords(pending, onRetryText, onEditText)
+                // The compact receipt line stays put too: an unconfirmed
+                // submission and its actions stay reachable however long the
+                // keyboard body scrolls.
+                PendingTextRecords(pending, targetLabel, onRetryText, onEditText, onDiscardText)
             }
         }
     }
 }
 
 /**
- * Session-owned submissions for one target. A failed send offers Retry/Edit;
- * a sent-quiet record (no application-level ack on its transport) is NOT a
- * failure — it offers an explicit "Send again" with a duplicate-delivery hint.
+ * ONE compact receipt line for the LATEST submission — status (sending, sent,
+ * delivered, failed) plus the target — with older records collapsed behind a
+ * bounded "Activity" list. A failed latest shows its reason and actions
+ * inline; every other state stays quiet (never failure-red) because
+ * unacknowledged delivery is not an error. A sent-quiet record offers an
+ * explicit "Send again" with a duplicate-delivery hint, never a Retry.
  */
 @Composable
 private fun PendingTextRecords(
     pending: List<SessionTextSubmission>,
+    targetLabel: String?,
     onRetryText: (String) -> Unit,
     onEditText: (SessionTextSubmission) -> Unit,
+    onDiscardText: (String) -> Unit,
 ) {
     if (pending.isEmpty()) return
+    val latest = pending.last()
+    var activityOpen by rememberSaveable(latest.opId) { mutableStateOf(false) }
     val fineTextPending = stringResource(Res.string.fine_text_pending)
+    val fineTextSending = stringResource(Res.string.fine_text_sending)
+    val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
+    val fineTextFailed = stringResource(Res.string.fine_text_failed)
+    val fineRetrySend = stringResource(Res.string.fine_retry_send)
+    val fineEditPending = stringResource(Res.string.fine_edit_pending)
+    val fineTextActivity = stringResource(Res.string.fine_text_activity)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
+        val failed = latest.state is SessionTextDeliveryState.Failed
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                buildString {
+                    append(
+                        when (latest.state) {
+                            SessionTextDeliveryState.Sending -> fineTextSending
+                            SessionTextDeliveryState.SentUnacknowledged -> fineTextPending
+                            SessionTextDeliveryState.Delivered -> fineTextDelivered
+                            is SessionTextDeliveryState.Failed -> fineTextFailed
+                        },
+                    )
+                    targetLabel?.let {
+                        append(" · ")
+                        append(it)
+                    }
+                },
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (failed) {
+                OmarchyTextButton(onClick = { onRetryText(latest.opId) }) { Text(fineRetrySend) }
+                OmarchyTextButton(onClick = { onEditText(latest) }) { Text(fineEditPending) }
+            }
+        }
+        if (failed) {
+            (latest.state as? SessionTextDeliveryState.Failed)?.reason?.let { reason ->
+                Text(
+                    reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                latest.text,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (pending.size > 1) {
+            OmarchyTextButton(onClick = { activityOpen = !activityOpen }) {
+                Text(if (activityOpen) "$fineTextActivity · ${pending.size - 1}" else "$fineTextActivity (${pending.size - 1})")
+            }
+            AnimatedVisibility(activityOpen) {
+                // Bounded, scrollable history: many pending records never
+                // grow the fixed footer past one screen fraction.
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                ) {
+                    pending.dropLast(1).forEach { submission ->
+                        key(submission.opId) {
+                            ActivityRecord(submission, onRetryText, onEditText, onDiscardText)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One older record inside the bounded activity list, with per-record actions. */
+@Composable
+private fun ActivityRecord(
+    submission: SessionTextSubmission,
+    onRetryText: (String) -> Unit,
+    onEditText: (SessionTextSubmission) -> Unit,
+    onDiscardText: (String) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val fineTextPending = stringResource(Res.string.fine_text_pending)
+    val fineTextSending = stringResource(Res.string.fine_text_sending)
+    val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
     val fineTextFailed = stringResource(Res.string.fine_text_failed)
     val fineRetrySend = stringResource(Res.string.fine_retry_send)
     val fineSendAgain = stringResource(Res.string.fine_send_again)
     val fineSendAgainHint = stringResource(Res.string.fine_send_again_hint)
     val fineEditPending = stringResource(Res.string.fine_edit_pending)
-    pending.forEach { submission ->
-        key(submission.opId) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        val state = submission.state
-                        Text(
-                            when (state) {
-                                is SessionTextDeliveryState.Failed -> fineTextFailed
-                                SessionTextDeliveryState.SentUnacknowledged -> fineTextPending
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (state is SessionTextDeliveryState.Failed) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        (state as? SessionTextDeliveryState.Failed)?.reason?.let { reason ->
-                            Text(
-                                reason,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            submission.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (state is SessionTextDeliveryState.SentUnacknowledged) {
-                            Text(
-                                fineSendAgainHint,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    OmarchyTextButton(onClick = { onRetryText(submission.opId) }) {
-                        Text(
-                            when (submission.state) {
-                                is SessionTextDeliveryState.Failed -> fineRetrySend
-                                SessionTextDeliveryState.SentUnacknowledged -> fineSendAgain
-                            },
-                        )
-                    }
-                    OmarchyTextButton(onClick = { onEditText(submission) }) { Text(fineEditPending) }
-                }
+    val fineTextCopy = stringResource(Res.string.fine_text_copy)
+    val fineTextDiscard = stringResource(Res.string.fine_text_discard)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (submission.state) {
+                    SessionTextDeliveryState.Sending -> fineTextSending
+                    SessionTextDeliveryState.SentUnacknowledged -> fineTextPending
+                    SessionTextDeliveryState.Delivered -> fineTextDelivered
+                    is SessionTextDeliveryState.Failed -> fineTextFailed
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (submission.state is SessionTextDeliveryState.Failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                submission.text,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (submission.state is SessionTextDeliveryState.SentUnacknowledged) {
+                Text(
+                    fineSendAgainHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
+        OmarchyTextButton(onClick = { clipboard.setText(AnnotatedString(submission.text)) }) { Text(fineTextCopy) }
+        OmarchyTextButton(onClick = { onRetryText(submission.opId) }) {
+            Text(
+                when (submission.state) {
+                    is SessionTextDeliveryState.Failed -> fineRetrySend
+                    else -> fineSendAgain
+                },
+            )
+        }
+        OmarchyTextButton(onClick = { onEditText(submission) }) { Text(fineEditPending) }
+        OmarchyTextButton(onClick = { onDiscardText(submission.opId) }) { Text(fineTextDiscard) }
     }
 }
 
@@ -342,7 +466,7 @@ internal fun CompanionStreamKeyboard(
     visible: Boolean,
     onDismiss: () -> Unit,
     onInput: (SunshineInputEvent) -> Unit,
-    onPaste: ((String) -> Unit)? = null,
+    onPaste: ((String) -> String?)? = null,
     onChord: (List<SunshineInputEvent>) -> Unit = { events -> events.forEach(onInput) },
 ) {
     var draft by remember { mutableStateOf("") }

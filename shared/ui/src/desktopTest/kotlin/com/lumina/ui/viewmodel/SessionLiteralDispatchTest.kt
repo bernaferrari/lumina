@@ -24,12 +24,14 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import com.lumina.engine.protocol.AudioFrame
+import com.lumina.engine.protocol.COMPANION_MAX_TEXT_BYTES
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineInputEvent
@@ -44,6 +46,8 @@ import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
+import com.lumina.ui.viewmodel.session.LITERAL_MAX_TEXT_BYTES
+import com.lumina.ui.viewmodel.session.MAX_TEXT_SUBMISSIONS_PER_TARGET
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionInputActions
@@ -88,10 +92,18 @@ class SessionLiteralDispatchTest {
         vncAuthMode = VncAuthMode.NONE,
     )
 
-    /** Engine stand-in that records wire input; [inputError] fails every send. */
+    /**
+     * Engine stand-in that records wire input; [inputError] fails every send.
+     * The companion fields emulate a live companion transport: a non-null
+     * [companionSnapshot] makes refreshes succeed (and routes text submissions
+     * through `paste_text`), and [correlatedResult] stands in for the host's
+     * correlated response.
+     */
     private class RecordingInputEngine : ProtocolEngine {
         val sent = mutableListOf<InputEvent>()
         var inputError: Throwable? = null
+        var companionSnapshot: com.lumina.engine.protocol.DesktopCompanionSnapshot? = null
+        var correlatedResult: Result<com.lumina.engine.protocol.DesktopCompanionActionResult>? = null
 
         override val transport: TransportType = TransportType.VNC
         override val isConnected: Boolean = true
@@ -106,6 +118,15 @@ class SessionLiteralDispatchTest {
             sent += event
             return Result.success(Unit)
         }
+
+        override suspend fun fetchDesktopCompanion(): Result<com.lumina.engine.protocol.DesktopCompanionSnapshot> =
+            companionSnapshot?.let { Result.success(it) }
+                ?: Result.failure(UnsupportedProtocolOperation("Desktop companion is unavailable for this transport"))
+
+        override suspend fun invokeDesktopActionCorrelated(
+            action: com.lumina.engine.protocol.DesktopCompanionAction,
+        ): Result<com.lumina.engine.protocol.DesktopCompanionActionResult> = correlatedResult
+            ?: Result.failure(UnsupportedProtocolOperation("Desktop companion is unavailable for this transport"))
 
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
         override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
@@ -259,6 +280,128 @@ class SessionLiteralDispatchTest {
                 harness.engine.sent,
             )
             assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast }, "A delivered batch posts no toast")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun oversizedLiteralSubmissionIsRejectedBeforeAnythingIsSentOrRecorded() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+
+            // The literal route's own 16 KiB bound, refused BEFORE the draft
+            // would clear: the reason comes back synchronously so the composer
+            // keeps the text, and nothing is dispatched or recorded.
+            val rejection = harness.vm.submitSessionText("desktop", "x".repeat(LITERAL_MAX_TEXT_BYTES + 1))
+
+            assertTrue(rejection != null && rejection.contains("$LITERAL_MAX_TEXT_BYTES bytes"), "reason names the limit: $rejection")
+            assertTrue(harness.engine.sent.isEmpty(), "nothing was dispatched")
+            harness.vm.container.stateFlow.value.let { state ->
+                assertTrue(state.companionTextSubmissions.isEmpty(), "no record was created")
+            }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun fullUnresolvedHistoryRejectsFurtherSubmissionsWithAnActionableReason() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+
+            repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+                assertEquals(null, harness.vm.submitSessionText("desktop", "note-$index"))
+                harness.awaitFinalState { it.companionTextSubmissions["desktop"].orEmpty().size == index + 1 }
+            }
+
+            // Eight unresolved (sent-quiet, never acknowledged) records fill
+            // the target: a ninth submission is rejected with the actionable
+            // reason instead of silently evicting the oldest pending text.
+            val rejection = harness.vm.submitSessionText("desktop", "one-too-many")
+
+            assertTrue(rejection != null && rejection.contains("Delivery history is full"), "actionable reason: $rejection")
+            assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, harness.vm.container.stateFlow.value.companionTextSubmissions["desktop"]!!.size)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun companionRouteRejectsOversizedTextWithTheCompanionLimit() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = com.lumina.engine.protocol.DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = false,
+                capabilities = listOf("paste_text"),
+                windows = listOf(
+                    com.lumina.engine.protocol.DesktopCompanionWindow(
+                        address = "0xabc",
+                        title = "Terminal",
+                        app = "kitty",
+                        workspaceId = 1,
+                        focused = true,
+                    ),
+                ),
+                generation = 7L,
+            )
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+
+            val rejection = harness.vm.submitSessionText("0xabc", "x".repeat(COMPANION_MAX_TEXT_BYTES + 1))
+
+            assertTrue(
+                rejection != null && rejection.contains("$COMPANION_MAX_TEXT_BYTES bytes"),
+                "reason names the wire limit: $rejection",
+            )
+            assertTrue(harness.engine.sent.isEmpty(), "nothing was dispatched")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun staleDestinationFailuresRecordTheCurrentTargetForExplicitRetargeting() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = com.lumina.engine.protocol.DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = false,
+                capabilities = listOf("paste_text"),
+                windows = listOf(
+                    com.lumina.engine.protocol.DesktopCompanionWindow(
+                        address = "0xabc",
+                        title = "Terminal",
+                        app = "kitty",
+                        workspaceId = 1,
+                        focused = true,
+                    ),
+                ),
+                generation = 7L,
+            )
+            harness.engine.correlatedResult = Result.failure(
+                com.lumina.engine.protocol.DesktopCompanionStaleDestinationException(
+                    currentTarget = "0xdef",
+                    currentGeneration = 12L,
+                    message = "stale paste destination",
+                ),
+            )
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+
+            assertEquals(null, harness.vm.submitSessionText("0xabc", "hello"))
+
+            val state = harness.awaitFinalState { it.companionTextSubmissions["0xabc"].orEmpty().isNotEmpty() }
+            val record = state.companionTextSubmissions["0xabc"]!!.single()
+            val failure = record.state as SessionTextDeliveryState.Failed
+            assertTrue(failure.reason.contains("0xdef"), "the failure names the current focus: ${failure.reason}")
+            // The record captured the focused-window identity it was bound
+            // to; a retry re-sends to THAT target, never silently retargeted.
+            assertEquals("0xabc", record.expectedTarget)
+            assertEquals(7L, record.expectedGeneration)
         } finally {
             harness.close()
         }

@@ -30,22 +30,38 @@ class CompanionTextSubmissionsTest {
         assertEquals(listOf("b"), records.getValue("0x2").map { it.opId })
     }
 
-    @Test fun lateAcknowledgmentForAClearsOnlyA() {
+    @Test fun lateAcknowledgmentForADeliversOnlyA() {
         var records = recordTextSubmission(emptyMap(), "desktop", pending("a"))
         records = recordTextSubmission(records, "desktop", pending("b"))
         records = recordTextSubmission(records, "desktop", pending("c"))
 
         val afterLateAckForA = acknowledgeTextSubmission(records, "desktop", "a")
 
-        assertEquals(listOf("b", "c"), afterLateAckForA.getValue("desktop").map { it.opId })
-        // An ack for an unknown or already-cleared id changes nothing.
+        // An acknowledgment settles exactly its own record - as resolved
+        // Delivered history, not by vanishing (it stays visible behind the
+        // activity toggle until trimmed).
+        assertEquals(listOf("a", "b", "c"), afterLateAckForA.getValue("desktop").map { it.opId })
+        assertEquals(SessionTextDeliveryState.Delivered, afterLateAckForA.getValue("desktop").first().state)
+        // An ack for an unknown or already-delivered id changes nothing.
         assertEquals(afterLateAckForA, acknowledgeTextSubmission(afterLateAckForA, "desktop", "a"))
     }
 
-    @Test fun acknowledgingTheLastRecordDropsTheTargetEntry() {
+    @Test fun acknowledgingTheLastRecordKeepsItAsDeliveredHistory() {
         var records = recordTextSubmission(emptyMap(), "desktop", pending("only"))
         records = acknowledgeTextSubmission(records, "desktop", "only")
-        assertTrue(records.isEmpty())
+        assertEquals(listOf(SessionTextDeliveryState.Delivered), records.getValue("desktop").map { it.state })
+    }
+
+    @Test fun aTerminalUnmatchedResponseQuietsTheSendingRecord() {
+        var records = recordTextSubmission(
+            emptyMap(),
+            "desktop",
+            pending("a").copy(state = SessionTextDeliveryState.Sending),
+        )
+        records = markTextSentUnacknowledged(records, "desktop", "a")
+        assertEquals(SessionTextDeliveryState.SentUnacknowledged, records.getValue("desktop").single().state)
+        // Already settled records are untouched.
+        assertEquals(records, markTextSentUnacknowledged(records, "desktop", "a"))
     }
 
     @Test fun failureTransitionsOnlyTheMatchingRecord() {
@@ -95,5 +111,77 @@ class CompanionTextSubmissionsTest {
 
         val reason = companionTextLimitReason("x".repeat(COMPANION_MAX_TEXT_BYTES + 1))
         assertTrue(reason!!.contains("$COMPANION_MAX_TEXT_BYTES"), "The limit must be in the message: $reason")
+    }
+
+    @Test fun fullTargetRejectsNewSubmissionsOnlyWhileAllRecordsAreUnresolved() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+            records = recordTextSubmission(records, "desktop", pending("op-$index"))
+        }
+        val reason = textSubmissionCapacityReason(records, "desktop")
+        assertTrue(reason != null && reason.contains("Delivery history is full"), "actionable reason: $reason")
+
+        records = acknowledgeTextSubmission(records, "desktop", "op-0")
+        assertNull(textSubmissionCapacityReason(records, "desktop"))
+        records = failTextSubmission(records, "desktop", "op-1", "broken pipe")
+        assertNull(textSubmissionCapacityReason(records, "desktop"))
+    }
+
+    @Test fun mapLevelCapacityRejectsOnlyWhenNoTargetIsFullyResolved() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
+            records = recordTextSubmission(records, "target-$index", pending("op-$index"))
+        }
+        val reason = textSubmissionCapacityReason(records, "target-new")
+        assertTrue(reason != null && reason.contains("Delivery history is full"), "map-level reason: $reason")
+
+        records = acknowledgeTextSubmission(records, "target-0", "op-0")
+        assertNull(textSubmissionCapacityReason(records, "target-new"))
+    }
+
+    @Test fun resolvedRecordTrimmingStillBoundsMemory() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET - 1) { index ->
+            records = recordTextSubmission(records, "desktop", pending("unresolved-$index"))
+        }
+        records = recordTextSubmission(records, "desktop", pending("settled").copy(state = SessionTextDeliveryState.Delivered))
+
+        records = recordTextSubmission(records, "desktop", pending("newest"))
+
+        val ids = records.getValue("desktop").map { it.opId }
+        assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, ids.size)
+        assertTrue(!ids.contains("settled"), "the resolved record is the one trimmed")
+        assertTrue(ids.contains("unresolved-0"), "unresolved records are never silently dropped")
+        assertTrue(ids.contains("newest"))
+    }
+
+    @Test fun mapEvictionTakesOnlyFullyResolvedTargets() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
+            records = recordTextSubmission(records, "target-$index", pending("op-$index"))
+        }
+        records = acknowledgeTextSubmission(records, "target-0", "op-0")
+        records = recordTextSubmission(records, "target-1", pending("op-1b"))
+        records = acknowledgeTextSubmission(records, "target-1", "op-1")
+
+        records = recordTextSubmission(records, "target-fresh", pending("fresh-op"))
+
+        assertTrue(!records.containsKey("target-0"), "the fully-resolved target is evicted")
+        assertTrue(records.containsKey("target-1"), "a target holding unresolved work is never evicted")
+        assertTrue(records.containsKey("target-fresh"))
+        assertEquals(MAX_TEXT_SUBMISSION_TARGETS, records.size)
+    }
+
+    @Test fun literalLimitReasonNamesTheSixteenKiBBound() {
+        assertNull(literalTextLimitReason("short"))
+        assertNull(literalTextLimitReason("é".repeat(LITERAL_MAX_TEXT_BYTES / 2)), "exactly at the byte limit is allowed")
+        val reason = literalTextLimitReason("x".repeat(LITERAL_MAX_TEXT_BYTES + 1))
+        assertTrue(reason!!.contains("$LITERAL_MAX_TEXT_BYTES"), "the limit must be in the message: $reason")
+    }
+
+    @Test fun staleDestinationReasonNamesTheCurrentTarget() {
+        assertTrue(staleDestinationReason("0xdef").contains("0xdef"))
+        assertTrue(staleDestinationReason(null).contains("no window"), "an unconfirmable focus is said plainly")
+        assertTrue(staleDestinationReason("  ").contains("no window"))
     }
 }
