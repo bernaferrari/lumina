@@ -149,8 +149,12 @@ internal fun CompanionLiveRemote(
     controller: SunshineStreamController?,
     stream: SunshineStreamState,
     videoWanted: Boolean,
-    /** Raw keyboard/pointer input gate (RVW-A): true for a Sunshine-only session with a live stream. */
+    /** Raw keyboard/pointer input gate (RVW-A): the live Sunshine stream, or the session connection. */
     literalInputEnabled: Boolean,
+    /** The session's authenticated connection can carry literal input with the video stopped (companion sessions). */
+    sessionInputAvailable: Boolean = false,
+    /** Literal input delivery over the session connection; the UI picks this route when the stream is not live. */
+    onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     paired: Boolean,
     pairing: Boolean,
     pairingPin: String?,
@@ -192,12 +196,19 @@ internal fun CompanionLiveRemote(
     val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
     val keyboardGate = streamKeyboardGate(
         // Literal input is its own capability (RVW-A/DD): it does not require the
-        // companion API, and delivery needs the live Sunshine connection, not video.
+        // companion API, and delivery needs a live route — the Sunshine stream,
+        // or the session's own connection with the video fully stopped.
         sessionInputEnabled = literalInputEnabled && !interactionsBlocked,
+        companionConnectionAvailable = sessionInputAvailable && !interactionsBlocked,
         controllerAvailable = controller != null,
         streamLive = live,
-        videoWanted = videoWanted,
         unavailableReason = unavailableReason,
+    )
+    // One dispatcher for every literal sender here: hardware keys, gestures, chords.
+    val sendLiteral = literalInputSink(
+        gate = keyboardGate,
+        sunshineStream = { events -> controller?.sendInputs(events) },
+        sessionConnection = onSessionInput,
     )
     val inputEnabled = keyboardGate.enabled
     val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
@@ -233,7 +244,7 @@ internal fun CompanionLiveRemote(
                 videoModifier.sunshineHardwareInput(
                     enabled = inputEnabled && !keyboard,
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
-                    onInput = { controller?.sendInput(it) },
+                    onInput = { sendLiteral(listOf(it)) },
                 ).padding(if (immersive) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
                     .border(1.dp, colors.outlineVariant).background(androidx.compose.ui.graphics.Color(0xFF0C1118))
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
@@ -257,7 +268,7 @@ internal fun CompanionLiveRemote(
                                         ?.let { companionWorkspaceTargetAction(snapshot, enabled, it) }
                                         ?.let { invoke(it.scopedTo(snapshot)) }
                                 } else {
-                                    gesture.toSunshineInput()?.let { controller?.sendInput(it) }
+                                    gesture.toSunshineInput()?.let { sendLiteral(listOf(it)) }
                                 }
                             })
                         } else {
@@ -505,8 +516,8 @@ internal fun CompanionLiveRemote(
                     null
                 },
                 onDismiss = { keyboard = false },
-                onInput = { controller?.sendInput(it) },
-                onChord = { controller?.sendInputs(it) },
+                onInput = { sendLiteral(listOf(it)) },
+                onChord = { sendLiteral(it) },
                 targetKey = Pair(snapshot.generation, keyboardTarget),
             )
         }
@@ -581,11 +592,13 @@ internal fun CompanionLiveRemote(
 }
 
 /**
- * Video-off copy that never promises controls the session lacks (RVW-BB): only a
- * companion-capable host still takes window/desktop actions with video off.
+ * Video-off copy that never promises controls the session lacks (RVW-BB): a
+ * companion-capable host keeps window/desktop actions AND literal input (they
+ * travel the session connection with the video stopped); a Sunshine-only host
+ * has no controls without its stream.
  */
 internal fun videoOffEmptyStateBody(companionSupported: Boolean): String = if (companionSupported) {
-    "You can still switch windows and use desktop actions."
+    "You can still switch windows, use desktop actions, and type."
 } else {
     "Turn video back on to see and control this computer."
 }

@@ -33,6 +33,7 @@ import com.lumina.domain.model.HotCornerAction
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.SessionPermissionPolicy
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.HotCornerOverlay
 import com.lumina.ui.components.LuminaAmbientBackground
@@ -312,6 +313,10 @@ fun SessionScreen(
     }
 
     val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    // The session's authenticated connection can carry literal input (MSG_INPUT on the
+    // control stream) whenever it is connected and input is permitted — with or
+    // without any video stream. This is the video-free companion input route.
+    val sessionInputAvailable = connected && !state.watchOnlyMode && state.permissions.allowsInput()
     LaunchedEffect(connected) { if (connected) onConnected() }
     if (overHome) {
         // Until the first frame arrives, the computer list stays visible underneath. Password and
@@ -412,7 +417,8 @@ fun SessionScreen(
                             sunshinePairingPin = state.sunshinePairingPin,
                             sunshineHost = state.resolvedEndpoint,
                             sunshineError = state.sunshineErrorMessage,
-                            sunshineVideoEnabled = state.sunshineVideoEnabled,
+                            sessionInputAvailable = sessionInputAvailable,
+                            onSessionInput = { viewModel.sendLiteralInput(it) },
                             onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
                             onProbeSunshine = { viewModel.probeSunshine() },
                             onBeginSunshinePairing = { viewModel.beginSunshinePairing() },

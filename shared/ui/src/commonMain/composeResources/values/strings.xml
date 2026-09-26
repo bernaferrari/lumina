@@ -233,7 +233,6 @@
     <string name="companion_got_it">Got it</string>
     <string name="companion_keyboard_input_available">Keyboard input available.</string>
     <string name="companion_desktop_input_disabled">Desktop input is disabled.</string>
-    <string name="companion_video_turned_off">Live video is turned off.</string>
     <string name="companion_video_controller_unavailable">Live video controller is unavailable.</string>
     <string name="companion_video_not_streaming">Live video is not streaming.</string>
     <string name="companion_keyboard_input_unavailable">Keyboard input is unavailable.</string>

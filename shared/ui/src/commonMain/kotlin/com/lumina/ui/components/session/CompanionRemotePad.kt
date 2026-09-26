@@ -73,6 +73,8 @@ internal fun CompanionRemotePad(
     val pointerEnabled = enabled && sunshineState.phase == SunshineStreamPhase.STREAMING
     val keyboardGate = streamKeyboardGate(
         sessionInputEnabled = enabled,
+        // This pad carries no session-connection route: its literal input needs the live stream.
+        companionConnectionAvailable = false,
         controllerAvailable = sunshineController != null,
         streamLive = sunshineState.phase == SunshineStreamPhase.STREAMING,
     )

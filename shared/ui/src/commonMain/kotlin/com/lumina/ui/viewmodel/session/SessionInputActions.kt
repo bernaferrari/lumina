@@ -5,6 +5,7 @@ import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.components.resolvedKeyCode
@@ -51,6 +52,48 @@ internal fun isValidSessionText(text: String): Boolean {
         if (utf8Bytes > MAX_SESSION_TEXT_BYTES) return false
     }
     return utf8Bytes > 0
+}
+
+/**
+ * Reference frame the video-free input route reports pointer positions in: the
+ * host's default stream configuration, whose input mapping rescales positions
+ * to the real display.
+ */
+internal const val SESSION_INPUT_REFERENCE_WIDTH = 1920
+internal const val SESSION_INPUT_REFERENCE_HEIGHT = 1080
+
+/**
+ * Maps the remote's Sunshine-shaped literal input onto the engine's wire input
+ * events for the video-free route (MSG_INPUT on the session connection). Button
+ * indices and key codes already match both wires (0 left, 1 right, 2 middle;
+ * Windows virtual-key codes). The host injects absolute positions only, so
+ * relative motion is applied to a tracked cursor position.
+ */
+internal class SessionLiteralInputMapper(
+    private val referenceWidth: Int = SESSION_INPUT_REFERENCE_WIDTH,
+    private val referenceHeight: Int = SESSION_INPUT_REFERENCE_HEIGHT,
+) {
+    private var cursorX = referenceWidth / 2
+    private var cursorY = referenceHeight / 2
+
+    fun apply(event: SunshineInputEvent): InputEvent? = when (event) {
+        is SunshineInputEvent.MoveAbsolute -> {
+            cursorX = (event.x * referenceWidth).toInt().coerceIn(0, referenceWidth - 1)
+            cursorY = (event.y * referenceHeight).toInt().coerceIn(0, referenceHeight - 1)
+            InputEvent.MouseMove(cursorX, cursorY)
+        }
+        is SunshineInputEvent.MoveRelative -> {
+            cursorX = (cursorX + event.dx).toInt().coerceIn(0, referenceWidth - 1)
+            cursorY = (cursorY + event.dy).toInt().coerceIn(0, referenceHeight - 1)
+            InputEvent.MouseMove(cursorX, cursorY)
+        }
+        is SunshineInputEvent.Button -> InputEvent.MouseButton(event.button, event.pressed)
+        is SunshineInputEvent.Scroll -> InputEvent.MouseScroll(event.dx.toInt(), event.dy.toInt())
+        is SunshineInputEvent.Key -> InputEvent.Key(event.keyCode, event.pressed)
+        is SunshineInputEvent.Text -> InputEvent.Text(event.text)
+    }
+
+    fun applyAll(events: List<SunshineInputEvent>): List<InputEvent> = events.mapNotNull(::apply)
 }
 
 /**
