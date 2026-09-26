@@ -40,6 +40,7 @@ async fn request(
                 target,
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         }))
         .await?;

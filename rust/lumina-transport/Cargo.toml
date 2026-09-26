@@ -36,6 +36,10 @@ ipnet = { version = "2.12", optional = true }
 ## feature gates the tokio-backed `AsyncDevice` used for non-blocking packet I/O.
 tun = { version = "0.8", default-features = false, features = ["async"], optional = true }
 
+[dev-dependencies]
+## Paused-clock tests for the outbound writer's bounded audio-stall behavior.
+tokio = { workspace = true, features = ["test-util"] }
+
 [[example]]
 name = "rtt_probe"
 path = "examples/rtt_probe.rs"

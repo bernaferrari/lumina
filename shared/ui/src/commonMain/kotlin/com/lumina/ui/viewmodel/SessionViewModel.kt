@@ -1004,6 +1004,9 @@ class SessionViewModel(
                     capabilities = negotiated.agreed,
                 )
             engine = protocolEngine
+            // Transmission-boundary consent (N06): the host itself omits
+            // notification content unless this computer's session opted in.
+            protocolEngine.setNotificationContentSubscription(state.notificationContentEnabled)
 
             val vncSession = negotiated.agreed.transport == TransportType.VNC
             val rdpSession = negotiated.agreed.transport == TransportType.RDP
@@ -2151,7 +2154,9 @@ class SessionViewModel(
                 config.copy(viewer = config.viewer.copy(notificationContentHosts = hosts))
             }
             // The toggle takes effect at once: bodies already received leave the
-            // state here rather than waiting for the config collector's pass.
+            // state here rather than waiting for the config collector's pass,
+            // and the HOST stops transmitting them from the next request on.
+            engine?.setNotificationContentSubscription(enabled)
             reduce {
                 state.copy(
                     notificationContentEnabled = enabled,

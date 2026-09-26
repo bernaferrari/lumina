@@ -9,6 +9,13 @@ data class DesktopCompanionAction(
     val target: String? = null,
     /** Stable client identity used to make a mutation retry-safe across a request timeout. */
     @SerialName("action_id") val actionId: String? = null,
+    /**
+     * Per-session subscription to host-notification CONTENT. Sent ONLY when
+     * true (legacy-safe): the host then includes titles/summaries/bodies in
+     * this session's snapshot responses; absent or false means the host
+     * itself omits them while keeping the count and availability.
+     */
+    @SerialName("notification_content") val notificationContent: Boolean? = null,
     /** Optional host snapshot token; omitted for backward-compatible actions. */
     val generation: Long? = null,
     val revision: Long? = null,
@@ -184,7 +191,17 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
             },
         )
     }
-    error?.let { throw FailedProtocolOperation(it) }
+    error?.let {
+        // Host permission denials (app-launch, theme, system, ...) share the
+        // "... permission is disabled" wire shape. Surface the viewer-facing
+        // reason instead of the host's internal jargon, so a denied
+        // companion action reads as a consent boundary, not a failure.
+        throw if (hostPermissionDenied(it)) {
+            DeniedProtocolOperation("Not permitted by this computer.")
+        } else {
+            FailedProtocolOperation(it)
+        }
+    }
     when (outcome) {
         DesktopCompanionActionOutcome.REJECTED ->
             throw DeniedProtocolOperation("Desktop companion action was rejected")
@@ -200,6 +217,9 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
     }
     return snapshot
 }
+
+/** Whether a host companion error string is a permission denial ("... permission is disabled"). */
+internal fun hostPermissionDenied(error: String): Boolean = error.endsWith("permission is disabled")
 
 @Serializable
 data class DesktopCompanionSnapshot(

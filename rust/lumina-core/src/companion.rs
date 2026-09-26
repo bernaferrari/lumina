@@ -379,6 +379,14 @@ pub struct CompanionAction {
     pub generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
+    /// Per-session subscription to host-notification CONTENT. Absent
+    /// (legacy clients) or `false` means the host itself omits titles,
+    /// summaries, and bodies from that session's snapshot responses — only
+    /// an explicit `true` subscribes. Ids, app names, the notification
+    /// count, and provider availability always flow so a consent-less
+    /// client keeps its indicator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_content: Option<bool>,
 }
 
 impl CompanionAction {
@@ -420,6 +428,13 @@ impl CompanionAction {
             generation: self.generation,
             revision: self.revision,
         }
+    }
+
+    /// Whether the sending session subscribed to notification CONTENT.
+    /// Legacy-shaped requests (no field) and explicit `false` both count as
+    /// unsubscribed: content is opt-in per request, fail-closed.
+    pub fn subscribes_to_notification_content(&self) -> bool {
+        self.notification_content == Some(true)
     }
 
     pub fn control_lease_command(&self) -> Result<Option<CompanionLeaseCommand>, String> {
@@ -1137,6 +1152,7 @@ mod tests {
                 target: None,
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         };
         let value: serde_json::Value = serde_json::to_value(request).unwrap();
@@ -1368,6 +1384,7 @@ mod tests {
                 target: None,
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         };
         assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
@@ -1382,6 +1399,7 @@ mod tests {
             target: Some("0xabc@3".into()),
             generation: Some(7),
             revision: Some(11),
+            notification_content: None,
         };
         assert_eq!(
             action.fingerprint(),
@@ -1403,6 +1421,7 @@ mod tests {
             target: Some(r#"{"ttl_millis":5000}"#.into()),
             generation: None,
             revision: None,
+            notification_content: None,
         };
         assert_eq!(
             acquire.control_lease_command().unwrap(),
@@ -1416,6 +1435,7 @@ mod tests {
             target: None,
             generation: None,
             revision: None,
+            notification_content: None,
         };
         assert_eq!(
             renew.control_lease_command().unwrap(),
@@ -1430,6 +1450,7 @@ mod tests {
             target: None,
             generation: None,
             revision: None,
+            notification_content: None,
         };
         assert_eq!(
             release.control_lease_command().unwrap(),
@@ -1441,6 +1462,7 @@ mod tests {
             target: Some(r#"{"ttl_millis":1}"#.into()),
             generation: None,
             revision: None,
+            notification_content: None,
         }
         .control_lease_command()
         .is_err());

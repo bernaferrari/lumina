@@ -187,6 +187,7 @@ mod tests {
                 target: target.map(str::to_owned),
                 generation: Some(7),
                 revision: Some(11),
+                notification_content: None,
             },
         }
     }

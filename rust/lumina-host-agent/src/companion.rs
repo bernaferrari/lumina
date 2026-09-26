@@ -337,6 +337,21 @@ fn worker_failure_response(
     )
 }
 
+/// Notification-content consent enforced at the transmission boundary
+/// (per session): unless the requesting session subscribed (see
+/// [`CompanionAction::subscribes_to_notification_content`]), titles,
+/// summaries, and bodies never leave the host. Ids, app names, the
+/// notification count, and `notifications_available` always flow, so an
+/// unsubscribed or legacy client keeps a working indicator and inbox rows
+/// without ever receiving content it did not consent to. Idempotent, so it
+/// can be applied on fresh responses and replays alike.
+pub(crate) fn strip_notification_content(snapshot: &mut DesktopCompanionSnapshot) {
+    for notification in &mut snapshot.notifications {
+        notification.summary.clear();
+        notification.body.clear();
+    }
+}
+
 fn handle_sync(
     request: &CompanionRequest,
     permissions: CompanionPermissions,
@@ -2336,6 +2351,7 @@ mod tests {
                     target: Some("malformed".into()),
                     generation: None,
                     revision: None,
+                    notification_content: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2361,6 +2377,7 @@ mod tests {
                     target: Some("invalid".into()),
                     generation: None,
                     revision: None,
+                    notification_content: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2385,6 +2402,7 @@ mod tests {
                     target: Some("1".into()),
                     generation: None,
                     revision: None,
+                    notification_content: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2409,6 +2427,7 @@ mod tests {
                     target: None,
                     generation: None,
                     revision: None,
+                    notification_content: None,
                 },
             },
             CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
@@ -2432,6 +2451,7 @@ mod tests {
                     target: Some("not-a-valid-theme".into()),
                     generation: None,
                     revision: None,
+                    notification_content: None,
                 },
             },
             CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
@@ -2468,6 +2488,7 @@ mod tests {
                 target: Some("1".into()),
                 generation: Some(desktop_generation().wrapping_add(1)),
                 revision: Some(1),
+                notification_content: None,
             },
         };
         let mut input = InputInjector::new();
@@ -2488,6 +2509,7 @@ mod tests {
                 target: Some("hello".into()),
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         };
         let mut input = InputInjector::new();

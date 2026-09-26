@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
+use std::future::Future;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use lumina_core::control::ControlMessage;
 use lumina_core::error::{LuminaError, Result};
@@ -10,6 +12,7 @@ use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::time;
 
 use crate::tls::{self, SelfSigned};
 
@@ -368,6 +371,15 @@ impl ControlStream {
 /// start dropping.
 pub const DEMOTED_QUEUE_CAPACITY: usize = 32;
 
+/// How long the outbound writer may spend inside ONE demoted (audio)
+/// record's write. Audio shares the control stream's record sequence with
+/// priority control traffic, so while an audio write is parked on flow
+/// control nothing else — input acks, lease acks, companion responses —
+/// can leave the host. The bound converts "audio can freeze control
+/// forever" into "audio stalls at most this long, then the writer fails
+/// and the session unwinds honestly" (see [`run_outbound_writer`]).
+pub const AUDIO_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Bounded capacity of the priority control-request queue. Fill-up only
 /// back-pressures control senders (the loop stops until the writer drains),
 /// it never drops.
@@ -521,20 +533,55 @@ async fn pick_outbound(
     }
 }
 
+/// Injectable record sink for [`outbound_writer_loop`]: writes one whole
+/// control record. Implemented by the production send half and by test
+/// sinks (hanging, healthy, dead) so the lane guarantees are unit-testable
+/// without a QUIC stream.
+trait OutboundRecordSink {
+    fn write_record(&mut self, message: ControlMessage) -> impl Future<Output = Result<()>> + Send;
+}
+
+impl OutboundRecordSink for ControlSendHalf {
+    fn write_record(&mut self, message: ControlMessage) -> impl Future<Output = Result<()>> + Send {
+        async move { self.send_message(&message).await }
+    }
+}
+
 /// Single writer for a split control stream. Writes records in pick order,
 /// which keeps the AEAD nonce sequence strictly increasing (required by the
 /// peer's anti-replay decryptor). Exits on the first write error — the
 /// stream is dead and every queued sender observes it via the reply or the
 /// closed request channel — or when all handles are dropped.
 async fn run_outbound_writer(
-    mut send: ControlSendHalf,
-    mut requests: mpsc::Receiver<OutboundRequest>,
+    send: ControlSendHalf,
+    requests: mpsc::Receiver<OutboundRequest>,
     demoted: DemotedSendQueue,
 ) {
+    outbound_writer_loop(send, requests, demoted).await
+}
+
+/// The outbound writer's lane loop, over an injectable record sink:
+///
+/// - **Queued priority**: a queued control record strictly precedes any
+///   demoted frame, even one enqueued earlier (see [`pick_outbound`]).
+/// - **Bounded stall → explicit failure**: one demoted record's write is
+///   capped at [`AUDIO_WRITE_TIMEOUT`]. On timeout the record may already
+///   be partially written, so the shared stream is NOT resumed and no
+///   further record goes out through this writer: it fails itself and
+///   exits, every queued priority sender observes "control writer
+///   stopped", and the session unwinds through its control loop (input
+///   released) instead of freezing indefinitely behind audio.
+async fn outbound_writer_loop<S>(
+    mut sink: S,
+    mut requests: mpsc::Receiver<OutboundRequest>,
+    demoted: DemotedSendQueue,
+) where
+    S: OutboundRecordSink,
+{
     loop {
         match pick_outbound(&mut requests, &demoted).await {
             OutboundPick::Control(request) => {
-                let result = send.send_message(&request.message).await;
+                let result = sink.write_record(request.message).await;
                 // A dropped reply means the caller went away; the write has
                 // still happened.
                 let failed = result.is_err();
@@ -544,12 +591,23 @@ async fn run_outbound_writer(
                 }
             }
             OutboundPick::Demoted(message) => {
-                // Audio is lossy-tolerant: a failed demoted write ends the
-                // audio flow gracefully (the queue simply stops draining)
-                // without killing the session, whose control loop observes
-                // the same dead stream on its own next send.
-                if send.send_message(&message).await.is_err() {
-                    break;
+                match time::timeout(AUDIO_WRITE_TIMEOUT, sink.write_record(message)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_error)) => {
+                        // Audio is lossy-tolerant: a failed demoted write
+                        // ends the audio flow gracefully (the queue simply
+                        // stops draining) without killing the session,
+                        // whose control loop observes the same dead stream
+                        // on its own next send.
+                        break;
+                    }
+                    Err(_stalled) => {
+                        tracing::warn!(
+                            "audio record write stalled for over {AUDIO_WRITE_TIMEOUT:?}; \
+                             failing the control writer so the session unwinds honestly"
+                        );
+                        break;
+                    }
                 }
             }
             OutboundPick::Closed => break,
@@ -899,5 +957,117 @@ mod outbound_tests {
             pick_outbound(&mut request_rx, &queue).await,
             OutboundPick::Closed
         ));
+    }
+
+    /// A record sink whose write never completes (a viewer that stopped
+    /// draining the shared stream).
+    struct HangingSink;
+
+    impl OutboundRecordSink for HangingSink {
+        fn write_record(
+            &mut self,
+            _message: ControlMessage,
+        ) -> impl Future<Output = Result<()>> + Send {
+            std::future::pending()
+        }
+    }
+
+    /// A record sink that accepts every record.
+    struct HealthySink;
+
+    impl OutboundRecordSink for HealthySink {
+        fn write_record(
+            &mut self,
+            _message: ControlMessage,
+        ) -> impl Future<Output = Result<()>> + Send {
+            async { Ok(()) }
+        }
+    }
+
+    /// A record sink whose stream is already dead.
+    struct DeadSink;
+
+    impl OutboundRecordSink for DeadSink {
+        fn write_record(
+            &mut self,
+            _message: ControlMessage,
+        ) -> impl Future<Output = Result<()>> + Send {
+            async { Err(LuminaError::Transport("stream closed".into())) }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_audio_write_fails_the_writer_within_the_timeout() {
+        // A viewer stops draining the shared stream: the audio record's
+        // write never completes. The writer must not park on it forever —
+        // within AUDIO_WRITE_TIMEOUT it fails itself, and the control
+        // loop's next priority send observes the dead writer.
+        let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        queue.try_send(chat("audio-that-never-lands"));
+        let writer = tokio::spawn(outbound_writer_loop(HangingSink, request_rx, queue));
+
+        // Paused clock auto-advances through the timeout: the writer exits.
+        // The outer bound only guards the test itself and sits beyond
+        // AUDIO_WRITE_TIMEOUT so auto-advance reaches the writer's timer
+        // first.
+        tokio::time::timeout(std::time::Duration::from_secs(10), writer)
+            .await
+            .expect("the stalled audio write must end the writer within the bound")
+            .expect("writer task joins cleanly");
+
+        // The session's control lane now fails honestly: a queued priority
+        // request cannot be served by the dead writer.
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let enqueue = request_tx
+            .send(OutboundRequest {
+                message: chat("lease-ack"),
+                reply: reply_tx,
+            })
+            .await;
+        assert!(
+            enqueue.is_err(),
+            "the control writer must be gone after the audio stall"
+        );
+        drop(reply_rx);
+    }
+
+    #[tokio::test]
+    async fn healthy_lanes_keep_draining_control_first() {
+        // With a sink that completes, both lanes flow: the queued control
+        // record is served (reply delivered) and the audio frames drain.
+        let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        queue.try_send(chat("audio-1"));
+        let (reply_tx, reply_rx) = oneshot::channel();
+        request_tx
+            .send(OutboundRequest {
+                message: chat("control-1"),
+                reply: reply_tx,
+            })
+            .await
+            .expect("request enqueue");
+        let writer = tokio::spawn(outbound_writer_loop(HealthySink, request_rx, queue));
+        reply_rx
+            .await
+            .expect("control reply")
+            .expect("control write succeeds");
+        writer.abort();
+    }
+
+    #[tokio::test]
+    async fn audio_write_error_still_ends_the_writer() {
+        // Pre-existing behavior under the new bound: a demoted write that
+        // FAILS (dead stream) ends the audio flow and the writer; the
+        // control loop observes the same dead stream on its next send.
+        let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        queue.try_send(chat("audio-on-dead-stream"));
+        let writer = tokio::spawn(outbound_writer_loop(DeadSink, request_rx, queue));
+        tokio::time::timeout(std::time::Duration::from_secs(1), writer)
+            .await
+            .expect("a failed demoted write must end the writer")
+            .expect("writer task joins cleanly");
+        drop(request_tx);
     }
 }

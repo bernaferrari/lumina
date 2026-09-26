@@ -166,20 +166,26 @@ pub async fn run_control_loop(
     // Request replay protection is scoped to this authenticated control
     // process. Reconnects receive a new session id and a fresh cache.
     let mut companion_replay = crate::companion_replay::CompanionReplayCache::new(&session_id);
+    // This connection's notification-content subscription. Every companion
+    // request restates it (legacy absence = unsubscribed); that session's
+    // snapshot responses carry titles/bodies/summaries only while true.
+    let mut notification_content_subscribed = false;
 
     // Audio is latency-tolerant bulk traffic on the SAME control stream
     // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
     // coordinated wire-protocol bump across every consumer: the browser
     // viewer via the web gateway, the Android FFI pumps, and the WebRTC
     // path all parse audio as control messages and drain only the control
-    // stream). Isolation inside that wire: frames are enqueued — never
-    // awaited — on the outbound writer's demoted, bounded, drop-oldest
-    // lane, so a stalled consumer can only drop audio frames while the
-    // writer keeps draining queued control messages (responses, lease
-    // acks) first. Residual: while the shared stream's flow-control
-    // window is fully exhausted even prioritized control records wait for
-    // window space; removing that head-of-line requires the
-    // dedicated-stream protocol bump above.
+    // stream). Isolation inside that wire, as guaranteed by the outbound
+    // writer's two lanes: frames are enqueued — never awaited — on the
+    // demoted, bounded, drop-oldest lane, so a stalled consumer can only
+    // drop audio frames while the writer keeps draining queued control
+    // messages (responses, lease acks) first, and any single demoted
+    // record's write is itself capped at AUDIO_WRITE_TIMEOUT. A stall past
+    // that bound fails the writer instead of freezing control forever: the
+    // control loop's next send observes the dead writer, the session
+    // unwinds, and held input is released — queued priority + bounded
+    // stall → explicit failure.
     //
     // The task ends with the broadcast channel (audio capture stopped);
     // if the control stream dies the demoted queue simply stops draining —
@@ -239,6 +245,7 @@ pub async fn run_control_loop(
                             lease_registry,
                             &mut companion_replay,
                             &mut input,
+                            &mut notification_content_subscribed,
                         )
                         .await;
                         if let Some(response) = response {

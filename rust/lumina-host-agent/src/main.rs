@@ -303,12 +303,76 @@ enum StaticCaptureAction {
     Skip,
 }
 
+/// The capture/encode loop's encode-attempt bookkeeping.
+///
+/// `FrameDiffer::diff` adopts every capture as its comparison baseline
+/// BEFORE the encode of that capture runs. When an encode then fails, the
+/// baseline describes a frame the viewer never received: if the desktop
+/// stays unchanged from there on, every later capture compares as static,
+/// the skip branches never re-attempt, and the viewer keeps the last
+/// delivered frame forever — with readiness retained and the failure
+/// streak frozen, because no second attempt ever happens to grow it.
+///
+/// Every failed encode therefore owes a retry that cannot be skipped away:
+///
+/// - [`Self::note_encode_failure`] invalidates the differ baseline (the
+///   next identical capture compares as fully dirty), forces the retry to
+///   be encoded as a keyframe — a fresh reference after the dropped frame —
+///   and sets the owed flag that both skip decisions consult before any
+///   skip, for every backend. That explicitly includes the
+///   `pending_output() == None` encoders, which have no flush budget that
+///   would otherwise force the issue.
+/// - The retry happens on the very next captured frame at the normal frame
+///   pacing (the failure branch already sleeps exactly one frame interval).
+/// - The consecutive-failure streak is kept, so a persistent failure still
+///   crosses [`ENCODE_FAILURE_REPORT_AT`] and reports the video service as
+///   failed while the worker keeps retrying.
+#[derive(Debug)]
+struct EncodeRetryState {
+    /// Encode the next attempt as a keyframe.
+    force_keyframe: bool,
+    /// A previously failed encode still owes the viewer its frame.
+    owed: bool,
+    /// Consecutive failed encode attempts.
+    failures: u32,
+}
+
+impl EncodeRetryState {
+    /// Fresh loop start, and every committed pipeline replacement: the
+    /// first frame of a pipeline is always a keyframe baseline and owes
+    /// nothing.
+    fn fresh_pipeline() -> Self {
+        Self {
+            force_keyframe: true,
+            owed: false,
+            failures: 0,
+        }
+    }
+
+    fn note_encode_failure(&mut self, differ: &mut FrameDiffer) {
+        self.failures = self.failures.saturating_add(1);
+        differ.reset();
+        self.force_keyframe = true;
+        self.owed = true;
+    }
+
+    /// The encode call itself succeeded (even if the one-frame lookahead
+    /// has not released its packet yet): the streak and any owed retry
+    /// clear, and later frames follow the normal skip rules again.
+    fn note_encode_success(&mut self) {
+        self.failures = 0;
+        self.force_keyframe = false;
+        self.owed = false;
+    }
+}
+
 fn static_capture_action(
     force_keyframe: bool,
     dirty_empty: bool,
     pending_output: PendingOutput,
+    encode_retry_owed: bool,
 ) -> StaticCaptureAction {
-    if force_keyframe || !dirty_empty {
+    if force_keyframe || encode_retry_owed || !dirty_empty {
         StaticCaptureAction::Encode
     } else if pending_output.can_flush() {
         StaticCaptureAction::FlushPending
@@ -432,6 +496,27 @@ pub(crate) fn now_millis() -> u64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Companion-capability scopes a pairing export includes: exactly the ones
+/// the host operator enabled via `--allow-app-launch` / `--allow-theme` /
+/// `--allow-system`. Disabled capabilities stay absent, so a paired device
+/// can never widen them later — the host-side permission intersection
+/// remains the authority even for exports made while enabled.
+fn pairing_companion_scopes(
+    allow_app_launch: bool,
+    allow_theme: bool,
+    allow_system: bool,
+) -> Vec<String> {
+    [
+        (allow_app_launch, "app_launch"),
+        (allow_theme, "theme"),
+        (allow_system, "system"),
+    ]
+    .into_iter()
+    .filter(|(enabled, _)| *enabled)
+    .map(|(_, scope)| scope.to_owned())
+    .collect()
 }
 
 /// Whether a viewer address is allowed to open a direct session. An empty
@@ -673,6 +758,24 @@ struct Args {
     #[arg(long, default_value_t = false)]
     allow_power_actions: bool,
 
+    /// Let paired viewers launch apps from the companion menu. Opt-in by the
+    /// host operator: off by default, and even when on, only devices whose
+    /// pairing export includes the `app_launch` scope can use it.
+    #[arg(long, default_value_t = false)]
+    allow_app_launch: bool,
+
+    /// Let paired viewers switch the host's theme from the companion deck.
+    /// Opt-in by the host operator: off by default, and also gated by the
+    /// device's `theme` pairing scope.
+    #[arg(long, default_value_t = false)]
+    allow_theme: bool,
+
+    /// Let paired viewers run host system controls from the companion deck.
+    /// Opt-in by the host operator: off by default, and also gated by the
+    /// device's `system` pairing scope.
+    #[arg(long, default_value_t = false)]
+    allow_system: bool,
+
     /// Disable all remote keyboard, pointer, curtain, and scroll-control input.
     #[arg(long, default_value_t = false)]
     watch_only: bool,
@@ -812,6 +915,7 @@ async fn main() -> anyhow::Result<()> {
             "--rotation-credential-file requires --rotate-device"
         ));
     }
+
     if let Some(path) = args.export_pairing.as_ref() {
         let address = args.advertise_address.as_deref().ok_or_else(|| {
             anyhow::anyhow!("--advertise-address is required with --export-pairing")
@@ -823,12 +927,20 @@ async fn main() -> anyhow::Result<()> {
                     .pairing_device_name
                     .as_deref()
                     .unwrap_or("Paired device");
-                let scopes = vec![
+                let mut scopes = vec![
                     "view".to_owned(),
                     "input".to_owned(),
                     "clipboard".to_owned(),
                     "file_transfer".to_owned(),
                 ];
+                // Host-opt-in companion capabilities ride the export only
+                // when the operator enabled them (see
+                // `pairing_companion_scopes`).
+                scopes.extend(pairing_companion_scopes(
+                    args.allow_app_launch,
+                    args.allow_theme,
+                    args.allow_system,
+                ));
                 device_trust.enroll(device_id, name, &credential, &scopes)?;
                 (credential, Some(device_id), Some(name), scopes)
             } else {
@@ -878,9 +990,11 @@ async fn main() -> anyhow::Result<()> {
         input: !args.watch_only,
         clipboard: !args.disable_clipboard,
         files: !args.disable_file_transfer,
-        app_launch: false,
-        theme: false,
-        system: false,
+        // Companion capabilities are host-operator opt-in; the device-scope
+        // intersection still applies on top of these bits.
+        app_launch: args.allow_app_launch,
+        theme: args.allow_theme,
+        system: args.allow_system,
         admin: args.allow_power_actions || args.enable_vpn,
     };
     // IP allow-list: parse each `--allow-cidr` into an `IpNet` up front so the
@@ -1011,6 +1125,13 @@ async fn main() -> anyhow::Result<()> {
                 // existing explicit host flags remain its authority boundary.
                 scopes.push("admin".into());
             }
+            // The companion capability flags follow the same explicit-flag
+            // authority boundary for anonymous development sessions.
+            scopes.extend(pairing_companion_scopes(
+                args.allow_app_launch,
+                args.allow_theme,
+                args.allow_system,
+            ));
             TrustedCredential {
                 device_id: "anonymous".to_owned(),
                 credential: Vec::new(),
@@ -1359,7 +1480,7 @@ fn spawn_trust_supervisor(
 /// indefinitely. This task owns the check on its own interval instead; on
 /// revocation it terminates the session through the injected `terminate`
 /// action. A transient read failure keeps the last good snapshot (the
-/// bounded stale-grace is documented on `LiveTrustState`).
+/// bounded freshness deadline is documented on `LiveTrustState`).
 async fn run_trust_supervisor<F>(
     interval: Duration,
     live_trust: Arc<trust_store::LiveTrustState>,
@@ -1770,7 +1891,10 @@ fn run_capture_encode_loop(
     let mut video_failed = false;
     sharing_state.set_video(VideoServiceStatus::initializing());
     let mut previous: Option<CapturedFrame> = None;
-    let mut force_keyframe = true;
+    // Encode-attempt bookkeeping: the keyframe baseline, the retry an
+    // encode failure owes the viewer, and the consecutive-failure streak
+    // reported past ENCODE_FAILURE_REPORT_AT (see EncodeRetryState).
+    let mut retry = EncodeRetryState::fresh_pipeline();
     let mut next_frame = Instant::now();
     // Tile-based frame differ: detects a static desktop (zero dirty regions)
     // so we can skip encoding entirely, and reports the changed regions for
@@ -1785,9 +1909,6 @@ fn run_capture_encode_loop(
     let mut open_failures = 0u32;
     // Consecutive capture_frame failures; same reporting threshold.
     let mut frame_failures = 0u32;
-    // Consecutive encode failures; reported as a failed video service past
-    // ENCODE_FAILURE_REPORT_AT while the worker keeps retrying.
-    let mut encode_failures = 0u32;
     // Pacing timestamps for the bounded reconfiguration and recovery-probe
     // retry loops below.
     let mut last_reconfig_attempt = Instant::now();
@@ -1797,7 +1918,7 @@ fn run_capture_encode_loop(
         if packet_tx.receiver_count() == 0 {
             // A broadcast channel without viewers is idle, not disconnected.
             // Keep the worker alive for a later connection, without capturing.
-            force_keyframe = true;
+            retry.force_keyframe = true;
             next_frame = Instant::now();
             if recovery_probe_due(video_failed, last_recovery_probe.elapsed()) {
                 last_recovery_probe = Instant::now();
@@ -1839,10 +1960,9 @@ fn run_capture_encode_loop(
                         next_frame = Instant::now();
                         previous = None;
                         differ.reset();
-                        force_keyframe = true;
+                        retry = EncodeRetryState::fresh_pipeline();
                         open_failures = 0;
                         frame_failures = 0;
-                        encode_failures = 0;
                         video_failed = false;
                         // Not `ready`: with no subscriber nothing has been
                         // encoded yet. The first viewer's first frame will
@@ -1864,7 +1984,7 @@ fn run_capture_encode_loop(
             thread::sleep(Duration::from_millis(100));
             continue;
         }
-        force_keyframe |= stream_config.take_keyframe_request();
+        retry.force_keyframe |= stream_config.take_keyframe_request();
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
         let requested_display = display_index.load(Ordering::SeqCst);
         let reconfig_requested = active.differs_from(
@@ -1913,9 +2033,8 @@ fn run_capture_encode_loop(
                             next_frame = Instant::now();
                             previous = None;
                             differ.reset();
-                            force_keyframe = true;
+                            retry = EncodeRetryState::fresh_pipeline();
                             open_failures = 0;
-                            encode_failures = 0;
                             video_failed = false;
                             // The new pipeline is unproven until it encodes.
                             sharing_state.set_video(VideoServiceStatus::initializing());
@@ -1979,7 +2098,7 @@ fn run_capture_encode_loop(
                     // and readiness re-proven (see the ready rule at the
                     // encode step) instead of staying `failed` on a desktop
                     // that happens to be identical to the pre-outage one.
-                    force_keyframe = true;
+                    retry.force_keyframe = true;
                     frame_failures = 0;
                 }
                 frame
@@ -2008,7 +2127,7 @@ fn run_capture_encode_loop(
                 display_index.store(recovered_display, Ordering::SeqCst);
                 previous = None;
                 differ.reset();
-                force_keyframe = true;
+                retry.force_keyframe = true;
             }
         }
         let zero_copy = raw_frame.prefers_zero_copy_encode(active.max_width, active.max_height);
@@ -2047,8 +2166,12 @@ fn run_capture_encode_loop(
         });
         // Static AV1 captures may skip work, except when the encoder explicitly
         // grants a bounded duplicate budget to release a buffered real frame.
-        let static_action =
-            static_capture_action(force_keyframe, dirty.is_empty(), encoder.pending_output());
+        let static_action = static_capture_action(
+            retry.force_keyframe,
+            dirty.is_empty(),
+            encoder.pending_output(),
+            retry.owed,
+        );
         if static_action == StaticCaptureAction::Skip {
             debug!(pending = ?encoder.pending_output(), "Skipping encode: frame identical");
             next_frame += frame_interval;
@@ -2081,7 +2204,8 @@ fn run_capture_encode_loop(
         };
         if !flush_pending
             && can_skip_static
-            && !force_keyframe
+            && !retry.force_keyframe
+            && !retry.owed
             && motion.change_percentage < CHANGE_SKIP_THRESHOLD
         {
             next_frame += frame_interval;
@@ -2099,15 +2223,26 @@ fn run_capture_encode_loop(
             debug!("Flushing one bounded AV1 duplicate");
             encoder.flush_pending_into(&frame, &mut packet_buf)
         } else {
-            encoder.encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
+            encoder.encode_into(
+                &frame,
+                retry.force_keyframe,
+                &motion,
+                &dirty,
+                &mut packet_buf,
+            )
         };
         if let Err(error) = encode_result {
-            encode_failures = encode_failures.saturating_add(1);
-            warn!("video encode failed ({error}); attempt {encode_failures}");
+            // The retry obligation (see EncodeRetryState): the differ has
+            // already adopted this capture as its baseline, so without
+            // invalidating it a subsequently unchanged desktop would skip
+            // the re-attempt forever and the viewer would keep the last
+            // delivered frame.
+            retry.note_encode_failure(&mut differ);
+            warn!("video encode failed ({error}); attempt {}", retry.failures);
             // A post-ready encoder that keeps failing must not stay Ready
             // forever: past the bounded streak the service is reported
             // failed with its reason while the worker keeps retrying.
-            if let Some(status) = encode_failure_status(encode_failures, &error.to_string()) {
+            if let Some(status) = encode_failure_status(retry.failures, &error.to_string()) {
                 video_failed = true;
                 sharing_state.set_video(status);
             }
@@ -2118,8 +2253,9 @@ fn run_capture_encode_loop(
             continue;
         }
         // The encode call itself succeeded (even if the one-frame lookahead
-        // has not released its packet yet): the failure streak resets.
-        encode_failures = 0;
+        // has not released its packet yet): the failure streak and any owed
+        // retry clear.
+        retry.note_encode_success();
         let encode_us = encode_started.elapsed().as_micros() as u64;
         lumina_core::pipeline_latency::record_sample(
             lumina_core::pipeline_latency::PipelineSample {
@@ -2132,7 +2268,6 @@ fn run_capture_encode_loop(
                 capture_to_present_us: 0,
             },
         );
-        force_keyframe = false;
         let frame_timestamp_us = frame.timestamp_us;
         previous = Some(frame);
 
@@ -2439,15 +2574,20 @@ mod tests {
     #[test]
     fn static_capture_action_flushes_once_then_skips() {
         assert_eq!(
-            static_capture_action(false, true, PendingOutput::Flushable { remaining: 2 }),
+            static_capture_action(
+                false,
+                true,
+                PendingOutput::Flushable { remaining: 2 },
+                false
+            ),
             StaticCaptureAction::FlushPending
         );
         assert_eq!(
-            static_capture_action(false, true, PendingOutput::Held),
+            static_capture_action(false, true, PendingOutput::Held, false),
             StaticCaptureAction::Skip
         );
         assert_eq!(
-            static_capture_action(false, true, PendingOutput::None),
+            static_capture_action(false, true, PendingOutput::None, false),
             StaticCaptureAction::Skip
         );
     }
@@ -2455,13 +2595,133 @@ mod tests {
     #[test]
     fn static_capture_action_keeps_first_and_changed_frames() {
         assert_eq!(
-            static_capture_action(true, true, PendingOutput::None),
+            static_capture_action(true, true, PendingOutput::None, false),
             StaticCaptureAction::Encode
         );
         assert_eq!(
-            static_capture_action(false, false, PendingOutput::Held),
+            static_capture_action(false, false, PendingOutput::Held, false),
             StaticCaptureAction::Encode
         );
+    }
+
+    #[test]
+    fn owed_encode_retry_is_never_skipped_even_without_a_flush_budget() {
+        // A failed encode still owes the viewer its frame. The owed retry
+        // must reach the encoder even on the pending_output() == None
+        // backends (non-rav1e), where no flush budget would otherwise
+        // force an attempt, and even when the desktop is fully static.
+        assert_eq!(
+            static_capture_action(false, true, PendingOutput::None, true),
+            StaticCaptureAction::Encode
+        );
+        assert_eq!(
+            static_capture_action(false, true, PendingOutput::Held, true),
+            StaticCaptureAction::Encode
+        );
+        // A flushable budget keeps its meaning while nothing is owed.
+        assert_eq!(
+            static_capture_action(
+                false,
+                true,
+                PendingOutput::Flushable { remaining: 1 },
+                false
+            ),
+            StaticCaptureAction::FlushPending
+        );
+    }
+
+    /// Solid RGBA test frame; identical construction implies identical bytes.
+    fn rgba_frame(fill: u8) -> CapturedFrame {
+        CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 64 * 4,
+            timestamp_us: 0,
+            data: vec![fill; 64 * 4 * 64],
+            format: lumina_capture::PixelFormat::Rgba,
+            #[cfg(all(feature = "macos-hw", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+
+    #[test]
+    fn single_failure_then_unchanged_desktop_still_redelivers() {
+        // Decision-level replay of the capture/encode loop around exactly
+        // ONE injected encode failure followed by a completely unchanged
+        // desktop. The differ, skip decision, and retry bookkeeping are the
+        // loop's real primitives; only the encoder is modeled inline.
+        let first = rgba_frame(0x11);
+        let changed = rgba_frame(0x77);
+        let mut differ = FrameDiffer::new();
+        let mut retry = EncodeRetryState::fresh_pipeline();
+        let mut encode_calls = 0usize;
+        let mut keyframe_calls = 0usize;
+        let mut delivered = 0usize;
+
+        // Frame 1 (baseline) then a CHANGED frame 2 whose encode fails,
+        // then the desktop stays frozen on frame 2's content.
+        for frame in [&first, &changed, &changed, &changed, &changed] {
+            let dirty = differ.diff(frame).expect("grid build");
+            let action = static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                PendingOutput::None,
+                retry.owed,
+            );
+            if action == StaticCaptureAction::Skip {
+                continue;
+            }
+            encode_calls += 1;
+            if encode_calls == 2 {
+                // Inject exactly one encoder failure: the frame was never
+                // delivered, yet the differ already adopted it.
+                retry.note_encode_failure(&mut differ);
+                continue;
+            }
+            if retry.force_keyframe {
+                keyframe_calls += 1;
+            }
+            retry.note_encode_success();
+            delivered += 1;
+        }
+
+        // The unchanged desktop still got its re-attempt: a third encode
+        // call, as a keyframe, and the frame was delivered afterwards.
+        assert_eq!(
+            encode_calls, 3,
+            "the loop must re-attempt after one failure"
+        );
+        assert_eq!(keyframe_calls, 2, "the retry must be encoded as a keyframe");
+        assert_eq!(
+            delivered, 2,
+            "the unchanged frame must still be redelivered"
+        );
+        assert!(!retry.owed, "the successful retry clears the obligation");
+        assert_eq!(retry.failures, 0, "the successful retry clears the streak");
+        // Steady state resumed: nothing further is owed and the skip rules
+        // apply again (the fifth, identical frame produced no 4th call).
+    }
+
+    #[test]
+    fn consecutive_encode_failures_still_cross_the_report_threshold() {
+        // The retry obligation must not weaken the honest failure bound:
+        // repeated failures keep counting and cross ENCODE_FAILURE_REPORT_AT.
+        let mut differ = FrameDiffer::new();
+        let mut retry = EncodeRetryState::fresh_pipeline();
+        let frame = rgba_frame(0x22);
+        for attempt in 1..=ENCODE_FAILURE_REPORT_AT {
+            let _ = differ.diff(&frame).expect("grid build");
+            retry.note_encode_failure(&mut differ);
+            assert_eq!(retry.failures, attempt);
+            assert!(retry.owed);
+            assert!(retry.force_keyframe);
+            let status = encode_failure_status(retry.failures, "boom");
+            assert_eq!(
+                status.is_some(),
+                attempt >= ENCODE_FAILURE_REPORT_AT,
+                "the failed status must appear exactly at the threshold"
+            );
+        }
     }
 
     #[test]
@@ -2695,5 +2955,116 @@ mod tests {
         supervisor_b.abort();
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn companion_capability_flags_default_off_and_parse() {
+        use clap::Parser as _;
+        let defaults = Args::try_parse_from(["lumina-host-agent"]).expect("defaults parse");
+        assert!(!defaults.allow_app_launch);
+        assert!(!defaults.allow_theme);
+        assert!(!defaults.allow_system);
+
+        let opted_in = Args::try_parse_from([
+            "lumina-host-agent",
+            "--allow-app-launch",
+            "--allow-theme",
+            "--allow-system",
+        ])
+        .expect("flags parse");
+        assert!(opted_in.allow_app_launch);
+        assert!(opted_in.allow_theme);
+        assert!(opted_in.allow_system);
+    }
+
+    #[test]
+    fn pairing_export_includes_companion_scopes_only_when_enabled() {
+        // Flags off (the default): the export carries only the base scopes,
+        // so a paired device can never widen the disabled capabilities.
+        assert!(pairing_companion_scopes(false, false, false).is_empty());
+        // Each flag adds exactly its own scope.
+        assert_eq!(
+            pairing_companion_scopes(true, false, false),
+            vec!["app_launch".to_owned()]
+        );
+        assert_eq!(
+            pairing_companion_scopes(false, true, false),
+            vec!["theme".to_owned()]
+        );
+        assert_eq!(
+            pairing_companion_scopes(false, false, true),
+            vec!["system".to_owned()]
+        );
+        assert_eq!(
+            pairing_companion_scopes(true, true, true),
+            vec![
+                "app_launch".to_owned(),
+                "theme".to_owned(),
+                "system".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn companion_capabilities_stay_denied_when_host_flags_off() {
+        // Host policy with the flags off denies the capabilities even when
+        // the device's pairing scopes are broad enough to include them: the
+        // intersection is the authority, not the device grant.
+        let mut host = sample_permissions();
+        host.app_launch = false;
+        host.theme = false;
+        host.system = false;
+        let broad_scopes = vec![
+            "view".to_owned(),
+            "input".to_owned(),
+            "app_launch".to_owned(),
+            "theme".to_owned(),
+            "system".to_owned(),
+        ];
+        let permissions =
+            control::effective_permissions(&host, &broad_scopes, &sample_permissions());
+        assert!(!permissions.app_launch);
+        assert!(!permissions.theme);
+        assert!(!permissions.system);
+    }
+
+    #[test]
+    fn companion_capabilities_allowed_when_flags_on_and_scope_present() {
+        // Flags on AND the device scope present: allowed.
+        let host = sample_permissions();
+        let with_scopes = vec![
+            "view".to_owned(),
+            "app_launch".to_owned(),
+            "theme".to_owned(),
+            "system".to_owned(),
+        ];
+        let permissions =
+            control::effective_permissions(&host, &with_scopes, &sample_permissions());
+        assert!(permissions.app_launch);
+        assert!(permissions.theme);
+        assert!(permissions.system);
+
+        // A scope cannot widen a host that kept the flag off, and a flag
+        // cannot grant a scope the device was not paired with.
+        let without_scope =
+            control::effective_permissions(&host, &vec!["view".to_owned()], &sample_permissions());
+        assert!(!without_scope.app_launch);
+        assert!(!without_scope.theme);
+        assert!(!without_scope.system);
+    }
+}
+
+/// Test helper: an all-true host permission set for intersection tests.
+#[cfg(test)]
+fn sample_permissions() -> control::HostPermissions {
+    control::HostPermissions {
+        view: true,
+        input: true,
+        clipboard: true,
+        files: true,
+        app_launch: true,
+        theme: true,
+        system: true,
+        admin: true,
     }
 }
