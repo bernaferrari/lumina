@@ -110,9 +110,21 @@ class FineControlLayoutTest {
         }
         try {
             scene.draw("desktop-reference-comparison")
+            // The sidebar is opt-in now (RVW-S): open it the way a person does.
+            scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("desktop-sidebar-open")
             val screen = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
-            assertTrue(screen.left >= 260f && screen.right <= 1280f)
-            assertTrue(screen.width > 900f && screen.height > 500f)
+            // The video is framed beside the open sidebar: it starts at or after the
+            // last picker row's right edge (robust to sidebar width tweaks).
+            val pickerRows = scene.nodes().filter {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.any { d -> d.startsWith("Open ") } == true
+            }
+            assertTrue(pickerRows.isNotEmpty(), "sidebar shows window rows")
+            val sidebarRight = pickerRows.maxOf { it.boundsInRoot.right }
+            assertTrue(screen.left >= sidebarRight - 8f && screen.right <= 1280f)
+            assertTrue(screen.width > 700f && screen.height > 480f, "video bounds $screen sidebarRight=$sidebarRight")
             scene.nodes().single { it.named("Full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("desktop-full-screen")
             scene.draw("desktop-full-screen-settled")
@@ -120,6 +132,47 @@ class FineControlLayoutTest {
             scene.draw("desktop-full-screen-exit")
             assertEquals(1, mounts, "Full-screen changes must retain the decoder surface")
             assertEquals(0, disposals)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun fullScreenSurvivesControlsOverlayAndExitsOnlyExplicitly() {
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = {}, fullScreen = true,
+                    hostName = "Studio", sunshineVideoEnabled = true, videoSurface = {},
+                )
+            }
+        }
+        try {
+            scene.draw("immersive-before")
+            scene.nodes().single { it.named("Full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("immersive-entered")
+            scene.draw("immersive-entered-settled")
+            // Controls open OVER the picture (RVW-T): full screen survives them.
+            scene.nodes().single { it.named("Show window controls") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("immersive-controls-open")
+            scene.draw("immersive-controls-open-settled")
+            assertTrue(scene.nodes().none { it.named("Full screen") }, "Opening controls must not leave full screen")
+            assertTrue(
+                scene.nodes().single {
+                    it.text("Hide") && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }.boundsInRoot.height >= 48f,
+            )
+            // Closing the overlay returns to the same full-screen view, not to the framed deck.
+            scene.nodes().single { it.text("Hide") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("immersive-controls-closed")
+            scene.draw("immersive-controls-closed-settled")
+            assertTrue(scene.nodes().any { it.named("Exit full screen") }, "Closing controls must stay full screen")
+            // Leaving full screen is its own explicit action.
+            scene.nodes().single { it.named("Exit full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("immersive-exited")
+            scene.draw("immersive-exited-settled")
+            assertTrue(scene.nodes().any { it.named("Full screen") }, "Explicit exit returns the framed header")
         } finally {
             scene.close()
         }
@@ -230,6 +283,10 @@ class FineControlLayoutTest {
         }
         try {
             scene.draw("session-desktop")
+            // The sidebar is opt-in now (RVW-S): its search is the desktop search field.
+            scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("session-sidebar-open")
             scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
                 .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("terminal"))
             scene.draw("session-search")

@@ -42,13 +42,23 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
 @Composable
 internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
     val active = snapshot.workspaces.firstOrNull { it.active } ?: return
     val windows = snapshot.windows.filter { it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
-    if (windows.isEmpty()) return
+    if (windows.isEmpty()) {
+        // The workspace exists; it just has nothing in it (RVW-S).
+        Text(
+            stringResource(Res.string.fine_workspace_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
     val focused = windows.firstOrNull { it.focused } ?: windows.first()
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestInvoke by rememberUpdatedState(invoke)

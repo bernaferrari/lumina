@@ -45,7 +45,7 @@ class CompanionDeckGalleryTest {
             // desktop and phone sizes.
             render("deck", "Omarchy", "Windows", width = width, height = height)
         }
-        // The live-remote window strip (focused window titles) is a desktop-width affordance.
-        render("deck-wide", "Remote session", "main.kt", width = 1280, height = 800)
+        // The live-remote window strip leads with the focused window's title.
+        render("deck-wide", "Remote session", "Alacritty", width = 1280, height = 800)
     }
 }

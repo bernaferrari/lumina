@@ -16,6 +16,7 @@
     <string name="fine_find_window">Find a window</string>
     <string name="fine_no_windows">No open windows</string>
     <string name="fine_no_matches">No matching windows. Try an app or workspace name.</string>
+    <string name="fine_workspace_empty">Nothing open here</string>
     <string name="fine_arrange">Arrange windows…</string>
     <string name="fine_modifier_options">Modifier options</string>
     <string name="fine_keep_modifiers">Keep modifiers selected</string>

@@ -84,6 +84,8 @@ internal fun SessionControlDeck(
     diagnosticsAdvanced: Boolean = false,
     onDiagnosticRetry: (() -> Unit)? = null,
     onDiagnosticReconnect: (() -> Unit)? = null,
+    /** Resolved once by the session (RVW-U): the snapshot theme when match-host is on, else null. The deck never re-decides. */
+    hostTheme: DesktopCompanionTheme? = null,
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
@@ -102,7 +104,7 @@ internal fun SessionControlDeck(
     var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
-    var sidebarShown by rememberSaveable { mutableStateOf(true) }
+    var sidebarShown by rememberSaveable { mutableStateOf(false) }
     val windowPickerState = remember(hostName, snapshot?.generation) { WindowPickerState() }
     val windowChanging = windowPickerState.pendingAddress != null
     val windowUnconfirmed = stringResource(Res.string.fine_unconfirmed)
@@ -138,10 +140,10 @@ internal fun SessionControlDeck(
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused) { if (!windowFocused) superHeld = false }
     val pages = rememberSaveableStateHolder()
-    val theme = companionTheme(snapshot?.theme)
+    val theme = companionTheme(hostTheme)
     // A theme Lumina ships keeps its full palette; others come from the host's three colours.
-    val scheme = remember(snapshot?.theme) {
-        snapshot?.theme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent)?.colorScheme() }
+    val scheme = remember(hostTheme) {
+        hostTheme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent)?.colorScheme() }
     } ?: fineControlColorScheme(theme)
     val fg = scheme.onSurface
     val accent = scheme.primary
@@ -236,6 +238,7 @@ internal fun SessionControlDeck(
                 }
                 androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
                     val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
+                    val compactHeader = compactSessionHeader(maxWidth)
                     val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
                     Box(Modifier.fillMaxSize()) {
                         CompanionNotificationToasts(
@@ -292,17 +295,47 @@ internal fun SessionControlDeck(
                                     ) {
                                         Text(
                                             hostName ?: "Computer",
-                                            Modifier.widthIn(max = 180.dp),
+                                            Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
                                             style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        CompanionWorkspaceStrip(
-                                            snapshot,
-                                            enabled,
-                                            onSelect = ::goToWorkspace,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
+                                        if (compactHeader && snapshot != null) {
+                                            // One chip instead of a cell per workspace (RVW-R): the
+                                            // overview is where narrow headers manage workspaces.
+                                            val activeWorkspace = snapshot.workspaces.firstOrNull { it.active && it.id > 0 }
+                                            val workspaceLabel = activeWorkspace?.let { workspace ->
+                                                workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
+                                                    ?: "Workspace ${workspace.id}"
+                                            } ?: "Workspaces"
+                                            com.lumina.ui.components.LuminaTooltip("Open windows overview") {
+                                                OmarchyTextButton(
+                                                    onClick = { toolPage = "overview" },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                                ) {
+                                                    Icon(
+                                                        com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
+                                                        null,
+                                                        Modifier.size(16.dp),
+                                                        tint = fg,
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        workspaceLabel,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            CompanionWorkspaceStrip(
+                                                snapshot,
+                                                enabled,
+                                                onSelect = ::goToWorkspace,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                        }
                                         // A Sunshine-only session is CONNECTED before its video exists;
                                         // the header must not claim more than the stream knows.
                                         sunshineDeckSubstate(
@@ -351,13 +384,16 @@ internal fun SessionControlDeck(
                                             onDismiss()
                                         }) { Text("Cancel") }
                                     } else {
-                                        IconButton(onClick = { immersive = true }) {
-                                            Icon(
-                                                com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
-                                                "Full screen",
-                                                Modifier.size(20.dp),
-                                                tint = fg,
-                                            )
+                                        // Narrow headers keep the row short: full screen lives in the menu (RVW-R).
+                                        if (!compactHeader) {
+                                            IconButton(onClick = { immersive = true }) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
+                                                    "Full screen",
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
+                                            }
                                         }
                                         var connectionMenu by remember { mutableStateOf(false) }
                                         Box {
@@ -370,7 +406,8 @@ internal fun SessionControlDeck(
                                                 )
                                             }
                                             OmarchyDropdownMenu(connectionMenu, { connectionMenu = false }) {
-                                                if (snapshot?.supported == true) {
+                                                val toolsAvailable = snapshot?.supported == true
+                                                if (toolsAvailable) {
                                                     DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
                                                         connectionMenu =
                                                             false
@@ -382,10 +419,46 @@ internal fun SessionControlDeck(
                                                         toolPage = "menu"
                                                     })
                                                 }
+                                                if (canUndo && enabled) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Undo") },
+                                                        onClick = {
+                                                            connectionMenu = false
+                                                            onUndo()
+                                                        },
+                                                    )
+                                                }
+                                                // Connection — the session itself, apart from what it shows (RVW-CC).
+                                                if (toolsAvailable || (canUndo && enabled)) HorizontalDivider()
+                                                DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
+                                                    connectionMenu = false
+                                                    onReconnect()
+                                                })
+                                                DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
+                                                    connectionMenu = false
+                                                    onDisconnect()
+                                                    onDismiss()
+                                                })
+                                                // Picture — what the session shows and captures.
+                                                HorizontalDivider()
                                                 DropdownMenuItem(text = { Text("Full screen") }, onClick = {
                                                     connectionMenu = false
                                                     immersive = true
                                                 })
+                                                DropdownMenuItem(
+                                                    text = { Text("Fit desktop") },
+                                                    onClick = {
+                                                        fitRequest++
+                                                        connectionMenu = false
+                                                    },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        onSunshineVideoEnabledChange(!sunshineVideoEnabled)
+                                                    },
+                                                )
                                                 if (snapshot?.supported == true && enabled) {
                                                     // A host screen sized like this device: sharp text, nothing scaled down.
                                                     if (snapshot.virtualDisplay == null) {
@@ -400,91 +473,6 @@ internal fun SessionControlDeck(
                                                         })
                                                     }
                                                 }
-                                                if (canUndo && enabled) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Undo") },
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            onUndo()
-                                                        },
-                                                    )
-                                                }
-                                                SunshinePointerMode.entries.forEach { mode ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("${mode.name} mode") },
-                                                        trailingIcon = {
-                                                            if (pointerMode ==
-                                                                mode
-                                                            ) {
-                                                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Selected")
-                                                            }
-                                                        },
-                                                        onClick = {
-                                                            pointerMode = mode
-                                                            connectionMenu = false
-                                                        },
-                                                    )
-                                                }
-                                                DropdownMenuItem(
-                                                    text = { Text("Fit desktop") },
-                                                    onClick = {
-                                                        fitRequest++
-                                                        connectionMenu = false
-                                                    },
-                                                )
-                                                if (snapshot != null) {
-                                                    val focused = snapshot.windows.firstOrNull { it.focused }
-                                                    listOf(
-                                                        "semantic:fullscreen" to "Fullscreen window",
-                                                        "semantic:floating" to if (focused?.floating ==
-                                                            true
-                                                        ) {
-                                                            "Tile window"
-                                                        } else {
-                                                            "Float window"
-                                                        },
-                                                    ).forEach { (id, label) ->
-                                                        DropdownMenuItem(
-                                                            text = { Text(label) },
-                                                            enabled =
-                                                            companionQuickAction(snapshot, enabled, id) != null,
-                                                            modifier = Modifier.semantics {
-                                                                if (companionQuickAction(snapshot, enabled, id) == null &&
-                                                                    controlsUnavailableReason != null
-                                                                ) {
-                                                                    stateDescription = "Unavailable: $controlsUnavailableReason"
-                                                                }
-                                                            },
-                                                            onClick = {
-                                                                connectionMenu = false
-                                                                companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
-                                                            },
-                                                        )
-                                                    }
-                                                    if (focused != null &&
-                                                        "move_window_to_workspace" in snapshot.capabilities
-                                                    ) {
-                                                        snapshot.workspaces.filter {
-                                                            it.id > 0 &&
-                                                                it.id != focused.workspaceId
-                                                        }.forEach { destination ->
-                                                            DropdownMenuItem(
-                                                                text = { Text("Move to workspace ${destination.id}") },
-                                                                enabled = enabled,
-                                                                onClick = {
-                                                                    connectionMenu = false
-                                                                    companionMoveAction(
-                                                                        snapshot,
-                                                                        enabled,
-                                                                        focused.address,
-                                                                        destination.id,
-                                                                    )?.let(onInvokeAction)
-                                                                },
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                HorizontalDivider()
                                                 val captureEnabled = screenshotUnavailableReason == null
                                                 DropdownMenuItem(
                                                     text = { Text("Save screenshot") },
@@ -524,22 +512,58 @@ internal fun SessionControlDeck(
                                                         onSendImage()
                                                     },
                                                 )
-                                                DropdownMenuItem(
-                                                    text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
-                                                    onClick = {
-                                                        connectionMenu = false
-                                                        onSunshineVideoEnabledChange(!sunshineVideoEnabled)
-                                                    },
-                                                )
-                                                DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
-                                                    connectionMenu = false
-                                                    onReconnect()
-                                                })
-                                                DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
-                                                    connectionMenu = false
-                                                    onDisconnect()
-                                                    onDismiss()
-                                                })
+                                                // Pointer — raw input rides the stream, not the companion API.
+                                                if (literalInputEnabled) {
+                                                    HorizontalDivider()
+                                                    SunshinePointerMode.entries.forEach { mode ->
+                                                        DropdownMenuItem(
+                                                            text = { Text("${mode.name} mode") },
+                                                            trailingIcon = {
+                                                                if (pointerMode ==
+                                                                    mode
+                                                                ) {
+                                                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Selected")
+                                                                }
+                                                            },
+                                                            onClick = {
+                                                                pointerMode = mode
+                                                                connectionMenu = false
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                                // Window state only — move destinations live in the window picker (RVW-CC).
+                                                if (snapshot != null && enabled) {
+                                                    HorizontalDivider()
+                                                    val focused = snapshot.windows.firstOrNull { it.focused }
+                                                    listOf(
+                                                        "semantic:fullscreen" to "Fullscreen window",
+                                                        "semantic:floating" to if (focused?.floating ==
+                                                            true
+                                                        ) {
+                                                            "Tile window"
+                                                        } else {
+                                                            "Float window"
+                                                        },
+                                                    ).forEach { (id, label) ->
+                                                        DropdownMenuItem(
+                                                            text = { Text(label) },
+                                                            enabled =
+                                                            companionQuickAction(snapshot, enabled, id) != null,
+                                                            modifier = Modifier.semantics {
+                                                                if (companionQuickAction(snapshot, enabled, id) == null &&
+                                                                    controlsUnavailableReason != null
+                                                                ) {
+                                                                    stateDescription = "Unavailable: $controlsUnavailableReason"
+                                                                }
+                                                            },
+                                                            onClick = {
+                                                                connectionMenu = false
+                                                                companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
+                                                            },
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -825,6 +849,17 @@ internal fun companionTheme(theme: DesktopCompanionTheme?): CompanionThemeColors
     }.first { companionContrastRatio(background, it) >= 4.5f }
     return CompanionThemeColors(background, foreground, readableAccent)
 }
+
+/**
+ * The single host-theme decision (RVW-U): the session resolves the snapshot's theme
+ * against the match-host preference once, and every surface — deck, system bars,
+ * host-themed chrome — consumes the result. No surface re-decides.
+ */
+internal fun resolveHostTheme(snapshotTheme: DesktopCompanionTheme?, matchHostTheme: Boolean): DesktopCompanionTheme? =
+    snapshotTheme?.takeIf { matchHostTheme }
+
+/** Narrow headers collapse the workspace strip into one chip (RVW-R); wide ones keep the strip. */
+internal fun compactSessionHeader(width: androidx.compose.ui.unit.Dp): Boolean = width < 600.dp
 
 private object MaterialThemeFallback {
     val background = Color(0xFF181C17)

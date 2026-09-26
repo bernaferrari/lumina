@@ -26,6 +26,20 @@ class FineControlModelTest {
         assertTrue(windowPickerGroups(snapshot, order, "missing").isEmpty())
     }
 
+    @Test fun knownEmptyWorkspacesStayListedAndSearchOnlyHidesNonMatches() {
+        val empty = snapshot.copy(
+            workspaces = snapshot.workspaces + DesktopCompanionWorkspace(3, "Media", false, 0),
+        )
+        val order = stableWindowOrder(emptyList(), empty.windows)
+        // Unfiltered, every workspace the snapshot reports stays reachable (RVW-S)…
+        val unfiltered = windowPickerGroups(empty, order, "")
+        assertEquals(listOf(1, 2, 3), unfiltered.map { it.workspaceId })
+        assertTrue(unfiltered.last().windows.isEmpty())
+        // …while a search drops a workspace only when neither it nor its windows match.
+        assertTrue(windowPickerGroups(empty, order, "ghostty").none { it.workspaceId == 3 })
+        assertEquals(listOf(3), windowPickerGroups(empty, order, "Media").map { it.workspaceId })
+    }
+
     @Test fun metadataRefreshPreservesOrderAndDisappearanceNeverRetargetsAnId() {
         val order = stableWindowOrder(emptyList(), snapshot.windows)
         val refreshed = snapshot.windows.reversed().map { it.copy(title = "Updated", focused = it.address == "b", x = 900) }

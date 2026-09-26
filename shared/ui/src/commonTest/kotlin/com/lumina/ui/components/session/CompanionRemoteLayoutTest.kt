@@ -24,4 +24,14 @@ class CompanionRemoteLayoutTest {
     fun desktopKeepsKeyboardBelowTheFullWidthVideo() {
         assertEquals(CompanionRemoteLayout.STACKED, companionRemoteLayout(1200.dp, 720.dp))
     }
+
+    @Test
+    fun immersiveKeyboardOpensOverThePictureEvenInShortLandscape() {
+        assertEquals(CompanionRemoteLayout.STACKED, companionRemoteKeyboardLayout(true, 800.dp, 320.dp))
+    }
+
+    @Test
+    fun keyboardStillSplitsShortLandscapeOutsideFullScreen() {
+        assertEquals(CompanionRemoteLayout.SPLIT, companionRemoteKeyboardLayout(false, 800.dp, 320.dp))
+    }
 }

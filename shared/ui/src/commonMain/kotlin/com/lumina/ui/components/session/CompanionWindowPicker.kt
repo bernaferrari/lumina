@@ -59,6 +59,7 @@ internal fun CompanionWindowPicker(
     val fineFindWindow = stringResource(Res.string.fine_find_window)
     val fineNoWindows = stringResource(Res.string.fine_no_windows)
     val fineNoMatches = stringResource(Res.string.fine_no_matches)
+    val fineWorkspaceEmpty = stringResource(Res.string.fine_workspace_empty)
     val fineArrange = stringResource(Res.string.fine_arrange)
     var query by state::query
     var order by state::order
@@ -148,8 +149,11 @@ internal fun CompanionWindowPicker(
                         }
                         candidates.getOrNull(index)?.let { candidate ->
                             highlighted = candidate.address
-                            val precedingGroups = groups.indexOfFirst { g -> g.workspaceId == candidate.workspaceId }
-                            scope.launch { list.scrollToItem(index + precedingGroups + 1) }
+                            val groupIndex = groups.indexOfFirst { g -> g.workspaceId == candidate.workspaceId }
+                            // Empty workspaces render one honest row each (RVW-S); count them
+                            // so the highlighted row lands exactly, not one row off.
+                            val emptyRows = groups.subList(0, groupIndex).count { it.windows.isEmpty() }
+                            scope.launch { list.scrollToItem(index + groupIndex + emptyRows + 1) }
                         }
                         true
                     }
@@ -211,6 +215,17 @@ internal fun CompanionWindowPicker(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(group.windows.size.toString(), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (group.windows.isEmpty()) {
+                    // The workspace exists; it just has nothing in it (RVW-S).
+                    item(key = "workspace-empty:${group.workspaceId}") {
+                        Text(
+                            fineWorkspaceEmpty,
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 items(group.windows, key = { "${snapshot.generation}:${it.address}" }) { window ->
