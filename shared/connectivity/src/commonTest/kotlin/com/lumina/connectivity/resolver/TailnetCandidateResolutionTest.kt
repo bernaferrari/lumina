@@ -1,0 +1,155 @@
+package com.lumina.connectivity.resolver
+
+import com.lumina.connectivity.registry.HostRegistry
+import com.lumina.connectivity.registry.HostRouteState
+import com.lumina.connectivity.registry.PresenceSource
+import com.lumina.connectivity.registry.RegisteredHost
+import com.lumina.connectivity.relay.KtorRelayDeviceRegistry
+import com.lumina.connectivity.tailscale.TailscaleProbe
+import com.lumina.connectivity.wireguard.WireGuardProbe
+import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.HostRouteKind
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.Platform
+import com.lumina.domain.repository.ConfigRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * A tailnet peer listing is network presence, never a verified Lumina endpoint:
+ * the resolver must not turn "device is in the tailnet" into an address at the
+ * default port. Only a connector probe (live verification) or an authenticated
+ * reachability result may use the tailnet address.
+ */
+class TailnetCandidateResolutionTest {
+    private suspend fun candidateRegistry(): HostRegistry = HostRegistry().apply {
+        upsert(
+            RegisteredHost(
+                id = "tail-peer",
+                displayName = "tail-peer",
+                address = "100.64.0.2",
+                port = 4433,
+                platform = Platform.LINUX,
+                path = ConnectivityPath.TAILSCALE,
+                routeState = HostRouteState.observed(PresenceSource.TAILNET_CANDIDATE, present = true),
+            ),
+        )
+    }
+
+    private fun config(tailscaleEnabled: Boolean, preferTailscaleOverLan: Boolean = true) = CandidateConfig(
+        LuminaConfig().connectivity.copy(
+            tailscaleEnabled = tailscaleEnabled,
+            preferTailscaleOverLan = preferTailscaleOverLan,
+            directP2P = true,
+        ),
+    )
+
+    @Test
+    fun unverifiedCandidateIsNeverReturnedAsAnEndpoint() = runBlocking {
+        // Tailscale merely enabled (not preferred): the candidate is skipped as an
+        // endpoint and only the generic hostname attempt survives.
+        val repository = config(tailscaleEnabled = true, preferTailscaleOverLan = false)
+        val resolver =
+            DefaultHostEndpointResolver(
+                repository,
+                candidateRegistry(),
+                KtorRelayDeviceRegistry(repository),
+                TailscaleProbe(),
+                WireGuardProbe(),
+            )
+
+        val endpoint = resolver.resolve("tail-peer", ConnectionProfile(id = "t", name = "T", hostId = "tail-peer")).getOrThrow()
+
+        // The generic hostname attempt survives; the candidate's tailnet IP at a
+        // guessed port must never become the endpoint.
+        assertEquals("tail-peer:4433", endpoint.hostAddress)
+        assertTrue(endpoint.hostAddress?.startsWith("100.64.") != true, "no fabricated tailnet endpoint")
+    }
+
+    @Test
+    fun requiredTailnetRouteWithoutVerificationFailsHonestly() = runBlocking {
+        val repository = config(tailscaleEnabled = true)
+        val resolver =
+            DefaultHostEndpointResolver(
+                repository,
+                candidateRegistry(),
+                KtorRelayDeviceRegistry(repository),
+                TailscaleProbe(),
+                WireGuardProbe(),
+            )
+
+        val outcome = resolver.resolve(
+            "tail-peer",
+            ConnectionProfile(id = "t", name = "T", hostId = "tail-peer", tailscaleEnabled = true),
+        )
+
+        val failure = assertIs<RouteResolutionException>(outcome.exceptionOrNull())
+        assertEquals(RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE, failure.failure)
+        assertEquals(HostRouteKind.TAILNET_UNKNOWN, failure.state.routeKind)
+        return@runBlocking
+    }
+
+    @Test
+    fun connectorProbeVerifiesTheCandidateBeforeUsingIt() = runBlocking {
+        val repository = config(tailscaleEnabled = true)
+        val attempts = mutableListOf<String>()
+        val connector = EndpointCandidateConnector { candidate, _ ->
+            attempts += candidate.hostAddress
+            EndpointAttemptResult.Connected(identityVerified = true)
+        }
+        val resolver =
+            DefaultHostEndpointResolver(
+                repository,
+                candidateRegistry(),
+                KtorRelayDeviceRegistry(repository),
+                TailscaleProbe(),
+                WireGuardProbe(),
+                connector,
+            )
+
+        val endpoint = resolver.resolve(
+            "tail-peer",
+            ConnectionProfile(id = "t", name = "T", hostId = "tail-peer", tailscaleEnabled = true),
+        ).getOrThrow()
+
+        assertEquals(listOf("100.64.0.2:4433"), attempts, "only the tailnet candidate is dialed for a required tailnet route")
+        assertEquals("100.64.0.2:4433", endpoint.hostAddress)
+        assertEquals(ConnectivityPath.TAILSCALE, endpoint.path)
+    }
+
+    @Test
+    fun authenticatedReachabilityUpgradesTheCandidateIntoACachedEndpoint() = runBlocking {
+        val repository = config(tailscaleEnabled = true)
+        val registry = candidateRegistry()
+        registry.markReachable("tail-peer", verifiedAtEpochMs = 1_700_000_000_000L, routeKind = HostRouteKind.TAILNET_DIRECT)
+        val resolver =
+            DefaultHostEndpointResolver(repository, registry, KtorRelayDeviceRegistry(repository), TailscaleProbe(), WireGuardProbe())
+
+        val endpoint = resolver.resolve(
+            "tail-peer",
+            ConnectionProfile(id = "t", name = "T", hostId = "tail-peer", tailscaleEnabled = true),
+        ).getOrThrow()
+
+        assertEquals("100.64.0.2:4433", endpoint.hostAddress)
+        assertEquals(ConnectivityPath.TAILSCALE, endpoint.path)
+    }
+}
+
+private class CandidateConfig(connectivity: com.lumina.domain.model.ConnectivitySettings) : ConfigRepository {
+    private val config = MutableStateFlow(LuminaConfig().copy(connectivity = connectivity))
+
+    override fun observeConfig(): Flow<LuminaConfig> = config
+    override suspend fun getConfig() = config.value
+    override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+        config.value = transform(config.value)
+    }
+
+    override suspend fun loadFromYaml(yaml: String) = config.value
+    override suspend fun exportToYaml() = ""
+}

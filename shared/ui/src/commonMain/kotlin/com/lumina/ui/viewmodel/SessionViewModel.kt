@@ -95,6 +95,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
@@ -156,7 +158,7 @@ class SessionViewModel(
     val collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>> = collaboratorCursorSink.asStateFlow()
 
     /** Cursor bookkeeping shared by the engine's cursor and participant collectors. */
-    private val collaboratorCursorLock = Any()
+    private val collaboratorCursorLock = Mutex()
     private val collaboratorCursorsById = HashMap<String, CollaboratorCursor>()
 
     /**
@@ -199,21 +201,20 @@ class SessionViewModel(
         frameAgeMs = metrics.frameAgeMs.roundToInt(),
     )
 
-    private fun publishCollaboratorCursor(cursor: CollaboratorCursor) {
-        val snapshot =
-            synchronized(collaboratorCursorLock) {
-                if (cursor.active) {
-                    collaboratorCursorsById[cursor.participantId] = cursor
-                } else {
-                    collaboratorCursorsById.remove(cursor.participantId)
-                }
-                collaboratorCursorsById.values.toList()
+    private suspend fun publishCollaboratorCursor(cursor: CollaboratorCursor) {
+        val snapshot = collaboratorCursorLock.withLock {
+            if (cursor.active) {
+                collaboratorCursorsById[cursor.participantId] = cursor
+            } else {
+                collaboratorCursorsById.remove(cursor.participantId)
             }
+            collaboratorCursorsById.values.toList()
+        }
         collaboratorCursorSink.value = snapshot
     }
 
-    private fun clearCollaboratorCursors() {
-        synchronized(collaboratorCursorLock) { collaboratorCursorsById.clear() }
+    private suspend fun clearCollaboratorCursors() {
+        collaboratorCursorLock.withLock { collaboratorCursorsById.clear() }
         collaboratorCursorSink.value = emptyList()
     }
 
@@ -1302,7 +1303,7 @@ class SessionViewModel(
         "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
 
     /** Runs inside an intent — single-writer alongside the other connection intents. */
-    private fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
+    private suspend fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
         autoReconnectAttempts = attempt + 1
         frameSink.value = null
         clearCollaboratorCursors()

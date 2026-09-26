@@ -18,6 +18,13 @@ enum class PresenceSource {
     NONE,
     MDNS,
     TAILSCALE,
+
+    /**
+     * A bare tailnet peer listing: the device is present in the tailnet, but
+     * nothing was verified about a Lumina endpoint there. Presence only —
+     * never a usable address claim until an authenticated result upgrades it.
+     */
+    TAILNET_CANDIDATE,
     RELAY,
 }
 
@@ -106,14 +113,18 @@ data class HostRouteState(
 private fun PresenceSource.toDiscoverySighting(): DiscoverySighting = when (this) {
     PresenceSource.NONE -> DiscoverySighting.NONE
     PresenceSource.MDNS -> DiscoverySighting.MDNS
-    PresenceSource.TAILSCALE -> DiscoverySighting.TAILNET_PEER
+    PresenceSource.TAILSCALE,
+    PresenceSource.TAILNET_CANDIDATE,
+    -> DiscoverySighting.TAILNET_PEER
     PresenceSource.RELAY -> DiscoverySighting.PRODUCT_RELAY
 }
 
 private fun PresenceSource.toHostRouteKind(): HostRouteKind = when (this) {
     PresenceSource.NONE -> HostRouteKind.UNKNOWN
     PresenceSource.MDNS -> HostRouteKind.LAN
-    PresenceSource.TAILSCALE -> HostRouteKind.TAILNET_UNKNOWN
+    PresenceSource.TAILSCALE,
+    PresenceSource.TAILNET_CANDIDATE,
+    -> HostRouteKind.TAILNET_UNKNOWN
     PresenceSource.RELAY -> HostRouteKind.PRODUCT_RELAY
 }
 

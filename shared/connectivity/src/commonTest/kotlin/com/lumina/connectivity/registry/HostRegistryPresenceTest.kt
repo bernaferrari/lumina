@@ -179,6 +179,31 @@ class HostRegistryPresenceTest {
         assertEquals(PresenceState.PRESENT, state.presence)
     }
 
+    @Test fun tailnetCandidateIsPresenceThatAnAuthenticatedResultCanUpgrade() = runBlocking {
+        val registry = HostRegistry()
+        registry.upsert(
+            RegisteredHost(
+                id = "tail-candidate",
+                displayName = "Tail candidate",
+                address = "100.64.0.9",
+                port = 4433,
+                platform = Platform.LINUX,
+                path = ConnectivityPath.TAILSCALE,
+                routeState = HostRouteState.observed(PresenceSource.TAILNET_CANDIDATE, present = true),
+            ),
+        )
+
+        val entry = registry.get("tail-candidate")!!
+        assertTrue(entry.isUnverifiedTailnetCandidate, "a bare peer sighting is not an endpoint claim")
+        val host = registry.toRemoteHosts(setOf("tail-candidate")).single()
+        assertEquals(DiscoverySighting.TAILNET_PEER, host.presence.discoverySighting)
+        assertEquals(HostRouteKind.TAILNET_UNKNOWN, host.presence.routeKind)
+        assertFalse(host.online)
+
+        registry.markReachable("tail-candidate", verifiedAtEpochMs = 1_700_000_000_000L, routeKind = HostRouteKind.TAILNET_DIRECT)
+        assertFalse(registry.get("tail-candidate")!!.isUnverifiedTailnetCandidate, "an authenticated result upgrades the candidate")
+    }
+
     @Test fun reachabilityFailureHasBoundedRecoveryState() = runBlocking {
         val registry = HostRegistry()
         registry.upsert(RegisteredHost("host", "Host", "10.0.0.4", 4433, Platform.LINUX, ConnectivityPath.MDNS))

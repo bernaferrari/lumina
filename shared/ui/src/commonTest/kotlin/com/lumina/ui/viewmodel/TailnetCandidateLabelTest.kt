@@ -1,0 +1,55 @@
+package com.lumina.ui.viewmodel
+
+import com.lumina.domain.model.AuthenticatedReachability
+import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.DiscoverySighting
+import com.lumina.domain.model.HostPresence
+import com.lumina.domain.model.HostRouteKind
+import com.lumina.domain.model.Platform
+import com.lumina.domain.model.RemoteHost
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class TailnetCandidateLabelTest {
+    private fun host(path: ConnectivityPath, presence: HostPresence, address: String? = null) = RemoteHost(
+        id = "peer",
+        displayName = "peer",
+        platform = Platform.LINUX,
+        address = address,
+        path = path,
+        presence = presence,
+    )
+
+    @Test fun tailnetCandidateSaysWhereTheDeviceIsNotHowToReachIt() {
+        val candidate = host(
+            ConnectivityPath.TAILSCALE,
+            HostPresence.discovered(DiscoverySighting.TAILNET_PEER, HostRouteKind.TAILNET_UNKNOWN),
+            address = "100.64.0.2",
+        )
+        assertTrue(isTailnetCandidate(candidate))
+        assertEquals("On your tailnet", connectivityPathLabel(candidate))
+    }
+
+    @Test fun verifiedTailnetEndpointKeepsTheRouteLabel() {
+        val verified = host(
+            ConnectivityPath.TAILSCALE,
+            HostPresence(
+                discoverySighting = DiscoverySighting.TAILNET_PEER,
+                authenticatedReachability = AuthenticatedReachability.REACHABLE,
+                lastVerifiedEpochMs = 1_700_000_000_000L,
+                routeKind = HostRouteKind.TAILNET_DIRECT,
+            ),
+            address = "100.64.0.2",
+        )
+        assertFalse(isTailnetCandidate(verified))
+        assertEquals("Over Tailscale", connectivityPathLabel(verified))
+    }
+
+    @Test fun otherPathsAreNeverCandidates() {
+        val lan = host(ConnectivityPath.MDNS, HostPresence.discovered(DiscoverySighting.MDNS, HostRouteKind.LAN))
+        assertFalse(isTailnetCandidate(lan))
+        assertEquals("On this network", connectivityPathLabel(lan))
+    }
+}

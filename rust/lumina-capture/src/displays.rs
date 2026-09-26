@@ -67,7 +67,7 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         use scrap::Display;
 
@@ -116,9 +116,16 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
             primary: true,
         }])
     }
+
+    #[cfg(target_os = "ios")]
+    {
+        // iOS shares its screen through the platform host path; there are no
+        // scrap-enumerable external displays to report.
+        Ok(Vec::new())
+    }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn display_name(index: usize, display_id: u32, builtin: bool) -> String {
     #[cfg(target_os = "macos")]
     {

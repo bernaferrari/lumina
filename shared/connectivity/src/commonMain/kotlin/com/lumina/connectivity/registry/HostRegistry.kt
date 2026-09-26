@@ -19,7 +19,16 @@ data class RegisteredHost(
     val path: ConnectivityPath,
     val transport: TransportType = TransportType.QUIC,
     val routeState: HostRouteState = HostRouteState.cached(path),
-)
+) {
+    /**
+     * True while this entry is backed only by a bare tailnet peer sighting:
+     * network presence, not a verified Lumina endpoint. An authenticated
+     * reachability result upgrades the same entry into a usable endpoint.
+     */
+    val isUnverifiedTailnetCandidate: Boolean
+        get() = routeState.presenceSource == PresenceSource.TAILNET_CANDIDATE &&
+            routeState.reachability != ReachabilityState.REACHABLE
+}
 
 @Singleton
 class HostRegistry {

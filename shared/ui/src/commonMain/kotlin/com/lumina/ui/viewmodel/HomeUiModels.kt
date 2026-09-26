@@ -6,6 +6,7 @@ import com.lumina.domain.model.AuthenticatedReachability
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.FrameRateCap
 import com.lumina.domain.model.HostPowerAction
 import com.lumina.domain.model.LuminaConfig
@@ -194,6 +195,15 @@ private fun relayOnboardingHintLine(config: LuminaConfig): String {
     }
 }
 
+/**
+ * A tailnet peer listing is network presence, not a verified Lumina endpoint: the row
+ * shows where the device was seen and never implies a route until an authenticated
+ * result (or an explicit address) proves one.
+ */
+fun isTailnetCandidate(host: RemoteHost): Boolean = host.path == ConnectivityPath.TAILSCALE &&
+    host.presence.discoverySighting == DiscoverySighting.TAILNET_PEER &&
+    host.presence.authenticatedReachability != AuthenticatedReachability.REACHABLE
+
 /** How a session reaches its computer, in words people use; null when there's nothing worth saying. */
 fun connectivityPathLabel(path: ConnectivityPath): String? = when (path) {
     ConnectivityPath.TAILSCALE -> "Over Tailscale"
@@ -202,6 +212,9 @@ fun connectivityPathLabel(path: ConnectivityPath): String? = when (path) {
     ConnectivityPath.WIREGUARD -> "Over your private network"
     ConnectivityPath.PRECONNECT, ConnectivityPath.MANUAL, ConnectivityPath.DIRECT_P2P -> null
 }
+
+/** Row label for [host]: tailnet candidates say where the device is, not how a session reaches it. */
+fun connectivityPathLabel(host: RemoteHost): String? = if (isTailnetCandidate(host)) "On your tailnet" else connectivityPathLabel(host.path)
 
 fun friendlyPlatformLabel(platform: Platform): String = when (platform) {
     Platform.MACOS -> "Mac"

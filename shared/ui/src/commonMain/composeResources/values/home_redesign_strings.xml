@@ -8,6 +8,7 @@
     <string name="ux_hide_details">Hide details</string>
     <string name="ux_path_nearby">On this network</string>
     <string name="ux_path_tailscale">Tailscale</string>
+    <string name="ux_path_tailnet_candidate">On your tailnet</string>
     <string name="ux_path_private">Private network</string>
     <string name="ux_path_internet">Internet</string>
     <string name="ux_path_direct">Direct</string>

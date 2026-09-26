@@ -153,27 +153,11 @@ class DefaultHostEndpointResolver(
         }
         val tailscaleRouteRequired = profile.tailscaleEnabled ||
             (tailscaleWanted && connectivity.preferTailscaleOverLan)
-        if (tailscaleWanted && (connectivity.preferTailscaleOverLan || profile.tailscaleEnabled)) {
-            val registeredPort = registered?.port ?: defaultPort
-            resolveTailscale(hostId, registeredPort, pairingCertificate)?.let { return it }
-            registered?.let { known ->
-                resolveTailscale(known.displayName, known.port, pairingCertificate)?.let { return it }
-                resolveTailscale(known.id, known.port, pairingCertificate)?.let { return it }
-            }
-        }
 
-        if (tailscaleRouteRequired) {
-            return relayFallbackOrThrow(
-                hostId = hostId,
-                relayUrl = relayUrl,
-                relayFallback = connectivity.relayFallback,
-                cachedEndpointAvailable = cachedEndpointAvailable,
-                failure = RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
-                presenceSource = PresenceSource.TAILSCALE,
-                routeKind = HostRouteKind.TAILNET_UNKNOWN,
-            )
-        }
-
+        // A tailnet peer listing is presence, not an endpoint: without a verified
+        // candidate (connector probe or authenticated reachability) a tailnet
+        // address never becomes "Lumina at the default port" — that fabricated
+        // endpoint used to hand out dead sessions for peers without Lumina.
         candidateConnector?.let { connector ->
             when (
                 val selection = selectDirectCandidate(
@@ -186,6 +170,7 @@ class DefaultHostEndpointResolver(
                     wireguardEnabled = connectivity.wireguardEnabled,
                     manualAddress = config.viewer.hostAddress,
                     connector = connector,
+                    tailnetOnly = tailscaleRouteRequired,
                 )
             ) {
                 null -> Unit
@@ -196,17 +181,46 @@ class DefaultHostEndpointResolver(
                     ) {
                         throw IllegalStateException("Endpoint identity verification failed for $hostId")
                     }
-                    return relayFallbackOrThrow(
-                        hostId = hostId,
-                        relayUrl = relayUrl,
-                        relayFallback = connectivity.relayFallback,
-                        cachedEndpointAvailable = cachedEndpointAvailable,
-                        failure = RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
-                        presenceSource = PresenceSource.NONE,
-                        routeKind = HostRouteKind.UNKNOWN,
-                    )
+                    if (!tailscaleRouteRequired) {
+                        return relayFallbackOrThrow(
+                            hostId = hostId,
+                            relayUrl = relayUrl,
+                            relayFallback = connectivity.relayFallback,
+                            cachedEndpointAvailable = cachedEndpointAvailable,
+                            failure = RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
+                            presenceSource = PresenceSource.NONE,
+                            routeKind = HostRouteKind.UNKNOWN,
+                        )
+                    }
+                    // A required tailnet route that failed probing is unavailable;
+                    // falling through reports that instead of dialing LAN addresses.
                 }
             }
+        }
+
+        if (tailscaleRouteRequired) {
+            // The one cached form that still satisfies an explicit tailnet route:
+            // an entry whose tailnet address an authenticated result verified.
+            registered
+                ?.takeIf {
+                    !it.address.isNullOrBlank() && it.path == ConnectivityPath.TAILSCALE && !it.isUnverifiedTailnetCandidate
+                }
+                ?.let { known ->
+                    return ResolvedEndpoint(
+                        hostAddress = formatHostPort(known.address, known.port),
+                        hostCertB64 = pairingCertificate,
+                        path = ConnectivityPath.TAILSCALE,
+                    )
+                }
+            return relayFallbackOrThrow(
+                hostId = hostId,
+                relayUrl = relayUrl,
+                relayFallback = connectivity.relayFallback,
+                cachedEndpointAvailable = cachedEndpointAvailable,
+                failure = RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
+                presenceSource = PresenceSource.TAILSCALE,
+                routeKind = HostRouteKind.TAILNET_UNKNOWN,
+            )
         }
 
         // Pinned/manual endpoints outrank the discovery cache: a paired host or a
@@ -227,23 +241,24 @@ class DefaultHostEndpointResolver(
                 path = ConnectivityPath.PRECONNECT,
             )
         }
-        val registeredEndpoint = registered?.takeIf { !it.address.isNullOrBlank() }?.let { known ->
-            ResolvedEndpoint(
-                hostAddress = formatHostPort(known.address, known.port),
-                hostCertB64 = pairingCertificate,
-                path = known.path,
-            )
-        }
+        val registeredEndpoint = registered
+            // An unverified tailnet candidate has an address-shaped cache entry,
+            // but it is not a Lumina endpoint claim; the connector path above is
+            // the only honest way to try it.
+            ?.takeIf { !it.address.isNullOrBlank() && !it.isUnverifiedTailnetCandidate }
+            ?.let { known ->
+                ResolvedEndpoint(
+                    hostAddress = formatHostPort(known.address, known.port),
+                    hostCertB64 = pairingCertificate,
+                    path = known.path,
+                )
+            }
         if (preferPinnedEndpoint) {
             cachedPreconnectEndpoint?.let { return it }
             registeredEndpoint?.let { return it }
         } else {
             registeredEndpoint?.let { return it }
             cachedPreconnectEndpoint?.let { return it }
-        }
-
-        if (tailscaleWanted) {
-            resolveTailscale(hostId, defaultPort, pairingCertificate)?.let { return it }
         }
 
         if (connectivity.wireguardEnabled) {
@@ -293,15 +308,6 @@ class DefaultHostEndpointResolver(
         )
     }
 
-    private suspend fun resolveTailscale(hostId: String, defaultPort: Int, pairingCertificate: String?): ResolvedEndpoint? =
-        tailscaleProbe.resolvePeer(hostId)?.let { ip ->
-            ResolvedEndpoint(
-                hostAddress = formatHostPort(ip, defaultPort),
-                hostCertB64 = pairingCertificate,
-                path = ConnectivityPath.TAILSCALE,
-            )
-        }
-
     private suspend fun selectDirectCandidate(
         hostId: String,
         defaultPort: Int,
@@ -312,6 +318,7 @@ class DefaultHostEndpointResolver(
         wireguardEnabled: Boolean,
         manualAddress: String?,
         connector: EndpointCandidateConnector,
+        tailnetOnly: Boolean,
     ): EndpointSelectionOutcome? {
         val candidates = buildList {
             registered
@@ -342,7 +349,7 @@ class DefaultHostEndpointResolver(
                     )?.let(::add)
                 }
             }
-            if (tailscaleWanted) {
+            if (tailscaleWanted || tailnetOnly) {
                 buildList {
                     add(hostId)
                     registered?.let {
@@ -375,10 +382,13 @@ class DefaultHostEndpointResolver(
                 path = ConnectivityPath.DIRECT_P2P,
             )?.let(::add)
         }
-        if (candidates.isEmpty()) return null
+        // An explicit tailnet route only dials tailnet candidates: a LAN address
+        // must not silently satisfy a route the caller asked to keep on the tailnet.
+        val eligible = if (tailnetOnly) candidates.filter { it.route == EndpointCandidateRoute.TAILNET } else candidates
+        if (eligible.isEmpty()) return null
 
         return EndpointCandidateSelector(connector).select(
-            candidates = candidates,
+            candidates = eligible,
             pinnedIdentity = pairingCertificate?.let {
                 PinnedEndpointIdentity(hostId = hostId, certificateB64 = it)
             },

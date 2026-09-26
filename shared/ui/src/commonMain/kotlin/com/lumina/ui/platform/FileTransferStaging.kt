@@ -7,6 +7,7 @@ import io.github.vinceglb.filekit.name
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
+import kotlin.jvm.JvmInline
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours

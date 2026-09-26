@@ -41,6 +41,7 @@ import com.lumina.domain.model.userLabel
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
+import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -367,6 +368,9 @@ private fun EmptyHome(onAdd: () -> Unit) {
 private fun homeConnectionPathLabel(host: RemoteHost): String = stringResource(
     when {
         host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.ux_path_nearby
+        // Presence, not a route: the device was seen in the tailnet, and Lumina
+        // was never verified there.
+        isTailnetCandidate(host) -> Res.string.ux_path_tailnet_candidate
         host.path == ConnectivityPath.TAILSCALE -> Res.string.ux_path_tailscale
         host.path == ConnectivityPath.WIREGUARD -> Res.string.ux_path_private
         host.path == ConnectivityPath.RELAY -> Res.string.ux_path_internet

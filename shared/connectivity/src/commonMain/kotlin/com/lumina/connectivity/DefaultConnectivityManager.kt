@@ -159,7 +159,7 @@ class DefaultConnectivityManager(
                                 platform = Platform.LINUX,
                                 path = ConnectivityPath.TAILSCALE,
                                 routeState = HostRouteState.observed(
-                                    PresenceSource.TAILSCALE,
+                                    PresenceSource.TAILNET_CANDIDATE,
                                     present = peer.online,
                                 ),
                             )

@@ -531,10 +531,9 @@ impl CompanionLimitError {
                 "companion request exceeds the {}-byte wire limit",
                 self.max_bytes
             ),
-            CompanionWireLimit::Text => format!(
-                "text exceeds the {}-byte companion limit",
-                self.max_bytes
-            ),
+            CompanionWireLimit::Text => {
+                format!("text exceeds the {}-byte companion limit", self.max_bytes)
+            }
         }
     }
 }
@@ -825,7 +824,6 @@ impl CompanionResponse {
             limit_error: Some(limit),
         }
     }
-
 
     /// Validate host metadata after JSON deserialization. A control frame has
     /// a byte limit, but arrays and base64 fields still need protocol-level

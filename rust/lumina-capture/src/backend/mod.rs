@@ -17,13 +17,13 @@ mod wayland_portal;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) mod wlr;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod scrap;
 
 #[cfg(feature = "camera")]
 pub mod camera;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use lumina_core::error::LuminaError;
 use lumina_core::error::Result;
 
@@ -45,11 +45,12 @@ pub trait CaptureBackend {
 pub use camera::{CameraBackend, CameraConfig};
 
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = config;
         return Err(LuminaError::Capture(
-            "native screen capture is owned by the Android host service, not lumina-capture".into(),
+            "native screen capture is owned by the platform host service, not lumina-capture"
+                .into(),
         ));
     }
 
@@ -85,7 +86,7 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     }
 
     #[cfg(all(
-        not(target_os = "android"),
+        not(any(target_os = "android", target_os = "ios")),
         not(target_os = "windows"),
         any(not(feature = "sck"), not(target_os = "macos"))
     ))]
