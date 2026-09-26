@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
@@ -26,6 +27,10 @@ const MAX_RECORDS: usize = 256;
 const MAX_ID_LEN: usize = 128;
 const MAX_NAME_LEN: usize = 128;
 const MAX_CREDENTIAL_LEN: usize = 4_096;
+/// Consecutive failed reads of a CONFIGURED store tolerated before the last
+/// good snapshot is treated as revoked-equivalent (deny admission and
+/// sessions) instead of being retained indefinitely.
+const STALE_GRACE_FAILURES: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -296,13 +301,23 @@ impl DeviceTrustStore {
 /// - authenticated sessions re-check [`LiveTrustState::session_revoked`] on
 ///   their control tick and are torn down on the next check.
 ///
+/// Fail-closed policy for unreadable stores: admission never trusts a store
+/// it cannot honor — a file that exists but cannot be read, parsed, or
+/// validated fails the refresh immediately. A store that cannot even be
+/// stat'ed (deleted, or a parent directory that denies search) gets a
+/// bounded stale-grace instead: for the first `STALE_GRACE_FAILURES - 1`
+/// consecutive failures the last good snapshot stays in effect (a transient
+/// filesystem error does not disconnect every viewer), and from
+/// `STALE_GRACE_FAILURES` consecutive failures on, the snapshot is treated
+/// as revoked-equivalent — refresh fails AND
+/// [`LiveTrustState::session_revoked`] reports every device as revoked.
+/// Any successful read resets the failure count. A store that was never
+/// configured (anonymous development mode) keeps the permissive behavior:
+/// there is no snapshot whose loss could weaken admission.
+///
 /// Documented residual window: a session can outlive a revocation by at
-/// most one check interval, and an unreadable or corrupt store delays
-/// revocation (the last good snapshot stays in effect) instead of
-/// disconnecting every session on a transient filesystem error — admission
-/// still fails closed in that case. Rotating a credential does not
-/// terminate sessions authenticated with the previous credential; revoke
-/// or delete do.
+/// most one check interval. Rotating a credential does not terminate
+/// sessions authenticated with the previous credential; revoke or delete do.
 pub struct LiveTrustState {
     path: PathBuf,
     host_certificate_b64: String,
@@ -312,6 +327,10 @@ pub struct LiveTrustState {
     /// re-enabling anonymous admission.
     anonymous_seed: Option<TrustedCredential>,
     snapshot: RwLock<LiveSnapshot>,
+    /// Consecutive failed reads of a configured store; reset by any
+    /// successful read. At [`STALE_GRACE_FAILURES`] the retained snapshot
+    /// is treated as revoked-equivalent.
+    consecutive_read_failures: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -347,18 +366,30 @@ impl LiveTrustState {
                 ever_configured,
                 observed: None,
             }),
+            consecutive_read_failures: AtomicU32::new(0),
         }
     }
 
     /// Re-read the store file if it changed.
     ///
-    /// Returns `Ok(())` when the file is absent or unchanged (the current
-    /// snapshot stays in effect) and `Err` only when the file exists but
-    /// cannot be honored; admission treats that error as fail-closed while
-    /// the session tick keeps the last good snapshot.
+    /// Returns `Ok(())` when the file is unchanged or (for a store that was
+    /// never configured) absent, and `Err` when the file exists but cannot
+    /// be honored — admission treats that error as fail-closed — or when a
+    /// configured store has been unreadable for the whole stale-grace
+    /// window (see [`STALE_GRACE_FAILURES`]); sessions then treat the
+    /// retained snapshot as revoked-equivalent.
     pub fn refresh(&self) -> Result<()> {
+        let configured = self.snapshot.read().ever_configured;
         let Ok(metadata) = fs::metadata(&self.path) else {
-            return Ok(());
+            // A store that was never configured (anonymous development
+            // mode) has nothing to fail closed on: stay permissive.
+            if !configured {
+                return Ok(());
+            }
+            // A configured store that cannot even be stat'ed (deleted, or a
+            // parent directory denying search) gets the bounded grace
+            // window before its snapshot counts as revoked-equivalent.
+            return self.record_read_failure("device trust store is unreadable");
         };
         let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
         let length = metadata.len();
@@ -366,21 +397,42 @@ impl LiveTrustState {
             let snapshot = self.snapshot.read();
             if let Some(observed) = snapshot.observed {
                 if observed == (modified, length) {
+                    self.consecutive_read_failures.store(0, Ordering::Relaxed);
                     return Ok(());
                 }
             }
         }
-        let Some(state) = read_state_with_recovery(&self.path)? else {
+        let fresh = read_state_with_recovery(&self.path).and_then(|state| {
+            let Some(state) = state else {
+                return Ok(None);
+            };
+            validate_state(&state)?;
+            if !state.host_certificate_b64.is_empty()
+                && state.host_certificate_b64 != self.host_certificate_b64
+            {
+                bail!("device trust store is bound to a different host identity");
+            }
+            Ok(Some(state))
+        });
+        let state = match fresh {
+            Ok(state) => state,
+            Err(error) => {
+                // Present but unreadable/corrupt/foreign: admission fails
+                // closed immediately; the counter also drives the bounded
+                // session grace so the snapshot is not retained forever.
+                self.consecutive_read_failures
+                    .fetch_add(1, Ordering::Relaxed);
+                return Err(error);
+            }
+        };
+        let Some(state) = state else {
+            // Stat'ed but gone at read time (removed mid-refresh).
+            if configured {
+                return self.record_read_failure("device trust store disappeared");
+            }
             return Ok(());
         };
-        validate_state(&state)?;
-        if !state.host_certificate_b64.is_empty()
-            && state.host_certificate_b64 != self.host_certificate_b64
-        {
-            bail!("device trust store is bound to a different host identity");
-        }
-        let previously_configured = self.snapshot.read().ever_configured;
-        let ever_configured = previously_configured || !state.devices.is_empty();
+        let ever_configured = configured || !state.devices.is_empty();
         let (active, statuses) = resolve_active(
             &state.devices,
             self.anonymous_seed.as_ref(),
@@ -392,6 +444,23 @@ impl LiveTrustState {
             ever_configured,
             observed: Some((modified, length)),
         };
+        self.consecutive_read_failures.store(0, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Count one failed read of a configured store. Within the grace window
+    /// the last good snapshot stays in effect (`Ok`); from
+    /// [`STALE_GRACE_FAILURES`] consecutive failures on, refresh fails —
+    /// admission denies — and [`LiveTrustState::session_revoked`] reports
+    /// every device as revoked.
+    fn record_read_failure(&self, context: &str) -> Result<()> {
+        let failures = self
+            .consecutive_read_failures
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        if failures >= STALE_GRACE_FAILURES {
+            bail!("{context} for {failures} consecutive reads; treating the retained snapshot as revoked");
+        }
         Ok(())
     }
 
@@ -401,8 +470,13 @@ impl LiveTrustState {
     }
 
     /// Whether an authenticated session's device is still trusted. Deleted
-    /// or unknown device ids count as revoked.
+    /// or unknown device ids count as revoked, as does a configured store
+    /// that stayed unreadable past the stale-grace window: deny rather than
+    /// keep a snapshot of unknown freshness.
     pub fn session_revoked(&self, device_id: &str) -> bool {
+        if self.consecutive_read_failures.load(Ordering::Relaxed) >= STALE_GRACE_FAILURES {
+            return true;
+        }
         self.snapshot
             .read()
             .statuses
@@ -767,6 +841,132 @@ mod tests {
         // instead of disconnecting every session on a transient error.
         fs::write(&path, b"{bad").unwrap();
         assert!(live.refresh().is_err());
+        assert!(!live.session_revoked("phone-a"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn configured_store_missing_file_denies_after_grace() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        // The store file disappears. The first failures keep the last good
+        // snapshot (bounded grace for transient filesystem errors)...
+        fs::remove_file(&path).unwrap();
+        assert!(live.refresh().is_ok());
+        assert!(!live.session_revoked("phone-a"));
+        assert!(live.refresh().is_ok());
+        assert!(!live.session_revoked("phone-a"));
+        // ...and from STALE_GRACE_FAILURES consecutive failures on, the
+        // snapshot counts as revoked-equivalent: refresh fails (admission
+        // denies) and sessions are torn down.
+        assert!(live.refresh().is_err());
+        assert!(live.session_revoked("phone-a"));
+        assert!(live.refresh().is_err());
+        assert!(live.session_revoked("phone-a"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_error_denies_after_grace() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-perm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        // The store directory denies search: the file cannot even be
+        // stat'ed. Grace applies first, then the deny.
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(live.refresh().is_ok());
+        assert!(!live.session_revoked("phone-a"));
+        assert!(live.refresh().is_ok());
+        assert!(!live.session_revoked("phone-a"));
+        assert!(live.refresh().is_err());
+        assert!(live.session_revoked("phone-a"));
+
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn fresh_unconfigured_store_stays_permissive_when_file_is_missing() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-live-anon-missing-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let seed = TrustedCredential {
+            device_id: "anonymous".to_owned(),
+            credential: Vec::new(),
+            scopes: scopes(),
+        };
+        let live = LiveTrustState::new(store, Some(seed));
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("anonymous"));
+
+        // Never configured: even repeated failed reads stay permissive —
+        // there is no snapshot whose loss could weaken admission.
+        fs::remove_file(&path).unwrap();
+        for _ in 0..(STALE_GRACE_FAILURES + 2) {
+            assert!(live.refresh().is_ok());
+        }
+        assert!(!live.session_revoked("anonymous"));
+        assert_eq!(live.active_credentials().len(), 1);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn successful_reread_recovers_after_grace_failures() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-live-recover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+
+        // Burn through the grace window into deny territory...
+        let committed = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        for _ in 0..STALE_GRACE_FAILURES {
+            let _ = live.refresh();
+        }
+        assert!(live.session_revoked("phone-a"));
+
+        // ...then the store comes back readable: a single successful read
+        // clears the failure count and trust decisions resume from content.
+        fs::write(&path, committed).unwrap();
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+        assert_eq!(live.active_credentials().len(), 1);
+        // The grace window also starts over after recovery.
+        fs::remove_file(&path).unwrap();
+        assert!(live.refresh().is_ok());
         assert!(!live.session_revoked("phone-a"));
 
         let _ = fs::remove_dir_all(root);

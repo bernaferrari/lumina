@@ -174,8 +174,6 @@ internal fun CompanionLiveRemote(
     onMenu: () -> Unit = {},
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
-    /** Enters the PIN on Sunshine's page with the Sunshine account the person types. */
-    onSubmitPin: ((username: String, password: String) -> Unit)? = null,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -563,7 +561,6 @@ internal fun CompanionLiveRemote(
                         Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
                         com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
                         Text("Lumina continues by itself once the PIN is accepted.", style = MaterialTheme.typography.bodySmall)
-                        if (onSubmitPin != null) SunshinePinForMe(onSubmitPin, error, pairingPin)
                     }
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -621,45 +618,5 @@ private fun FineControlDockButton(
             Spacer(Modifier.width(7.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
-    }
-}
-
-/** Instead of walking to the other computer: sign in to Sunshine here and Lumina enters the PIN. */
-@Composable
-private fun SunshinePinForMe(onSubmit: (String, String) -> Unit, error: String?, pairingPin: String?) {
-    var open by remember { mutableStateOf(false) }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var sent by remember { mutableStateOf(false) }
-    // A rejected sign-in arrives as Sunshine error text, and a fresh PIN is a new attempt;
-    // either one lets the person try again instead of sticking on "Entering PIN…".
-    LaunchedEffect(error) { if (error != null) sent = false }
-    LaunchedEffect(pairingPin) { sent = false }
-    if (!open) {
-        OmarchyTextButton(onClick = { open = true }) { Text("Or let Lumina enter it") }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        com.lumina.ui.components.FormFieldHint("Your Sunshine username and password. Used once, not saved.")
-        com.lumina.ui.components.ConnectionFormField(username, { username = it }, "Sunshine username", autoFocus = true)
-        com.lumina.ui.components.ConnectionFormField(
-            password,
-            { password = it },
-            "Sunshine password",
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            onSubmit = {
-                if (username.isNotBlank() && password.isNotEmpty()) {
-                    onSubmit(username, password)
-                    sent = true
-                }
-            },
-        )
-        com.lumina.ui.components.OmarchyButton(
-            onClick = {
-                onSubmit(username, password)
-                sent = true
-            },
-            enabled = username.isNotBlank() && password.isNotEmpty(),
-        ) { Text(if (sent) "Entering PIN…" else "Enter PIN for me") }
     }
 }

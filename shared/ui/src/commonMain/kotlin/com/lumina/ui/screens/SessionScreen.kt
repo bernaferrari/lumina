@@ -384,7 +384,6 @@ fun SessionScreen(
                         SessionControlDeck(
                             visible = state.companionDeckVisible,
                             videoOnly = state.sunshineOnly,
-                            onSubmitSunshinePin = { user, password -> viewModel.submitSunshinePin(user, password) },
                             fullScreen = state.companionMode,
                             hostName = sessionTitle,
                             favorites = state.companionFavorites,

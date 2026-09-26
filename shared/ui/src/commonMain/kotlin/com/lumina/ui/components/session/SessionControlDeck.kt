@@ -90,7 +90,6 @@ internal fun SessionControlDeck(
     videoSurface: (@Composable () -> Unit)? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
     videoOnly: Boolean = false,
-    onSubmitSunshinePin: ((String, String) -> Unit)? = null,
     /** Experimental config-file flags (RVW-H/RVW-I): virtual-output actions and the lock-screen password box. */
     virtualDisplayLab: Boolean = false,
     unlockLab: Boolean = false,
@@ -684,7 +683,6 @@ internal fun SessionControlDeck(
                                                 },
                                                 hideWindowStrip = showSidebar || videoOnly,
                                                 videoOnly = videoOnly,
-                                                onSubmitPin = onSubmitSunshinePin,
                                                 onTools = { toolPage = "deck" },
                                                 onMenu = { toolPage = "menu" },
                                                 immersive = immersive,
