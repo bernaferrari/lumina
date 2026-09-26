@@ -36,6 +36,16 @@ The scorecard refuses to infer device quality from compile-only CI. Until all
 required evidence exists and every score is at least 8.5, its top-level
 `nine_everywhere` field remains `false`.
 
+One caveat the gate cannot remove: passing `make quality-9` — even with
+`REQUIRE_DEVICE_EVIDENCE=1` — proves engineering hygiene, not device quality.
+A green run certifies that the specified checks executed and the recorded
+evidence met its thresholds on the machines and devices where it was captured.
+It does not certify that other hardware, networks, or configurations behave
+the same, that the thresholds themselves are sufficient for any particular
+user, or that the product is free of defects the procedure does not probe.
+Treat a pass as a ledger of what was measured, not as a guarantee about the
+device experience.
+
 Platform-specific capability claims are recorded separately in the versioned
 [capability/evidence manifest](CAPABILITY_EVIDENCE.md). Its `unknown` result is
 intentional: physical-device, public/off-site, and CI-to-runtime gaps are not

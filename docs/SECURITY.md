@@ -1,6 +1,12 @@
 # Security
 
-Lumina is end-to-end encrypted: media keys are derived between viewer and host and never touch the relay. This is a brief model — full detail lives in [ARCHITECTURE.md §4](../ARCHITECTURE.md).
+Lumina encrypts session media between viewer and host: media keys are derived
+on the endpoints and the relay stores none of them. That is a statement about
+*storage*, not blind trust — the relay verifies the device password server-side
+and therefore *observes* it at connect time. The exact boundary is spelled out
+in [Relay trust model](#relay-trust-model); read it before relying on any E2EE
+claim below. Full protocol detail lives in
+[ARCHITECTURE.md §4](../ARCHITECTURE.md).
 
 ## End-to-end encryption
 
@@ -14,15 +20,23 @@ AuthProof{client→proof}                ─────►        (host verifie
                                        ◄─────        AuthProof{server→proof}
 ```
 
-Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret, a credential the relay cannot see, and the full transcript (binds public keys + randoms → blocks downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`), so each AEAD channel has an independent monotonic nonce counter.
+Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret, a shared credential (device password / access code — see the [trust model](#relay-trust-model) for who can see it), and the full transcript (binds public keys + randoms → blocks downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`), so each AEAD channel has an independent monotonic nonce counter.
 
-**Properties:** forward secrecy (ephemeral keys), relay-resistant (the relay never learns the plaintext credential). The relay/WebRTC path uses a credential-derived `password_video_key` (no forward secrecy) only when no data-channel ECDHE is run.
+**Properties:** forward secrecy (ephemeral keys) against anyone who never knew
+the session credential, and third-party resistance — an observer without the
+credential cannot derive the keys even when relaying the entire handshake. This
+does **not** make the relay untrusted-proof: see the trust model below. The
+relay/WebRTC path uses a credential-derived `password_video_key` (no forward
+secrecy) only when no data-channel ECDHE is run.
 
 ### Web viewer
 
 - **Supported browser path:** password-derived video key (`password_video_key` /
-  HKDF-SHA256). Relay-resistant (relay stores only scrypt hashes) but **no
-  forward secrecy** when the browser decrypts itself.
+  HKDF-SHA256). The relay stores only a scrypt hash of the password, but it
+  *observes* the plaintext at connect time (see
+  [Relay trust model](#relay-trust-model)) — a relay that captured it can
+  decrypt this path's media. **No forward secrecy** when the browser decrypts
+  itself.
 - **Native FS via local gateway (recommended LAN web):** run
   `lumina-web-gateway --device-password <secret>` (or `LUMINA_DEVICE_PASSWORD`).
   The gateway completes the **same X25519 `client_handshake`** as native viewers,
@@ -88,6 +102,50 @@ MITM the ECDHE handshake. Hosts without a device password refuse empty
 - Config credential fields are sealed at the storage boundary; config files are
   `chmod 0600` on POSIX. Unsealed or invalid values are rejected and must be
   entered again.
+- **Rename compatibility:** the at-rest seal is keyed by the random device key
+  (never by a product-labeled KDF), so pre-rename blobs stay readable. Desktop
+  installs from before the LuminaFlex → Lumina rename are migrated once at
+  startup (`~/.luminaflex` → `~/.lumina`, moving config, vault DB, and the key
+  file together — `LegacyConfigDirMigration`); Android/iOS paths are
+  app-scoped and were never renamed.
+
+## Relay trust model
+
+The relay is **partially trusted**. Three properties are often conflated; the
+code draws these boundaries:
+
+**(a) Relay authorization — the relay sees the device password.**
+`POST /v1/devices/connect` (`connect_device` in
+`rust/lumina-relay/src/routes/device_routes.rs`) receives the plaintext device
+password over TLS and verifies it server-side against the stored scrypt hash
+(plus TOTP when enabled). The relay therefore *observes* the password on every
+connect; only its at-rest storage is hash-only. Because the same password is
+the E2EE credential for device-password relay sessions (it is mixed into the
+HKDF handshake), a relay operator who captured it can derive password video
+keys and satisfy both ECDHE `AuthProof`s — i.e. impersonate either endpoint.
+Mitigation: connect accepts `?rotate_password=true` (surfaced in the app as
+device password rotation), which invalidates the just-observed password
+immediately. Rotation bounds the lifetime of what the relay saw; it cannot
+hide each newly issued password from the relay, and TOTP gates connect
+without cryptographically binding the session to that viewer.
+
+**(b) Endpoint authentication — native sessions.** Native viewer↔host sessions
+run the transcript-bound X25519 ECDHE handshake end-to-end
+(`rust/lumina-crypto/src/keys.rs`); the relay brokers signaling and relays
+bytes but cannot passively decrypt or actively MITM native session media
+*without* the session credential. Anyone without the credential — other relay
+clients, passive observers, a relaying MITM — cannot derive session keys;
+ephemeral keys give forward secrecy against observers who never saw the
+credential. This is protection against third parties, not against the relay
+operator in (a).
+
+**(c) Documented exception — browser password-derived video.** The in-browser
+viewer that decrypts itself (Web viewer above) uses `password_video_key`:
+relay-transited, **no forward secrecy**, and decryptable by anyone holding the
+device password — including a relay that captured it at connect.
+Wormhole/support sessions instead use a relay-minted `sessionSecret` the relay
+knows by design, so they hold only against passive observers and other relay
+clients.
 
 ## Relay security
 
@@ -101,7 +159,8 @@ MITM the ECDHE handshake. Hosts without a device password refuse empty
   **metadata only** and requires proof of possession — it never returns the
   bearer token to anonymous callers.
 - Brokers WebRTC SDP/ICE, serves STUN/TURN bootstrap, and rate-limits requests.
-- **Cannot decrypt media** — it never holds the session credential.
+- Cannot passively decrypt native ECDHE session media (see (b) above — the
+  credential caveat in (a) still applies).
 - Tokens are scoped: a device bearer token vs. a session token; automation
   endpoints are auth-gated.
 

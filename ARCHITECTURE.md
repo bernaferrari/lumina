@@ -104,11 +104,13 @@ AuthProof{client→proof}               ─────►        (host verifies
 ```
 
 Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret,
-a **credential** the relay cannot see, and the **transcript** (binds public keys +
+a **credential** unknown to third parties, and the **transcript** (binds public keys +
 randoms → prevents downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are
 then derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`),
 so each AEAD channel has an independent monotonic nonce counter. Properties: **forward
-secrecy**, **relay-resistant** (the relay never learns the plaintext credential). The
+secrecy** and third-party resistance (the relay never *stores* the plaintext credential,
+but it *observes* the device password at connect time — the exact boundary is in
+docs/SECURITY.md § Relay trust model). The
 relay/WebRTC path uses `password_video_key` (credential-derived, no forward secrecy) when
 no data-channel ECDHE is run. The **browser viewer** defaults to that password-derived path
 when decrypting in-browser. Prefer **local `lumina-web-gateway --device-password`**: the
