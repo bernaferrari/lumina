@@ -5,11 +5,13 @@
 //! any TLS observer):
 //!
 //! * Keys come from an ephemeral X25519 ECDHE shared secret (forward secrecy).
-//! * A **credential** the relay cannot see is mixed into HKDF-Extract, so only
-//!   the two endpoints (who both know the credential) can derive the traffic
-//!   keys. For relay sessions the credential is the plaintext device password
-//!   (the relay stores only its scrypt hash); for direct LAN it is an access
-//!   code; for attended support it may be empty (ECDHE-only / TOFU).
+//! * A **credential** unknown to third parties is mixed into HKDF-Extract, so
+//!   only the two endpoints (who both know the credential) can derive the
+//!   traffic keys. For relay sessions the credential is the plaintext device
+//!   password: the relay *observes* it at connect (it verifies it against a
+//!   scrypt hash) but stores only the hash — see docs/SECURITY.md § Relay
+//!   trust model for the exact boundary. For direct LAN it is an access code;
+//!   for attended support it may be empty (ECDHE-only / TOFU).
 //! * The handshake transcript binds the exchanged public keys, preventing
 //!   downgrade/reflection.
 //! * Per-stream subkeys (see [`LABEL_*`]) give every AEAD channel its own key,
@@ -31,6 +33,23 @@ pub const LABEL_VIDEO_S2C: &[u8] = b"lumina-v1/video/s2c";
 pub const LABEL_AUDIO_S2C: &[u8] = b"lumina-v1/audio/s2c";
 pub const LABEL_AUDIO_C2S: &[u8] = b"lumina-v1/audio/c2s";
 pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
+
+// Rename compatibility (LuminaFlex → Lumina). Pre-rename builds derived with
+// the label prefix `lumina-flex-v1/` and the password salt `lumina-flex-pw-v1`.
+// No fallback to those legacy strings is accepted, deliberately:
+//
+// * Every `LABEL_*` above keys a **live** channel: both peers are running the
+//   same build and derive identical labels at handshake time. Nothing at rest
+//   is ever keyed by a label, so accepting legacy labels on a live path would
+//   only add downgrade ambiguity, never recover stored data.
+// * Everything persisted at rest is rename-independent by construction: the
+//   credential vault and config secrets are AEAD-sealed under a random
+//   256-bit device key (Kotlin `SecretCipher` / FFI `secret_seal`, `lfc1:`
+//   prefix — no KDF label), the relay's device store uses a random sidecar
+//   key plus self-describing `scrypt$` password records, and PIN hashes are
+//   salted PBKDF2 records. Old installs therefore recover via a filesystem
+//   migration (desktop `~/.luminaflex` → `~/.lumina`, which moves the random
+//   key file together with the vault DB), not via legacy label acceptance.
 
 /// Length of the proof label appended to the transcript when computing auth.
 pub const ROLE_CLIENT: &[u8] = b"client";

@@ -4,12 +4,16 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.lumina.domain.platform.migrateLegacyLuminaFlexDirectory
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.ui.di.startLuminaKoin
 import com.lumina.ui.platform.DesktopHostLauncher
 import com.lumina.ui.platform.LuminaDesktopShell
 
 fun main() = application {
+    // One-time LuminaFlex → Lumina rename migration: must run before anything
+    // resolves paths under ~/.lumina (config, DB, credential key).
+    migrateLegacyLuminaFlexDirectory()
     NativeLibraryLoader.ensureLoaded()
     startLuminaKoin()
     // The sharing host agent lives in :host-agent, which only this app can see.

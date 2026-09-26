@@ -830,7 +830,6 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             None => (Vec::new(), false),
         };
 
-
         Ok(DesktopCompanionSnapshot {
             schema: 1,
             supported: true,
@@ -2104,17 +2103,18 @@ mod tests {
         let listing = serde_json::json!({"type": "aa{sv}", "data": [[
             {"app-name": {"type": "s", "data": "Signal"}, "id": {"type": "u", "data": 42}}
         ]]});
-        let parsed = mako_listing_notifications(&listing).expect("mako's JSON listing is available");
+        let parsed =
+            mako_listing_notifications(&listing).expect("mako's JSON listing is available");
         assert_eq!(parsed.len(), 1);
         // An empty listing is a valid, available state — not an outage.
-        assert!(mako_listing_notifications(&serde_json::json!({"data": [[]]}))
-            .unwrap()
-            .is_empty());
         assert!(
-            mako_listing_notifications(&serde_json::json!({"data": []}))
+            mako_listing_notifications(&serde_json::json!({"data": [[]]}))
                 .unwrap()
                 .is_empty()
         );
+        assert!(mako_listing_notifications(&serde_json::json!({"data": []}))
+            .unwrap()
+            .is_empty());
         // Anything else — newer mako's text output, wrong shapes — is provider
         // unavailable, never silently empty.
         assert!(mako_listing_notifications(&serde_json::json!("plain text")).is_none());
