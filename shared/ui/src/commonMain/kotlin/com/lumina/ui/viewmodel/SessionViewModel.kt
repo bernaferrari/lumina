@@ -47,7 +47,6 @@ import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamController
-import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
@@ -59,6 +58,7 @@ import com.lumina.ui.viewmodel.session.AutoReconnectDecision
 import com.lumina.ui.viewmodel.session.CertTrustDecision
 import com.lumina.ui.viewmodel.session.CompanionActionFeedback
 import com.lumina.ui.viewmodel.session.CompanionRequestGate
+import com.lumina.ui.viewmodel.session.LiteralInputDispatch
 import com.lumina.ui.viewmodel.session.SessionChatController
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionDisplayController
@@ -67,7 +67,7 @@ import com.lumina.ui.viewmodel.session.SessionFinderController
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.SessionLifecyclePolicy
-import com.lumina.ui.viewmodel.session.SessionLiteralInputMapper
+import com.lumina.ui.viewmodel.session.SessionLiteralInputDispatcher
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
@@ -81,6 +81,7 @@ import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
 import com.lumina.ui.viewmodel.session.dismissTextSubmission
 import com.lumina.ui.viewmodel.session.failTextSubmission
+import com.lumina.ui.viewmodel.session.literalInputReferenceSize
 import com.lumina.ui.viewmodel.session.recordTextSubmission
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
@@ -261,8 +262,18 @@ class SessionViewModel(
     /** Independent Sunshine surface; semantic companion controls remain usable without it. */
     val sunshineStreamController = SunshineStreamController()
 
-    /** Cursor frame for literal input that travels the session connection with the video stopped. */
-    private val literalInputMapper = SessionLiteralInputMapper()
+    /**
+     * The ONE session-owned literal input dispatcher: every literal sender
+     * (remote hardware keys, gestures, chords, key accessories, text
+     * submissions) funnels here, and the route is chosen once per batch from
+     * live state — streaming Sunshine, else the session connection, else an
+     * explicit failure.
+     */
+    private val literalInputDispatcher = SessionLiteralInputDispatcher(
+        sunshinePhase = { sunshineStreamController.state.value.phase },
+        sendOverSunshineStream = { sunshineStreamController.sendInputs(it) },
+        activeEngine = { engine },
+    )
 
     /** Cross-thread flag: set from Main during composition disposal, read by intents. */
     @Volatile
@@ -1968,28 +1979,21 @@ class SessionViewModel(
             return
         }
         val opId = "text-${++companionTextSequence}"
+        // Fire-and-forget transport: no application-level ack exists, so a sent
+        // batch stays sent-quiet; a dispatch that finds no live route records
+        // FAILED instead of pretending the text went out.
+        val delivery = when (val dispatch = dispatchLiteralInput(events)) {
+            is LiteralInputDispatch.Sent -> SessionTextDeliveryState.SentUnacknowledged
+            is LiteralInputDispatch.Failed -> SessionTextDeliveryState.Failed(dispatch.reason)
+        }
         reduce {
             state.copy(
                 companionTextSubmissions = recordTextSubmission(
                     state.companionTextSubmissions,
                     target,
-                    SessionTextSubmission(opId, text, SessionTextRoute.LITERAL, SessionTextDeliveryState.SentUnacknowledged),
+                    SessionTextSubmission(opId, text, SessionTextRoute.LITERAL, delivery),
                 ),
             )
-        }
-        // Fire-and-forget transport: no application-level ack exists, so the
-        // record stays sent-quiet; only a transport failure marks it failed.
-        dispatchLiteralInput(events)?.let { error ->
-            reduce {
-                state.copy(
-                    companionTextSubmissions = failTextSubmission(
-                        state.companionTextSubmissions,
-                        target,
-                        opId,
-                        error.message ?: "The text could not be delivered.",
-                    ),
-                )
-            }
         }
     }
 
@@ -2080,12 +2084,16 @@ class SessionViewModel(
     fun setSunshineVideoEnabled(enabled: Boolean) = sunshineOrchestrator.setSunshineVideoEnabled(enabled)
 
     /**
-     * Literal keyboard/pointer input from the fine-control remote. The UI picks
-     * a route per composition ([com.lumina.ui.components.session.literalInputSink]);
-     * this send re-checks liveness per action: a live Sunshine stream carries
-     * input on its own connection, otherwise the events travel the session's
-     * authenticated connection (MSG_INPUT) with the video fully stopped. A
-     * failed session send surfaces as a toast reason, never a silent drop.
+     * Literal keyboard/pointer input from the fine-control remote — the ONE
+     * session-owned dispatch entry every literal sender calls (hardware keys,
+     * gestures, chords, key accessories). The route is chosen once per batch
+     * from live state in [dispatchLiteralInput]: a live Sunshine stream carries
+     * the batch on its own connection, otherwise the events travel the
+     * session's authenticated connection (MSG_INPUT) with the video fully
+     * stopped. The composition-time gate only enables/disables the remote UI;
+     * it never decides the route, so a held chord that hands off between
+     * transports mid-press still lands whole on each side. A failed dispatch
+     * surfaces as a toast reason, never a silent drop.
      */
     fun sendLiteralInput(events: List<SunshineInputEvent>) = intent {
         if (events.isEmpty() ||
@@ -2094,28 +2102,23 @@ class SessionViewModel(
         ) {
             return@intent
         }
-        dispatchLiteralInput(events)?.let { error ->
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    "Input couldn’t reach the computer: ${error.message ?: "the session connection is unavailable"}",
-                ),
+        when (val dispatch = dispatchLiteralInput(events)) {
+            is LiteralInputDispatch.Failed -> postSideEffect(
+                SessionSideEffect.ShowToast("Input couldn’t reach the computer: ${dispatch.reason}"),
             )
+            is LiteralInputDispatch.Sent -> Unit
         }
     }
 
-    /** One literal dispatch for every caller; returns the first failure, if any. */
-    private suspend fun dispatchLiteralInput(events: List<SunshineInputEvent>): Throwable? {
-        if (sunshineStreamController.state.value.phase == SunshineStreamPhase.STREAMING) {
-            sunshineStreamController.sendInputs(events)
-            return null
-        }
-        val activeEngine = engine ?: return null
-        var failure: Throwable? = null
-        literalInputMapper.applyAll(events).forEach { event ->
-            activeEngine.sendInputEvent(event)
-                .onFailure { error -> if (failure == null) failure = error }
-        }
-        return failure
+    /**
+     * One literal dispatch for every caller. The route is decided once per
+     * batch from live state and the outcome is explicit: null is never used,
+     * so a route-loss race reports failure instead of quiet success.
+     */
+    private suspend fun dispatchLiteralInput(events: List<SunshineInputEvent>): LiteralInputDispatch {
+        val current = container.stateFlow.value
+        val reference = literalInputReferenceSize(current.companionSnapshot, current.displays, current.selectedDisplayIndex)
+        return literalInputDispatcher.dispatch(events, reference)
     }
 
     /**

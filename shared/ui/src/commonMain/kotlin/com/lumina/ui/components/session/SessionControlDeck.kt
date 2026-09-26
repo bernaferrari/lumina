@@ -160,19 +160,19 @@ internal fun SessionControlDeck(
     }
     // Raw keyboard/pointer input; rides the live Sunshine stream or the session connection.
     val literalInputEnabled = capabilities.literalInputEnabled
-    // The deck-level literal gate: one decision shared by the command-palette
-    // chords and the lock-screen password box, matching the remote's dispatcher.
+    // The deck-level literal gate: one enablement decision shared by the
+    // command-palette chords and the lock-screen password box, matching the
+    // remote's. It never routes: every batch goes to the session-owned
+    // dispatcher, which picks the transport once per batch from live state.
     val literalGate = streamKeyboardGate(
         sessionInputEnabled = literalInputEnabled,
         companionConnectionAvailable = sessionInputAvailable,
         controllerAvailable = sunshineController != null,
         streamLive = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
     )
-    val sendLiteral = literalInputSink(
-        gate = literalGate,
-        sunshineStream = { events -> sunshineController?.sendInputs(events) },
-        sessionConnection = onSessionInput,
-    )
+    // One dispatcher for every literal sender here: palette chords and the
+    // lock-screen password — each batch whole, straight to the session entry.
+    val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
         screenshotBusy -> "A screenshot is already being captured."

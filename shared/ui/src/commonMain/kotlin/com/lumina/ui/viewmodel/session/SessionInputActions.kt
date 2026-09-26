@@ -1,11 +1,14 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsInput
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.components.resolvedKeyCode
@@ -55,9 +58,11 @@ internal fun isValidSessionText(text: String): Boolean {
 }
 
 /**
- * Reference frame the video-free input route reports pointer positions in: the
- * host's default stream configuration, whose input mapping rescales positions
- * to the real display.
+ * Reference frame the video-free input route reports pointer positions in when
+ * the session knows nothing more precise: the host's default stream
+ * configuration, whose input mapping rescales positions to the real display.
+ * Sessions resolve their live geometry via [literalInputReferenceSize] and
+ * fall back to this frame only when nothing is known.
  */
 internal const val SESSION_INPUT_REFERENCE_WIDTH = 1920
 internal const val SESSION_INPUT_REFERENCE_HEIGHT = 1080
@@ -68,32 +73,170 @@ internal const val SESSION_INPUT_REFERENCE_HEIGHT = 1080
  * indices and key codes already match both wires (0 left, 1 right, 2 middle;
  * Windows virtual-key codes). The host injects absolute positions only, so
  * relative motion is applied to a tracked cursor position.
+ *
+ * Pointer and scroll state accumulates in Float and quantizes to the integer
+ * wire ONLY on the emitted event: fractional motion keeps its remainder
+ * between events, so a +0.25 px move is no longer truncated away each event
+ * and a −0.25 px move no longer sheds a whole pixel per event, and fractional
+ * scroll deltas emit whole ticks as they accumulate.
  */
 internal class SessionLiteralInputMapper(
-    private val referenceWidth: Int = SESSION_INPUT_REFERENCE_WIDTH,
-    private val referenceHeight: Int = SESSION_INPUT_REFERENCE_HEIGHT,
+    private var referenceWidth: Int = SESSION_INPUT_REFERENCE_WIDTH,
+    private var referenceHeight: Int = SESSION_INPUT_REFERENCE_HEIGHT,
 ) {
-    private var cursorX = referenceWidth / 2
-    private var cursorY = referenceHeight / 2
+    private var cursorX = referenceWidth / 2f
+    private var cursorY = referenceHeight / 2f
+
+    /** Sub-tick scroll motion carried into the next event. */
+    private var scrollRemainderX = 0f
+    private var scrollRemainderY = 0f
+
+    /**
+     * Re-target the reference frame to the session's live geometry. A real
+     * dimension change re-initializes the tracked cursor and scroll remainders
+     * (a generation bump: positions from the old frame are meaningless in the
+     * new one). Returns true when the geometry changed.
+     */
+    fun updateReference(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0 || (width == referenceWidth && height == referenceHeight)) return false
+        referenceWidth = width
+        referenceHeight = height
+        cursorX = width / 2f
+        cursorY = height / 2f
+        scrollRemainderX = 0f
+        scrollRemainderY = 0f
+        return true
+    }
 
     fun apply(event: SunshineInputEvent): InputEvent? = when (event) {
         is SunshineInputEvent.MoveAbsolute -> {
-            cursorX = (event.x * referenceWidth).toInt().coerceIn(0, referenceWidth - 1)
-            cursorY = (event.y * referenceHeight).toInt().coerceIn(0, referenceHeight - 1)
-            InputEvent.MouseMove(cursorX, cursorY)
+            cursorX = (event.x * referenceWidth).coerceIn(0f, (referenceWidth - 1).toFloat())
+            cursorY = (event.y * referenceHeight).coerceIn(0f, (referenceHeight - 1).toFloat())
+            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt())
         }
         is SunshineInputEvent.MoveRelative -> {
-            cursorX = (cursorX + event.dx).toInt().coerceIn(0, referenceWidth - 1)
-            cursorY = (cursorY + event.dy).toInt().coerceIn(0, referenceHeight - 1)
-            InputEvent.MouseMove(cursorX, cursorY)
+            cursorX = (cursorX + event.dx).coerceIn(0f, (referenceWidth - 1).toFloat())
+            cursorY = (cursorY + event.dy).coerceIn(0f, (referenceHeight - 1).toFloat())
+            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt())
         }
         is SunshineInputEvent.Button -> InputEvent.MouseButton(event.button, event.pressed)
-        is SunshineInputEvent.Scroll -> InputEvent.MouseScroll(event.dx.toInt(), event.dy.toInt())
+        is SunshineInputEvent.Scroll -> {
+            scrollRemainderX += event.dx
+            scrollRemainderY += event.dy
+            // Whole ticks leave; the fraction stays for the next event.
+            val ticksX = scrollRemainderX.toInt()
+            val ticksY = scrollRemainderY.toInt()
+            scrollRemainderX -= ticksX
+            scrollRemainderY -= ticksY
+            if (ticksX == 0 && ticksY == 0) null else InputEvent.MouseScroll(ticksX, ticksY)
+        }
         is SunshineInputEvent.Key -> InputEvent.Key(event.keyCode, event.pressed)
         is SunshineInputEvent.Text -> InputEvent.Text(event.text)
     }
 
     fun applyAll(events: List<SunshineInputEvent>): List<InputEvent> = events.mapNotNull(::apply)
+}
+
+/** Reference frame dimensions the video-free literal input route maps into. */
+internal data class LiteralInputReferenceSize(val width: Int, val height: Int)
+
+/**
+ * Resolve the reference frame for the video-free literal input route from what
+ * the session actually knows, in precedence order:
+ *
+ *  1. the companion snapshot's virtual display — the host screen Lumina made
+ *     to match this device, exact geometry;
+ *  2. the engine-reported displays — the selected display, then the primary,
+ *     then the first, each requiring positive dimensions;
+ *  3. nothing is known — the documented 1920×1080 default stream frame.
+ *
+ * Negotiated capability ceilings (`Capability.maxResolution`) are caps, not
+ * geometry, so they never place the pointer.
+ */
+internal fun literalInputReferenceSize(
+    companionSnapshot: DesktopCompanionSnapshot?,
+    displays: List<RemoteDisplay>,
+    selectedDisplayIndex: Int,
+): LiteralInputReferenceSize {
+    companionSnapshot?.virtualDisplay
+        ?.takeIf { it.width > 0 && it.height > 0 }
+        ?.let { return LiteralInputReferenceSize(it.width, it.height) }
+    val display = displays.firstOrNull { it.index == selectedDisplayIndex && it.width > 0 && it.height > 0 }
+        ?: displays.firstOrNull { it.primary && it.width > 0 && it.height > 0 }
+        ?: displays.firstOrNull { it.width > 0 && it.height > 0 }
+    return display?.let { LiteralInputReferenceSize(it.width, it.height) }
+        ?: LiteralInputReferenceSize(SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT)
+}
+
+/** The transport one dispatched literal-input batch travelled. */
+internal enum class LiteralInputRoute {
+    /** Sunshine's own connection while its stream is live. */
+    SUNSHINE_STREAM,
+
+    /** The session's authenticated connection (MSG_INPUT) with the video stopped. */
+    SESSION_CONNECTION,
+}
+
+/**
+ * Explicit outcome of one literal-input batch. Null is never used to report a
+ * dispatch: a lost route is [Failed], never a silent success.
+ */
+internal sealed interface LiteralInputDispatch {
+    /** The whole batch was handed to one live transport. */
+    data class Sent(val route: LiteralInputRoute) : LiteralInputDispatch
+
+    /** Nothing was sent; [reason] explains the route loss or transport error. */
+    data class Failed(val reason: String) : LiteralInputDispatch
+}
+
+/** Route-loss reason shared by every literal dispatch caller. */
+internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is unavailable."
+
+/**
+ * The session-owned literal input dispatcher: ONE entry for every literal
+ * sender — hardware keys, gestures, chords, key accessories, text submissions.
+ * The route is chosen ONCE PER BATCH from live state: a live Sunshine stream
+ * carries the batch on its own connection, otherwise the WHOLE batch is mapped
+ * through [SessionLiteralInputMapper] onto the session engine's MSG_INPUT
+ * route, and with neither route alive the dispatch fails explicitly. A batch
+ * is never split across transports, so a held chord that starts on one
+ * transport and releases on another stays balanced — each side lands whole on
+ * exactly one sink.
+ */
+internal class SessionLiteralInputDispatcher(
+    private val sunshinePhase: () -> SunshineStreamPhase,
+    private val sendOverSunshineStream: (List<SunshineInputEvent>) -> Unit,
+    private val activeEngine: () -> ProtocolEngine?,
+) {
+    private val mapper = SessionLiteralInputMapper()
+
+    /**
+     * Dispatch one batch atomically: the route is read from live state once,
+     * up front, and every event of the batch follows that single decision.
+     * [referenceSize] re-targets the mapper's frame when the session geometry
+     * changed since the last batch (the tracked cursor re-initializes).
+     */
+    suspend fun dispatch(
+        events: List<SunshineInputEvent>,
+        referenceSize: LiteralInputReferenceSize = LiteralInputReferenceSize(
+            SESSION_INPUT_REFERENCE_WIDTH,
+            SESSION_INPUT_REFERENCE_HEIGHT,
+        ),
+    ): LiteralInputDispatch {
+        if (sunshinePhase() == SunshineStreamPhase.STREAMING) {
+            sendOverSunshineStream(events)
+            return LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+        }
+        val engine = activeEngine() ?: return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
+        mapper.updateReference(referenceSize.width, referenceSize.height)
+        var failure: Throwable? = null
+        mapper.applyAll(events).forEach { event ->
+            engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+        }
+        return failure?.let { error ->
+            LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
+        } ?: LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION)
+    }
 }
 
 /**

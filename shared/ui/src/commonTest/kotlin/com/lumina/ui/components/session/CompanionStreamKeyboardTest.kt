@@ -27,7 +27,6 @@ class CompanionStreamKeyboardTest {
             streamLive = false,
         )
         assertFalse(noController.enabled)
-        assertNull(noController.route)
         assertEquals(StreamKeyboardUnavailableReason.VideoControllerUnavailable, noController.unavailableReason)
         assertNull(noController.customUnavailableReason)
 
@@ -39,7 +38,6 @@ class CompanionStreamKeyboardTest {
             unavailableReason = "View-only mode. Desktop input is disabled.",
         )
         assertFalse(watchOnly.enabled)
-        assertNull(watchOnly.route)
         assertEquals(StreamKeyboardUnavailableReason.DesktopInputDisabled, watchOnly.unavailableReason)
         assertEquals("View-only mode. Desktop input is disabled.", watchOnly.customUnavailableReason)
     }
@@ -52,7 +50,6 @@ class CompanionStreamKeyboardTest {
             streamLive = false,
         )
         assertTrue(gate.enabled)
-        assertEquals(StreamKeyboardRoute.SESSION_CONNECTION, gate.route)
     }
 
     @Test fun keyboardGatePrefersTheLiveStreamWhenBothRoutesExist() {
@@ -63,7 +60,6 @@ class CompanionStreamKeyboardTest {
             streamLive = true,
         )
         assertTrue(gate.enabled)
-        assertEquals(StreamKeyboardRoute.SUNSHINE_STREAM, gate.route)
     }
 
     @Test fun sunshineOnlySessionStillNeedsItsStream() {
@@ -75,52 +71,6 @@ class CompanionStreamKeyboardTest {
         )
         assertFalse(gate.enabled)
         assertEquals(StreamKeyboardUnavailableReason.VideoNotStreaming, gate.unavailableReason)
-    }
-
-    @Test fun literalInputSinkDispatchesByTheGatesLiveRoute() {
-        val chord = listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false))
-        val sunshine = mutableListOf<List<SunshineInputEvent>>()
-        val session = mutableListOf<List<SunshineInputEvent>>()
-
-        literalInputSink(
-            streamKeyboardGate(
-                sessionInputEnabled = true,
-                companionConnectionAvailable = false,
-                controllerAvailable = true,
-                streamLive = true,
-            ),
-            sunshineStream = sunshine::add,
-            sessionConnection = session::add,
-        )(chord)
-        assertEquals(chord, sunshine.single())
-        assertTrue(session.isEmpty(), "A live stream carries the input, not the session connection")
-
-        literalInputSink(
-            streamKeyboardGate(
-                sessionInputEnabled = true,
-                companionConnectionAvailable = true,
-                controllerAvailable = true,
-                streamLive = false,
-            ),
-            sunshineStream = sunshine::add,
-            sessionConnection = session::add,
-        )(chord)
-        assertEquals(chord, session.single())
-        assertEquals(1, sunshine.size, "The video-free route must not touch the Sunshine stream")
-
-        // An unavailable gate drops the batch into no sink; its reason explains why.
-        literalInputSink(
-            streamKeyboardGate(
-                sessionInputEnabled = false,
-                companionConnectionAvailable = false,
-                controllerAvailable = true,
-                streamLive = false,
-            ),
-            sunshineStream = sunshine::add,
-            sessionConnection = session::add,
-        )(chord)
-        assertEquals(1, sunshine.size)
-        assertEquals(1, session.size)
     }
 
     @Test fun visibilityAndFocusPlanClearWhenKeyboardClosesOrTextPasteIsUnavailable() {

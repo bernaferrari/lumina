@@ -45,8 +45,6 @@ internal fun streamTextSubmission(text: String): List<SunshineInputEvent> = when
 
 internal data class StreamKeyboardGate(
     val enabled: Boolean,
-    /** Which live connection carries the input; null exactly when [enabled] is false. */
-    val route: StreamKeyboardRoute? = null,
     val unavailableReason: StreamKeyboardUnavailableReason? = null,
     val customUnavailableReason: String? = null,
 )
@@ -57,15 +55,6 @@ internal enum class StreamKeyboardUnavailableReason {
     VideoNotStreaming,
 }
 
-/** The connections literal input can ride, in preference order. */
-internal enum class StreamKeyboardRoute {
-    /** Sunshine's own connection while its stream is live. */
-    SUNSHINE_STREAM,
-
-    /** The session's authenticated connection: carries input with video fully stopped. */
-    SESSION_CONNECTION,
-}
-
 /**
  * One gate keeps the live keyboard, compact keyboard, and their semantics
  * aligned. Input availability never depends on wanting video (RVW-DD): it is
@@ -74,6 +63,11 @@ internal enum class StreamKeyboardRoute {
  * stopped still types and clicks over that connection. Only a Sunshine-only
  * session needs its stream; that dependency is the [VideoNotStreaming]
  * reason's plain meaning.
+ *
+ * The gate only ENABLES or DISABLES literal-input UI. It never routes: every
+ * batch goes to the session-owned dispatcher, which picks the transport once
+ * per batch from live state (a held chord may hand off mid-press and each
+ * side still lands whole on one sink).
  */
 internal fun streamKeyboardGate(
     sessionInputEnabled: Boolean,
@@ -87,8 +81,8 @@ internal fun streamKeyboardGate(
         unavailableReason = StreamKeyboardUnavailableReason.DesktopInputDisabled,
         customUnavailableReason = unavailableReason,
     )
-    streamLive && controllerAvailable -> StreamKeyboardGate(enabled = true, route = StreamKeyboardRoute.SUNSHINE_STREAM)
-    companionConnectionAvailable -> StreamKeyboardGate(enabled = true, route = StreamKeyboardRoute.SESSION_CONNECTION)
+    streamLive && controllerAvailable -> StreamKeyboardGate(enabled = true)
+    companionConnectionAvailable -> StreamKeyboardGate(enabled = true)
     controllerAvailable -> StreamKeyboardGate(
         enabled = false,
         unavailableReason = StreamKeyboardUnavailableReason.VideoNotStreaming,
@@ -99,26 +93,6 @@ internal fun streamKeyboardGate(
         unavailableReason = StreamKeyboardUnavailableReason.VideoControllerUnavailable,
         customUnavailableReason = unavailableReason,
     )
-}
-
-/**
- * The single literal-input dispatcher the remotes call: picks the sink the
- * gate's live route names, so every sender — hardware keys, gestures, the key
- * accessories — follows one decision. The gate is recomputed as the stream and
- * session states change, and each sink re-checks its own liveness per action
- * (the Sunshine session drops non-streaming batches; the session send surfaces
- * its Result).
- */
-internal fun literalInputSink(
-    gate: StreamKeyboardGate,
-    sunshineStream: (List<SunshineInputEvent>) -> Unit,
-    sessionConnection: (List<SunshineInputEvent>) -> Unit,
-): (List<SunshineInputEvent>) -> Unit = { events ->
-    when (gate.route) {
-        StreamKeyboardRoute.SUNSHINE_STREAM -> sunshineStream(events)
-        StreamKeyboardRoute.SESSION_CONNECTION -> sessionConnection(events)
-        null -> Unit
-    }
 }
 
 internal fun streamKeyboardVisibility(requestedVisible: Boolean, gate: StreamKeyboardGate): Boolean = requestedVisible && gate.enabled

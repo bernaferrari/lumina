@@ -14,7 +14,6 @@ import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -106,53 +105,8 @@ class LiteralInputJourneyTest {
             scene.close()
         }
     }
-
-    @Test fun sunshineOnlyStreamingInputRidesTheSunshineStreamSink() {
-        val gate = streamKeyboardGate(
-            sessionInputEnabled = true,
-            companionConnectionAvailable = false,
-            controllerAvailable = true,
-            streamLive = true,
-        )
-        assertEquals(StreamKeyboardRoute.SUNSHINE_STREAM, gate.route)
-        val sunshine = mutableListOf<List<SunshineInputEvent>>()
-        val session = mutableListOf<List<SunshineInputEvent>>()
-        literalInputSink(gate, sunshineStream = sunshine::add, sessionConnection = session::add)(
-            listOf(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f), SunshineInputEvent.Button(0, true)),
-        )
-        assertEquals(1, sunshine.size, "A streaming Sunshine-only session delivers input on its own connection")
-        assertTrue(session.isEmpty(), "The session connection is not touched while the stream carries input")
-    }
-
-    @Test fun videoOffPermissionLossDropsInputWithAReasonInsteadOfSendingBlind() {
-        // Permission loss withdraws the session route; the gate must say why and
-        // the dispatcher must drop the batch into no sink.
-        val revoked = streamKeyboardGate(
-            sessionInputEnabled = true,
-            companionConnectionAvailable = false,
-            controllerAvailable = true,
-            streamLive = false,
-        )
-        assertFalse(revoked.enabled)
-        assertEquals(StreamKeyboardUnavailableReason.VideoNotStreaming, revoked.unavailableReason)
-
-        val watchOnly = streamKeyboardGate(
-            sessionInputEnabled = false,
-            companionConnectionAvailable = false,
-            controllerAvailable = true,
-            streamLive = false,
-            unavailableReason = "View-only mode. Desktop input is disabled.",
-        )
-        assertFalse(watchOnly.enabled)
-        assertEquals(StreamKeyboardUnavailableReason.DesktopInputDisabled, watchOnly.unavailableReason)
-        assertEquals("View-only mode. Desktop input is disabled.", watchOnly.customUnavailableReason)
-
-        val delivered = mutableListOf<List<SunshineInputEvent>>()
-        listOf(revoked, watchOnly).forEach { gate ->
-            literalInputSink(gate, sunshineStream = delivered::add, sessionConnection = delivered::add)(
-                listOf(SunshineInputEvent.Key(0x0D, true)),
-            )
-        }
-        assertTrue(delivered.isEmpty(), "An unavailable gate drops input with its reason; it never sends blind")
-    }
 }
+
+// Route preference and held-key handoff between transports are pinned in
+// SessionLiteralInputDispatcherTest: routing is session-owned now, decided
+// once per batch from live state rather than at composition time.
