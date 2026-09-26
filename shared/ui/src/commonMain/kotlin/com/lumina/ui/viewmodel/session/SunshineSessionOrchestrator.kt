@@ -242,6 +242,14 @@ class SunshineSessionOrchestrator(
         }
     }
 
+    /**
+     * Video preference only. Turning video off stops the Sunshine stream —
+     * video presentation and the Sunshine connection it rides — and nothing
+     * else: the session's authenticated connection stays up, so desktop
+     * controls and literal input (MSG_INPUT over that connection) keep working.
+     * [stopForDisconnect] is the only path that ends the session itself;
+     * video-off must never be booked as a disconnect.
+     */
     fun setSunshineVideoEnabled(enabled: Boolean) {
         startGeneration++
         host.intent {
@@ -251,6 +259,7 @@ class SunshineSessionOrchestrator(
                 startStream(autoStart = true)
             } else {
                 reduce { state.copy(sunshineSelectedCodec = null) }
+                // Stops only the Sunshine stream; the session connection outlives it.
                 streamController.stop()
             }
         }

@@ -25,6 +25,7 @@ import com.lumina.domain.model.toggleCompanionFavorite
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.SessionPermissions
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.ClipboardPayload
@@ -43,7 +44,9 @@ import com.lumina.engine.quality.QualityPreset
 import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamController
+import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
@@ -62,6 +65,7 @@ import com.lumina.ui.viewmodel.session.SessionFinderController
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.SessionLifecyclePolicy
+import com.lumina.ui.viewmodel.session.SessionLiteralInputMapper
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionTunnelController
@@ -234,6 +238,9 @@ class SessionViewModel(
 
     /** Independent Sunshine surface; semantic companion controls remain usable without it. */
     val sunshineStreamController = SunshineStreamController()
+
+    /** Cursor frame for literal input that travels the session connection with the video stopped. */
+    private val literalInputMapper = SessionLiteralInputMapper()
 
     /** Cross-thread flag: set from Main during composition disposal, read by intents. */
     @Volatile
@@ -1879,6 +1886,40 @@ class SessionViewModel(
     fun cancelSunshinePairing() = sunshineOrchestrator.cancelSunshinePairing()
 
     fun setSunshineVideoEnabled(enabled: Boolean) = sunshineOrchestrator.setSunshineVideoEnabled(enabled)
+
+    /**
+     * Literal keyboard/pointer input from the fine-control remote. The UI picks
+     * a route per composition ([com.lumina.ui.components.session.literalInputSink]);
+     * this send re-checks liveness per action: a live Sunshine stream carries
+     * input on its own connection, otherwise the events travel the session's
+     * authenticated connection (MSG_INPUT) with the video fully stopped. A
+     * failed session send surfaces as a toast reason, never a silent drop.
+     */
+    fun sendLiteralInput(events: List<SunshineInputEvent>) = intent {
+        if (events.isEmpty() ||
+            state.connectionStatus != ConnectionStatus.CONNECTED ||
+            !state.permissions.allowsInput()
+        ) {
+            return@intent
+        }
+        if (sunshineStreamController.state.value.phase == SunshineStreamPhase.STREAMING) {
+            sunshineStreamController.sendInputs(events)
+            return@intent
+        }
+        val activeEngine = engine ?: return@intent
+        var failure: Throwable? = null
+        literalInputMapper.applyAll(events).forEach { event ->
+            activeEngine.sendInputEvent(event)
+                .onFailure { error -> if (failure == null) failure = error }
+        }
+        failure?.let { error ->
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    "Input couldn’t reach the computer: ${error.message ?: "the session connection is unavailable"}",
+                ),
+            )
+        }
+    }
 
     /** Consent for host-notification banner popups; the quiet indicator and inbox stay either way (RVW-W). */
     fun setNotificationBanners(enabled: Boolean) = intent {

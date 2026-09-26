@@ -32,7 +32,7 @@ class SessionControlCapabilitiesTest {
 
     @Test fun companionSessionKeepsBothKindsOfInputWithoutASunshineStream() {
         // Video turned off stops the stream; a companion session's input
-        // capability must survive that (RVW-DD) — delivery re-checks liveness.
+        // capability must survive that (RVW-DD) — the session connection carries it.
         val caps = sessionControlCapabilities(
             snapshot = snapshot(supported = true),
             watchOnly = false,
@@ -40,6 +40,7 @@ class SessionControlCapabilitiesTest {
             sunshineControllerAvailable = false,
             sunshineStreamLive = false,
             sunshineIdentityAvailable = false,
+            sessionConnectionAvailable = true,
         )
         assertTrue(caps.literalInputEnabled)
         assertTrue(caps.semanticActionsEnabled)
@@ -72,15 +73,17 @@ class SessionControlCapabilitiesTest {
     }
 
     @Test fun sunshineOnlyInputNeedsItsStreamLiveOrStartable() {
-        fun caps(identity: Boolean, error: String?, controller: Boolean = true) = sessionControlCapabilities(
-            snapshot = snapshot(supported = false),
-            watchOnly = false,
-            errorMessage = null,
-            sunshineControllerAvailable = controller,
-            sunshineStreamLive = false,
-            sunshineIdentityAvailable = identity,
-            sunshineError = error,
-        )
+        fun caps(identity: Boolean, error: String?, controller: Boolean = true, sessionConnection: Boolean = false) =
+            sessionControlCapabilities(
+                snapshot = snapshot(supported = false),
+                watchOnly = false,
+                errorMessage = null,
+                sunshineControllerAvailable = controller,
+                sunshineStreamLive = false,
+                sunshineIdentityAvailable = identity,
+                sunshineError = error,
+                sessionConnectionAvailable = sessionConnection,
+            )
 
         // Paired and error-free: the stream can still start, so input stands ready.
         assertTrue(caps(identity = true, error = null).literalInputEnabled)
@@ -90,80 +93,60 @@ class SessionControlCapabilitiesTest {
         assertFalse(caps(identity = true, error = null, controller = false).literalInputEnabled)
     }
 
-    @Test fun substateDistinguishesConnectedControlsFromVideoThatIsNotThereYet() {
-        assertNull(
-            sunshineDeckSubstate(
-                videoOnly = false,
-                videoEnabled = true,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.IDLE,
-                error = null,
-            ),
+    @Test fun theSessionConnectionAloneCarriesLiteralInput() {
+        // A Sunshine-less companion session: unpaired, no stream, yet input rides
+        // the authenticated session connection (video-free companion route).
+        val caps = sessionControlCapabilities(
+            snapshot = snapshot(supported = true),
+            watchOnly = false,
+            errorMessage = null,
+            sunshineControllerAvailable = true,
+            sunshineStreamLive = false,
+            sunshineIdentityAvailable = false,
+            sessionConnectionAvailable = true,
         )
-        assertNull(
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = true,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.STREAMING,
-                error = null,
-            ),
+        assertTrue(caps.literalInputEnabled)
+    }
+
+    @Test fun substateTellsTheTruthAboutWhatIsConnected() {
+        fun substate(
+            videoOnly: Boolean,
+            companionControls: Boolean = false,
+            videoEnabled: Boolean = true,
+            identityAvailable: Boolean = true,
+            phase: SunshineStreamPhase = SunshineStreamPhase.IDLE,
+            error: String? = null,
+        ) = sunshineDeckSubstate(videoOnly, companionControls, videoEnabled, identityAvailable, phase, error)
+
+        // Streaming: connected, plainly said — and nothing else to explain.
+        assertEquals("Connected", substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
+        assertEquals("Connected", substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING))
+        // Companion controls with the video off or failed: they stay connected.
+        assertEquals(
+            "Desktop controls connected · Video off",
+            substate(videoOnly = false, companionControls = true, videoEnabled = false),
         )
         assertEquals(
-            "Controls connected · Video not started",
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = true,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.IDLE,
-                error = null,
-            ),
+            "Desktop controls connected · Video unavailable",
+            substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.FAILED),
         )
         assertEquals(
-            "Controls connected · Pairing required to start video",
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = true,
-                identityAvailable = false,
-                phase = SunshineStreamPhase.IDLE,
-                error = null,
-            ),
+            "Desktop controls connected · Video unavailable",
+            substate(videoOnly = false, companionControls = true, error = "Sunshine could not be reached."),
         )
-        assertEquals(
-            "Controls connected · Video unavailable",
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = true,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.FAILED,
-                error = null,
-            ),
-        )
-        assertEquals(
-            "Controls connected · Video unavailable",
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = true,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.CONNECTING,
-                error = "Sunshine could not be reached.",
-            ),
-        )
-        assertEquals(
-            "Controls connected · Video is turned off",
-            sunshineDeckSubstate(
-                videoOnly = true,
-                videoEnabled = false,
-                identityAvailable = true,
-                phase = SunshineStreamPhase.IDLE,
-                error = null,
-            ),
-        )
+        // Companion-capable, video still connecting: the header spinner covers it.
+        assertNull(substate(videoOnly = false, companionControls = true))
+        // Sunshine-only: nothing is connected before the stream exists.
+        assertEquals("Stream stopped", substate(videoOnly = true, videoEnabled = false))
+        assertEquals("Connection interrupted", substate(videoOnly = true, phase = SunshineStreamPhase.FAILED))
+        assertEquals("Connection interrupted", substate(videoOnly = true, error = "Sunshine could not be reached."))
+        assertEquals("Pairing required to continue", substate(videoOnly = true, identityAvailable = false))
+        assertEquals("Ready to connect", substate(videoOnly = true))
     }
 
     @Test fun videoOffCopyPromisesOnlyControlsTheSessionHas() {
         assertEquals(
-            "You can still switch windows and use desktop actions.",
+            "You can still switch windows, use desktop actions, and type.",
             videoOffEmptyStateBody(companionSupported = true),
         )
         assertEquals(
