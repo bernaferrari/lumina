@@ -25,6 +25,25 @@ class SessionControlDeckModelTest {
         assertTrue(compactSessionHeader(412.dp))
         assertTrue(compactSessionHeader(599.dp))
         assertFalse(compactSessionHeader(600.dp))
-        assertFalse(compactSessionHeader(900.dp))
+    }
+
+    @Test fun deckShortcutModifiersDemandExactlyCtrlAlt() {
+        assertTrue(deckShortcutModifiers(ctrl = true, alt = true, shift = false, meta = false))
+        // Shift and Super both make the chord the remote's own; it must pass through.
+        assertFalse(deckShortcutModifiers(ctrl = true, alt = true, shift = true, meta = false))
+        assertFalse(deckShortcutModifiers(ctrl = true, alt = true, shift = false, meta = true))
+        assertFalse(deckShortcutModifiers(ctrl = true, alt = true, shift = true, meta = true))
+        assertFalse(deckShortcutModifiers(ctrl = false, alt = true, shift = false, meta = false))
+        assertFalse(deckShortcutModifiers(ctrl = true, alt = false, shift = false, meta = false))
+    }
+
+    @Test fun windowsRoutesToTheSidebarOnWideLayouts() {
+        assertEquals(DeckWindowsNavigation(sidebarShown = true, toolPage = "deck"), deckWindowsNavigation(wide = true, false, "deck"))
+        assertEquals(DeckWindowsNavigation(sidebarShown = false, toolPage = null), deckWindowsNavigation(wide = true, true, "deck"))
+    }
+
+    @Test fun windowsRoutesToTheOverviewOnNarrowLayouts() {
+        assertEquals(DeckWindowsNavigation(sidebarShown = false, toolPage = "overview"), deckWindowsNavigation(wide = false, false, null))
+        assertEquals(DeckWindowsNavigation(sidebarShown = true, toolPage = "overview"), deckWindowsNavigation(wide = false, true, "deck"))
     }
 }

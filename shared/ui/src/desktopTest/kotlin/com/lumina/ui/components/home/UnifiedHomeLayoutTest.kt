@@ -3,6 +3,7 @@ package com.lumina.ui.components.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
@@ -83,17 +84,23 @@ class UnifiedHomeLayoutTest {
                             lastSeenEpochMs = System.currentTimeMillis() - 26 * 3_600_000L,
                         ),
                     ),
-                    hasOtherComputers = true,
-                    otherComputers = { divider ->
-                        divider()
-                        VncMachineRow(
-                            VncMachine(id = "mini", name = "Mac mini", host = "192.168.1.20"),
-                            onConnect = { calls.add("mini") },
-                            onWake = null,
-                            onEdit = {},
-                            onRemove = {},
-                            desktopLayout = desktopLayout,
-                        )
+                    otherComputerCount = 1,
+                    otherComputers = { offset, count ->
+                        item(key = "vnc-mini") {
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .computerGroupRow(computerGroupRowPosition(offset, count)),
+                            ) {
+                                VncMachineRow(
+                                    VncMachine(id = "mini", name = "Mac mini", host = "192.168.1.20"),
+                                    onConnect = { calls.add("mini") },
+                                    onWake = null,
+                                    onEdit = {},
+                                    onRemove = {},
+                                    desktopLayout = desktopLayout,
+                                )
+                            }
+                        }
                     },
                     desktopLayout = desktopLayout,
                     modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp),

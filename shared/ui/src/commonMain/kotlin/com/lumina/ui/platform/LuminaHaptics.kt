@@ -31,8 +31,7 @@ interface LuminaHapticFeedback {
 }
 
 /**
- * No-op implementation for platforms without a usable haptic engine.
- * Used by desktop (and iOS until a native generator is wired in).
+ * No-op implementation for platforms without a usable haptic engine (desktop).
  */
 object NoOpLuminaHaptics : LuminaHapticFeedback {
     override fun perform(type: LuminaHapticType) = Unit
@@ -42,7 +41,8 @@ object NoOpLuminaHaptics : LuminaHapticFeedback {
  * Returns a [LuminaHapticFeedback] bound to the current platform.
  *
  * Android maps each cue to [android.view.HapticFeedbackConstants] via the
- * current [android.view.View]; desktop and iOS currently return a no-op.
+ * current [android.view.View]; iOS maps to UIKit feedback generators; desktop
+ * returns a no-op.
  */
 @Composable
 expect fun rememberLuminaHaptics(): LuminaHapticFeedback

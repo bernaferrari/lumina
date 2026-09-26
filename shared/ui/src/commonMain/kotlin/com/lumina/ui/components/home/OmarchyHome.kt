@@ -13,9 +13,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -39,6 +45,75 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal val HomeGroupShape = RoundedCornerShape(4.dp)
+
+/** Where a row sits in the one rounded computer group. */
+internal enum class ComputerGroupRowPosition { ONLY, FIRST, MIDDLE, LAST }
+
+internal fun computerGroupRowPosition(index: Int, count: Int): ComputerGroupRowPosition = when {
+    count <= 1 -> ComputerGroupRowPosition.ONLY
+    index == 0 -> ComputerGroupRowPosition.FIRST
+    index == count - 1 -> ComputerGroupRowPosition.LAST
+    else -> ComputerGroupRowPosition.MIDDLE
+}
+
+/**
+ * One computer group is one rounded card, but every row is its own keyed lazy item, so
+ * each row carries its slice of the card: the background, its stretch of the outline
+ * (rounded only on the group's outer corners), and the divider below it. Keyed rows keep
+ * scroll position and open menus attached to a computer as the list data changes.
+ */
+@Composable
+internal fun Modifier.computerGroupRow(position: ComputerGroupRowPosition): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val fill = when (position) {
+        ComputerGroupRowPosition.ONLY -> HomeGroupShape
+        ComputerGroupRowPosition.FIRST -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
+        ComputerGroupRowPosition.LAST -> RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
+        ComputerGroupRowPosition.MIDDLE -> RoundedCornerShape(0.dp)
+    }
+    return clip(fill)
+        .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
+        .drawBehind {
+            drawComputerGroupChrome(position, colors.outlineVariant.copy(alpha = 0.7f), colors.outlineVariant.copy(alpha = 0.5f))
+        }
+}
+
+private val GroupOutlineWidth = 1.dp
+private val GroupCornerRadius = 4.dp
+
+private fun DrawScope.drawComputerGroupChrome(position: ComputerGroupRowPosition, outline: Color, divider: Color) {
+    val stroke = GroupOutlineWidth.toPx()
+    val inset = stroke / 2
+    val left = inset
+    val top = inset
+    val right = size.width - inset
+    val bottom = size.height - inset
+    val radius = (GroupCornerRadius.toPx() - inset).coerceAtLeast(0f)
+    val roundTop = position == ComputerGroupRowPosition.ONLY || position == ComputerGroupRowPosition.FIRST
+    val roundBottom = position == ComputerGroupRowPosition.ONLY || position == ComputerGroupRowPosition.LAST
+    val path = Path()
+    if (roundTop) {
+        path.moveTo(left + radius, top)
+        path.lineTo(right - radius, top)
+        path.quadraticTo(right, top, right, top + radius)
+    }
+    path.moveTo(right, if (roundTop) top + radius else top)
+    path.lineTo(right, if (roundBottom) bottom - radius else bottom)
+    if (roundBottom) {
+        path.quadraticTo(right, bottom, right - radius, bottom)
+        path.lineTo(left + radius, bottom)
+        path.quadraticTo(left, bottom, left, bottom - radius)
+    }
+    path.moveTo(left, if (roundBottom) bottom - radius else bottom)
+    path.lineTo(left, if (roundTop) top + radius else top)
+    if (roundTop) {
+        path.quadraticTo(left, top, left + radius, top)
+    }
+    drawPath(path, outline, style = Stroke(width = stroke))
+    if (position == ComputerGroupRowPosition.FIRST || position == ComputerGroupRowPosition.MIDDLE) {
+        drawLine(divider, Offset(left, bottom), Offset(right, bottom), strokeWidth = stroke)
+    }
+}
 
 /**
  * ⌘K / Ctrl+K opens search from anywhere on the home screen. Clicking empty space or
@@ -86,8 +161,8 @@ internal fun OmarchyHome(
     onRename: (RemoteHost) -> Unit = {},
     onRemove: (RemoteHost) -> Unit = {},
     reachability: Map<String, HostOnlineStatus> = emptyMap(),
-    otherComputers: @Composable (divider: @Composable () -> Unit) -> Unit = {},
-    hasOtherComputers: Boolean = false,
+    otherComputers: LazyListScope.(offset: Int, count: Int) -> Unit = { _, _ -> },
+    otherComputerCount: Int = 0,
     footer: LazyListScope.() -> Unit = {},
     onSearch: (() -> Unit)? = null,
     onOpenCompanion: ((RemoteHost) -> Unit)? = null,
@@ -96,7 +171,7 @@ internal fun OmarchyHome(
     defaultTransport: TransportPreference = TransportPreference.AUTO,
     desktopLayout: Boolean = false,
 ) {
-    val isEmpty = hosts.isEmpty() && !hasOtherComputers
+    val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -143,36 +218,28 @@ internal fun OmarchyHome(
                 AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
             }
         }
-        item(key = "computers") {
-            Column(
-                Modifier.fillMaxWidth()
-                    .clip(HomeGroupShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), HomeGroupShape),
-            ) {
-                val divider: @Composable () -> Unit = {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                }
-                hosts.forEachIndexed { index, host ->
-                    if (index > 0) divider()
-                    LuminaHostRow(
-                        host = host,
-                        status = reachability[host.id],
-                        desktopLayout = desktopLayout,
-                        onConnect = { onConnect(host) },
-                        onRename = { onRename(host) },
-                        onRemove = { onRemove(host) },
-                        onOpenCompanion = onOpenCompanion?.let { open -> { open(host) } },
-                        transport = transportOverrides[host.id] ?: defaultTransport,
-                        onSetTransport = onSetTransport
-                            ?.takeUnless { isVncHostId(host.id) || isRdpHostId(host.id) }
-                            ?.let { set -> { preference: TransportPreference -> set(host, preference) } },
-                    )
-                }
-                if (hosts.isNotEmpty() && hasOtherComputers) divider()
-                otherComputers(divider)
-            }
+        // One computer group; every row is its own keyed item inside it (see
+        // [computerGroupRow]) so data changes reuse rows instead of rebuilding the group.
+        items(count = hosts.size, key = { hosts[it].id }) { index ->
+            val host = hosts[index]
+            LuminaHostRow(
+                host = host,
+                status = reachability[host.id],
+                desktopLayout = desktopLayout,
+                onConnect = { onConnect(host) },
+                onRename = { onRename(host) },
+                onRemove = { onRemove(host) },
+                onOpenCompanion = onOpenCompanion?.let { open -> { open(host) } },
+                transport = transportOverrides[host.id] ?: defaultTransport,
+                onSetTransport = onSetTransport
+                    ?.takeUnless { isVncHostId(host.id) || isRdpHostId(host.id) }
+                    ?.let { set -> { preference: TransportPreference -> set(host, preference) } },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .computerGroupRow(computerGroupRowPosition(index, hosts.size + otherComputerCount)),
+            )
         }
+        otherComputers(hosts.size, hosts.size + otherComputerCount)
         footer()
     }
 }
@@ -188,6 +255,7 @@ private fun LuminaHostRow(
     onOpenCompanion: (() -> Unit)?,
     transport: TransportPreference,
     onSetTransport: ((TransportPreference) -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val nearby = host.presence.discoverySighting == DiscoverySighting.MDNS
     val available = nearby || host.online || status?.online == true
@@ -208,8 +276,8 @@ private fun LuminaHostRow(
             "${friendlyPlatformLabel(host.platform)} · $where"
         },
         badge = if (sunshine) "Sunshine" else null,
-        tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
+        modifier = modifier,
         onConnect = onConnect,
         onEdit = onRename,
         onRemove = onRemove,

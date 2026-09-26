@@ -28,6 +28,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -119,8 +120,18 @@ internal sealed interface DeckShortcut {
     data object Windows : DeckShortcut
 }
 
+/**
+ * Deck shortcuts demand exactly Ctrl+Alt. Shift or Super (Meta) makes the chord the
+ * remote's own binding — it must pass through untouched instead of triggering ours.
+ */
+internal fun deckShortcutModifiers(ctrl: Boolean, alt: Boolean, shift: Boolean, meta: Boolean): Boolean = ctrl && alt && !shift && !meta
+
 internal fun deckShortcut(event: KeyEvent): DeckShortcut? {
-    if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed || !event.isAltPressed || event.isShiftPressed) return null
+    if (event.type != KeyEventType.KeyDown ||
+        !deckShortcutModifiers(event.isCtrlPressed, event.isAltPressed, event.isShiftPressed, event.isMetaPressed)
+    ) {
+        return null
+    }
     return when (event.key) {
         Key.DirectionLeft -> DeckShortcut.StepWorkspace(-1)
         Key.DirectionRight -> DeckShortcut.StepWorkspace(1)
@@ -137,4 +148,18 @@ internal fun deckShortcut(event: KeyEvent): DeckShortcut? {
         Key.Nine -> DeckShortcut.Workspace(9)
         else -> null
     }
+}
+
+/** What handling the Windows shortcut changes; the Windows button routes through the same. */
+internal data class DeckWindowsNavigation(val sidebarShown: Boolean, val toolPage: String?)
+
+/**
+ * Windows is one adaptive action: wide layouts dock the windows sidebar (closing it also
+ * dismisses the tool pages it replaces); narrow layouts open the windows overview page.
+ */
+internal fun deckWindowsNavigation(wide: Boolean, sidebarShown: Boolean, toolPage: String?): DeckWindowsNavigation = if (wide) {
+    val shown = !sidebarShown
+    DeckWindowsNavigation(shown, if (shown) toolPage else null)
+} else {
+    DeckWindowsNavigation(sidebarShown, "overview")
 }

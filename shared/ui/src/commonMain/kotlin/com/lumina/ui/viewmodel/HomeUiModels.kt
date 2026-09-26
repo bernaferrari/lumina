@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectionMode
 import com.lumina.connectivity.pairing.PairingPreview
+import com.lumina.domain.model.AuthenticatedReachability
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.ConnectivityPath
@@ -210,3 +211,32 @@ fun friendlyPlatformLabel(platform: Platform): String = when (platform) {
     Platform.IOS -> "iPhone"
     Platform.WEB -> "Web"
 }
+
+/**
+ * Lumina computers for the home list, in the user's own order: [HomeState.hosts] then
+ * [HomeState.savedHosts] (already ordered by last seen), never re-sorted here —
+ * availability is a row's status, not its position. A VNC or RDP computer is saved as a
+ * machine and also as a host record; it's shown once, as its machine row.
+ */
+internal fun homeComputers(state: HomeState): List<RemoteHost> {
+    val machineIds = state.vncMachines.map { it.hostEndpointId() }.toSet() + state.rdpMachines.map { it.hostEndpointId() }
+    val all = (state.hosts + state.savedHosts).distinctBy { it.id }.filterNot { it.id in machineIds }
+    val capableLuminaAddresses = all.asSequence()
+        .filterNot { it.id.startsWith("sunshine://") }
+        .filter(::luminaShadowsSunshineTwin)
+        .mapNotNull { it.address?.lowercase() }
+        .toSet()
+    return all.filterNot {
+        it.id.startsWith("sunshine://") &&
+            (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in capableLuminaAddresses
+    }
+}
+
+/**
+ * A Lumina record hides its sunshine:// twin only when it is at least as capable: proven
+ * working on that address, via [RemoteHost.online] or an authenticated REACHABLE presence.
+ * Discovery alone never qualifies — an unproven Lumina entry might not accept the
+ * connection the Sunshine entry would, so both stay and each shows its own status.
+ */
+internal fun luminaShadowsSunshineTwin(lumina: RemoteHost): Boolean =
+    lumina.online || lumina.presence.authenticatedReachability == AuthenticatedReachability.REACHABLE

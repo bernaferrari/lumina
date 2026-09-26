@@ -185,31 +185,7 @@ internal fun SessionControlDeck(
             )
         }
         Surface(
-            // Deck shortcuts are read before the video's keyboard capture, so they never reach the remote.
-            modifier.onPreviewKeyEvent { event ->
-                superHeld =
-                    if (event.key == Key.MetaLeft || event.key == Key.MetaRight) event.type == KeyEventType.KeyDown else event.isMetaPressed
-                when (val shortcut = deckShortcut(event)) {
-                    null -> false
-                    is DeckShortcut.Workspace -> {
-                        goToWorkspace(shortcut.id)
-                        true
-                    }
-                    is DeckShortcut.StepWorkspace -> {
-                        adjacentWorkspace(snapshot, shortcut.delta)?.let(::goToWorkspace)
-                        true
-                    }
-                    DeckShortcut.Palette -> {
-                        if (snapshot?.supported == true) paletteOpen = true
-                        true
-                    }
-                    DeckShortcut.Windows -> {
-                        sidebarShown = !sidebarShown
-                        if (!sidebarShown) toolPage = null
-                        true
-                    }
-                }
-            }.onKeyEvent { event ->
+            modifier.onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     when {
                         toolPage != null -> {
@@ -240,7 +216,40 @@ internal fun SessionControlDeck(
                     val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                     val compactHeader = compactSessionHeader(maxWidth)
                     val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
-                    Box(Modifier.fillMaxSize()) {
+                    // Deck shortcuts are read before the video's keyboard capture, so they never
+                    // reach the remote. This box sits inside the layout so the Windows shortcut can
+                    // share the same adaptive routing as the Windows button (RVW-F).
+                    Box(
+                        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+                            superHeld =
+                                if (event.key == Key.MetaLeft || event.key == Key.MetaRight) {
+                                    event.type == KeyEventType.KeyDown
+                                } else {
+                                    event.isMetaPressed
+                                }
+                            when (val shortcut = deckShortcut(event)) {
+                                null -> false
+                                is DeckShortcut.Workspace -> {
+                                    goToWorkspace(shortcut.id)
+                                    true
+                                }
+                                is DeckShortcut.StepWorkspace -> {
+                                    adjacentWorkspace(snapshot, shortcut.delta)?.let(::goToWorkspace)
+                                    true
+                                }
+                                DeckShortcut.Palette -> {
+                                    if (snapshot?.supported == true) paletteOpen = true
+                                    true
+                                }
+                                DeckShortcut.Windows -> {
+                                    val navigation = deckWindowsNavigation(wideWindows, sidebarShown, toolPage)
+                                    sidebarShown = navigation.sidebarShown
+                                    toolPage = navigation.toolPage
+                                    true
+                                }
+                            }
+                        },
+                    ) {
                         CompanionNotificationToasts(
                             snapshot?.notifications,
                             Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
@@ -641,7 +650,11 @@ internal fun SessionControlDeck(
                                             onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                             mode = pointerMode, fitRequest = fitRequest,
                                             unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
-                                            onOverview = { if (wideWindows) sidebarShown = !sidebarShown else toolPage = "overview" },
+                                            onOverview = {
+                                                val navigation = deckWindowsNavigation(wideWindows, sidebarShown, toolPage)
+                                                sidebarShown = navigation.sidebarShown
+                                                toolPage = navigation.toolPage
+                                            },
                                             hideWindowStrip = showSidebar || videoOnly,
                                             videoOnly = videoOnly,
                                             onSubmitPin = onSubmitSunshinePin,
