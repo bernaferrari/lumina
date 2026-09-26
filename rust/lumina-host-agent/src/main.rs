@@ -65,6 +65,10 @@ use trust_store::{DeviceTrustStore, TrustedCredential};
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// Cadence of the independent per-session trust supervisor and of the
+/// admission refresh: a revocation must take effect within roughly one
+/// interval even while a session's video pump is parked on a stalled send.
+const TRUST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// After how many consecutive failures the capture worker reports the video
 /// service as stopped with a reason (it keeps retrying regardless).
@@ -1185,6 +1189,81 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Aborts the per-session trust supervisor when the session future ends, on
+/// any path — including early handshake errors and panics unwinding through
+/// `stream_to_client` — so a closed session never leaves a live supervisor
+/// behind.
+struct TrustSupervisorGuard {
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TrustSupervisorGuard {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Owns revocation for one authenticated session (N05b).
+///
+/// Closing the connection is the terminal action: it (a) aborts a parked
+/// `video.send_packet(...).await` with a connection-lost error and (b) ends
+/// the control loop, which drops its input injector and releases held
+/// keys/buttons on the owner thread — the existing input-release/cleanup
+/// path. Partially written frames are NOT cancelled mid-stream; the
+/// connection close is the correct terminal action.
+fn spawn_trust_supervisor(
+    live_trust: Arc<trust_store::LiveTrustState>,
+    credential_id: String,
+    session_id: String,
+    connection: lumina_transport::quic::QuicConnection,
+) -> TrustSupervisorGuard {
+    TrustSupervisorGuard {
+        task: tokio::spawn(run_trust_supervisor(
+            TRUST_CHECK_INTERVAL,
+            live_trust,
+            credential_id,
+            session_id,
+            move || connection.close(0u32, b"device_revoked"),
+        )),
+    }
+}
+
+/// Revocation check loop for one session, independent of that session's
+/// video pump: the stream loop's `select!` only reached its trust tick when
+/// it was not parked in `video.send_packet(...).await`, so a viewer that
+/// stopped draining video (but kept the connection) could delay revocation
+/// indefinitely. This task owns the check on its own interval instead; on
+/// revocation it terminates the session through the injected `terminate`
+/// action. A transient read failure keeps the last good snapshot (the
+/// bounded stale-grace is documented on `LiveTrustState`).
+async fn run_trust_supervisor<F>(
+    interval: Duration,
+    live_trust: Arc<trust_store::LiveTrustState>,
+    credential_id: String,
+    session_id: String,
+    mut terminate: F,
+) where
+    F: FnMut() + Send + 'static,
+{
+    let mut ticker = tokio::time::interval(interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick fires immediately; consume it so a fresh session is not
+    // evaluated against the store before its handshake snapshot settles.
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        if let Err(error) = live_trust.refresh() {
+            debug!("cannot refresh device trust for {session_id}: {error}");
+        }
+        if live_trust.session_revoked(&credential_id) {
+            warn!("disconnecting {session_id}: device trust for {credential_id} was revoked");
+            audit::record_session_timeout(&session_id, "device_revoked");
+            terminate();
+            return;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
@@ -1274,6 +1353,19 @@ async fn stream_to_client(
                 return Err(error);
             }
         };
+
+    // Revocation is owned by a dedicated supervisor task, NOT the video pump
+    // below: a viewer that stops draining video can park `send_packet`
+    // forever, and the trust guarantee must not depend on that send
+    // completing. On revocation the supervisor closes the connection, which
+    // tears down the control loop (dropping its input injector and
+    // releasing held keys/buttons) — the existing cleanup path.
+    let _trust_supervisor = spawn_trust_supervisor(
+        live_trust.clone(),
+        credential_id.clone(),
+        session_id.clone(),
+        connection.clone(),
+    );
     let video_enabled = lumina_transport::session_intent::server_with_media_policy(
         &mut control_stream,
         video_available && permissions.view,
@@ -1342,14 +1434,6 @@ async fn stream_to_client(
     // evaluated against the clocks before it has streamed a single frame.
     timeout_ticker.tick().await;
 
-    // Live revocation: re-check this session's device trust every second.
-    // A revoke/delete from the CLI takes effect on the next check; closing
-    // the connection tears down the control loop, which drops its input
-    // injector and releases held keys/buttons on the owner thread.
-    let mut trust_ticker = tokio::time::interval(Duration::from_secs(1));
-    trust_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    trust_ticker.tick().await;
-
     loop {
         if enforce_timeouts {
             if let Some(reason) = check_session_timeouts(
@@ -1403,22 +1487,6 @@ async fn stream_to_client(
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
             _ = timeout_ticker.tick(), if enforce_timeouts => continue,
-            _ = trust_ticker.tick() => {
-                // A transient read failure keeps the last good snapshot;
-                // that residual window is documented on LiveTrustState.
-                if let Err(error) = live_trust.refresh() {
-                    debug!("cannot refresh device trust for {session_id}: {error}");
-                }
-                if live_trust.session_revoked(&credential_id) {
-                    warn!(
-                        "disconnecting {session_id}: device trust for {credential_id} was revoked"
-                    );
-                    audit::record_session_timeout(&session_id, "device_revoked");
-                    connection.close(0u32, b"device_revoked");
-                    break;
-                }
-                continue;
-            },
         };
 
         // Mid-session MSG_STREAM_CONFIG fps changes must re-engage the send
@@ -2141,5 +2209,112 @@ mod tests {
             static_capture_action(false, false, PendingOutput::Held),
             StaticCaptureAction::Encode
         );
+    }
+
+    /// Two enrolled devices on one live trust view; revoke only phone-a.
+    fn live_trust_with_revoked_viewer(
+        temp_tag: &str,
+    ) -> (Arc<trust_store::LiveTrustState>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-supervisor-{tag}-{pid}",
+            tag = temp_tag,
+            pid = std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store =
+            trust_store::DeviceTrustStore::load_or_migrate(&path, b"host-certificate", None)
+                .unwrap();
+        store
+            .enroll(
+                "phone-a",
+                "A",
+                "secret-a",
+                &["view".to_owned(), "input".to_owned()],
+            )
+            .unwrap();
+        store
+            .enroll(
+                "phone-b",
+                "B",
+                "secret-b",
+                &["view".to_owned(), "input".to_owned()],
+            )
+            .unwrap();
+        let live = Arc::new(trust_store::LiveTrustState::new(store, None));
+        live.refresh().unwrap();
+        let mut cli =
+            trust_store::DeviceTrustStore::load_or_migrate(&path, b"host-certificate", None)
+                .unwrap();
+        cli.revoke("phone-a").unwrap();
+        (live, root)
+    }
+
+    #[tokio::test]
+    async fn supervisor_terminates_revoked_session_while_video_send_is_parked() {
+        let (live, root) = live_trust_with_revoked_viewer("parked");
+        // Model the stalled viewer: its video send is parked forever (never
+        // drains a frame) while the connection stays up. The stream loop
+        // would never reach an in-band trust tick in this state.
+        let parked_video_send = tokio::spawn(std::future::pending::<()>());
+
+        let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fired = Arc::new(tokio::sync::Notify::new());
+        let supervisor = tokio::spawn(run_trust_supervisor(
+            Duration::from_millis(20),
+            live.clone(),
+            "phone-a".to_owned(),
+            "sess-a".to_owned(),
+            {
+                let closed = closed.clone();
+                let fired = fired.clone();
+                move || {
+                    closed.fetch_add(1, Ordering::Relaxed);
+                    fired.notify_one();
+                }
+            },
+        ));
+
+        // The connection close + cleanup must arrive within the interval,
+        // without any help from the parked send.
+        tokio::time::timeout(Duration::from_secs(2), fired.notified())
+            .await
+            .expect("revoked session terminated within the interval");
+        assert_eq!(closed.load(Ordering::Relaxed), 1);
+        // The video send never completed: the guarantee did not depend on it.
+        assert!(!parked_video_send.is_finished());
+        supervisor.await.unwrap();
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn supervisor_leaves_second_legitimate_viewer_connected() {
+        let (live, root) = live_trust_with_revoked_viewer("two-viewers");
+        let closed_b = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let supervisor_b = tokio::spawn(run_trust_supervisor(
+            Duration::from_millis(20),
+            live.clone(),
+            "phone-b".to_owned(),
+            "sess-b".to_owned(),
+            {
+                let closed_b = closed_b.clone();
+                move || {
+                    closed_b.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+        ));
+
+        // The revoked viewer (phone-a) is terminated on its own session's
+        // timescale; several full intervals later the still-trusted viewer's
+        // session is untouched.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(closed_b.load(Ordering::Relaxed), 0, "second viewer closed");
+        assert!(!live.session_revoked("phone-b"));
+        assert!(live.session_revoked("phone-a"));
+        supervisor_b.abort();
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

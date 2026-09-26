@@ -1,12 +1,14 @@
 package com.lumina.engine.sunshine
 
 /**
- * Enters a pairing [pin] through Sunshine's own web API (`POST /api/pin` on port 47990),
- * signed in with the Sunshine account the person typed. It does what they would do on
- * Sunshine's page, so they don't have to walk to the other computer.
+ * Enters a pairing [pin] through Sunshine's own web API (`POST /api/pin`).
  *
- * Sunshine's page uses a self-signed certificate, so this one request to [host] accepts it.
- * The credentials are used once and never stored.
+ * Currently unsupported on every platform: Sunshine's page is served over a
+ * self-signed certificate and Lumina has no verified enrollment for the
+ * intended host, so the server cannot be authenticated before the account's
+ * credentials would be sent — and credentials must never be sent to an
+ * unauthenticated server (see docs/SECURITY.md). Pairing uses Sunshine's
+ * manual PIN flow until a verified enrollment path exists.
  */
 suspend fun sunshineSubmitPin(host: String, username: String, password: String, pin: String, deviceName: String): Result<Unit> {
     if (!isSafeSunshineHost(host)) return Result.failure(IllegalArgumentException("That isn’t a Sunshine address."))
@@ -15,12 +17,3 @@ suspend fun sunshineSubmitPin(host: String, username: String, password: String, 
 }
 
 internal expect suspend fun sunshinePostPin(host: String, username: String, password: String, pin: String, deviceName: String): Result<Unit>
-
-/** Sunshine answers `{"status": true}` (or "true") when it accepted the PIN. */
-internal fun sunshinePinAccepted(body: String): Boolean =
-    Regex("\"status\"\\s*:\\s*\"?true\"?", RegexOption.IGNORE_CASE).containsMatchIn(body)
-
-internal fun sunshinePinBody(pin: String, deviceName: String): String {
-    fun escape(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"").filter { it >= ' ' }
-    return "{\"pin\":\"${escape(pin)}\",\"name\":\"${escape(deviceName)}\"}"
-}

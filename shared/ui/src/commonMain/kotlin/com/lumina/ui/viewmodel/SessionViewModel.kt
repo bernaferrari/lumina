@@ -1874,12 +1874,6 @@ class SessionViewModel(
     /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */
     fun probeSunshine() = sunshineOrchestrator.probeSunshine()
 
-    /**
-     * Enters the current pairing PIN on Sunshine's page for the person, with the Sunshine
-     * account they typed. The waiting pairing then completes by itself.
-     */
-    fun submitSunshinePin(username: String, password: String) = sunshineOrchestrator.submitSunshinePin(username, password)
-
     fun beginSunshinePairing() = sunshineOrchestrator.beginSunshinePairing()
 
     fun cancelSunshinePairing() = sunshineOrchestrator.cancelSunshinePairing()

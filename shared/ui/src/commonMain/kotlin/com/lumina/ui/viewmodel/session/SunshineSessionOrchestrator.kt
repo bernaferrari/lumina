@@ -131,19 +131,6 @@ class SunshineSessionOrchestrator(
         )
     }
 
-    /**
-     * Enters the current pairing PIN on Sunshine's page for the person, with the Sunshine
-     * account they typed. The waiting pairing then completes by itself.
-     */
-    fun submitSunshinePin(username: String, password: String) = host.intent {
-        val pin = state.sunshinePairingPin ?: return@intent
-        val address = sunshineHost(state.resolvedEndpoint) ?: return@intent
-        reduce { state.copy(sunshineErrorMessage = null) }
-        com.lumina.engine.sunshine.sunshineSubmitPin(address, username, password, pin, "Lumina").onFailure { failure ->
-            reduce { state.copy(sunshineErrorMessage = failure.message ?: "Couldn’t enter the PIN.") }
-        }
-    }
-
     /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
     fun beginSunshinePairing() = host.intent {
         val address = sunshineHost(state.resolvedEndpoint)
