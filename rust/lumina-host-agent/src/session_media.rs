@@ -14,6 +14,10 @@ use crate::control::HostPermissions;
 use crate::input_injection::InputInjector;
 
 // The dispatch boundary receives independent session-owned services explicitly.
+// `notification_content` is the requesting session's per-connection
+// subscription state: each request restates it (absent = unsubscribed), and
+// the host omits notification titles/bodies/summaries from that session's
+// responses unless it is true.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_companion(
     message: &ControlMessage,
@@ -24,6 +28,7 @@ pub(crate) async fn handle_companion(
     leases: &companion_lease::CompanionLeaseRegistry,
     replay_cache: &mut CompanionReplayCache,
     input: &mut InputInjector,
+    notification_content: &mut bool,
 ) -> Option<CompanionResponse> {
     if message.payload.len() > COMPANION_MAX_REQUEST_BYTES {
         // Typed rejection instead of the former silent drop (N03): recover the
@@ -61,6 +66,10 @@ pub(crate) async fn handle_companion(
             "invalid companion request correlation id",
         ));
     }
+    // The subscription travels on every request (legacy-shaped requests
+    // carry none and read as unsubscribed), so the session state can never
+    // go stale against the client's current consent.
+    *notification_content = request.action.subscribes_to_notification_content();
     // Acknowledgment correlation (N03): every response echoes the operation id
     // the client attached to the action, so an acknowledgment can be matched
     // to the exact submission that caused it.
@@ -74,8 +83,18 @@ pub(crate) async fn handle_companion(
         leases,
         replay_cache,
         input,
+        *notification_content,
     )
     .await?;
+    // Replay-path gating: a cached response may have been recorded while the
+    // session was subscribed; an unsubscribed retry must not receive bodies.
+    // (The transform is idempotent; the fresh-dispatch copy inside
+    // `dispatch_companion` also gates what gets cached.)
+    if !*notification_content {
+        if let Some(snapshot) = response.snapshot.as_mut() {
+            crate::companion::strip_notification_content(snapshot);
+        }
+    }
     response.operation_id = operation_id;
     Some(response)
 }
@@ -90,6 +109,7 @@ async fn dispatch_companion(
     leases: &companion_lease::CompanionLeaseRegistry,
     replay_cache: &mut CompanionReplayCache,
     input: &mut InputInjector,
+    notification_content_subscribed: bool,
 ) -> Option<CompanionResponse> {
     let lease_command = match request.control_lease_command() {
         Ok(command) => command,
@@ -183,6 +203,11 @@ async fn dispatch_companion(
     *input = restored_input;
     if let Some(snapshot) = response.snapshot.as_mut() {
         snapshot.video_enabled = *media.borrow();
+        // Transmission-boundary consent: strip BEFORE caching so the
+        // recorded replay is exactly what an unsubscribed retry receives.
+        if !notification_content_subscribed {
+            crate::companion::strip_notification_content(snapshot);
+        }
     }
     mark_verified_video_outcome(&mut response, is_video_action, *media.borrow());
     // Cache the complete response after adding the session's current media
@@ -284,6 +309,7 @@ mod tests {
                 target: None,
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         }
     }
@@ -346,11 +372,13 @@ mod tests {
                 target: Some("1".into()),
                 generation: Some(0),
                 revision: Some(1),
+                notification_content: None,
             },
         };
         let message = ControlMessage::companion_request(&request);
         let mut replay_cache = CompanionReplayCache::new(session_id);
         let mut input = InputInjector::new();
+        let mut notification_content = false;
 
         let first = handle_companion(
             &message,
@@ -361,6 +389,7 @@ mod tests {
             &leases,
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .unwrap();
@@ -379,6 +408,7 @@ mod tests {
             &leases,
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .unwrap();
@@ -412,6 +442,7 @@ mod tests {
         let (media, _media_rx) = watch::channel(false);
         let mut replay_cache = CompanionReplayCache::new("oversized-session");
         let mut input = InputInjector::new();
+        let mut notification_content = false;
         // A target far beyond the envelope cap, still inside the action's own
         // target bound, so the payload itself is the only violation.
         let oversized = CompanionRequest {
@@ -422,6 +453,7 @@ mod tests {
                 target: Some("x".repeat(8 * 1024)),
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized);
@@ -436,6 +468,7 @@ mod tests {
             &companion_lease::CompanionLeaseRegistry::default(),
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .expect("an oversized request must be answered, never dropped");
@@ -453,6 +486,7 @@ mod tests {
         let (media, _media_rx) = watch::channel(false);
         let mut replay_cache = CompanionReplayCache::new("text-limit-session");
         let mut input = InputInjector::new();
+        let mut notification_content = false;
         let oversized_text = CompanionRequest {
             request_id: "text-limit-1".into(),
             action: CompanionAction {
@@ -463,6 +497,7 @@ mod tests {
                 target: Some("x".repeat(COMPANION_MAX_TEXT_BYTES + 1)),
                 generation: None,
                 revision: None,
+                notification_content: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized_text);
@@ -477,6 +512,7 @@ mod tests {
             &companion_lease::CompanionLeaseRegistry::default(),
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .unwrap();
@@ -494,6 +530,7 @@ mod tests {
         let (media, _media_rx) = watch::channel(false);
         let mut replay_cache = CompanionReplayCache::new("echo-session");
         let mut input = InputInjector::new();
+        let mut notification_content = false;
         let mut snapshot_request = request("snapshot");
         snapshot_request.request_id = "echo-1".into();
         snapshot_request.action.action_id = Some("text-op-42".into());
@@ -508,6 +545,7 @@ mod tests {
             &companion_lease::CompanionLeaseRegistry::default(),
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .unwrap();
@@ -524,9 +562,151 @@ mod tests {
             &companion_lease::CompanionLeaseRegistry::default(),
             &mut replay_cache,
             &mut input,
+            &mut notification_content,
         )
         .await
         .unwrap();
         assert_eq!(legacy_response.operation_id, None);
+    }
+
+    #[tokio::test]
+    async fn notification_subscription_tracks_the_requesting_session() {
+        let (media, _media_rx) = watch::channel(false);
+        let mut replay_cache = CompanionReplayCache::new("notification-consent");
+        let mut input = InputInjector::new();
+        let mut notification_content = false;
+        let registry = companion_lease::CompanionLeaseRegistry::default();
+
+        // A subscribed request flips the per-connection state on...
+        let mut subscribed = request("snapshot");
+        subscribed.action.notification_content = Some(true);
+        let _ = handle_companion(
+            &ControlMessage::companion_request(&subscribed),
+            &media,
+            permissions(),
+            true,
+            "notification-consent",
+            &registry,
+            &mut replay_cache,
+            &mut input,
+            &mut notification_content,
+        )
+        .await;
+        assert!(
+            notification_content,
+            "a subscribed request subscribes the session"
+        );
+
+        // ...an explicit false flips it back off...
+        let mut off = request("snapshot");
+        off.action.notification_content = Some(false);
+        let _ = handle_companion(
+            &ControlMessage::companion_request(&off),
+            &media,
+            permissions(),
+            true,
+            "notification-consent",
+            &registry,
+            &mut replay_cache,
+            &mut input,
+            &mut notification_content,
+        )
+        .await;
+        assert!(!notification_content, "an explicit false unsubscribes");
+
+        // ...and a legacy-shaped request (no field) reads as unsubscribed.
+        let _ = handle_companion(
+            &ControlMessage::companion_request(&request("snapshot")),
+            &media,
+            permissions(),
+            true,
+            "notification-consent",
+            &registry,
+            &mut replay_cache,
+            &mut input,
+            &mut notification_content,
+        )
+        .await;
+        assert!(!notification_content, "legacy absence is unsubscribed");
+    }
+
+    #[tokio::test]
+    async fn unsubscribed_responses_have_no_notification_content_on_the_wire() {
+        // The transmission gate itself: serialize the exact response the
+        // host would send and assert field absence, count, availability.
+        let mut snapshot: lumina_core::companion::DesktopCompanionSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "schema": 1,
+                "supported": true,
+                "workspaces": [],
+                "windows": [],
+                "shortcuts": [],
+                "video_enabled": true,
+                "notifications": [
+                    {"id": 7, "app": "mail", "summary": "secret summary", "body": "secret body"},
+                    {"id": 8, "app": "chat", "summary": "another summary", "body": ""}
+                ],
+                "notifications_available": true,
+            }))
+            .unwrap();
+
+        // Unsubscribed (the safe default, incl. legacy clients): titles,
+        // summaries, and bodies never appear on the wire.
+        crate::companion::strip_notification_content(&mut snapshot);
+        let wire = serde_json::to_string(&CompanionResponse::with_snapshot(
+            "consent-1",
+            snapshot,
+            None,
+        ))
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        let notifications = parsed["snapshot"]["notifications"]
+            .as_array()
+            .expect("notification rows (the count) must be retained");
+        assert_eq!(notifications.len(), 2, "count must survive the gate");
+        for notification in notifications {
+            assert_eq!(
+                notification["summary"].as_str(),
+                Some(""),
+                "summaries must be emptied on the wire: {notification}"
+            );
+            assert!(
+                notification
+                    .get("body")
+                    .is_none_or(|body| body.as_str() == Some("")),
+                "bodies must be emptied (or omitted) on the wire: {notification}"
+            );
+            assert!(notification["app"]
+                .as_str()
+                .is_some_and(|app| !app.is_empty()));
+        }
+        assert!(
+            parsed["snapshot"]["notifications_available"] == serde_json::json!(true),
+            "availability must be retained: {wire}"
+        );
+
+        // Subscribed: the same snapshot keeps its content untouched.
+        let fresh: lumina_core::companion::DesktopCompanionSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "schema": 1,
+                "supported": true,
+                "workspaces": [],
+                "windows": [],
+                "shortcuts": [],
+                "video_enabled": true,
+                "notifications": [
+                    {"id": 7, "app": "mail", "summary": "secret summary", "body": "secret body"}
+                ],
+                "notifications_available": true,
+            }))
+            .unwrap();
+        let subscribed_wire =
+            serde_json::to_string(&CompanionResponse::with_snapshot("consent-2", fresh, None))
+                .unwrap();
+        assert!(
+            subscribed_wire.contains("secret summary"),
+            "{subscribed_wire}"
+        );
+        assert!(subscribed_wire.contains("secret body"), "{subscribed_wire}");
     }
 }

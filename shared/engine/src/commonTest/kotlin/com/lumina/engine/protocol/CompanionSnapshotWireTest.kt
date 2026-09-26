@@ -195,4 +195,57 @@ class CompanionSnapshotWireTest {
         assertNull(scoped.revision)
         assertNull(scoped.revisionToken)
     }
+
+    @Test fun notificationContentSubscriptionIsSentOnlyWhenSubscribed() {
+        // The opt-in rides the ACTION envelope (the FFI re-wraps actions
+        // into requests), and only when true: legacy hosts and unsubscribed
+        // sessions keep seeing the exact old wire shape.
+        val json = Json { ignoreUnknownKeys = true }
+
+        val subscribed = json.encodeToString(
+            DesktopCompanionAction.serializer(),
+            DesktopCompanionAction(type = "snapshot", notificationContent = true),
+        )
+        assertTrue(subscribed.contains("\"notification_content\":true"), subscribed)
+
+        val unsubscribed = json.encodeToString(
+            DesktopCompanionAction.serializer(),
+            DesktopCompanionAction(type = "snapshot", notificationContent = null),
+        )
+        assertFalse(unsubscribed.contains("notification_content"), unsubscribed)
+
+        val legacy = json.encodeToString(
+            DesktopCompanionAction.serializer(),
+            DesktopCompanionAction(type = "snapshot"),
+        )
+        assertFalse(legacy.contains("notification_content"), legacy)
+
+        // Hosts gate on explicit true only: absent decodes as unsubscribed.
+        val decoded = json.decodeFromString<DesktopCompanionAction>("""{"type":"snapshot"}""")
+        assertNull(decoded.notificationContent)
+    }
+
+    @Test fun hostPermissionDenialsSurfaceAsNotPermittedByThisComputer() {
+        // App-launch/theme/system (and every other scope) denial arrives as
+        // the host's "... permission is disabled" error; the viewer must
+        // see the consent reason, not host jargon.
+        for (error in listOf(
+            "companion app-launch permission is disabled",
+            "companion theme permission is disabled",
+            "companion system permission is disabled",
+        )) {
+            val response = Json.decodeFromString<CompanionWireResponse>(
+                """{"request_id":"denied-1","error":"$error"}""",
+            )
+            val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
+            assertEquals("Not permitted by this computer.", denial.message)
+        }
+
+        // Unrelated host errors keep their exact message.
+        val other = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"other","error":"companion worker failed"}""",
+        )
+        val failure = assertFailsWith<FailedProtocolOperation> { other.requireSupportedSnapshot() }
+        assertEquals("companion worker failed", failure.message)
+    }
 }

@@ -290,6 +290,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val companionJson = Json { ignoreUnknownKeys = true }
     private var latestDesktopSnapshot: DesktopCompanionSnapshot? = null
 
+    /** This session's notification-content subscription (N06 wire gate). */
+    private var notificationContentSubscribed = false
+
+    override fun setNotificationContentSubscription(enabled: Boolean) {
+        notificationContentSubscribed = enabled
+    }
+
     override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot")).map { it.snapshot }
 
@@ -308,9 +315,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
         }
         requireConnected("Desktop companion")
+        // The notification-content opt-in rides every request, and only
+        // when subscribed: the field stays absent otherwise so legacy hosts
+        // and unsubscribed sessions see the exact old wire shape.
+        val wireAction = if (notificationContentSubscribed) action.copy(notificationContent = true) else action
         val response = companionJson.decodeFromString<CompanionWireResponse>(
             withContext(Dispatchers.IO) {
-                bridge.desktopCompanionRequest(companionJson.encodeToString(action))
+                bridge.desktopCompanionRequest(companionJson.encodeToString(wireAction))
             },
         )
         val snapshot = response.requireSupportedSnapshot()

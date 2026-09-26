@@ -126,6 +126,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
                 target: Some(id.clone()),
                 generation: None,
                 revision: None,
+                notification_content: None,
             });
             let mut row = item(id, node, action);
             if node.get("_checked") == Some(&Value::Bool(true)) {

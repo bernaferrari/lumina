@@ -89,6 +89,15 @@ interface ProtocolEngine {
     suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
+    /**
+     * Declare this session's subscription to host-notification CONTENT. The
+     * engine attaches the opt-in to every companion request it builds, so
+     * the host transmits titles/summaries/bodies only to subscribed
+     * sessions (count and availability always flow). Default no-op for
+     * transports without desktop companion support.
+     */
+    fun setNotificationContentSubscription(enabled: Boolean) {}
+
     suspend fun sendTextInput(text: String): Result<Unit> = sendInputEvent(InputEvent.Text(text))
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
