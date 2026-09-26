@@ -109,6 +109,7 @@ fun SessionScreen(
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
     }
     val sunshineState by sunshineUiState.collectAsState(initial = SunshineStreamState())
+    val videoStalled by viewModel.videoStalled.collectAsState()
     val diagnosticReport = remember(state, sunshineState) {
         sessionDiagnosticReportFor(state, sunshineState)
     }
@@ -390,6 +391,7 @@ fun SessionScreen(
 
                         SessionControlDeck(
                             visible = state.companionDeckVisible,
+                            videoStalled = videoStalled,
                             videoOnly = state.sunshineOnly,
                             fullScreen = state.companionMode,
                             hostName = sessionTitle,

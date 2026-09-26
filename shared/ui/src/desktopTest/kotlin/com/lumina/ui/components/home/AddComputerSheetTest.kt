@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -21,6 +22,12 @@ class AddComputerSheetTest {
     private fun ImageComposeScene.button(value: String) = nodes().first {
         it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { child -> child.hasText(value) }
     }
+    private fun ImageComposeScene.addressField(): SemanticsNode = nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+
+    private fun SemanticsNode.editableText(): String = config.getOrNull(SemanticsProperties.EditableText)?.text
+        ?: config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+        ?: ""
+
     private fun ImageComposeScene.draw() {
         Snapshot.sendApplyNotifications()
         render(System.nanoTime())
@@ -37,6 +44,9 @@ class AddComputerSheetTest {
     private fun withSheet(
         busy: Boolean = false,
         preview: PairingPreview? = null,
+        startWithAddress: Boolean = false,
+        initialAddress: String = "",
+        initialName: String = "",
         width: Int = 1280,
         height: Int = 720,
         fontScale: Float = 1f,
@@ -47,6 +57,8 @@ class AddComputerSheetTest {
             LuminaTheme {
                 OmarchySetupSheet(
                     preview = preview, error = null, busy = busy,
+                    startWithAddress = startWithAddress,
+                    initialAddress = initialAddress, initialName = initialName,
                     onPreview = { calls.add("preview:$it") }, onConfirm = { calls.add("confirm") },
                     onDismiss = { calls.add("dismiss") }, onVnc = { calls.add("vnc") }, onRdp = { calls.add("rdp") },
                     onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
@@ -83,6 +95,72 @@ class AddComputerSheetTest {
         assertTrue(calls.isEmpty())
         scene.click("Connect")
         assertEquals(listOf("address:192.168.0.169"), calls)
+    }
+
+    @Test
+    fun tailnetCandidatePrefillSeedsTheAddressWithoutConnecting() = withSheet(
+        startWithAddress = true,
+        initialAddress = "100.101.102.103",
+        initialName = "studio",
+    ) { scene, calls ->
+        assertEquals("100.101.102.103", scene.addressField().editableText())
+        assertTrue(
+            scene.nodes().any { it.hasText("From the tailnet peer “studio” — check the address before connecting.") },
+            "The prefill must say which peer it came from",
+        )
+        assertTrue(calls.isEmpty(), "A prefill is a starting point, never an automatic connection")
+        scene.click("Connect")
+        assertEquals(listOf("address:100.101.102.103"), calls, "Submitting the prefill goes through the same explicit verification flow")
+    }
+
+    @Test
+    fun unnamedCandidatePrefillShowsAGenericNote() = withSheet(
+        startWithAddress = true,
+        initialAddress = "100.101.102.103",
+    ) { scene, _ ->
+        assertEquals("100.101.102.103", scene.addressField().editableText())
+        assertTrue(scene.nodes().any { it.hasText("From a tailnet peer — check the address before connecting.") })
+    }
+
+    @Test
+    fun manualAddressEntryStartsEmptyAsBefore() = withSheet(startWithAddress = true) { scene, calls ->
+        assertEquals("", scene.addressField().editableText())
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun editingThePrefillSurvivesRecomposition() {
+        val calls = mutableListOf<String>()
+        val recompose = mutableStateOf(0)
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                recompose.value // a recomposition of the same open sheet must never reseed the field
+                OmarchySetupSheet(
+                    preview = null, error = null, busy = false,
+                    startWithAddress = true,
+                    initialAddress = "100.101.102.103",
+                    initialName = "studio",
+                    onPreview = {}, onConfirm = {}, onDismiss = {}, onVnc = {}, onRdp = {},
+                    onDiscover = {}, onAddress = { calls.add("address:$it") },
+                    onCode = { _, _ -> }, onSupportCode = {}, relayEnabled = true,
+                )
+            }
+        }
+        try {
+            scene.draw()
+            scene.addressField().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("192.168.0.169"))
+            scene.draw()
+            assertEquals("192.168.0.169", scene.addressField().editableText())
+            recompose.value += 1
+            scene.draw()
+            assertEquals(
+                "192.168.0.169",
+                scene.addressField().editableText(),
+                "The same prefill recomposing must keep the person's edit",
+            )
+        } finally {
+            scene.close()
+        }
     }
 
     @Test

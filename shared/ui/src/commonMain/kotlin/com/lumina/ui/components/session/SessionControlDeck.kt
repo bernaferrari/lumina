@@ -52,6 +52,8 @@ internal fun SessionControlDeck(
     sunshineController: SunshineStreamController? = null,
     sunshineState: SunshineStreamState = SunshineStreamState(),
     sunshineVideoEnabled: Boolean = true,
+    /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
+    videoStalled: Boolean = false,
     onSunshineVideoEnabledChange: (Boolean) -> Unit = {},
     sunshineIdentityAvailable: Boolean = false,
     sunshinePairing: Boolean = false,
@@ -392,6 +394,7 @@ internal fun SessionControlDeck(
                                                 identityAvailable = sunshineIdentityAvailable,
                                                 phase = sunshineState.phase,
                                                 error = sunshineError,
+                                                videoStalled = videoStalled,
                                             )?.let { substate ->
                                                 Text(
                                                     substate,
@@ -701,6 +704,18 @@ internal fun SessionControlDeck(
                                                 videoSurface = videoSurface,
                                                 onEnableVideo = { onSunshineVideoEnabledChange(true) },
                                                 onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
+                                                videoStalled = videoStalled,
+                                                // The stall card's recovery is path-honest: a
+                                                // companion/Sunshine session restarts only its
+                                                // stream; the native video path has no lighter
+                                                // restart than a full reconnect, and the card
+                                                // labels it as one.
+                                                onRetryVideo = if (fullScreen || videoOnly) {
+                                                    { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() }
+                                                } else {
+                                                    onReconnect
+                                                },
+                                                retryVideoReconnectsSession = !(fullScreen || videoOnly),
                                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                                 mode = pointerMode, fitRequest = fitRequest,
                                                 unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
@@ -884,7 +899,12 @@ internal fun sunshineDeckSubstate(
     identityAvailable: Boolean,
     phase: SunshineStreamPhase,
     error: String?,
+    videoStalled: Boolean = false,
 ): String? = when {
+    // Live stall (frames stopped, connection still up): said before anything
+    // static, because "Connected" would contradict the picture.
+    phase == SunshineStreamPhase.STREAMING && videoStalled ->
+        if (companionControls) "Desktop controls connected · Video interrupted" else "Video interrupted"
     phase == SunshineStreamPhase.STREAMING -> "Connected"
     companionControls && !videoEnabled -> "Desktop controls connected · Video off"
     companionControls && (error != null || phase == SunshineStreamPhase.FAILED) ->

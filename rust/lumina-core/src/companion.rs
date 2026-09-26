@@ -1720,7 +1720,7 @@ mod tests {
         );
         // The true value stays written too, and an absent field still reads as
         // available for older hosts.
-        let mut legacy = serde_json::to_value(&CompanionResponse::with_snapshot(
+        let mut legacy = serde_json::to_value(CompanionResponse::with_snapshot(
             "legacy-host",
             DesktopCompanionSnapshot {
                 schema: 1,
@@ -1753,7 +1753,7 @@ mod tests {
             .unwrap()
             .remove("notifications_available");
         let decoded: CompanionResponse = serde_json::from_value(legacy).unwrap();
-        assert_eq!(decoded.snapshot.unwrap().notifications_available, true);
+        assert!(decoded.snapshot.unwrap().notifications_available);
     }
 
     #[test]
