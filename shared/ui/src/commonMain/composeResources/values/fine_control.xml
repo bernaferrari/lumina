@@ -27,4 +27,9 @@
     <string name="fine_text_failed">Couldn’t send text.</string>
     <string name="fine_send_again">Send again</string>
     <string name="fine_send_again_hint">It may already be delivered; sending again could type it twice.</string>
+    <string name="fine_text_sending">Sending…</string>
+    <string name="fine_text_delivered">Delivered.</string>
+    <string name="fine_text_activity">Activity</string>
+    <string name="fine_text_copy">Copy</string>
+    <string name="fine_text_discard">Discard</string>
 </resources>

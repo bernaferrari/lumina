@@ -361,6 +361,8 @@ pub struct CompanionActionFingerprint {
     pub target: Option<String>,
     pub generation: Option<u64>,
     pub revision: Option<u64>,
+    pub expected_target: Option<String>,
+    pub expected_target_generation: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -387,6 +389,26 @@ pub struct CompanionAction {
     /// client keeps its indicator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification_content: Option<bool>,
+    /// Target-bound paste (optional): the focused-window ADDRESS the sender
+    /// keyed the submission by. When present, the host refuses the paste
+    /// unless that exact window is still focused, answering with a typed
+    /// stale-destination rejection that names the current focus. Legacy
+    /// actions without the field behave as today (no destination binding).
+    #[serde(
+        rename = "expected_target",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_target: Option<String>,
+    /// Host desktop generation the [`CompanionAction::expected_target`]
+    /// identity was captured from; matched exactly (see
+    /// [`validate_paste_destination`]).
+    #[serde(
+        rename = "expected_target_generation",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_target_generation: Option<u64>,
 }
 
 impl CompanionAction {
@@ -414,6 +436,11 @@ impl CompanionAction {
                 return Err("companion action target exceeds the bounded limit".to_owned());
             }
         }
+        if let Some(expected) = self.expected_target.as_deref() {
+            if expected.len() > MAX_COMPANION_TARGET_BYTES || expected.contains('\0') {
+                return Err("companion action expected target exceeds the bounded limit".to_owned());
+            }
+        }
         Ok(())
     }
 
@@ -427,6 +454,8 @@ impl CompanionAction {
             target: self.target.clone(),
             generation: self.generation,
             revision: self.revision,
+            expected_target: self.expected_target.clone(),
+            expected_target_generation: self.expected_target_generation,
         }
     }
 
@@ -506,6 +535,60 @@ pub struct CompanionResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub limit_error: Option<CompanionLimitError>,
+    /// Typed refusal of a target-bound paste whose destination no longer
+    /// matches: names the window that IS focused (absent when none could be
+    /// confirmed) and the current desktop generation, so the client can offer
+    /// an explicit re-target instead of silently pasting elsewhere.
+    #[serde(
+        rename = "stale_destination",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stale_destination: Option<CompanionStaleDestination>,
+}
+
+/// The host-named current destination carried by a stale-destination refusal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionStaleDestination {
+    #[serde(
+        rename = "current_target",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub current_target: Option<String>,
+    #[serde(rename = "current_generation", default)]
+    pub current_generation: u64,
+}
+
+/// Validate a target-bound paste's expected destination against the host's
+/// current focused window. The ADDRESS must match exactly, and so must the
+/// desktop GENERATION when the client supplied one: the generation is a
+/// random per-continuity identity (re-randomized on host restart and whenever
+/// the compositor event stream loses continuity), so "within tolerance"
+/// matching is meaningless — any drift means a different desktop epoch and
+/// the address alone must not authorize a paste. A mismatch (or an
+/// unconfirmable focus) returns the host-named current destination so the
+/// caller can build a typed [`CompanionResponse::stale_destination`]
+/// rejection; actions without an expected target skip this check entirely.
+pub fn validate_paste_destination(
+    expected_target: &str,
+    expected_generation: Option<u64>,
+    current_target: Option<&str>,
+    current_generation: u64,
+) -> Result<(), CompanionStaleDestination> {
+    let current = || CompanionStaleDestination {
+        current_target: current_target.map(str::to_owned),
+        current_generation,
+    };
+    if current_target != Some(expected_target) {
+        return Err(current());
+    }
+    if let Some(expected_generation) = expected_generation {
+        if expected_generation != current_generation {
+            return Err(current());
+        }
+    }
+    Ok(())
 }
 
 /// Which bounded companion wire limit a request exceeded.
@@ -786,6 +869,7 @@ impl CompanionResponse {
             outcome: None,
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         }
     }
 
@@ -797,6 +881,7 @@ impl CompanionResponse {
             outcome: Some(CompanionActionOutcome::Rejected),
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         }
     }
 
@@ -808,6 +893,7 @@ impl CompanionResponse {
             outcome: Some(CompanionActionOutcome::Failed),
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         }
     }
 
@@ -823,6 +909,7 @@ impl CompanionResponse {
             outcome,
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         }
     }
 
@@ -837,6 +924,29 @@ impl CompanionResponse {
             outcome: Some(CompanionActionOutcome::Rejected),
             operation_id: None,
             limit_error: Some(limit),
+            stale_destination: None,
+        }
+    }
+
+    /// Typed rejection of a target-bound paste whose destination no longer
+    /// matches. Carries the host-named current focus so the client can offer
+    /// an explicit re-target; never dispatches the paste.
+    pub fn stale_destination(
+        request_id: impl Into<String>,
+        current_target: Option<String>,
+        current_generation: u64,
+    ) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: None,
+            error: Some("stale paste destination: the bound window is not focused".to_owned()),
+            outcome: Some(CompanionActionOutcome::Rejected),
+            operation_id: None,
+            limit_error: None,
+            stale_destination: Some(CompanionStaleDestination {
+                current_target,
+                current_generation,
+            }),
         }
     }
 
@@ -1102,6 +1212,7 @@ mod tests {
             outcome: None,
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         };
         response.validate().unwrap();
         let encoded = serde_json::to_value(&response).unwrap();
@@ -1153,6 +1264,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let value: serde_json::Value = serde_json::to_value(request).unwrap();
@@ -1211,6 +1324,7 @@ mod tests {
             outcome: None,
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         };
         let decoded: CompanionResponse =
             serde_json::from_slice(&serde_json::to_vec(&response).unwrap()).unwrap();
@@ -1276,6 +1390,7 @@ mod tests {
             outcome: None,
             operation_id: None,
             limit_error: None,
+            stale_destination: None,
         };
         assert!(oversized_asset.validate().is_err());
     }
@@ -1385,6 +1500,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
@@ -1400,6 +1517,8 @@ mod tests {
             generation: Some(7),
             revision: Some(11),
             notification_content: None,
+            expected_target: Some("0xdef".into()),
+            expected_target_generation: Some(9),
         };
         assert_eq!(
             action.fingerprint(),
@@ -1409,8 +1528,83 @@ mod tests {
                 target: Some("0xabc@3".into()),
                 generation: Some(7),
                 revision: Some(11),
+                expected_target: Some("0xdef".into()),
+                expected_target_generation: Some(9),
             }
         );
+    }
+
+    #[test]
+    fn paste_destination_validation_matches_address_and_generation_exactly() {
+        use super::validate_paste_destination;
+
+        // Matching address and generation: the paste may proceed.
+        assert!(validate_paste_destination("0xabc", Some(7), Some("0xabc"), 7).is_ok());
+        // An absent generation still binds the address alone.
+        assert!(validate_paste_destination("0xabc", None, Some("0xabc"), 99).is_ok());
+
+        // Stale address: typed refusal carrying the current focus.
+        let stale = validate_paste_destination("0xabc", Some(7), Some("0xdef"), 7).unwrap_err();
+        assert_eq!(stale.current_target.as_deref(), Some("0xdef"));
+        assert_eq!(stale.current_generation, 7);
+
+        // Unconfirmable focus (no compositor answer): refusal with no target.
+        let unconfirmed = validate_paste_destination("0xabc", Some(7), None, 7).unwrap_err();
+        assert_eq!(unconfirmed.current_target, None);
+
+        // Different desktop generation (host restarted / event continuity
+        // lost): the generation is a random identity, so exact match only.
+        let generation_drift =
+            validate_paste_destination("0xabc", Some(7), Some("0xabc"), 8).unwrap_err();
+        assert_eq!(generation_drift.current_target.as_deref(), Some("0xabc"));
+        assert_eq!(generation_drift.current_generation, 8);
+    }
+
+    #[test]
+    fn stale_destination_rejections_round_trip_on_the_wire() {
+        let response = CompanionResponse::stale_destination("paste-1", Some("0xdef".into()), 12);
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
+        assert_eq!(
+            response
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_target
+                .as_deref(),
+            Some("0xdef")
+        );
+        assert_eq!(
+            response
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_generation,
+            12
+        );
+        let wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(wire["stale_destination"]["current_target"], "0xdef");
+        assert_eq!(wire["stale_destination"]["current_generation"], 12);
+        let parsed: CompanionResponse = serde_json::from_value(wire).unwrap();
+        assert_eq!(parsed, response);
+
+        // Legacy responses without the field keep their old shape.
+        let legacy: CompanionResponse =
+            serde_json::from_str(r#"{"request_id":"old","error":"nope"}"#).unwrap();
+        assert_eq!(legacy.stale_destination, None);
+    }
+
+    #[test]
+    fn expected_target_field_is_optional_on_the_wire() {
+        let legacy: CompanionAction =
+            serde_json::from_str(r#"{"type":"paste_text","target":"hi"}"#).unwrap();
+        assert_eq!(legacy.expected_target, None);
+        assert_eq!(legacy.expected_target_generation, None);
+        let bound: CompanionAction = serde_json::from_str(
+            r#"{"type":"paste_text","target":"hi","expected_target":"0xabc","expected_target_generation":7}"#,
+        )
+        .unwrap();
+        assert_eq!(bound.expected_target.as_deref(), Some("0xabc"));
+        assert_eq!(bound.expected_target_generation, Some(7));
     }
 
     #[test]
@@ -1422,6 +1616,8 @@ mod tests {
             generation: None,
             revision: None,
             notification_content: None,
+            expected_target: None,
+            expected_target_generation: None,
         };
         assert_eq!(
             acquire.control_lease_command().unwrap(),
@@ -1436,6 +1632,8 @@ mod tests {
             generation: None,
             revision: None,
             notification_content: None,
+            expected_target: None,
+            expected_target_generation: None,
         };
         assert_eq!(
             renew.control_lease_command().unwrap(),
@@ -1451,6 +1649,8 @@ mod tests {
             generation: None,
             revision: None,
             notification_content: None,
+            expected_target: None,
+            expected_target_generation: None,
         };
         assert_eq!(
             release.control_lease_command().unwrap(),
@@ -1463,6 +1663,8 @@ mod tests {
             generation: None,
             revision: None,
             notification_content: None,
+            expected_target: None,
+            expected_target_generation: None,
         }
         .control_lease_command()
         .is_err());

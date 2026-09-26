@@ -64,7 +64,7 @@ internal fun SessionControlDeck(
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
-    onSubmitText: (target: String, text: String) -> Unit = { _, _ -> },
+    onSubmitText: (target: String, text: String) -> String? = { _, _ -> null },
     onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
     onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
     textSubmitAvailable: Boolean = true,

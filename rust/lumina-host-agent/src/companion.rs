@@ -2,12 +2,9 @@
 //!
 //! The module is intentionally independent of the network/control loop.  The
 //! caller authenticates the request and supplies the existing scoped
-//! permissions; this code only performs bounded, allowlisted compositor
-//! operations.
-
 use lumina_core::companion::{
-    CompanionActionKind, CompanionActionOutcome, CompanionCapability, CompanionPermission,
-    CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
+    validate_paste_destination, CompanionActionKind, CompanionActionOutcome, CompanionCapability,
+    CompanionPermission, CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
     DesktopCompanionSnapshot,
 };
 #[cfg(target_os = "linux")]
@@ -361,6 +358,22 @@ fn handle_sync(
         Ok(kind) => kind,
         Err(error) => return CompanionResponse::rejected(&request.request_id, error),
     };
+    // Target-bound paste (the client named the focused window it keyed the
+    // submission by): reconcile that destination against the LIVE focus
+    // before any dispatch — and long before any clipboard mutation — so a
+    // focus race can only ever be refused, never resolved by silently
+    // delivering into whichever window gained focus. Runs AFTER authorize, so
+    // an unpermissioned viewer never learns the focus. Legacy actions without
+    // the field keep today's behavior (no destination binding).
+    if kind == CompanionActionKind::PasteText {
+        if let Some(refusal) = paste_destination_refusal(
+            request,
+            current_focused_window_address().as_deref(),
+            desktop_generation(),
+        ) {
+            return refusal;
+        }
+    }
     let result = match kind {
         CompanionActionKind::Snapshot => snapshot(),
         // The current capture pipeline is intentionally isolated from the
@@ -1064,6 +1077,49 @@ fn dispatch_paste_text(target: Option<&str>) -> Result<DesktopCompanionSnapshot,
 #[cfg(not(target_os = "linux"))]
 fn dispatch_paste_text(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Wayland clipboard paste is only available on Linux".into())
+}
+
+/// The live focused-window address, when the compositor answers. Feeds the
+/// target-bound paste check in [`handle_sync`].
+#[cfg(target_os = "linux")]
+fn current_focused_window_address() -> Option<String> {
+    ipc_json("activewindow")
+        .ok()
+        .and_then(|value| value.get("address").and_then(as_string))
+}
+
+/// The typed stale-destination refusal for a target-bound paste whose
+/// expected destination no longer matches the live focus, or `None` when the
+/// paste may proceed (or carried no destination binding at all). [current]
+/// is the live focused-window address; `None` means the compositor could not
+/// confirm any focus, which is itself an unconfirmable destination.
+fn paste_destination_refusal(
+    request: &CompanionRequest,
+    current: Option<&str>,
+    generation: u64,
+) -> Option<CompanionResponse> {
+    let expected = request.action.expected_target.as_deref()?;
+    validate_paste_destination(
+        expected,
+        request.action.expected_target_generation,
+        current,
+        generation,
+    )
+    .err()
+    .map(|stale| {
+        CompanionResponse::stale_destination(
+            request.request_id.clone(),
+            stale.current_target,
+            stale.current_generation,
+        )
+    })
+}
+
+/// The non-Linux host cannot confirm any focus; target-bound pastes are
+/// unavailable there anyway and authorize refuses them first.
+#[cfg(not(target_os = "linux"))]
+fn current_focused_window_address() -> Option<String> {
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -2352,6 +2408,8 @@ mod tests {
                     generation: None,
                     revision: None,
                     notification_content: None,
+                    expected_target: None,
+                    expected_target_generation: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2378,6 +2436,8 @@ mod tests {
                     generation: None,
                     revision: None,
                     notification_content: None,
+                    expected_target: None,
+                    expected_target_generation: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2403,6 +2463,8 @@ mod tests {
                     generation: None,
                     revision: None,
                     notification_content: None,
+                    expected_target: None,
+                    expected_target_generation: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2428,6 +2490,8 @@ mod tests {
                     generation: None,
                     revision: None,
                     notification_content: None,
+                    expected_target: None,
+                    expected_target_generation: None,
                 },
             },
             CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
@@ -2452,6 +2516,8 @@ mod tests {
                     generation: None,
                     revision: None,
                     notification_content: None,
+                    expected_target: None,
+                    expected_target_generation: None,
                 },
             },
             CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
@@ -2489,6 +2555,8 @@ mod tests {
                 generation: Some(desktop_generation().wrapping_add(1)),
                 revision: Some(1),
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let mut input = InputInjector::new();
@@ -2510,6 +2578,8 @@ mod tests {
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         };
         let mut input = InputInjector::new();
@@ -2518,6 +2588,89 @@ mod tests {
             response.error.as_deref(),
             Some("companion clipboard permission is disabled")
         );
+    }
+
+    #[test]
+    fn target_bound_paste_with_stale_destination_is_refused_with_the_current_target() {
+        let request = CompanionRequest {
+            request_id: "paste-stale".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                action_id: Some("text-op-4".into()),
+                target: Some("hello".into()),
+                generation: None,
+                revision: None,
+                notification_content: None,
+                expected_target: Some("0xabc".into()),
+                expected_target_generation: Some(7),
+            },
+        };
+
+        // Stale address: typed rejection, no snapshot, no paste; the response
+        // names the window that IS focused so the UI can offer a re-target.
+        let refusal = paste_destination_refusal(&request, Some("0xdef"), 7).unwrap();
+        assert_eq!(refusal.request_id, "paste-stale");
+        assert_eq!(refusal.snapshot, None);
+        assert_eq!(refusal.outcome, Some(CompanionActionOutcome::Rejected));
+        assert_eq!(
+            refusal
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_target
+                .as_deref(),
+            Some("0xdef")
+        );
+        assert_eq!(
+            refusal
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_generation,
+            7
+        );
+
+        // Generation drift (host restarted / event continuity lost): also
+        // refused, carrying the current generation.
+        let drifted = paste_destination_refusal(&request, Some("0xabc"), 8).unwrap();
+        assert_eq!(
+            drifted
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_generation,
+            8
+        );
+
+        // Unconfirmable focus: refused with no named target.
+        let unconfirmed = paste_destination_refusal(&request, None, 7).unwrap();
+        assert_eq!(
+            unconfirmed
+                .stale_destination
+                .as_ref()
+                .unwrap()
+                .current_target,
+            None
+        );
+
+        // Matching destination: no refusal, the paste proceeds.
+        assert_eq!(paste_destination_refusal(&request, Some("0xabc"), 7), None);
+
+        // Legacy actions without the binding keep today's behavior.
+        let legacy = CompanionRequest {
+            request_id: "paste-legacy".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                action_id: None,
+                target: Some("hello".into()),
+                generation: None,
+                revision: None,
+                notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
+            },
+        };
+        assert_eq!(paste_destination_refusal(&legacy, Some("0xxyz"), 1), None);
     }
 
     #[test]

@@ -41,6 +41,8 @@ async fn request(
                 generation: None,
                 revision: None,
                 notification_content: None,
+                expected_target: None,
+                expected_target_generation: None,
             },
         }))
         .await?;

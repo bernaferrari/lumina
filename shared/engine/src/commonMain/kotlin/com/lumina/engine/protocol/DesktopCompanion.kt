@@ -16,6 +16,16 @@ data class DesktopCompanionAction(
      * itself omits them while keeping the count and availability.
      */
     @SerialName("notification_content") val notificationContent: Boolean? = null,
+    /**
+     * Target-bound paste (optional): the focused-window ADDRESS the sender
+     * keyed this submission by. When present with [expectedTargetGeneration],
+     * the host refuses the paste unless that exact window is still focused,
+     * answering with a typed stale-destination rejection that names the
+     * current focus. Legacy actions without the field behave as today.
+     */
+    @SerialName("expected_target") val expectedTarget: String? = null,
+    /** Host desktop generation the [expectedTarget] identity was captured from. */
+    @SerialName("expected_target_generation") val expectedTargetGeneration: Long? = null,
     /** Optional host snapshot token; omitted for backward-compatible actions. */
     val generation: Long? = null,
     val revision: Long? = null,
@@ -159,6 +169,29 @@ data class DesktopCompanionLimitError(val limit: DesktopCompanionWireLimit, @Ser
 /** Raised when the host rejected a companion request for exceeding a wire limit. */
 class DesktopCompanionLimitException(val limit: DesktopCompanionWireLimit, val maxBytes: Int, message: String) : Exception(message)
 
+/**
+ * Typed refusal for a target-bound paste whose destination no longer matches:
+ * the host names the window that IS focused (null when none could be
+ * confirmed) and its current desktop generation, so the UI can offer an
+ * explicit re-target instead of silently delivering into the wrong window.
+ */
+@Serializable
+data class DesktopCompanionStaleDestination(
+    @SerialName("current_target") val currentTarget: String? = null,
+    @SerialName("current_generation") val currentGeneration: Long = 0L,
+)
+
+/**
+ * Raised when the host rejected a paste because the window it was bound to is
+ * no longer the focused destination. Carries the host-named current target so
+ * callers can surface an actionable, explicit re-target path.
+ */
+class DesktopCompanionStaleDestinationException(val currentTarget: String?, val currentGeneration: Long, message: String) :
+    IllegalStateException(message),
+    ProtocolOperationFailure {
+    override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.DENIED
+}
+
 @Serializable
 internal data class CompanionWireResponse(
     @SerialName("request_id") val requestId: String,
@@ -168,6 +201,8 @@ internal data class CompanionWireResponse(
     /** Echo of the request's action id, when the host correlates acknowledgments. */
     @SerialName("operation_id") val operationId: String? = null,
     @SerialName("limit_error") val limitError: DesktopCompanionLimitError? = null,
+    /** Typed stale-destination refusal of a target-bound paste. */
+    @SerialName("stale_destination") val staleDestination: DesktopCompanionStaleDestination? = null,
 )
 
 /**
@@ -189,6 +224,15 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
                 DesktopCompanionWireLimit.TEXT ->
                     "Text is too long for the computer (limit ${limit.maxBytes} bytes)."
             },
+        )
+    }
+    staleDestination?.let { stale ->
+        // Checked before the free-form error so the typed current target and
+        // generation survive to the caller's receipt UI.
+        throw DesktopCompanionStaleDestinationException(
+            currentTarget = stale.currentTarget,
+            currentGeneration = stale.currentGeneration,
+            message = "The destination changed - this paste was bound to a window that is no longer focused.",
         )
     }
     error?.let {

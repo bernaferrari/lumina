@@ -104,6 +104,58 @@ class CompanionSnapshotWireTest {
         assertFailsWith<FailedProtocolOperation> { legacy.requireSupportedSnapshot() }
     }
 
+    @Test fun staleDestinationRefusalsDecodeTypedAndSurfaceAsTheirOwnException() {
+        val response = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"paste-1","error":"stale paste destination: the bound window is not focused",
+               "outcome":"rejected","operation_id":"text-op-3",
+               "stale_destination":{"current_target":"0xdef","current_generation":12}}""",
+        )
+        assertEquals("text-op-3", response.operationId)
+        assertEquals("0xdef", response.staleDestination?.currentTarget)
+        assertEquals(12L, response.staleDestination?.currentGeneration)
+
+        val error = assertFailsWith<DesktopCompanionStaleDestinationException> {
+            response.requireSupportedSnapshot()
+        }
+        assertEquals("0xdef", error.currentTarget)
+        assertEquals(12L, error.currentGeneration)
+
+        // A refusal with no confirmable focus still decodes and surfaces typed.
+        val unconfirmed = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"paste-2","error":"stale paste destination","outcome":"rejected",
+               "stale_destination":{"current_generation":5}}""",
+        )
+        assertNull(unconfirmed.staleDestination?.currentTarget)
+        val unconfirmedError = assertFailsWith<DesktopCompanionStaleDestinationException> {
+            unconfirmed.requireSupportedSnapshot()
+        }
+        assertNull(unconfirmedError.currentTarget)
+        assertEquals(5L, unconfirmedError.currentGeneration)
+
+        // Legacy responses without the field keep their old shape and behavior.
+        val legacy = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"old","error":"companion rejected"}""",
+        )
+        assertNull(legacy.staleDestination)
+        assertFailsWith<FailedProtocolOperation> { legacy.requireSupportedSnapshot() }
+    }
+
+    @Test fun expectedPasteTargetIsOptionalOnTheActionWireAndRoundTrips() {
+        val legacy = Json.decodeFromString<DesktopCompanionAction>("""{"type":"paste_text","target":"hi"}""")
+        assertNull(legacy.expectedTarget)
+        assertNull(legacy.expectedTargetGeneration)
+        val legacyEncoded = Json.encodeToString(DesktopCompanionAction.serializer(), legacy)
+        assertFalse(legacyEncoded.contains("expected_target"), legacyEncoded)
+
+        val bound = DesktopCompanionAction("paste_text", "hi", expectedTarget = "0xabc", expectedTargetGeneration = 7L)
+        val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), bound)
+        assertTrue(encoded.contains("\"expected_target\":\"0xabc\""), encoded)
+        assertTrue(encoded.contains("\"expected_target_generation\":7"), encoded)
+        val decoded = Json.decodeFromString<DesktopCompanionAction>(encoded)
+        assertEquals("0xabc", decoded.expectedTarget)
+        assertEquals(7L, decoded.expectedTargetGeneration)
+    }
+
     @Test fun hostRejectionAndFailureNeverLookLikeSuccessfulActions() {
         val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
         assertFailsWith<DeniedProtocolOperation> {
