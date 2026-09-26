@@ -472,6 +472,71 @@ pub struct CompanionResponse {
     /// unchanged for legacy peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<CompanionActionOutcome>,
+    /// Echo of the request's action-supplied operation id (`action_id`), so a
+    /// client can correlate an acknowledgment with the exact submission that
+    /// caused it — a retried submission carries a fresh id and therefore never
+    /// matches the old one. Older hosts omit the field.
+    #[serde(
+        rename = "operation_id",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub operation_id: Option<String>,
+    /// Typed reason a request exceeded a documented wire limit, instead of the
+    /// free-form error string (or a silent drop). Carries which limit was hit
+    /// and its actual value so clients can show the exact number.
+    #[serde(
+        rename = "limit_error",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub limit_error: Option<CompanionLimitError>,
+}
+
+/// Which bounded companion wire limit a request exceeded.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionWireLimit {
+    /// The serialized request envelope (JSON bytes).
+    Request,
+    /// The text payload of a text action (`paste_text` today).
+    Text,
+}
+
+/// Typed limit rejection: which limit was hit and its actual value.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionLimitError {
+    pub limit: CompanionWireLimit,
+    pub max_bytes: usize,
+}
+
+impl CompanionLimitError {
+    pub fn request(max_bytes: usize) -> Self {
+        Self {
+            limit: CompanionWireLimit::Request,
+            max_bytes,
+        }
+    }
+
+    pub fn text(max_bytes: usize) -> Self {
+        Self {
+            limit: CompanionWireLimit::Text,
+            max_bytes,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self.limit {
+            CompanionWireLimit::Request => format!(
+                "companion request exceeds the {}-byte wire limit",
+                self.max_bytes
+            ),
+            CompanionWireLimit::Text => format!(
+                "text exceeds the {}-byte companion limit",
+                self.max_bytes
+            ),
+        }
+    }
 }
 
 /// Bounded result vocabulary for one authenticated companion action.
@@ -519,8 +584,11 @@ pub struct DesktopCompanionSnapshot {
     pub notifications: Vec<CompanionNotification>,
     /// False when the notification daemon could not be read (makoctl missing, timed
     /// out, oversized, or an unrecognized listing shape) — provider unavailable, not
-    /// silently empty. Older hosts omit the field; `default_true` keeps them readable.
-    #[serde(default = "default_true", skip_serializing_if = "std::ops::Not::not")]
+    /// silently empty. ALWAYS serialized, both values: skipping `false` would make
+    /// provider-unavailable collapse back to the legacy-omitted form. The
+    /// `default_true` deserialization default stays, so an older host that omits
+    /// the field still reads as available — possibly with an empty list.
+    #[serde(default = "default_true")]
     pub notifications_available: bool,
     #[serde(default)]
     pub menu: Vec<CompanionMenuItem>,
@@ -702,6 +770,8 @@ impl CompanionResponse {
             snapshot: None,
             error: Some(error.into()),
             outcome: None,
+            operation_id: None,
+            limit_error: None,
         }
     }
 
@@ -711,6 +781,8 @@ impl CompanionResponse {
             snapshot: None,
             error: Some(error.into()),
             outcome: Some(CompanionActionOutcome::Rejected),
+            operation_id: None,
+            limit_error: None,
         }
     }
 
@@ -720,6 +792,8 @@ impl CompanionResponse {
             snapshot: None,
             error: Some(error.into()),
             outcome: Some(CompanionActionOutcome::Failed),
+            operation_id: None,
+            limit_error: None,
         }
     }
 
@@ -733,8 +807,25 @@ impl CompanionResponse {
             snapshot: Some(snapshot),
             error: None,
             outcome,
+            operation_id: None,
+            limit_error: None,
         }
     }
+
+    /// Typed rejection for a request that exceeded a documented wire limit.
+    /// Unlike [`CompanionResponse::rejected`], the client learns which limit
+    /// was hit and its actual value instead of a generic string — or nothing.
+    pub fn limit_rejected(request_id: impl Into<String>, limit: CompanionLimitError) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: None,
+            error: Some(limit.message()),
+            outcome: Some(CompanionActionOutcome::Rejected),
+            operation_id: None,
+            limit_error: Some(limit),
+        }
+    }
+
 
     /// Validate host metadata after JSON deserialization. A control frame has
     /// a byte limit, but arrays and base64 fields still need protocol-level
@@ -859,6 +950,20 @@ pub const MAX_COMPANION_TARGET_BYTES: usize = 16 * 1024;
 pub const MAX_COMPANION_ASSET_BASE64_BYTES: usize = 512 * 1024;
 pub const MAX_COMPANION_ASSET_DIMENSION: u32 = 2048;
 
+/// Hard cap on one serialized companion request — the whole JSON envelope
+/// (`request_id`, action wrapper, and escaped payloads). This is the wire
+/// contract enforced by the host's companion dispatch; larger requests are
+/// answered with a typed [`CompanionLimitError`] carrying this value, never a
+/// silent drop.
+pub const COMPANION_MAX_REQUEST_BYTES: usize = 4096;
+
+/// Text a client may submit in one companion text action (`paste_text`
+/// today). Kept safely under [`COMPANION_MAX_REQUEST_BYTES`] so the JSON
+/// envelope — request id, action fields, and escaping — always fits. Clients
+/// pre-validate against this constant; hosts enforce it with a typed
+/// [`CompanionLimitError`] so an oversized submission still learns the limit.
+pub const COMPANION_MAX_TEXT_BYTES: usize = 3500;
+
 fn validate_text(label: &str, value: &str, max_chars: usize) -> Result<(), String> {
     if value.chars().count() > max_chars || value.contains('\0') {
         return Err(format!("{label} exceeds the bounded limit"));
@@ -982,6 +1087,8 @@ mod tests {
             }),
             error: None,
             outcome: None,
+            operation_id: None,
+            limit_error: None,
         };
         response.validate().unwrap();
         let encoded = serde_json::to_value(&response).unwrap();
@@ -1088,6 +1195,8 @@ mod tests {
             }),
             error: None,
             outcome: None,
+            operation_id: None,
+            limit_error: None,
         };
         let decoded: CompanionResponse =
             serde_json::from_slice(&serde_json::to_vec(&response).unwrap()).unwrap();
@@ -1151,6 +1260,8 @@ mod tests {
             }),
             error: None,
             outcome: None,
+            operation_id: None,
+            limit_error: None,
         };
         assert!(oversized_asset.validate().is_err());
     }
@@ -1349,6 +1460,135 @@ mod tests {
         assert_eq!(
             CompanionLeaseError::Busy.message(),
             "companion control lease is held by another viewer"
+        );
+    }
+
+    #[test]
+    fn notifications_available_false_survives_serialization() {
+        let response = CompanionResponse::with_snapshot(
+            "notifications-unavailable",
+            DesktopCompanionSnapshot {
+                schema: 1,
+                supported: true,
+                message: None,
+                theme: None,
+                workspaces: vec![],
+                windows: vec![],
+                shortcuts: vec![],
+                keybinds: Vec::new(),
+                virtual_display: None,
+                locked: false,
+                notifications: Vec::new(),
+                notifications_available: false,
+                menu: vec![],
+                operation: None,
+                capabilities: vec![],
+                video_enabled: false,
+                focused_preview: None,
+                workspace_viewport: None,
+                generation: 0,
+                revision: 0,
+            },
+            None,
+        );
+        let encoded = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            encoded["snapshot"]["notifications_available"], false,
+            "false must be written, not skipped: provider-unavailable must not collapse to the legacy-omitted form"
+        );
+        // The true value stays written too, and an absent field still reads as
+        // available for older hosts.
+        let mut legacy = serde_json::to_value(&CompanionResponse::with_snapshot(
+            "legacy-host",
+            DesktopCompanionSnapshot {
+                schema: 1,
+                supported: true,
+                message: None,
+                theme: None,
+                workspaces: vec![],
+                windows: vec![],
+                shortcuts: vec![],
+                keybinds: Vec::new(),
+                virtual_display: None,
+                locked: false,
+                notifications: Vec::new(),
+                notifications_available: true,
+                menu: vec![],
+                operation: None,
+                capabilities: vec![],
+                video_enabled: false,
+                focused_preview: None,
+                workspace_viewport: None,
+                generation: 0,
+                revision: 0,
+            },
+            None,
+        ))
+        .unwrap();
+        assert_eq!(legacy["snapshot"]["notifications_available"], true);
+        legacy["snapshot"]
+            .as_object_mut()
+            .unwrap()
+            .remove("notifications_available");
+        let decoded: CompanionResponse = serde_json::from_value(legacy).unwrap();
+        assert_eq!(decoded.snapshot.unwrap().notifications_available, true);
+    }
+
+    #[test]
+    fn limit_rejection_carries_the_typed_limit_and_its_actual_value() {
+        let response = CompanionResponse::limit_rejected(
+            "text-op-7",
+            CompanionLimitError::text(COMPANION_MAX_TEXT_BYTES),
+        );
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
+        assert_eq!(
+            response.limit_error,
+            Some(CompanionLimitError {
+                limit: CompanionWireLimit::Text,
+                max_bytes: COMPANION_MAX_TEXT_BYTES,
+            })
+        );
+        assert!(response.error.as_deref().unwrap().contains("3500"));
+        let wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(wire["limit_error"]["limit"], "text");
+        assert_eq!(wire["limit_error"]["max_bytes"], COMPANION_MAX_TEXT_BYTES);
+        // Round trip keeps the typed error, not just the string.
+        let decoded: CompanionResponse = serde_json::from_value(wire).unwrap();
+        assert_eq!(decoded.limit_error, response.limit_error);
+
+        let request_limit =
+            CompanionResponse::limit_rejected("oversized", CompanionLimitError::request(4096));
+        assert_eq!(
+            request_limit.limit_error,
+            Some(CompanionLimitError::request(COMPANION_MAX_REQUEST_BYTES))
+        );
+        assert_eq!(
+            serde_json::to_value(&request_limit).unwrap()["limit_error"]["limit"],
+            "request"
+        );
+    }
+
+    #[test]
+    fn operation_id_echo_round_trips_and_stays_optional_for_legacy_hosts() {
+        let legacy: CompanionResponse = serde_json::from_value(serde_json::json!({
+            "request_id": "legacy-1",
+            "snapshot": {
+                "schema": 1, "supported": true, "workspaces": [], "windows": [],
+                "shortcuts": [], "video_enabled": false
+            }
+        }))
+        .unwrap();
+        assert_eq!(legacy.operation_id, None);
+
+        let mut echoed = legacy.clone();
+        echoed.operation_id = Some("text-op-9".into());
+        let wire = serde_json::to_value(&echoed).unwrap();
+        assert_eq!(wire["operation_id"], "text-op-9");
+        assert_eq!(
+            serde_json::from_value::<CompanionResponse>(wire)
+                .unwrap()
+                .operation_id,
+            Some("text-op-9".to_owned())
         );
     }
 }

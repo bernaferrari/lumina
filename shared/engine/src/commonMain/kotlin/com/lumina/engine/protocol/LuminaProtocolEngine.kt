@@ -291,16 +291,19 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private var latestDesktopSnapshot: DesktopCompanionSnapshot? = null
 
     override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
-        invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot"))
+        invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot")).map { it.snapshot }
 
     override suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
+        invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action).map { it.snapshot }
+
+    override suspend fun invokeDesktopActionCorrelated(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> =
         invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action)
 
     override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching {
         invokeDesktopAction(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
     }
 
-    private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> = runCatching {
+    private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> = runCatching {
         if (transport != TransportType.QUIC) {
             throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
         }
@@ -312,6 +315,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         )
         val snapshot = response.requireSupportedSnapshot()
         snapshot.also { latestDesktopSnapshot = it }
+        // Keep the host's correlation echo alongside the snapshot so callers
+        // can match an acknowledgment to the submission that caused it.
+        DesktopCompanionActionResult(snapshot = snapshot, operationId = response.operationId)
     }.onFailure { error ->
         if (error is CancellationException) throw error
     }

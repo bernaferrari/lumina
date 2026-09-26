@@ -85,13 +85,16 @@ internal fun CompanionRemotePad(
     val latestInvoke by rememberUpdatedState(invoke)
     CompanionStreamKeyboard(
         visible = streamKeyboardVisibility(showKeyboard, keyboardGate),
+        draft = "",
+        onDraftChange = {},
         onDismiss = { showKeyboard = false },
         onInput = { sunshineController?.sendInput(it) },
-        onPaste = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) {
+        onSubmitText = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) {
             { text -> latestInvoke(DesktopCompanionAction("paste_text", text)) }
         } else {
             null
         },
+        targetLabel = streamKeyboardTargetLabel(null, null, null),
     )
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspaces = snapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }

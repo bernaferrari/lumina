@@ -125,16 +125,65 @@ enum class DesktopCompanionActionOutcome {
     FAILED,
 }
 
+/**
+ * Wire contract: the text one companion text action (`paste_text`) may carry.
+ * Mirrors the host constant and is kept safely under the 4096-byte request
+ * envelope so the JSON wrapper always fits. Clients pre-validate against it;
+ * the host enforces it with a [DesktopCompanionLimitError].
+ */
+const val COMPANION_MAX_TEXT_BYTES: Int = 3500
+
+/** Which bounded companion wire limit a request exceeded. */
+@Serializable
+enum class DesktopCompanionWireLimit {
+    /** The serialized request envelope (JSON bytes). */
+    @SerialName("request")
+    REQUEST,
+
+    /** The text payload of a text action. */
+    @SerialName("text")
+    TEXT,
+}
+
+/** Typed limit rejection: which limit was hit and its actual value. */
+@Serializable
+data class DesktopCompanionLimitError(val limit: DesktopCompanionWireLimit, @SerialName("max_bytes") val maxBytes: Int)
+
+/** Raised when the host rejected a companion request for exceeding a wire limit. */
+class DesktopCompanionLimitException(val limit: DesktopCompanionWireLimit, val maxBytes: Int, message: String) : Exception(message)
+
 @Serializable
 internal data class CompanionWireResponse(
     @SerialName("request_id") val requestId: String,
     val snapshot: DesktopCompanionSnapshot? = null,
     val error: String? = null,
     val outcome: DesktopCompanionActionOutcome? = null,
+    /** Echo of the request's action id, when the host correlates acknowledgments. */
+    @SerialName("operation_id") val operationId: String? = null,
+    @SerialName("limit_error") val limitError: DesktopCompanionLimitError? = null,
 )
+
+/**
+ * A companion action's correlated result: the new snapshot plus the host's
+ * echo of the request's operation id, so an acknowledgment can be matched to
+ * the exact submission that caused it.
+ */
+data class DesktopCompanionActionResult(val snapshot: DesktopCompanionSnapshot, val operationId: String? = null)
 
 /** Reject host responses that would otherwise look like a successful snapshot. */
 internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionSnapshot {
+    limitError?.let { limit ->
+        throw DesktopCompanionLimitException(
+            limit = limit.limit,
+            maxBytes = limit.maxBytes,
+            message = when (limit.limit) {
+                DesktopCompanionWireLimit.REQUEST ->
+                    "The request is too large for the computer (limit ${limit.maxBytes} bytes)."
+                DesktopCompanionWireLimit.TEXT ->
+                    "Text is too long for the computer (limit ${limit.maxBytes} bytes)."
+            },
+        )
+    }
     error?.let { throw FailedProtocolOperation(it) }
     when (outcome) {
         DesktopCompanionActionOutcome.REJECTED ->

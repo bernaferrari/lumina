@@ -4,7 +4,9 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class CompanionSnapshotWireTest {
     @Test fun readsHostSnakeCasePreviewAndAddress() {
@@ -49,6 +51,57 @@ class CompanionSnapshotWireTest {
 
         val encoded = Json.encodeToString(CompanionWireResponse.serializer(), accepted)
         assert(encoded.contains("\"outcome\":\"accepted\""))
+    }
+
+    @Test fun notificationsAvailabilitySurvivesTheWireInBothDirections() {
+        // Absent stays true (legacy hosts), and an explicit false decodes as false —
+        // provider-unavailable must not collapse to the legacy-omitted form.
+        val legacy = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false}""",
+        )
+        assertTrue(legacy.notificationsAvailable)
+
+        val unavailable = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false,"notifications_available":false}""",
+        )
+        assertFalse(unavailable.notificationsAvailable)
+
+        val encoded = Json.encodeToString(DesktopCompanionSnapshot.serializer(), unavailable)
+        assertTrue(encoded.contains("\"notifications_available\":false"), encoded)
+    }
+
+    @Test fun typedLimitErrorsDecodeAndCarryTheActualLimit() {
+        val response = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"text-1","error":"text exceeds the 3500-byte companion limit",
+               "outcome":"rejected","operation_id":"text-op-7",
+               "limit_error":{"limit":"text","max_bytes":3500}}""",
+        )
+        assertEquals("text-op-7", response.operationId)
+        assertEquals(DesktopCompanionWireLimit.TEXT, response.limitError?.limit)
+        assertEquals(3500, response.limitError?.maxBytes)
+
+        val envelope = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"oversized","limit_error":{"limit":"request","max_bytes":4096}}""",
+        )
+        assertEquals(DesktopCompanionWireLimit.REQUEST, envelope.limitError?.limit)
+        assertEquals(4096, envelope.limitError?.maxBytes)
+    }
+
+    @Test fun limitRejectionsSurfaceAsTypedExceptionsInsteadOfGenericFailures() {
+        val response = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"text-1","outcome":"rejected",
+               "limit_error":{"limit":"text","max_bytes":3500}}""",
+        )
+        val error = assertFailsWith<DesktopCompanionLimitException> { response.requireSupportedSnapshot() }
+        assertEquals(DesktopCompanionWireLimit.TEXT, error.limit)
+        assertEquals(3500, error.maxBytes)
+        assertTrue(error.message!!.contains("3500"), "The message must carry the limit value")
+
+        // A legacy error response without the typed field keeps its old shape.
+        val legacy = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"old","error":"companion rejected"}""",
+        )
+        assertFailsWith<FailedProtocolOperation> { legacy.requireSupportedSnapshot() }
     }
 
     @Test fun hostRejectionAndFailureNeverLookLikeSuccessfulActions() {

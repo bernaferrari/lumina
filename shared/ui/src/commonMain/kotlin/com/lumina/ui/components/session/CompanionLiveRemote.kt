@@ -155,6 +155,13 @@ internal fun CompanionLiveRemote(
     sessionInputAvailable: Boolean = false,
     /** Literal input delivery over the session connection; the UI picks this route when the stream is not live. */
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
+    /** Session-owned submitted-text records (N03), keyed by composer target. */
+    textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
+    onSubmitText: (target: String, text: String) -> Unit = { _, _ -> },
+    onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
+    onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
+    /** True while the session accepts companion text submissions (route liveness). */
+    textSubmitAvailable: Boolean = true,
     paired: Boolean,
     pairing: Boolean,
     pairingPin: String?,
@@ -501,6 +508,7 @@ internal fun CompanionLiveRemote(
             }
         }
         val keyboardPanel: @Composable () -> Unit = {
+            val focused = snapshot.windows.firstOrNull { it.focused }
             CompanionStreamKeyboard(
                 visible = streamKeyboardVisibility(keyboard, keyboardGate),
                 draft = keyboardDraft,
@@ -508,13 +516,21 @@ internal fun CompanionLiveRemote(
                     if (keyboardDrafts.size >= 32 && keyboardTarget !in keyboardDrafts) keyboardDrafts.remove(keyboardDrafts.keys.first())
                     keyboardDrafts[keyboardTarget] = it
                 },
-                onPaste = if (keyboardGate.enabled &&
-                    "paste_text" in snapshot.capabilities
-                ) {
-                    { text -> invoke(DesktopCompanionAction("paste_text", text)) }
-                } else {
-                    null
+                // Delivery bookkeeping is session-owned (N03): the correlated
+                // companion result or the literal route's sent-quiet record
+                // drives Retry/Send again/Edit, keyed by operation id.
+                pending = textSubmissions[keyboardTarget].orEmpty(),
+                onSubmitText = keyboardGate.enabled.takeIf { _ ->
+                    "paste_text" in snapshot.capabilities && textSubmitAvailable
+                }?.let { _ -> { text -> onSubmitText(keyboardTarget, text) } },
+                onRetryText = { opId -> onRetryText(keyboardTarget, opId) },
+                onEditText = { record ->
+                    // Edit pulls the record's text back into THIS target's draft
+                    // slot; a different target's draft is never clobbered.
+                    keyboardDrafts[keyboardTarget] = record.text
+                    onDismissText(keyboardTarget, record.opId)
                 },
+                targetLabel = streamKeyboardTargetLabel(focused?.title, focused?.app, host),
                 onDismiss = { keyboard = false },
                 onInput = { sendLiteral(listOf(it)) },
                 onChord = { sendLiteral(it) },

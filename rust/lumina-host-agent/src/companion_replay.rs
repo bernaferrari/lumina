@@ -197,6 +197,8 @@ mod tests {
             snapshot: None,
             error: None,
             outcome: Some(CompanionActionOutcome::Accepted),
+            operation_id: None,
+            limit_error: None,
         }
     }
 

@@ -183,6 +183,8 @@ internal fun CompanionNotifications(
     available: Boolean,
     bannersEnabled: Boolean,
     onBannersEnabledChange: (Boolean) -> Unit,
+    contentEnabled: Boolean = false,
+    onContentEnabledChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (notifications == null) return
@@ -203,6 +205,8 @@ internal fun CompanionNotifications(
                 available = available,
                 bannersEnabled = bannersEnabled,
                 onBannersEnabledChange = onBannersEnabledChange,
+                contentEnabled = contentEnabled,
+                onContentEnabledChange = onContentEnabledChange,
             )
         }
     }
@@ -249,6 +253,8 @@ private fun CompanionNotificationInbox(
     available: Boolean,
     bannersEnabled: Boolean,
     onBannersEnabledChange: (Boolean) -> Unit,
+    contentEnabled: Boolean,
+    onContentEnabledChange: (Boolean) -> Unit,
 ) {
     Surface(
         Modifier.width(320.dp),
@@ -264,11 +270,20 @@ private fun CompanionNotificationInbox(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Content consent off is its own state (N06), never "no notifications":
+                // the count stays on the indicator; what the host says is not shown.
+                notifications.isEmpty() && !contentEnabled -> Text(
+                    "Notification content is off for this computer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 notifications.isEmpty() -> Text(
                     "No notifications",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Bodies were already stripped at the state boundary (N06); what
+                // renders here is app names and placeholders, never content.
                 else -> Column(
                     Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -281,11 +296,14 @@ private fun CompanionNotificationInbox(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "Banner popups",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Text("Notification content", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Switch(checked = contentEnabled, onCheckedChange = onContentEnabledChange)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Banner popups", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 Switch(checked = bannersEnabled, onCheckedChange = onBannersEnabledChange)
             }
         }

@@ -29,7 +29,8 @@ sealed interface SunshineProbeError {
     data class InvalidResponse(val message: String) : SunshineProbeError
 }
 
-internal const val DEFAULT_SUNSHINE_PORT = 47989
+/** Sunshine's standard base port; HTTPS, RTSP, video, control and audio derive from it at fixed offsets. */
+const val DEFAULT_SUNSHINE_PORT = 47989
 
 internal fun isSafeSunshineHost(value: String): Boolean {
     val host = value.trim()

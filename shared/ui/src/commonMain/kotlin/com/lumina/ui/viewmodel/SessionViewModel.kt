@@ -32,6 +32,7 @@ import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
@@ -51,6 +52,7 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
+import com.lumina.ui.components.session.streamTextSubmission
 import com.lumina.ui.platform.isSessionRecordingExportSupported
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.AutoReconnectDecision
@@ -68,10 +70,18 @@ import com.lumina.ui.viewmodel.session.SessionLifecyclePolicy
 import com.lumina.ui.viewmodel.session.SessionLiteralInputMapper
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
+import com.lumina.ui.viewmodel.session.SessionTextRoute
+import com.lumina.ui.viewmodel.session.SessionTextSubmission
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
+import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
 import com.lumina.ui.viewmodel.session.companionActionFeedback
+import com.lumina.ui.viewmodel.session.companionTextLimitReason
+import com.lumina.ui.viewmodel.session.dismissTextSubmission
+import com.lumina.ui.viewmodel.session.failTextSubmission
+import com.lumina.ui.viewmodel.session.recordTextSubmission
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
 import com.lumina.ui.viewmodel.session.validUndo
@@ -219,10 +229,21 @@ class SessionViewModel(
             configRepository.observeConfig().collectLatest { config ->
                 intent {
                     reduce {
+                        // Content consent (N06) is per-computer: re-derive it for the
+                        // current host, and clear bodies already in state the moment
+                        // consent goes away — the config flip and the session's own
+                        // toggle both land here.
+                        val contentEnabled = config.viewer.notificationContentHosts.contains(state.hostId)
                         state.copy(
                             smoothScaling = config.viewer.smoothScaling,
                             companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty(),
                             companionDeckLayout = config.viewer.companionDeckLayout(state.hostId),
+                            notificationContentEnabled = contentEnabled,
+                            companionSnapshot = if (contentEnabled) {
+                                state.companionSnapshot
+                            } else {
+                                state.companionSnapshot?.withoutNotificationContent()
+                            },
                         )
                     }
                 }
@@ -548,16 +569,17 @@ class SessionViewModel(
                 trackpadCursorX = 0.5f,
                 trackpadCursorY = 0.5f,
                 smoothScaling = viewerConfig.smoothScaling,
+                notificationContentEnabled = viewerConfig.notificationContentHosts.contains(hostId),
                 companionMode = companionSession,
                 companionDeckVisible = companionSession,
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
                 companionDeckLayout = viewerConfig.companionDeckLayout(hostId),
                 companionSnapshot = null,
+                companionTextSubmissions = emptyMap(),
                 companionFeedback = null,
                 companionPreviewLoading = false,
                 companionPreview = null,
                 companionPreviewError = null,
-                companionLoading = companionSession,
                 companionErrorMessage = null,
                 sunshineServerInfo = null,
                 sunshineIdentityAvailable = false,
@@ -1682,7 +1704,16 @@ class SessionViewModel(
                 val result = activeEngine.fetchDesktopCompanion()
                 if (!isCurrent()) return@refresh
                 result.onSuccess { snapshot ->
-                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionSnapshot = snapshot.withNotificationContentConsent(state.notificationContentEnabled),
+                                companionErrorMessage = null,
+                            )
+                        } else {
+                            state
+                        }
+                    }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     val message = error.message ?: "Desktop companion is unavailable."
@@ -1780,7 +1811,7 @@ class SessionViewModel(
                     reduce {
                         if (isCurrent()) {
                             state.copy(
-                                companionSnapshot = snapshot,
+                                companionSnapshot = snapshot.withNotificationContentConsent(state.notificationContentEnabled),
                                 companionErrorMessage = null,
                                 companionFeedback = if (sequence ==
                                     companionActionSequence
@@ -1819,6 +1850,166 @@ class SessionViewModel(
         }
     }
 
+    private var companionTextSequence = 0L
+
+    /**
+     * Submit composed remote text through the session-owned pending bookkeeping
+     * (N03): the record is created before the send and transitions on the
+     * correlated result. The companion route (`paste_text`) is acknowledged by
+     * the host's operation-id echo; the literal route has no application-level
+     * acknowledgment and stays sent-quiet — never shown as a failure.
+     */
+    fun submitSessionText(target: String, text: String) = intent {
+        if (target.isBlank() || text.isEmpty() || !state.permissions.allowsInput()) return@intent
+        if (companionTextRouteAvailable()) {
+            submitCompanionSessionText(target, text)
+        } else {
+            submitLiteralSessionText(target, text)
+        }
+    }
+
+    /** Retry/Send-again re-submits the recorded text with a NEW operation id. */
+    fun retrySessionText(target: String, opId: String) = intent {
+        val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId } ?: return@intent
+        if (!state.permissions.allowsInput()) return@intent
+        reduce { state.copy(companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId)) }
+        if (record.route == SessionTextRoute.COMPANION && companionTextRouteAvailable()) {
+            submitCompanionSessionText(target, record.text)
+        } else if (record.route == SessionTextRoute.LITERAL) {
+            submitLiteralSessionText(target, record.text)
+        } else {
+            // A companion record whose route went away (stream of capabilities
+            // changed) still retries honestly over the literal path.
+            submitLiteralSessionText(target, record.text)
+        }
+    }
+
+    /** Removes one submission record — Edit pulls its text back into the draft first. */
+    fun dismissSessionText(target: String, opId: String) = intent {
+        reduce { state.copy(companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId)) }
+    }
+
+    private fun companionTextRouteAvailable(): Boolean {
+        val current = container.stateFlow.value
+        return current.connectionStatus == ConnectionStatus.CONNECTED &&
+            !current.watchOnlyMode &&
+            current.companionErrorMessage == null &&
+            current.companionSnapshot?.supported == true &&
+            "paste_text" in (current.companionSnapshot?.capabilities ?: emptyList())
+    }
+
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.submitCompanionSessionText(
+        target: String,
+        text: String,
+    ) {
+        val activeEngine = engine ?: run {
+            recordTextFailure(target, text, SessionTextRoute.COMPANION, "The session is not connected.")
+            return
+        }
+        fun isCurrent() = engine === activeEngine && state.connectionStatus == ConnectionStatus.CONNECTED
+        // Client-side pre-validation aligned with the shared wire limit: the
+        // submission is recorded as failed with the limit in the message and
+        // nothing is sent.
+        companionTextLimitReason(text)?.let { reason ->
+            recordTextFailure(target, text, SessionTextRoute.COMPANION, reason)
+            return
+        }
+        val opId = "text-${++companionTextSequence}"
+        reduce {
+            state.copy(
+                companionTextSubmissions = recordTextSubmission(
+                    state.companionTextSubmissions,
+                    target,
+                    SessionTextSubmission(opId, text, SessionTextRoute.COMPANION, SessionTextDeliveryState.SentUnacknowledged),
+                ),
+            )
+        }
+        companionRequests.action {
+            if (!isCurrent()) return@action
+            val result = activeEngine.invokeDesktopActionCorrelated(
+                DesktopCompanionAction("paste_text", text).copy(actionId = opId),
+            )
+            if (!isCurrent()) return@action
+            result
+                .onSuccess { correlated ->
+                    // Op-id matching: an acknowledgment clears exactly the record
+                    // it echoes; a late ack for one submission never clears another.
+                    if (correlated.operationId == null || correlated.operationId == opId) {
+                        reduce {
+                            state.copy(
+                                companionSnapshot = correlated.snapshot.withNotificationContentConsent(state.notificationContentEnabled),
+                                companionTextSubmissions = acknowledgeTextSubmission(state.companionTextSubmissions, target, opId),
+                            )
+                        }
+                    }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce {
+                        state.copy(
+                            companionTextSubmissions = failTextSubmission(
+                                state.companionTextSubmissions,
+                                target,
+                                opId,
+                                error.message ?: "The text could not be delivered.",
+                            ),
+                        )
+                    }
+                }
+        }
+    }
+
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.submitLiteralSessionText(
+        target: String,
+        text: String,
+    ) {
+        val events = streamTextSubmission(text)
+        if (events.isEmpty()) {
+            return
+        }
+        val opId = "text-${++companionTextSequence}"
+        reduce {
+            state.copy(
+                companionTextSubmissions = recordTextSubmission(
+                    state.companionTextSubmissions,
+                    target,
+                    SessionTextSubmission(opId, text, SessionTextRoute.LITERAL, SessionTextDeliveryState.SentUnacknowledged),
+                ),
+            )
+        }
+        // Fire-and-forget transport: no application-level ack exists, so the
+        // record stays sent-quiet; only a transport failure marks it failed.
+        dispatchLiteralInput(events)?.let { error ->
+            reduce {
+                state.copy(
+                    companionTextSubmissions = failTextSubmission(
+                        state.companionTextSubmissions,
+                        target,
+                        opId,
+                        error.message ?: "The text could not be delivered.",
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.recordTextFailure(
+        target: String,
+        text: String,
+        route: SessionTextRoute,
+        reason: String,
+    ) {
+        val opId = "text-${++companionTextSequence}"
+        reduce {
+            state.copy(
+                companionTextSubmissions = recordTextSubmission(
+                    state.companionTextSubmissions,
+                    target,
+                    SessionTextSubmission(opId, text, route, SessionTextDeliveryState.Failed(reason)),
+                ),
+            )
+        }
+    }
+
     private var companionPreviewSequence = 0L
 
     fun requestCompanionPreview() = intent {
@@ -1852,7 +2043,7 @@ class SessionViewModel(
                     reduce {
                         if (isCurrent()) {
                             state.copy(
-                                companionSnapshot = snapshot,
+                                companionSnapshot = snapshot.withNotificationContentConsent(state.notificationContentEnabled),
                                 companionPreview = preview.takeIf { sameWindow },
                                 companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
                             )
@@ -1902,17 +2093,7 @@ class SessionViewModel(
         ) {
             return@intent
         }
-        if (sunshineStreamController.state.value.phase == SunshineStreamPhase.STREAMING) {
-            sunshineStreamController.sendInputs(events)
-            return@intent
-        }
-        val activeEngine = engine ?: return@intent
-        var failure: Throwable? = null
-        literalInputMapper.applyAll(events).forEach { event ->
-            activeEngine.sendInputEvent(event)
-                .onFailure { error -> if (failure == null) failure = error }
-        }
-        failure?.let { error ->
+        dispatchLiteralInput(events)?.let { error ->
             postSideEffect(
                 SessionSideEffect.ShowToast(
                     "Input couldn’t reach the computer: ${error.message ?: "the session connection is unavailable"}",
@@ -1921,11 +2102,57 @@ class SessionViewModel(
         }
     }
 
-    /** Consent for host-notification banner popups; the quiet indicator and inbox stay either way (RVW-W). */
+    /** One literal dispatch for every caller; returns the first failure, if any. */
+    private suspend fun dispatchLiteralInput(events: List<SunshineInputEvent>): Throwable? {
+        if (sunshineStreamController.state.value.phase == SunshineStreamPhase.STREAMING) {
+            sunshineStreamController.sendInputs(events)
+            return null
+        }
+        val activeEngine = engine ?: return null
+        var failure: Throwable? = null
+        literalInputMapper.applyAll(events).forEach { event ->
+            activeEngine.sendInputEvent(event)
+                .onFailure { error -> if (failure == null) failure = error }
+        }
+        return failure
+    }
+
+    /**
+     * Consent for host-notification banner popups; the quiet indicator and inbox stay either way (RVW-W).
+     */
     fun setNotificationBanners(enabled: Boolean) = intent {
         try {
             configRepository.updateConfig { config ->
                 config.copy(app = config.app.copy(notificationBanners = enabled))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the notification setting. Try again."))
+        }
+    }
+
+    /**
+     * Per-computer consent for reading host-notification CONTENT (N06): bodies
+     * are stripped client-side unless the user opted in for this computer.
+     * The count and provider availability stay either way.
+     */
+    fun setNotificationContent(enabled: Boolean) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                val hosts = config.viewer.notificationContentHosts.toMutableSet()
+                if (enabled) hosts += hostId else hosts -= hostId
+                config.copy(viewer = config.viewer.copy(notificationContentHosts = hosts))
+            }
+            // The toggle takes effect at once: bodies already received leave the
+            // state here rather than waiting for the config collector's pass.
+            reduce {
+                state.copy(
+                    notificationContentEnabled = enabled,
+                    companionSnapshot = state.companionSnapshot?.withNotificationContentConsent(enabled),
+                )
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1948,9 +2175,11 @@ class SessionViewModel(
     ) {
         companionSession = true
         val name = knownName ?: sunshineOrchestrator.probeHost(address).getOrNull()?.name?.takeIf { it.isNotBlank() } ?: address
+        val sunshineHostIdValue = sunshineHostId(address)
+        val contentConsent = configRepository.getConfig().viewer.notificationContentHosts.contains(sunshineHostIdValue)
         reduce {
             state.copy(
-                hostId = sunshineHostId(address),
+                hostId = sunshineHostIdValue,
                 hostDisplayName = name,
                 companionMode = true,
                 companionDeckVisible = true,
@@ -1959,6 +2188,7 @@ class SessionViewModel(
                 companionSnapshot = com.lumina.engine.protocol.DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true),
                 resolvedEndpoint = address,
                 connectionPath = null,
+                notificationContentEnabled = contentConsent,
                 connectionStatus = ConnectionStatus.CONNECTED,
             )
         }
@@ -2233,6 +2463,24 @@ internal fun plainSunshineCandidate(hostId: String): String? {
         else -> null
     }
 }
+
+/**
+ * The N06 consent gate, applied where companion snapshots cross into UI state:
+ * without per-computer consent, every notification's summary and body are
+ * replaced with empty strings BEFORE any reducer-surfaced UI can see them.
+ * Ids and app names stay (so the indicator's count and the inbox's app rows
+ * keep working), and a snapshot with nothing to strip is returned as-is.
+ */
+internal fun DesktopCompanionSnapshot.withoutNotificationContent(): DesktopCompanionSnapshot =
+    if (notifications.none { it.summary.isNotBlank() || it.body.isNotBlank() }) {
+        this
+    } else {
+        copy(notifications = notifications.map { it.copy(summary = "", body = "") })
+    }
+
+/** [withoutNotificationContent] unless consent was given; the snapshot boundary every reduce applies. */
+internal fun DesktopCompanionSnapshot.withNotificationContentConsent(contentEnabled: Boolean): DesktopCompanionSnapshot =
+    if (contentEnabled) this else withoutNotificationContent()
 
 /**
  * Video starts ON only for a genuinely new session — a different host, or the

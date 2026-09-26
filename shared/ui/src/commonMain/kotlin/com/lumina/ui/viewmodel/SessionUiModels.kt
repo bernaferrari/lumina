@@ -105,12 +105,20 @@ data class SessionUiState(
     val companionFavorites: List<com.lumina.domain.model.CompanionFavorite> = emptyList(),
     val companionDeckLayout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
     val companionSnapshot: DesktopCompanionSnapshot? = null,
+    /**
+     * Session-owned submitted-text bookkeeping (N03), keyed by composer target:
+     * every submission awaits proof of delivery, so the keyboard survives
+     * close/reopen and a second submission never replaces the first pending.
+     */
+    val companionTextSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
     val companionLoading: Boolean = false,
     val companionPreviewLoading: Boolean = false,
     val companionPreview: com.lumina.engine.protocol.DesktopCompanionPreview? = null,
     val companionPreviewError: String? = null,
     val companionFeedback: com.lumina.ui.viewmodel.session.CompanionActionFeedback? = null,
     val companionErrorMessage: String? = null,
+    /** Per-computer consent for reading host-notification content (N06): false strips bodies from every snapshot entering state. */
+    val notificationContentEnabled: Boolean = false,
     val sunshineServerInfo: SunshineServerInfo? = null,
     val sunshineIdentityAvailable: Boolean = false,
     val sunshinePairing: Boolean = false,

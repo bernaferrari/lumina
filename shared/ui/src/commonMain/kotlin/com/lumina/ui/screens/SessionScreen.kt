@@ -55,8 +55,8 @@ import com.lumina.ui.components.session.SessionQueueIndicator
 import com.lumina.ui.components.session.SessionTopOverlay
 import com.lumina.ui.components.session.SessionTunnelSheet
 import com.lumina.ui.components.session.SessionVideoRegion
-import com.lumina.ui.components.session.companionTheme
 import com.lumina.ui.components.session.resolveHostTheme
+import com.lumina.ui.components.session.resolveSessionAppearance
 import com.lumina.ui.components.session.sessionControlUnavailableReason
 import com.lumina.ui.components.session.sessionDiagnosticReportFor
 import com.lumina.ui.platform.CompanionSystemBars
@@ -303,12 +303,14 @@ fun SessionScreen(
 
     // One theme authority (RVW-U): the preference resolves once and every surface
     // consumes the result — system bars, host-themed chrome, and the control deck.
+    // The deck's appearance (N10) additionally falls back to the viewer's own
+    // MaterialTheme scheme when there is no host theme to match, never a fixed palette.
     val resolvedHostTheme = resolveHostTheme(state.companionSnapshot?.theme, config.app.matchHostTheme)
-    val companionBackground = companionTheme(resolvedHostTheme).background
+    val sessionColorScheme = resolveSessionAppearance(state.companionSnapshot?.theme, config.app.matchHostTheme, MaterialTheme.colorScheme)
     if (state.companionMode) {
         CompanionSystemBars(
-            background = companionBackground,
-            darkIcons = companionBackground.luminance() > 0.5f,
+            background = sessionColorScheme.background,
+            darkIcons = sessionColorScheme.background.luminance() > 0.5f,
         )
     }
 
@@ -344,7 +346,7 @@ fun SessionScreen(
         LuminaAmbientBackground {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = if (state.companionMode) companionBackground else MaterialTheme.colorScheme.background,
+                containerColor = if (state.companionMode) sessionColorScheme.background else MaterialTheme.colorScheme.background,
             ) { padding ->
                 HotCornerOverlay(
                     enabled = config.features.hotCorners,
@@ -399,8 +401,9 @@ fun SessionScreen(
                             snapshot = state.companionSnapshot,
                             loading = state.companionLoading,
                             errorMessage = state.companionErrorMessage,
-                            hostTheme = resolvedHostTheme,
+                            sessionColorScheme = sessionColorScheme,
                             watchOnly = state.watchOnlyMode,
+                            hostId = state.hostId,
                             onRefresh = { viewModel.refreshDesktopCompanion() },
                             onReconnect = { viewModel.retryConnect() },
                             onDisconnect = { viewModel.disconnect() },
@@ -419,6 +422,10 @@ fun SessionScreen(
                             sunshineError = state.sunshineErrorMessage,
                             sessionInputAvailable = sessionInputAvailable,
                             onSessionInput = { viewModel.sendLiteralInput(it) },
+                            textSubmissions = state.companionTextSubmissions,
+                            onSubmitText = { target, text -> viewModel.submitSessionText(target, text) },
+                            onRetryText = { target, opId -> viewModel.retrySessionText(target, opId) },
+                            onDismissText = { target, opId -> viewModel.dismissSessionText(target, opId) },
                             onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
                             onProbeSunshine = { viewModel.probeSunshine() },
                             onBeginSunshinePairing = { viewModel.beginSunshinePairing() },
@@ -445,6 +452,8 @@ fun SessionScreen(
                             unlockLab = config.features.unlockLab,
                             notificationBanners = config.app.notificationBanners,
                             onNotificationBannersChange = { enabled -> viewModel.setNotificationBanners(enabled) },
+                            notificationContent = state.notificationContentEnabled,
+                            onNotificationContentChange = { enabled -> viewModel.setNotificationContent(enabled) },
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
                             modifier =

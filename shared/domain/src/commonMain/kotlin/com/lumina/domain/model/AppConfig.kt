@@ -52,6 +52,8 @@ data class ViewerSettings(
     val companionFavorites: Map<String, List<CompanionFavorite>> = emptyMap(),
     /** Validated companion deck layout ids, scoped to the paired computer identity. */
     val companionDeckLayouts: Map<String, String> = emptyMap(),
+    /** Per-computer opt-in to read host-notification CONTENT (N06); count and availability stay either way. */
+    val notificationContentHosts: Set<String> = emptySet(),
     val hostAddress: String = "127.0.0.1:4433",
     val hostCertPath: String = "config/host-cert.der",
     /** Last selected phone/tablet viewport preset id for session viewer. */

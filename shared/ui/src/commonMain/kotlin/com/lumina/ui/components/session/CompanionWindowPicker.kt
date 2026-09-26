@@ -22,13 +22,10 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal class WindowPickerState {
-    var feedback by mutableStateOf<String?>(null)
-    var pendingAddress by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
     var order by mutableStateOf(emptyList<String>())
     val list = LazyListState()
@@ -43,12 +40,12 @@ internal fun CompanionWindowPicker(
     onClose: () -> Unit,
     onFocused: () -> Unit = {},
     onArrange: () -> Unit = {},
-    onSelectionPending: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     state: WindowPickerState = remember(snapshot.generation) {
         WindowPickerState()
     },
+    selection: SessionSelectionCoordinator = rememberSessionSelection(),
 ) {
     val fineWaiting = stringResource(Res.string.fine_waiting)
     val fineWindowGone = stringResource(Res.string.fine_window_gone)
@@ -68,13 +65,11 @@ internal fun CompanionWindowPicker(
     val groups = windowPickerGroups(snapshot, currentOrder, query)
     val candidates = groups.flatMap { it.windows }
     var highlighted by remember(snapshot.generation) { mutableStateOf<String?>(null) }
-    var pending by state::pendingAddress
-    var feedback by state::feedback
+    val pending = selection.requested
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestEnabled by rememberUpdatedState(enabled)
     val latestInvoke by rememberUpdatedState(invoke)
     val latestFocused by rememberUpdatedState(onFocused)
-    val latestPending by rememberUpdatedState(onSelectionPending)
     val list = state.list
     val scope = rememberCoroutineScope()
     fun select(address: String) {
@@ -84,36 +79,22 @@ internal fun CompanionWindowPicker(
             latestFocused()
             return
         }
-        pending = address
-        latestPending(true)
-        feedback = fineWaiting
+        selection.request(address)
         latestInvoke(action)
     }
-    LaunchedEffect(snapshot, enabled) {
-        val address = pending ?: return@LaunchedEffect
-        when {
-            snapshot.windows.none { it.address == address } -> {
-                pending = null
-                feedback = fineWindowGone
-            }
-            !enabled -> {
-                pending = null
-                feedback = fineControlsUnavailable
-            }
-            snapshot.windows.any { it.address == address && it.focused } -> {
-                pending = null
-                feedback = null
-                latestFocused()
-            }
+    // The coordinator owns the observers (N11): a confirmed focus closes the
+    // picker, and the verdict text renders from its state, never a local timer.
+    LaunchedEffect(snapshot, enabled) { selection.observe(snapshot, enabled) }
+    LaunchedEffect(selection.accepted) { if (selection.accepted != null) latestFocused() }
+    val feedback = when {
+        selection.requested != null -> fineWaiting
+        selection.failure != null -> when (selection.failure) {
+            SessionSelectionFailure.WindowGone -> fineWindowGone
+            SessionSelectionFailure.Unavailable -> fineControlsUnavailable
+            SessionSelectionFailure.Unconfirmed -> fineUnconfirmed
+            else -> null
         }
-    }
-    LaunchedEffect(pending) {
-        latestPending(pending != null)
-        if (pending != null) {
-            delay(5_000)
-            pending = null
-            feedback = fineUnconfirmed
-        }
+        else -> null
     }
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

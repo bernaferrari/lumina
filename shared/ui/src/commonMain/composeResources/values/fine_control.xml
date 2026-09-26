@@ -24,4 +24,7 @@
     <string name="fine_text_pending">Sent — delivery not confirmed.</string>
     <string name="fine_retry_send">Retry</string>
     <string name="fine_edit_pending">Edit</string>
+    <string name="fine_text_failed">Couldn’t send text.</string>
+    <string name="fine_send_again">Send again</string>
+    <string name="fine_send_again_hint">It may already be delivered; sending again could type it twice.</string>
 </resources>
