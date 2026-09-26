@@ -19,6 +19,13 @@ internal fun clientDisplayTarget(widthPx: Int, heightPx: Int, density: Float): S
 /** The display target for the device the deck is showing on, or null before it's measured. */
 internal val LocalClientDisplayTarget = staticCompositionLocalOf<String?> { null }
 
+/**
+ * Whether the experimental virtual-output actions are offered. Config-file flag
+ * (`features.virtualDisplayLab`), default off: the entry points are hidden while
+ * the host-side plumbing stays (RVW-H).
+ */
+internal val LocalVirtualDisplayLab = staticCompositionLocalOf { false }
+
 internal fun virtualDisplayAction(target: String) = DesktopCompanionAction("virtual_display", target)
 
 internal fun virtualDisplayOffAction() = DesktopCompanionAction("virtual_display_off")

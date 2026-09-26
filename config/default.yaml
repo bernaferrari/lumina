@@ -4,6 +4,9 @@ app:
   theme: system
   toolbarLayout: default
   hostLiveNotification: true
+  # Consent for host-notification banner popups during a session. Off by default;
+  # the quiet notification indicator and its inbox are always available (see AppSettings).
+  notificationBanners: false
 
 streaming:
   targetFps: 60
@@ -63,6 +66,16 @@ features:
   aiAssist: false
   printing: false
   usbPassthrough: false
+  # Experimental, config-file only (no Settings UI yet); default off:
+  #   virtualDisplayLab — the "screen for this device" actions: "Make a screen for
+  #     this device", "Open on this device", "Back to the computer's screen"
+  #     (the LUMINA-1 headless output). The host-side plumbing stays; only the
+  #     entry points are hidden.
+  #   unlockLab — the lock-screen password box that types the password into
+  #     hyprlock over the stream. The locked indicator and the stream keyboard
+  #     stay available either way.
+  virtualDisplayLab: false
+  unlockLab: false
 
 plugins:
   enabled: []

@@ -171,7 +171,17 @@ class DeviceScreenTest {
         assertEquals(DesktopCompanionAction("app_mode", "0x1 1170x2532@3"), appModeAction(base, "0x1", "1170x2532@3"))
         val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
         assertEquals(DesktopCompanionAction("app_mode", "0x1"), appModeAction(withScreen, "0x1", "1170x2532@3"))
-        assertEquals("Back to the computer’s screen", companionPaletteEntries(withScreen).first().title)
-        assertEquals("Make a screen for this device", companionPaletteEntries(base, "1170x2532@3").first().title)
+        assertEquals("Back to the computer’s screen", companionPaletteEntries(withScreen, virtualDisplayLab = true).first().title)
+        assertEquals("Make a screen for this device", companionPaletteEntries(base, "1170x2532@3", virtualDisplayLab = true).first().title)
+    }
+
+    @Test fun virtualOutputEntriesAreHiddenUnlessTheLabFlagIsOn() {
+        val base = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
+        val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
+        // Default off: neither "make" nor "remove" the client screen is offered.
+        assertTrue(companionPaletteEntries(base, "1170x2532@3").none { it.key.startsWith("screen:") })
+        assertTrue(companionPaletteEntries(withScreen).none { it.key.startsWith("screen:") })
+        assertTrue(companionPaletteEntries(withScreen, virtualDisplayLab = true).any { it.key == "screen:off" })
+        assertTrue(companionPaletteEntries(base, "1170x2532@3", virtualDisplayLab = true).any { it.key == "screen:on" })
     }
 }

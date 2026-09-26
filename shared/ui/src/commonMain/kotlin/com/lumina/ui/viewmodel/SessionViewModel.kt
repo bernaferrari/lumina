@@ -1886,6 +1886,19 @@ class SessionViewModel(
 
     fun setSunshineVideoEnabled(enabled: Boolean) = sunshineOrchestrator.setSunshineVideoEnabled(enabled)
 
+    /** Consent for host-notification banner popups; the quiet indicator and inbox stay either way (RVW-W). */
+    fun setNotificationBanners(enabled: Boolean) = intent {
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(app = config.app.copy(notificationBanners = enabled))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the notification setting. Try again."))
+        }
+    }
+
     fun startSunshineStream() = sunshineOrchestrator.startSunshineStream()
 
     fun stopSunshineStream() = sunshineOrchestrator.stopSunshineStream()

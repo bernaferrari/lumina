@@ -7,10 +7,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -20,7 +22,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import com.lumina.ui.platform.reducedMotionRequested
+import com.lumina.ui.security.ObserveAppBackground
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -35,6 +39,9 @@ internal class PixelFieldInput {
     internal var lastActivity by mutableFloatStateOf(-10f)
     internal val ripples = mutableStateListOf<Pair<Offset, Float>>()
     internal var clock = 0f
+
+    /** Bumped on every observed pointer event; the frame loop sleeps at rest until it moves. */
+    internal var activityTick by mutableIntStateOf(0)
 }
 
 /**
@@ -50,10 +57,12 @@ internal fun Modifier.pixelFieldInput(input: PixelFieldInput): Modifier = pointe
                 PointerEventType.Move, PointerEventType.Enter -> {
                     input.hover = position
                     input.lastActivity = input.clock
+                    input.activityTick++
                 }
                 PointerEventType.Press -> {
                     input.hover = position
                     input.lastActivity = input.clock
+                    input.activityTick++
                     input.ripples.add(position to input.clock)
                     if (input.ripples.size > 6) input.ripples.removeAt(0)
                 }
@@ -67,9 +76,10 @@ internal fun Modifier.pixelFieldInput(input: PixelFieldInput): Modifier = pointe
 /**
  * A field of square pixels in the theme accent, after omarchy.org's background (drawn
  * natively; no website code or assets). Pixels gather at the edges and the bottom and
- * thin out behind the content in the middle. At rest it twinkles at about ten frames a
- * second; the pointer lights up nearby pixels and a click sends out a ripple, animating
- * at full frame rate only while that motion lasts.
+ * thin out behind the content in the middle. At rest the field is stationary — no idle
+ * animation loop runs; the pointer lights up nearby pixels and a click sends out a
+ * ripple, animating at full frame rate only while that motion lasts. It pauses entirely
+ * while the surface is backgrounded and renders a static image under reduced motion.
  */
 @Composable
 internal fun OmarchyPixelField(
@@ -79,17 +89,30 @@ internal fun OmarchyPixelField(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     var time by remember { mutableFloatStateOf(0f) }
-    if (animate) {
+    var backgrounded by remember { mutableStateOf(false) }
+    ObserveAppBackground(
+        onBackground = { backgrounded = true },
+        onForeground = { backgrounded = false },
+    )
+    val animating = animate && !backgrounded && !reducedMotionRequested()
+    if (animating) {
         LaunchedEffect(input) {
+            // Ripples born in a previous animated stretch are stale once the clock restarts.
+            input.ripples.clear()
             val start = withFrameMillis { it }
+            var seenTick = input.activityTick
             while (true) {
+                val idle = input.clock - input.lastActivity
+                if (input.ripples.isEmpty() && idle !in 0f..0.6f) {
+                    // Rest: request no frames; wake on the next pointer event.
+                    seenTick = snapshotFlow { input.activityTick }.first { it != seenTick }
+                    continue
+                }
                 withFrameMillis {
                     time = (it - start) / 1000f
                     input.clock = time
                 }
                 input.ripples.removeAll { time - it.second > RIPPLE_LIFETIME }
-                val busy = input.ripples.isNotEmpty() || time - input.lastActivity < 0.6f
-                if (!busy) delay(100)
             }
         }
     }
@@ -119,12 +142,14 @@ internal fun OmarchyPixelField(
                     val d = (Offset(x, y) - hover).getDistance()
                     if (d < glowRadius) boost += (1f - d / glowRadius).pow(2) * 0.55f
                 }
-                for ((origin, born) in input.ripples) {
-                    val age = time - born
-                    if (age < 0f) continue
-                    val d = (Offset(x, y) - origin).getDistance()
-                    val ring = (d - age * rippleSpeed) / rippleWidth
-                    boost += exp(-ring * ring) * (1f - age / RIPPLE_LIFETIME).coerceAtLeast(0f) * 0.7f
+                if (animating) {
+                    for ((origin, born) in input.ripples) {
+                        val age = time - born
+                        if (age < 0f) continue
+                        val d = (Offset(x, y) - origin).getDistance()
+                        val ring = (d - age * rippleSpeed) / rippleWidth
+                        boost += exp(-ring * ring) * (1f - age / RIPPLE_LIFETIME).coerceAtLeast(0f) * 0.7f
+                    }
                 }
                 if (noise >= density + boost * 0.7f) continue
 

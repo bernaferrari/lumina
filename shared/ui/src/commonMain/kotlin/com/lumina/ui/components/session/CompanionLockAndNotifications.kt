@@ -1,10 +1,13 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,11 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,11 +53,18 @@ import kotlinx.coroutines.delay
 
 /**
  * Shown while the host's lock screen is up: instead of a black or frozen picture, a clear
- * state and a password field. [onUnlock] types the password into the lock screen and
- * presses Enter; it is null when there is no live input to type through.
+ * state and — behind the experimental `unlockLab` config flag — a password field.
+ * [onUnlock] types the password into the lock screen and presses Enter; it is null when
+ * there is no live input to type through. Without the field, the honest locked state
+ * stays and the stream keyboard is the way to type the password (RVW-I).
  */
 @Composable
-internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?, modifier: Modifier = Modifier) {
+internal fun CompanionLockScreen(
+    hostName: String,
+    onUnlock: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+    allowPasswordEntry: Boolean = false,
+) {
     var password by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     LaunchedEffect(sent) {
@@ -60,8 +74,9 @@ internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?
         }
     }
     fun unlock() {
-        if (password.isEmpty() || onUnlock == null) return
-        onUnlock(password)
+        val handler = onUnlock ?: return
+        if (password.isEmpty() || !allowPasswordEntry) return
+        handler(password)
         password = ""
         sent = true
     }
@@ -78,30 +93,37 @@ internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?
         ) {
             Icon(OmarchyHomeIcons.Lock, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
             Text("$hostName is locked", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-            if (onUnlock == null) {
-                Text(
+            when {
+                onUnlock == null -> Text(
                     "Turn on screen viewing to unlock it from here.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-            } else {
-                ConnectionFormField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = "Password for $hostName",
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    onSubmit = ::unlock,
-                    autoFocus = true,
-                    supportingText = { FormFieldHint(if (sent) "Unlocking…" else "Typed into the lock screen, then Enter.") },
+                !allowPasswordEntry -> Text(
+                    "Type your password on the stream keyboard to unlock.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
-                OmarchyButton(
-                    onClick = ::unlock,
-                    enabled = password.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                ) {
-                    Text("Unlock")
+                else -> {
+                    ConnectionFormField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "Password for $hostName",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        onSubmit = ::unlock,
+                        autoFocus = true,
+                        supportingText = { FormFieldHint(if (sent) "Unlocking…" else "Typed into the lock screen, then Enter.") },
+                    )
+                    OmarchyButton(
+                        onClick = ::unlock,
+                        enabled = password.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Text("Unlock")
+                    }
                 }
             }
         }
@@ -110,7 +132,9 @@ internal fun CompanionLockScreen(hostName: String, onUnlock: ((String) -> Unit)?
 
 /**
  * The host's new notifications slide in for a few seconds, newest on top. Those already
- * showing when the session opens are not replayed.
+ * showing when the session opens are not replayed. Opt-in only (RVW-W): the session
+ * shows these banners when the `notificationBanners` consent flag is on; the quiet
+ * indicator and inbox are the default.
  */
 @Composable
 internal fun CompanionNotificationToasts(notifications: List<DesktopCompanionNotification>?, modifier: Modifier = Modifier) {
@@ -141,6 +165,128 @@ internal fun CompanionNotificationToasts(notifications: List<DesktopCompanionNot
                 AnimatedVisibility(visible, enter = slideInHorizontally { it / 2 } + fadeIn(), exit = fadeOut()) {
                     NotificationCard(notification)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Host notifications, quiet by default (RVW-W): a small indicator with the current
+ * count opens an inbox listing what the host has. Banner popups stay off until the
+ * user turns them on in the inbox. When the host could not read its notification
+ * daemon ([available] false), that is shown as its own state — never as "no
+ * notifications".
+ */
+@Composable
+internal fun CompanionNotifications(
+    notifications: List<DesktopCompanionNotification>?,
+    available: Boolean,
+    bannersEnabled: Boolean,
+    onBannersEnabledChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (notifications == null) return
+    var open by remember { mutableStateOf(false) }
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        CompanionNotificationIndicator(
+            count = notifications.size,
+            available = available,
+            onToggle = { open = !open },
+        )
+        AnimatedVisibility(
+            open,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            CompanionNotificationInbox(
+                notifications = notifications,
+                available = available,
+                bannersEnabled = bannersEnabled,
+                onBannersEnabledChange = onBannersEnabledChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompanionNotificationIndicator(count: Int, available: Boolean, onToggle: () -> Unit) {
+    Surface(
+        Modifier.clickable(onClick = onToggle),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, if (available) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
+                if (available) "Notifications" else "Notifications unavailable",
+                Modifier.size(15.dp),
+                tint = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+            when {
+                !available -> Text(
+                    "Unavailable",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                count > 0 -> Text(
+                    count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanionNotificationInbox(
+    notifications: List<DesktopCompanionNotification>,
+    available: Boolean,
+    bannersEnabled: Boolean,
+    onBannersEnabledChange: (Boolean) -> Unit,
+) {
+    Surface(
+        Modifier.width(320.dp),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Notifications", style = MaterialTheme.typography.titleSmall)
+            when {
+                !available -> Text(
+                    "The computer’s notifications couldn’t be read.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                notifications.isEmpty() -> Text(
+                    "No notifications",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Column(
+                    Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    notifications.forEach { notification -> NotificationCard(notification) }
+                }
+            }
+            HorizontalDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Banner popups",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Switch(checked = bannersEnabled, onCheckedChange = onBannersEnabledChange)
             }
         }
     }
