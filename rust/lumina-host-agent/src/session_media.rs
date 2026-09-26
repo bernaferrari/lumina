@@ -3,8 +3,8 @@
 pub(crate) mod companion_lease;
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionActionOutcome, CompanionLeaseCommand, CompanionRequest,
-    CompanionResponse,
+    CompanionActionKind, CompanionActionOutcome, CompanionLeaseCommand, CompanionLimitError,
+    CompanionRequest, CompanionResponse, COMPANION_MAX_REQUEST_BYTES, COMPANION_MAX_TEXT_BYTES,
 };
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
@@ -25,16 +25,64 @@ pub(crate) async fn handle_companion(
     replay_cache: &mut CompanionReplayCache,
     input: &mut InputInjector,
 ) -> Option<CompanionResponse> {
-    if message.payload.len() > 4096 {
-        return None;
+    if message.payload.len() > COMPANION_MAX_REQUEST_BYTES {
+        // Typed rejection instead of the former silent drop (N03): recover the
+        // correlation id when the oversized payload is still readable JSON
+        // (the transport frame is bounded well above this policy limit), so
+        // the client can match the rejection to its request.
+        let request_id = serde_json::from_slice::<CompanionRequest>(&message.payload)
+            .ok()
+            .map(|request| request.request_id)
+            .unwrap_or_else(|| "oversized-request".into());
+        return Some(CompanionResponse::limit_rejected(
+            request_id,
+            CompanionLimitError::request(COMPANION_MAX_REQUEST_BYTES),
+        ));
     }
-    let mut request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
+    let request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
+    // Text submissions carry their own, smaller wire limit so the JSON
+    // envelope always fits; enforce it before any lease or replay logic so
+    // an oversized paste is never dispatched or cached.
+    if request.action.kind() == CompanionActionKind::PasteText
+        && request
+            .action
+            .target
+            .as_deref()
+            .is_some_and(|text| text.len() > COMPANION_MAX_TEXT_BYTES)
+    {
+        return Some(CompanionResponse::limit_rejected(
+            request.request_id,
+            CompanionLimitError::text(COMPANION_MAX_TEXT_BYTES),
+        ));
+    }
     if request.correlation_id().is_err() {
         return Some(CompanionResponse::rejected(
             request.request_id,
             "invalid companion request correlation id",
         ));
     }
+    // Acknowledgment correlation (N03): every response echoes the operation id
+    // the client attached to the action, so an acknowledgment can be matched
+    // to the exact submission that caused it.
+    let operation_id = request.action.action_id.clone();
+    let mut response =
+        dispatch_companion(request, media, permissions, video_available, session_id, leases, replay_cache, input)
+            .await?;
+    response.operation_id = operation_id;
+    Some(response)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_companion(
+    mut request: CompanionRequest,
+    media: &watch::Sender<bool>,
+    permissions: HostPermissions,
+    video_available: bool,
+    session_id: &str,
+    leases: &companion_lease::CompanionLeaseRegistry,
+    replay_cache: &mut CompanionReplayCache,
+    input: &mut InputInjector,
+) -> Option<CompanionResponse> {
     let lease_command = match request.control_lease_command() {
         Ok(command) => command,
         Err(error) => return Some(CompanionResponse::rejected(request.request_id, error)),
@@ -181,6 +229,8 @@ fn handle_lease_command(
             snapshot: None,
             error: None,
             outcome: Some(CompanionActionOutcome::Applied),
+            operation_id: None,
+            limit_error: None,
         },
         Err(error) => CompanionResponse::rejected(request_id, error.message()),
     }
@@ -347,5 +397,128 @@ mod tests {
         let mut unverified = CompanionResponse::with_snapshot("video-2", snapshot(), None);
         mark_verified_video_outcome(&mut unverified, true, false);
         assert_eq!(unverified.outcome, None);
+    }
+
+    #[tokio::test]
+    async fn oversized_request_is_a_typed_rejection_not_a_silent_drop() {
+        let (media, _media_rx) = watch::channel(false);
+        let mut replay_cache = CompanionReplayCache::new("oversized-session");
+        let mut input = InputInjector::new();
+        // A target far beyond the envelope cap, still inside the action's own
+        // target bound, so the payload itself is the only violation.
+        let oversized = CompanionRequest {
+            request_id: "oversized-1".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                action_id: None,
+                target: Some("x".repeat(8 * 1024)),
+                generation: None,
+                revision: None,
+            },
+        };
+        let message = ControlMessage::companion_request(&oversized);
+        assert!(message.payload.len() > COMPANION_MAX_REQUEST_BYTES);
+
+        let response = handle_companion(
+            &message,
+            &media,
+            permissions(),
+            true,
+            "oversized-session",
+            &companion_lease::CompanionLeaseRegistry::default(),
+            &mut replay_cache,
+            &mut input,
+        )
+        .await
+        .expect("an oversized request must be answered, never dropped");
+        assert_eq!(response.request_id, "oversized-1");
+        assert_eq!(response.snapshot, None);
+        assert_eq!(
+            response.limit_error,
+            Some(CompanionLimitError::request(COMPANION_MAX_REQUEST_BYTES))
+        );
+        assert!(response.error.as_deref().unwrap().contains("4096"));
+    }
+
+    #[tokio::test]
+    async fn oversized_text_submission_reports_the_text_limit_before_dispatch() {
+        let (media, _media_rx) = watch::channel(false);
+        let mut replay_cache = CompanionReplayCache::new("text-limit-session");
+        let mut input = InputInjector::new();
+        let oversized_text = CompanionRequest {
+            request_id: "text-limit-1".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                action_id: Some("text-op-1".into()),
+                // Above the text limit while the whole envelope stays under
+                // the request cap: only the text limit is violated.
+                target: Some("x".repeat(COMPANION_MAX_TEXT_BYTES + 1)),
+                generation: None,
+                revision: None,
+            },
+        };
+        let message = ControlMessage::companion_request(&oversized_text);
+        assert!(message.payload.len() <= COMPANION_MAX_REQUEST_BYTES);
+
+        let response = handle_companion(
+            &message,
+            &media,
+            permissions(),
+            true,
+            "text-limit-session",
+            &companion_lease::CompanionLeaseRegistry::default(),
+            &mut replay_cache,
+            &mut input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            response.limit_error,
+            Some(CompanionLimitError::text(COMPANION_MAX_TEXT_BYTES))
+        );
+        // The typed error carries the limit value; the envelope limit was not hit.
+        assert!(response.error.as_deref().unwrap().contains("3500"));
+        assert!(!response.error.as_deref().unwrap().contains("4096"));
+    }
+
+    #[tokio::test]
+    async fn responses_echo_the_submitted_operation_id() {
+        let (media, _media_rx) = watch::channel(false);
+        let mut replay_cache = CompanionReplayCache::new("echo-session");
+        let mut input = InputInjector::new();
+        let mut snapshot_request = request("snapshot");
+        snapshot_request.request_id = "echo-1".into();
+        snapshot_request.action.action_id = Some("text-op-42".into());
+        let message = ControlMessage::companion_request(&snapshot_request);
+
+        let response = handle_companion(
+            &message,
+            &media,
+            permissions(),
+            true,
+            "echo-session",
+            &companion_lease::CompanionLeaseRegistry::default(),
+            &mut replay_cache,
+            &mut input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.operation_id.as_deref(), Some("text-op-42"));
+
+        // Legacy clients that send no action id get no echo.
+        let legacy = ControlMessage::companion_request(&request("snapshot"));
+        let legacy_response = handle_companion(
+            &legacy,
+            &media,
+            permissions(),
+            true,
+            "echo-session",
+            &companion_lease::CompanionLeaseRegistry::default(),
+            &mut replay_cache,
+            &mut input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(legacy_response.operation_id, None);
     }
 }

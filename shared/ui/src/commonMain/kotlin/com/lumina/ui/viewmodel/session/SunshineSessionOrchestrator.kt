@@ -4,7 +4,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.StreamQualityProfile
 import com.lumina.domain.model.VideoCodec
 import com.lumina.domain.security.CredentialVault
-import com.lumina.engine.sunshine.SunshineEndpoint
+import com.lumina.engine.sunshine.DEFAULT_SUNSHINE_PORT
 import com.lumina.engine.sunshine.SunshineProbe
 import com.lumina.engine.sunshine.SunshineServerInfo
 import com.lumina.engine.sunshine.SunshineStreamController
@@ -84,10 +84,10 @@ class SunshineSessionOrchestrator(
 
     /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */
     fun probeSunshine() = host.intent {
-        val address = sunshineHost(state.resolvedEndpoint)
+        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
-        if (address == null) {
+        if (sunshineTarget == null) {
             reduce {
                 state.copy(
                     sunshineSelectedCodec = null,
@@ -96,7 +96,7 @@ class SunshineSessionOrchestrator(
             }
             return@intent
         }
-        probeHost(address).fold(
+        probeHost(sunshineTarget).fold(
             onSuccess = { info ->
                 val saved = credentialVault.sunshineIdentity(state.hostId) != null
                 reduce {
@@ -133,8 +133,8 @@ class SunshineSessionOrchestrator(
 
     /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
     fun beginSunshinePairing() = host.intent {
-        val address = sunshineHost(state.resolvedEndpoint)
-        if (address == null) {
+        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
+        if (sunshineTarget == null) {
             reduce {
                 state.copy(
                     sunshineSelectedCodec = null,
@@ -160,7 +160,7 @@ class SunshineSessionOrchestrator(
         pairingJob?.cancel()
         pairingJob = scope.launch {
             try {
-                val probe = probeHost(address).getOrThrow()
+                val probe = probeHost(sunshineTarget).getOrThrow()
                 if (host.container.stateFlow.value.hostId != hostId ||
                     host.container.stateFlow.value.resolvedEndpoint != endpoint
                 ) {
@@ -168,7 +168,7 @@ class SunshineSessionOrchestrator(
                 }
                 val existing = credentialVault.sunshineIdentity(hostId)
                 val identity = existing ?: sunshineGenerateClientIdentity(displayName)
-                val paired = sunshinePairClient(address, pin, identity)
+                val paired = sunshinePairClient(sunshineTarget.address(), pin, identity)
                 if (host.container.stateFlow.value.hostId != hostId ||
                     host.container.stateFlow.value.resolvedEndpoint != endpoint
                 ) {
@@ -271,7 +271,7 @@ class SunshineSessionOrchestrator(
         if (!state.sunshineVideoEnabled || (autoStart && !companionSessionProvider())) return@intent
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
-        val address = sunshineHost(state.resolvedEndpoint)
+        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
         val sessionKey = "$hostId|$endpoint"
         val phase = streamController.state.value.phase
         if (phase == SunshineStreamPhase.WAITING_FOR_SURFACE ||
@@ -285,7 +285,7 @@ class SunshineSessionOrchestrator(
             // Mark before the network probe so duplicate queued intents cannot race it.
             autoStartSession = sessionKey
         }
-        if (address == null) {
+        if (sunshineTarget == null) {
             reduce {
                 state.copy(
                     sunshineSelectedCodec = null,
@@ -306,7 +306,7 @@ class SunshineSessionOrchestrator(
             }
             return@intent
         }
-        val probe = probeHost(address).getOrElse { error ->
+        val probe = probeHost(sunshineTarget).getOrElse { error ->
             reduce {
                 if (startGeneration == generation &&
                     state.hostId == hostId &&
@@ -353,7 +353,7 @@ class SunshineSessionOrchestrator(
         streamController.start(
             buildSunshineStreamRequest(
                 profile = streamQualityProvider(),
-                host = address,
+                host = sunshineTarget.address(),
                 identityJson = identity,
                 codec = codec,
             ),
@@ -431,21 +431,73 @@ class SunshineSessionOrchestrator(
     }
 
     /** Probes a Sunshine host; shared by the pairing ladder, stream start, and the VM's connect routing. */
-    suspend fun probeHost(address: String): Result<SunshineServerInfo> {
+    internal suspend fun probeHost(endpoint: SunshineEndpoint): Result<SunshineServerInfo> {
         val probe = SunshineProbe()
         return try {
-            probe.probe(SunshineEndpoint(address))
+            probe.probe(endpoint.probeEndpoint())
         } finally {
             probe.close()
         }
     }
+
+    /** String overload for callers holding a pure Sunshine address (`host[:port]`). */
+    internal suspend fun probeHost(address: String): Result<SunshineServerInfo> =
+        sunshineEndpoint(address, sunshineAddress = true)?.let { probeHost(it) }
+            ?: Result.failure(IllegalArgumentException("Not a Sunshine address: $address"))
 }
 
-private fun sunshineHost(endpoint: String?): String? {
-    val value = endpoint?.trim()?.removePrefix("https://")?.removePrefix("http://")?.substringBefore('/') ?: return null
+/**
+ * A Sunshine address parsed once from the session's resolved endpoint: a plain
+ * host plus the port when the endpoint carried one worth keeping. `port == null`
+ * is Sunshine's standard base port — 47989 — which probe, pairing and the stream
+ * request all fall back to on their own, so a bare host flows through exactly
+ * as before (N-PORT).
+ *
+ * Port rule: a session whose endpoint belongs to the Lumina control connection
+ * (default port 4433) must not hand that port to Sunshine, so only Sunshine's
+ * own base port survives there; a `sunshine://` address IS a Sunshine endpoint,
+ * so any explicit port it carries is kept as its base port. Derived ports
+ * people copy from Sunshine's URLs (HTTPS 47984, web 47990, RTSP 48010) are
+ * dropped the same way [plainSunshineCandidate] drops them — the base port is
+ * what addresses a Sunshine host.
+ */
+internal data class SunshineEndpoint(val host: String, val port: Int?) {
+    /** The `host[:port]` form every Sunshine call site takes; an IPv6 host is bracketed when a port is present. */
+    fun address(): String = when {
+        port == null -> host
+        host.contains(':') -> "[$host]:$port"
+        else -> "$host:$port"
+    }
+
+    /** The probe's endpoint: host plus the standard base port when none was carried. */
+    fun probeEndpoint(): com.lumina.engine.sunshine.SunshineEndpoint =
+        com.lumina.engine.sunshine.SunshineEndpoint(host, port ?: DEFAULT_SUNSHINE_PORT)
+}
+
+/**
+ * Parses the session's resolved endpoint into a [SunshineEndpoint]. Accepts the
+ * same shapes the old port-stripping helper did — scheme prefixes, a trailing
+ * path, bracketed or bare IPv6 — but keeps the port according to the rule in
+ * [SunshineEndpoint]'s docs. Returns null when nothing direct remains.
+ */
+internal fun sunshineEndpoint(resolvedEndpoint: String?, sunshineAddress: Boolean): SunshineEndpoint? {
+    val value = resolvedEndpoint?.trim()?.removePrefix("https://")?.removePrefix("http://")?.substringBefore('/') ?: return null
     if (value.isBlank()) return null
-    if (value.startsWith('[')) return value.substringBefore(']').removePrefix("[").takeIf { it.isNotBlank() }
-    return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
+    fun kept(port: Int?): Int? = port?.takeIf { sunshineAddress || it == DEFAULT_SUNSHINE_PORT }
+    if (value.startsWith('[')) {
+        val host = value.substringBefore(']').removePrefix("[").takeIf { it.isNotBlank() } ?: return null
+        val port = value.substringAfter(']', "").takeIf { it.startsWith(':') }?.substring(1)?.toIntOrNull()?.takeIf { it in 1..65535 }
+        return SunshineEndpoint(host, kept(port))
+    }
+    val colons = value.count { it == ':' }
+    if (colons > 1) {
+        // An unbracketed IPv6 literal has no unambiguous port separator; it passes through whole.
+        return SunshineEndpoint(value, null)
+    }
+    val host = value.substringBefore(':')
+    if (host.isBlank()) return null
+    val port = if (colons == 1) value.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 } else null
+    return SunshineEndpoint(host, kept(port))
 }
 
 /**

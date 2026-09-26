@@ -127,8 +127,17 @@ class LockAndNotificationsTest {
     }
 
     @Test fun emptyNotificationsAreValidAndOutagesAreDistinct() {
+        // Consent on: an empty inbox is honestly empty.
         val quiet = ImageComposeScene(800, 600, Density(1f)) {
-            LuminaTheme { CompanionNotifications(emptyList(), available = true, bannersEnabled = false, onBannersEnabledChange = {}) }
+            LuminaTheme {
+                CompanionNotifications(
+                    emptyList(),
+                    available = true,
+                    bannersEnabled = false,
+                    onBannersEnabledChange = {},
+                    contentEnabled = true,
+                )
+            }
         }
         try {
             quiet.render()
@@ -141,7 +150,15 @@ class LockAndNotificationsTest {
             quiet.close()
         }
         val outage = ImageComposeScene(800, 600, Density(1f)) {
-            LuminaTheme { CompanionNotifications(emptyList(), available = false, bannersEnabled = false, onBannersEnabledChange = {}) }
+            LuminaTheme {
+                CompanionNotifications(
+                    emptyList(),
+                    available = false,
+                    bannersEnabled = false,
+                    onBannersEnabledChange = {},
+                    contentEnabled = true,
+                )
+            }
         }
         try {
             outage.render()
@@ -153,6 +170,34 @@ class LockAndNotificationsTest {
             assertFalse("No notifications" in outage.texts(), "An outage is not an empty inbox")
         } finally {
             outage.close()
+        }
+    }
+
+    @Test fun contentConsentOffIsItsOwnInboxStateNextToTheBannerToggle() {
+        var contentEnabled by mutableStateOf(false)
+        val scene = ImageComposeScene(800, 600, Density(1f)) {
+            LuminaTheme {
+                CompanionNotifications(
+                    notifications = emptyList(),
+                    available = true,
+                    bannersEnabled = false,
+                    onBannersEnabledChange = {},
+                    contentEnabled = contentEnabled,
+                    onContentEnabledChange = { contentEnabled = it },
+                )
+            }
+        }
+        try {
+            scene.render()
+            scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(4) { scene.render(16_000_000L + it * 64_000_000L) }
+            assertTrue("Notification content is off for this computer." in scene.texts(), "Content off is distinct from empty")
+            assertFalse("No notifications" in scene.texts(), "Content off must not read as an empty inbox")
+            assertTrue("Notification content" in scene.texts(), "The consent switch sits next to the banner switch")
+            assertTrue("Banner popups" in scene.texts())
+        } finally {
+            scene.close()
         }
     }
 }

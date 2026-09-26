@@ -1,0 +1,187 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import com.lumina.engine.protocol.DesktopCompanionNotification
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.viewmodel.withNotificationContentConsent
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+/**
+ * Fixture matrix for the deck's inert controls (N08): a Sunshine-only session
+ * mounts the deck with a placeholder snapshot (supported = false), which must
+ * never grow a workspace chip or a notification bell; a companion session shows
+ * both. Also pins the N11 picker-state keying: a rename keeps the search.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class SessionControlDeckFixtureTest {
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun ImageComposeScene.texts() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+    private fun ImageComposeScene.descriptions() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+    private fun ImageComposeScene.draw() {
+        Snapshot.sendApplyNotifications()
+        render(System.nanoTime())
+    }
+
+    private val companionSnapshot = fineControlFixture().copy(
+        notifications = listOf(DesktopCompanionNotification(1, "Ghostty", "Build finished", "Tests passed in 4s")),
+    )
+
+    private val sunshineOnlySnapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true)
+
+    @Test fun sunshineOnlyShowsNoWorkspaceChipAndNoBell() {
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true,
+                    snapshot = sunshineOnlySnapshot,
+                    loading = false,
+                    errorMessage = null,
+                    watchOnly = false,
+                    onRefresh = {},
+                    onDismiss = {},
+                    onDisconnect = {},
+                    onInvokeAction = {},
+                    fullScreen = true,
+                    hostName = "Studio",
+                    videoOnly = true,
+                    sunshineVideoEnabled = true,
+                )
+            }
+        }
+        try {
+            scene.draw()
+            val texts = scene.texts()
+            assertFalse("Code" in texts, "No workspace chip on a Sunshine-only placeholder")
+            assertFalse("Workspaces" in texts, "No workspace affordance at all without the companion API")
+            assertFalse("Notifications" in scene.descriptions(), "No notification bell on a Sunshine-only placeholder")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun companionSessionShowsBothTheChipAndTheBell() {
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true,
+                    snapshot = companionSnapshot,
+                    loading = false,
+                    errorMessage = null,
+                    watchOnly = false,
+                    onRefresh = {},
+                    onDismiss = {},
+                    onDisconnect = {},
+                    onInvokeAction = {},
+                    fullScreen = true,
+                    hostName = "Studio",
+                    sunshineVideoEnabled = true,
+                )
+            }
+        }
+        try {
+            scene.draw()
+            assertTrue("Code" in scene.texts(), "The narrow header's workspace chip names the active workspace")
+            assertTrue("Notifications" in scene.descriptions(), "The bell renders for a companion host")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun renamingTheComputerKeepsThePickersSearch() {
+        var hostName by mutableStateOf("Studio")
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true,
+                    snapshot = fineControlFixture(),
+                    loading = false,
+                    errorMessage = null,
+                    watchOnly = false,
+                    onRefresh = {},
+                    onDismiss = {},
+                    onDisconnect = {},
+                    onInvokeAction = {},
+                    fullScreen = true,
+                    hostName = hostName,
+                    hostId = "studio-1",
+                    sunshineVideoEnabled = true,
+                )
+            }
+        }
+        try {
+            scene.draw()
+            // Open the overview through the header chip, the way a person does.
+            scene.nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Code" } == true &&
+                    node.config.getOrNull(SemanticsActions.OnClick) != null
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Host logs"))
+            scene.draw()
+            // The remote's window strip behind the overview also lists titles, so
+            // assert on the picker's own rows ("Open …" descriptions).
+            assertTrue(scene.descriptions().any { it.startsWith("Open Host logs") }, "The search field holds the query")
+            assertFalse(scene.descriptions().any { it.startsWith("Open camera.rs") }, "The query filters the picker rows")
+
+            // A rename is a display change only: same computer id, same generation —
+            // the picker state (search included) must survive it (N11).
+            hostName = "Atelier"
+            scene.draw()
+            assertTrue("Atelier" in scene.texts(), "The renamed computer is displayed")
+            assertTrue(scene.descriptions().any { it.startsWith("Open Host logs") }, "The search survives the rename")
+            assertFalse(scene.descriptions().any { it.startsWith("Open camera.rs") }, "The filtered view survives the rename")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun aStrippedSnapshotNeverRendersBodiesEvenWithBannersOn() {
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true,
+                    snapshot = companionSnapshot.withNotificationContentConsent(false),
+                    loading = false,
+                    errorMessage = null,
+                    watchOnly = false,
+                    onRefresh = {},
+                    onDismiss = {},
+                    onDisconnect = {},
+                    onInvokeAction = {},
+                    fullScreen = true,
+                    hostName = "Studio",
+                    sunshineVideoEnabled = true,
+                    notificationBanners = true,
+                )
+            }
+        }
+        try {
+            scene.draw()
+            // Open the inbox: the quiet indicator alone never lists anything.
+            scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            val texts = scene.texts()
+            assertFalse("Tests passed in 4s" in texts, "A body must never render without consent")
+            assertFalse("Build finished" in texts, "A summary must never render without consent")
+            assertTrue("Ghostty" in texts, "The app name stays")
+        } finally {
+            scene.close()
+        }
+    }
+}

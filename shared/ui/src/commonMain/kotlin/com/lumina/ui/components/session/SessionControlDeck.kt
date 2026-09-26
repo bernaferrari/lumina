@@ -11,7 +11,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,8 +29,6 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.max
-import kotlin.math.pow
 
 /** A touch-sized companion to Omarchy's framed windows and command menu. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +62,12 @@ internal fun SessionControlDeck(
     sessionInputAvailable: Boolean = false,
     /** Literal input delivery over the session connection (video-free companion route). */
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
+    /** Session-owned submitted-text records (N03), keyed by composer target. */
+    textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
+    onSubmitText: (target: String, text: String) -> Unit = { _, _ -> },
+    onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
+    onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
+    textSubmitAvailable: Boolean = true,
     onProbeSunshine: () -> Unit = {},
     onBeginSunshinePairing: () -> Unit = {},
     onCancelSunshinePairing: () -> Unit = {},
@@ -80,6 +83,8 @@ internal fun SessionControlDeck(
     onUndo: () -> Unit = {},
     fullScreen: Boolean = false,
     hostName: String? = null,
+    /** Stable computer/session id: picker state keys on it, never on the display name (N11). */
+    hostId: String? = null,
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
     onMoveFavorite: (String, Int) -> Unit = { _, _ -> },
@@ -89,8 +94,8 @@ internal fun SessionControlDeck(
     diagnosticsAdvanced: Boolean = false,
     onDiagnosticRetry: (() -> Unit)? = null,
     onDiagnosticReconnect: (() -> Unit)? = null,
-    /** Resolved once by the session (RVW-U): the snapshot theme when match-host is on, else null. The deck never re-decides. */
-    hostTheme: DesktopCompanionTheme? = null,
+    /** Resolved once by the session (RVW-U/N10): host colors when match-host is on, else the viewer's local scheme. The deck never re-decides. */
+    sessionColorScheme: androidx.compose.material3.ColorScheme = MaterialTheme.colorScheme,
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
@@ -101,6 +106,9 @@ internal fun SessionControlDeck(
     /** Consent for host-notification banner popups; the quiet indicator and inbox show either way (RVW-W). */
     notificationBanners: Boolean = false,
     onNotificationBannersChange: (Boolean) -> Unit = {},
+    /** Per-computer consent for reading notification CONTENT (N06); the count and indicator stay either way. */
+    notificationContent: Boolean = false,
+    onNotificationContentChange: (Boolean) -> Unit = {},
 ) {
     if (!visible) return
     LaunchedEffect(Unit) {
@@ -115,34 +123,11 @@ internal fun SessionControlDeck(
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
     var sidebarShown by rememberSaveable { mutableStateOf(false) }
-    val windowPickerState = remember(hostName, snapshot?.generation) { WindowPickerState() }
-    val windowChanging = windowPickerState.pendingAddress != null
-    val windowUnconfirmed = stringResource(Res.string.fine_unconfirmed)
-    val windowUnavailable = stringResource(Res.string.fine_controls_unavailable)
-    LaunchedEffect(windowPickerState.pendingAddress) {
-        if (windowPickerState.pendingAddress != null) {
-            delay(5_000)
-            windowPickerState.feedback = windowUnconfirmed
-            windowPickerState.pendingAddress = null
-        }
-    }
-    LaunchedEffect(snapshot, watchOnly, errorMessage) {
-        val pending = windowPickerState.pendingAddress
-        if (pending != null &&
-            (
-                watchOnly ||
-                    errorMessage != null ||
-                    snapshot?.supported != true ||
-                    snapshot.windows.none { it.address == pending } ||
-                    snapshot.windows.any { it.address == pending && it.focused }
-                )
-        ) {
-            if (toolPage == "overview" && snapshot?.windows?.any { it.address == pending && it.focused } == true) toolPage = null
-            windowPickerState.feedback =
-                if (snapshot?.windows?.any { it.address == pending && it.focused } == true) null else windowUnavailable
-            windowPickerState.pendingAddress = null
-        }
-    }
+    // Picker state keys on the stable computer id + generation, never the
+    // display name (N11): a rename keeps the search and pending selection.
+    val windowPickerState = remember(hostId, snapshot?.generation) { WindowPickerState() }
+    val selectionScope = rememberCoroutineScope()
+    val selection = remember(selectionScope, hostId, snapshot?.generation) { SessionSelectionCoordinator(selectionScope) }
     var immersive by rememberSaveable { mutableStateOf(false) }
     var paletteOpen by remember { mutableStateOf(false) }
     // Super held on this keyboard is held on the remote too; show it, as Hyprland users rely on it.
@@ -150,11 +135,7 @@ internal fun SessionControlDeck(
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused) { if (!windowFocused) superHeld = false }
     val pages = rememberSaveableStateHolder()
-    val theme = companionTheme(hostTheme)
-    // A theme Lumina ships keeps its full palette; others come from the host's three colours.
-    val scheme = remember(hostTheme) {
-        hostTheme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent)?.colorScheme() }
-    } ?: fineControlColorScheme(theme)
+    val scheme = sessionColorScheme
     val fg = scheme.onSurface
     val accent = scheme.primary
     val bg = scheme.background
@@ -170,6 +151,13 @@ internal fun SessionControlDeck(
     )
     // Companion-API actions (windows, workspaces, shortcuts); needs snapshot.supported.
     val enabled = capabilities.semanticActionsEnabled
+    // One selection owner (N11): snapshots are reported to the coordinator,
+    // whose single timeout replaces the deck's and the picker's separate timers.
+    val windowChanging = selection.requested != null
+    LaunchedEffect(snapshot, enabled) { selection.observe(snapshot, enabled) }
+    LaunchedEffect(selection.accepted) {
+        if (selection.accepted != null && toolPage == "overview") toolPage = null
+    }
     // Raw keyboard/pointer input; rides the live Sunshine stream or the session connection.
     val literalInputEnabled = capabilities.literalInputEnabled
     // The deck-level literal gate: one decision shared by the command-palette
@@ -278,17 +266,23 @@ internal fun SessionControlDeck(
                                 }
                             },
                         ) {
-                            // Quiet by default (RVW-W): indicator + inbox always; banners only with consent.
-                            CompanionNotifications(
-                                notifications = snapshot?.notifications,
-                                available = snapshot?.notificationsAvailable == true,
-                                bannersEnabled = notificationBanners,
-                                onBannersEnabledChange = onNotificationBannersChange,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
-                            )
-                            if (notificationBanners) {
+                            // Quiet by default (RVW-W): indicator + inbox only for a real companion
+                            // host — never the Sunshine-only placeholder (N08) — and only while the
+                            // host's notification daemon is readable; banners additionally need consent.
+                            if (snapshot?.supported == true && snapshot.notificationsAvailable) {
+                                CompanionNotifications(
+                                    notifications = snapshot.notifications,
+                                    available = snapshot.notificationsAvailable,
+                                    bannersEnabled = notificationBanners,
+                                    onBannersEnabledChange = onNotificationBannersChange,
+                                    contentEnabled = notificationContent,
+                                    onContentEnabledChange = onNotificationContentChange,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
+                                )
+                            }
+                            if (notificationBanners && snapshot?.supported == true) {
                                 CompanionNotificationToasts(
-                                    snapshot?.notifications,
+                                    snapshot.notifications,
                                     Modifier.align(Alignment.TopEnd).padding(top = 118.dp, end = 12.dp).zIndex(3f),
                                 )
                             }
@@ -348,36 +342,41 @@ internal fun SessionControlDeck(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            if (compactHeader && snapshot != null) {
+                                            when {
                                                 // One chip instead of a cell per workspace (RVW-R): the
-                                                // overview is where narrow headers manage workspaces.
-                                                val activeWorkspace = snapshot.workspaces.firstOrNull { it.active && it.id > 0 }
-                                                val workspaceLabel = activeWorkspace?.let { workspace ->
-                                                    workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
-                                                        ?: "Workspace ${workspace.id}"
-                                                } ?: "Workspaces"
-                                                com.lumina.ui.components.LuminaTooltip("Open windows overview") {
-                                                    OmarchyTextButton(
-                                                        onClick = { toolPage = "overview" },
-                                                        modifier = Modifier.heightIn(min = 48.dp),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp),
-                                                    ) {
-                                                        Icon(
-                                                            com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
-                                                            null,
-                                                            Modifier.size(16.dp),
-                                                            tint = fg,
-                                                        )
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            workspaceLabel,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
+                                                // overview is where narrow headers manage workspaces. The chip
+                                                // needs the semantic-action capability (N08), not just any
+                                                // snapshot — a Sunshine-only placeholder has nothing to manage.
+                                                compactHeader && enabled -> {
+                                                    val activeWorkspace = snapshot?.workspaces?.firstOrNull { it.active && it.id > 0 }
+                                                    val workspaceLabel = activeWorkspace?.let { workspace ->
+                                                        workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
+                                                            ?: "Workspace ${workspace.id}"
+                                                    } ?: "Workspaces"
+                                                    com.lumina.ui.components.LuminaTooltip("Open windows overview") {
+                                                        OmarchyTextButton(
+                                                            onClick = { toolPage = "overview" },
+                                                            modifier = Modifier.heightIn(min = 48.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                                        ) {
+                                                            Icon(
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
+                                                                null,
+                                                                Modifier.size(16.dp),
+                                                                tint = fg,
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text(
+                                                                workspaceLabel,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
                                                     }
                                                 }
-                                            } else {
-                                                CompanionWorkspaceStrip(
+                                                // Wide headers keep the strip; a narrow header without the
+                                                // capability shows nothing between the name and the substate.
+                                                !compactHeader || snapshot == null -> CompanionWorkspaceStrip(
                                                     snapshot,
                                                     enabled,
                                                     onSelect = ::goToWorkspace,
@@ -674,6 +673,7 @@ internal fun SessionControlDeck(
                                                     onInvokeAction,
                                                     compact = true,
                                                     state = windowPickerState,
+                                                    selection = selection,
                                                     onClose = { sidebarShown = false },
                                                     onArrange = { toolPage = "arrange" },
                                                     modifier = Modifier.width(260.dp).fillMaxHeight(),
@@ -688,11 +688,16 @@ internal fun SessionControlDeck(
                                                 literalInputEnabled,
                                                 sessionInputAvailable,
                                                 onSessionInput,
-                                                sunshineIdentityAvailable,
-                                                sunshinePairing,
-                                                sunshinePairingPin,
-                                                sunshineHost,
-                                                sunshineError,
+                                                textSubmissions = textSubmissions,
+                                                onSubmitText = onSubmitText,
+                                                onRetryText = onRetryText,
+                                                onDismissText = onDismissText,
+                                                textSubmitAvailable = textSubmitAvailable,
+                                                paired = sunshineIdentityAvailable,
+                                                pairing = sunshinePairing,
+                                                pairingPin = sunshinePairingPin,
+                                                host = sunshineHost,
+                                                error = sunshineError,
                                                 videoSurface = videoSurface,
                                                 onEnableVideo = { onSunshineVideoEnabledChange(true) },
                                                 onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
@@ -760,6 +765,7 @@ internal fun SessionControlDeck(
                                             enabled,
                                             onInvokeAction,
                                             state = windowPickerState,
+                                            selection = selection,
                                             onClose = { toolPage = null },
                                             onFocused = { toolPage = null },
                                             onArrange = { toolPage = "arrange" },
@@ -903,24 +909,21 @@ internal fun CompanionSection(title: String, trailing: @Composable () -> Unit = 
     }
 }
 
-internal data class CompanionThemeColors(val background: Color, val foreground: Color, val accent: Color)
-
-internal fun companionTheme(theme: DesktopCompanionTheme?): CompanionThemeColors {
-    val fallback = CompanionThemeColors(
-        background = MaterialThemeFallback.background,
-        foreground = MaterialThemeFallback.foreground,
-        accent = MaterialThemeFallback.accent,
-    )
-    if (theme == null) return fallback
-    val background = parseHexColor(theme.background) ?: return fallback
-    val foreground = parseHexColor(theme.foreground) ?: return fallback
-    val accent = parseHexColor(theme.accent) ?: return fallback
-    if (companionContrastRatio(background, foreground) < 4.5f) return fallback
-    val readableAccent = (0..10).asSequence().map { step ->
-        androidx.compose.ui.graphics.lerp(accent, foreground, step / 10f)
-    }.first { companionContrastRatio(background, it) >= 4.5f }
-    return CompanionThemeColors(background, foreground, readableAccent)
-}
+/**
+ * The session's single appearance decision (RVW-U + N10): the host's theme
+ * colors when match-host is on and the snapshot carries a readable theme, else
+ * the viewer's own [localScheme] untouched — never a hardcoded palette. The
+ * deck, the companion system bars and the FineControlStyle consumers all
+ * receive this resolved scheme; none re-decides.
+ */
+internal fun resolveSessionAppearance(
+    hostTheme: DesktopCompanionTheme?,
+    matchHostTheme: Boolean,
+    localScheme: androidx.compose.material3.ColorScheme,
+): androidx.compose.material3.ColorScheme = hostTheme
+    ?.takeIf { matchHostTheme }
+    ?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent)?.colorScheme() }
+    ?: localScheme
 
 /**
  * The single host-theme decision (RVW-U): the session resolves the snapshot's theme
@@ -933,31 +936,9 @@ internal fun resolveHostTheme(snapshotTheme: DesktopCompanionTheme?, matchHostTh
 /** Narrow headers collapse the workspace strip into one chip (RVW-R); wide ones keep the strip. */
 internal fun compactSessionHeader(width: androidx.compose.ui.unit.Dp): Boolean = width < 600.dp
 
-private object MaterialThemeFallback {
-    val background = Color(0xFF181C17)
-    val foreground = Color(0xFFE6E8DB)
-    val accent = Color(0xFFBBC986)
-}
-
-private fun parseHexColor(value: String): Color? {
-    val normalized = value.trim().removePrefix("#")
-    if (normalized.length != 6 && normalized.length != 8) return null
-    val parsed = normalized.toLongOrNull(16) ?: return null
-    val argb = if (normalized.length == 6) (0xFF000000L or parsed) else parsed
-    return Color(argb.toInt())
-}
-
 /** Returns the destination workspace after a committed horizontal swipe. */
 internal fun companionWorkspaceTargetIndex(activeIndex: Int?, dragDistance: Float, workspaceCount: Int, thresholdPx: Float = 48f): Int? {
     if (activeIndex == null || workspaceCount == 0 || kotlin.math.abs(dragDistance) < thresholdPx) return null
     val active = activeIndex.coerceIn(0, workspaceCount - 1)
     return (active + if (dragDistance < 0f) 1 else -1).coerceIn(0, workspaceCount - 1)
-}
-
-internal fun companionContrastRatio(first: Color, second: Color): Float {
-    fun channel(value: Float): Float = if (value <= 0.04045f) value / 12.92f else ((value + 0.055f) / 1.055f).pow(2.4f)
-    fun luminance(color: Color): Float = 0.2126f * channel(color.red) + 0.7152f * channel(color.green) + 0.0722f * channel(color.blue)
-    val light = max(luminance(first), luminance(second))
-    val dark = minOf(luminance(first), luminance(second))
-    return (light + 0.05f) / (dark + 0.05f)
 }

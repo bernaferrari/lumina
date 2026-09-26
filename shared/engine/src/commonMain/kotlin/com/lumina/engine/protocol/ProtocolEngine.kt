@@ -78,6 +78,14 @@ interface ProtocolEngine {
     suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
+    /**
+     * The same action with its correlated envelope kept: the snapshot plus the
+     * host's operation-id echo, so acknowledgments can be matched to the
+     * submission that caused them.
+     */
+    suspend fun invokeDesktopActionCorrelated(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> =
+        invokeDesktopAction(action).map { DesktopCompanionActionResult(snapshot = it) }
+
     suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
