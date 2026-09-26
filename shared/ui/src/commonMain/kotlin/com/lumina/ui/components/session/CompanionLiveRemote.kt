@@ -153,7 +153,11 @@ internal fun CompanionLiveRemote(
     literalInputEnabled: Boolean,
     /** The session's authenticated connection can carry literal input with the video stopped (companion sessions). */
     sessionInputAvailable: Boolean = false,
-    /** Literal input delivery over the session connection; the UI picks this route when the stream is not live. */
+    /**
+     * THE literal input dispatch entry: every batch — hardware keys, gestures,
+     * chords, key accessories — goes here and the session picks the transport
+     * once per batch from live state. This callback never decides a route.
+     */
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
@@ -201,22 +205,20 @@ internal fun CompanionLiveRemote(
     }
     val colors = MaterialTheme.colorScheme
     val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
+    // Enablement only, never routing: the gate turns the literal-input UI on
+    // and off; every dispatched batch is routed by the session, once per batch
+    // (RVW-A/DD: delivery needs the live Sunshine stream or the session's own
+    // connection, whichever is alive when the batch is dispatched).
     val keyboardGate = streamKeyboardGate(
-        // Literal input is its own capability (RVW-A/DD): it does not require the
-        // companion API, and delivery needs a live route — the Sunshine stream,
-        // or the session's own connection with the video fully stopped.
         sessionInputEnabled = literalInputEnabled && !interactionsBlocked,
         companionConnectionAvailable = sessionInputAvailable && !interactionsBlocked,
         controllerAvailable = controller != null,
         streamLive = live,
         unavailableReason = unavailableReason,
     )
-    // One dispatcher for every literal sender here: hardware keys, gestures, chords.
-    val sendLiteral = literalInputSink(
-        gate = keyboardGate,
-        sunshineStream = { events -> controller?.sendInputs(events) },
-        sessionConnection = onSessionInput,
-    )
+    // One dispatcher for every literal sender here: hardware keys, gestures,
+    // chords — each batch whole, straight to the session-owned entry.
+    val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
     val inputEnabled = keyboardGate.enabled
     val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
