@@ -30,7 +30,12 @@ internal fun windowPickerGroups(snapshot: DesktopCompanionSnapshot, order: List<
                     listOf(window.title, window.app, name, id.toString()).any { it.contains(term, ignoreCase = true) }
                 }
         }
-        if (matches.isEmpty()) null else WindowPickerGroup(id, name, matches)
+        // Known workspaces stay listed when they are empty (RVW-S): the snapshot's
+        // workspace row is what says a workspace exists. A search hides one only
+        // when it matches neither its windows nor the workspace itself.
+        val workspaceItselfMatches = workspace != null &&
+            terms.all { term -> listOf(name, id.toString()).any { it.contains(term, ignoreCase = true) } }
+        if (matches.isEmpty() && !workspaceItselfMatches) null else WindowPickerGroup(id, name, matches)
     }
 }
 

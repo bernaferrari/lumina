@@ -51,10 +51,22 @@ internal fun companionRemoteLayout(width: Dp, height: Dp): CompanionRemoteLayout
     if (width >= 640.dp && height <= 480.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
 
 /**
+ * While immersive the keyboard opens OVER the picture instead of beside it
+ * (RVW-T): full screen survives the keyboard, and leaving it stays a separate
+ * explicit action.
+ */
+internal fun companionRemoteKeyboardLayout(immersive: Boolean, width: Dp, height: Dp): CompanionRemoteLayout =
+    if (immersive) CompanionRemoteLayout.STACKED else companionRemoteLayout(width, height)
+
+/**
  * Measure the video and controls as siblings while keeping one composition slot
  * for the native video host. Breakpoint changes move that host; they do not
  * move the AndroidView/iOS presenter itself between different Row/Column call
  * sites, so a resize does not implicitly replace the streaming session.
+ *
+ * [overlayPanel] keeps the video at full size and floats the panel over its
+ * bottom edge: immersive controls and the keyboard open OVER the picture
+ * instead of shrinking it (RVW-T).
  */
 @Composable
 private fun CompanionRemoteSurfaceLayout(
@@ -63,6 +75,7 @@ private fun CompanionRemoteSurfaceLayout(
     video: @Composable () -> Unit,
     panel: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    overlayPanel: Boolean = false,
 ) {
     Layout(
         modifier = modifier,
@@ -106,7 +119,7 @@ private fun CompanionRemoteSurfaceLayout(
             val panelPlaceable = panelMeasurable.measure(
                 constraints.copy(minWidth = 0, minHeight = 0),
             )
-            val videoHeight = (height - panelPlaceable.height - spacing).coerceAtLeast(0)
+            val videoHeight = if (overlayPanel) height else (height - panelPlaceable.height - spacing).coerceAtLeast(0)
             val videoPlaceable = videoMeasurable.measure(
                 constraints.copy(
                     minWidth = width,
@@ -117,7 +130,11 @@ private fun CompanionRemoteSurfaceLayout(
             )
             layout(width, height) {
                 videoPlaceable.placeRelative(0, 0)
-                panelPlaceable.placeRelative(0, videoHeight + spacing)
+                // An overlaid panel sits on the picture's bottom edge, not below it.
+                panelPlaceable.placeRelative(
+                    0,
+                    if (overlayPanel) height - panelPlaceable.height else videoHeight + spacing,
+                )
             }
         }
     }
@@ -352,26 +369,43 @@ internal fun CompanionLiveRemote(
                             Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(22.dp))
                         }
                     }
-                    Surface(
-                        onClick = {
-                            controlsExpanded = true
-                            if (immersive) onExitImmersive()
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.surface.copy(alpha = .94f),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
+                    // Controls open OVER the picture (RVW-T): immersive survives them,
+                    // and leaving full screen stays its own explicit action.
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                if (immersive) {
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit
-                                } else {
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp
-                                },
-                                if (immersive) "Exit full screen" else "Show window controls",
-                                Modifier.size(22.dp),
-                            )
+                        Surface(
+                            onClick = { controlsExpanded = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surface.copy(alpha = .94f),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
+                                    "Show window controls",
+                                    Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        if (immersive) {
+                            Surface(
+                                onClick = onExitImmersive,
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.surface.copy(alpha = .94f),
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit,
+                                        "Exit full screen",
+                                        Modifier.size(22.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -443,6 +477,16 @@ internal fun CompanionLiveRemote(
                                 }
                             }
                         }
+                        // Closing the overlaid controls returns to the same full-screen view (RVW-T).
+                        if (immersive) {
+                            FineControlDockButton(
+                                "Hide",
+                                com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
+                                { controlsExpanded = false },
+                                Modifier.weight(1f).semantics { contentDescription = "Hide window controls" },
+                                compact = compactDock,
+                            )
+                        }
                     }
                 }
             }
@@ -468,7 +512,7 @@ internal fun CompanionLiveRemote(
                 targetKey = Pair(snapshot.generation, keyboardTarget),
             )
         }
-        val layout = if (keyboard) companionRemoteLayout(maxWidth, maxHeight) else CompanionRemoteLayout.STACKED
+        val layout = if (keyboard) companionRemoteKeyboardLayout(immersive, maxWidth, maxHeight) else CompanionRemoteLayout.STACKED
         val panel: @Composable () -> Unit = {
             if (layout == CompanionRemoteLayout.SPLIT) {
                 Row(
@@ -500,9 +544,9 @@ internal fun CompanionLiveRemote(
         CompanionRemoteSurfaceLayout(
             layout = layout,
             videoWanted = true,
+            overlayPanel = immersive,
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
-            modifier = Modifier.fillMaxSize(),
         )
     }
     if (pairingDialog) {

@@ -55,6 +55,7 @@ import com.lumina.ui.components.session.SessionTopOverlay
 import com.lumina.ui.components.session.SessionTunnelSheet
 import com.lumina.ui.components.session.SessionVideoRegion
 import com.lumina.ui.components.session.companionTheme
+import com.lumina.ui.components.session.resolveHostTheme
 import com.lumina.ui.components.session.sessionControlUnavailableReason
 import com.lumina.ui.components.session.sessionDiagnosticReportFor
 import com.lumina.ui.platform.CompanionSystemBars
@@ -299,7 +300,10 @@ fun SessionScreen(
     val sessionTitle = state.hostDisplayName.ifBlank { hostId }
     val pathLabel = state.connectionPath?.let { connectivityPathLabel(it) }
 
-    val companionBackground = companionTheme(state.companionSnapshot?.theme).background
+    // One theme authority (RVW-U): the preference resolves once and every surface
+    // consumes the result — system bars, host-themed chrome, and the control deck.
+    val resolvedHostTheme = resolveHostTheme(state.companionSnapshot?.theme, config.app.matchHostTheme)
+    val companionBackground = companionTheme(resolvedHostTheme).background
     if (state.companionMode) {
         CompanionSystemBars(
             background = companionBackground,
@@ -331,7 +335,7 @@ fun SessionScreen(
         return
     }
 
-    HostThemed(state.companionSnapshot?.theme.takeIf { config.app.matchHostTheme }) {
+    HostThemed(resolvedHostTheme) {
         LuminaAmbientBackground {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -391,6 +395,7 @@ fun SessionScreen(
                             snapshot = state.companionSnapshot,
                             loading = state.companionLoading,
                             errorMessage = state.companionErrorMessage,
+                            hostTheme = resolvedHostTheme,
                             watchOnly = state.watchOnlyMode,
                             onRefresh = { viewModel.refreshDesktopCompanion() },
                             onReconnect = { viewModel.retryConnect() },
