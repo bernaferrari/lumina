@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.LuminaAddRdpMachineSheet
 import com.lumina.ui.components.LuminaAddVncMachineSheet
 import com.lumina.ui.components.LuminaExpressiveDialog
@@ -41,6 +40,8 @@ import com.lumina.ui.components.home.OmarchyHome
 import com.lumina.ui.components.home.OmarchySetupSheet
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
+import com.lumina.ui.components.home.computerGroupRow
+import com.lumina.ui.components.home.computerGroupRowPosition
 import com.lumina.ui.components.home.computerSearchDetail
 import com.lumina.ui.components.home.homeSearchShortcut
 import com.lumina.ui.components.session.RecordingsHomeEntry
@@ -54,6 +55,7 @@ import com.lumina.ui.platform.requestHostOnboarding
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeViewModel
+import com.lumina.ui.viewmodel.homeComputers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -368,7 +370,9 @@ fun HomeScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         OmarchyHome(
-                            hosts = computers.sortedByDescending { it.online },
+                            // The user's own order (hosts, then saved hosts by last seen):
+                            // availability flaps change a row's status, never its position.
+                            hosts = computers,
                             reachability = hostReachability,
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
@@ -382,9 +386,11 @@ fun HomeScreen(
                                 renameHostName = host.displayName
                             },
                             onRemove = { pendingDeleteHostId = it.id },
-                            otherComputers = { divider ->
-                                state.vncMachines.forEachIndexed { index, machine ->
-                                    if (index > 0) divider()
+                            otherComputers = { offset, count ->
+                                // Machine rows continue the computer group as their own
+                                // keyed items, one per machine, in the saved order.
+                                items(state.vncMachines.size, key = { "vnc-${state.vncMachines[it].id}" }) { index ->
+                                    val machine = state.vncMachines[index]
                                     // Per-row handlers are remembered so the rows stay
                                     // skippable when an unrelated recomposition recreates
                                     // this slot's lambdas.
@@ -398,35 +404,44 @@ fun HomeScreen(
                                         remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } } }
                                     val onEditVnc = remember(machine.id) { { editingVncId = machine.id } }
                                     val onRemoveVnc = remember(machine.id) { { pendingDeleteVncId = machine.id } }
-                                    VncMachineRow(
-                                        machine = machine,
-                                        onConnect = onConnectVnc,
-                                        onWake = onWakeVnc,
-                                        onEdit = onEditVnc,
-                                        onRemove = onRemoveVnc,
-                                        desktopLayout = desktopLayout,
-                                    )
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .computerGroupRow(computerGroupRowPosition(offset + index, count)),
+                                    ) {
+                                        VncMachineRow(
+                                            machine = machine,
+                                            onConnect = onConnectVnc,
+                                            onWake = onWakeVnc,
+                                            onEdit = onEditVnc,
+                                            onRemove = onRemoveVnc,
+                                            desktopLayout = desktopLayout,
+                                        )
+                                    }
                                 }
-                                if (state.vncMachines.isNotEmpty() && state.rdpMachines.isNotEmpty()) divider()
-                                state.rdpMachines.forEachIndexed { index, machine ->
-                                    if (index > 0) divider()
+                                items(state.rdpMachines.size, key = { "rdp-${state.rdpMachines[it].id}" }) { index ->
+                                    val machine = state.rdpMachines[index]
                                     val onConnectRdp: () -> Unit =
                                         remember(machine) { { viewModel.connectToRdpMachine(machine) } }
                                     val onWakeRdp: (() -> Unit)? =
                                         remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } } }
                                     val onEditRdp = remember(machine.id) { { editingRdpId = machine.id } }
                                     val onRemoveRdp = remember(machine.id) { { pendingDeleteRdpId = machine.id } }
-                                    RdpMachineRow(
-                                        machine = machine,
-                                        onConnect = onConnectRdp,
-                                        onWake = onWakeRdp,
-                                        onEdit = onEditRdp,
-                                        onRemove = onRemoveRdp,
-                                        desktopLayout = desktopLayout,
-                                    )
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .computerGroupRow(computerGroupRowPosition(offset + state.vncMachines.size + index, count)),
+                                    ) {
+                                        RdpMachineRow(
+                                            machine = machine,
+                                            onConnect = onConnectRdp,
+                                            onWake = onWakeRdp,
+                                            onEdit = onEditRdp,
+                                            onRemove = onRemoveRdp,
+                                            desktopLayout = desktopLayout,
+                                        )
+                                    }
                                 }
                             },
-                            hasOtherComputers = state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty(),
+                            otherComputerCount = state.vncMachines.size + state.rdpMachines.size,
                             footer = {
                                 if (state.isAutoConnecting) {
                                     item(key = "auto-connecting") {
@@ -483,21 +498,5 @@ fun HomeScreen(
             },
             onDismiss = { showRecordings = false },
         )
-    }
-}
-
-/**
- * Lumina computers for the list. A VNC or RDP computer is saved as a machine and also as a
- * host record; it's shown once, as its machine row.
- */
-private fun homeComputers(state: com.lumina.ui.viewmodel.HomeState): List<com.lumina.domain.model.RemoteHost> {
-    val machineIds = state.vncMachines.map { it.hostEndpointId() }.toSet() + state.rdpMachines.map { it.hostEndpointId() }
-    val all = (state.hosts + state.savedHosts).distinctBy { it.id }.filterNot { it.id in machineIds }
-    // Sunshine-only and Lumina entries for the same address are one computer; keep the Lumina one,
-    // which also uses Sunshine for its picture.
-    val luminaAddresses = all.filterNot { it.id.startsWith("sunshine://") }.mapNotNull { it.address?.lowercase() }.toSet()
-    return all.filterNot {
-        it.id.startsWith("sunshine://") &&
-            (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in luminaAddresses
     }
 }

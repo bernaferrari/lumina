@@ -21,4 +21,7 @@
     <string name="fine_modifier_options">Modifier options</string>
     <string name="fine_keep_modifiers">Keep modifiers selected</string>
     <string name="fine_modifier_hint">Selected keys clear when you leave this keyboard or change windows.</string>
+    <string name="fine_text_pending">Sent — delivery not confirmed.</string>
+    <string name="fine_retry_send">Retry</string>
+    <string name="fine_edit_pending">Edit</string>
 </resources>

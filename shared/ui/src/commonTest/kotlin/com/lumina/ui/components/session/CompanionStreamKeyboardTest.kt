@@ -49,4 +49,33 @@ class CompanionStreamKeyboardTest {
         assertEquals(StreamKeyboardFocusAction.Clear, streamKeyboardFocusAction(visible = false, textEntryAvailable = true))
         assertEquals(StreamKeyboardFocusAction.Clear, streamKeyboardFocusAction(visible = true, textEntryAvailable = false))
     }
+
+    @Test fun submittingMovesTheDraftToPendingInsteadOfDroppingIt() {
+        val submitted = streamKeyboardSubmit(StreamKeyboardDraftState(draft = "deploy notes"), "deploy notes")
+        assertEquals(StreamKeyboardDraftState(draft = "", pending = "deploy notes"), submitted)
+        assertEquals(StreamKeyboardDraftState(draft = "half"), streamKeyboardSubmit(StreamKeyboardDraftState(draft = "half"), ""))
+    }
+
+    @Test fun onlyADeliveryConfirmationClearsPendingText() {
+        val pending = StreamKeyboardDraftState(draft = "", pending = "deploy notes")
+        assertEquals(StreamKeyboardDraftState(), streamKeyboardDeliveryConfirmed(pending))
+    }
+
+    @Test fun retryReemitsThePendingTextAndKeepsItRecoverable() {
+        val (state, text) = streamKeyboardRetry(StreamKeyboardDraftState(draft = "next", pending = "deploy notes"))!!
+        assertEquals("deploy notes", text)
+        assertEquals(StreamKeyboardDraftState(draft = "next", pending = "deploy notes"), state)
+        assertNull(streamKeyboardRetry(StreamKeyboardDraftState(draft = "next")))
+    }
+
+    @Test fun editingPullsPendingTextBackIntoTheDraft() {
+        assertEquals(
+            StreamKeyboardDraftState(draft = "deploy notes"),
+            streamKeyboardEditPending(StreamKeyboardDraftState(draft = "", pending = "deploy notes")),
+        )
+        assertEquals(
+            StreamKeyboardDraftState(draft = "untouched"),
+            streamKeyboardEditPending(StreamKeyboardDraftState(draft = "untouched")),
+        )
+    }
 }
