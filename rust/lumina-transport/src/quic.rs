@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 
 use lumina_core::control::ControlMessage;
@@ -8,6 +9,7 @@ use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
+use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::tls::{self, SelfSigned};
 
@@ -251,9 +253,9 @@ impl VideoStream {
 /// payload cap ([`MAX_CONTROL_PAYLOAD_BYTES`]) to prevent OOM via hostile
 pub struct ControlStream {
     send: Option<SendStream>,
-    /// Shared sender when this stream's outbound half is co-owned with a
-    /// spawned task (see [`ControlStream::from_shared_send`]).
-    shared_send: Option<std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>>,
+    /// Shared outbound writer when this stream's send half is co-owned with
+    /// spawned tasks (see [`ControlStream::split_sender`]).
+    outbound: Option<std::sync::Arc<ControlOutbound>>,
     recv: RecvStream,
     seal: Option<Mutex<Encryptor>>,
     open: Option<Mutex<Decryptor>>,
@@ -278,7 +280,7 @@ impl ControlStream {
     pub fn new(send: SendStream, recv: RecvStream) -> Self {
         Self {
             send: Some(send),
-            shared_send: None,
+            outbound: None,
             recv,
             seal: None,
             open: None,
@@ -297,15 +299,19 @@ impl ControlStream {
         self.seal.is_some()
     }
 
-    /// Split off the sender as a shared handle, rebuilding `self` around it.
-    /// Unlike [`into_split`] this works through a mutable reference: `self`
-    /// keeps receiving, and both the stream and the returned sender share one
-    /// outbound half behind an async mutex.
+    /// Split off a priority send handle backed by a single writer task that
+    /// owns the outbound half. `self` keeps receiving and can keep sending
+    /// through the same writer, so every message — from the control loop or
+    /// any spawned task — is written by ONE task in queue order. That keeps
+    /// AEAD nonce counters strictly increasing on the wire (the peer's
+    /// decryptor enforces it) while removing the old cross-task async mutex:
+    /// senders enqueue and await a reply instead of holding a lock across
+    /// socket writes, so a stalled bulk write can never lock out
+    /// latency-sensitive control traffic.
     pub fn split_sender(&mut self) -> SharedControlSender {
-        if let Some(shared) = &self.shared_send {
-            // Already split: share the existing encrypted half instead of
-            // rebuilding one (a rebuild would panic on the taken owned sender).
-            return SharedControlSender(std::sync::Arc::clone(shared));
+        if let Some(outbound) = &self.outbound {
+            // Already split: share the existing writer.
+            return SharedControlSender(std::sync::Arc::clone(outbound));
         }
         let send_half = ControlSendHalf {
             send: self
@@ -314,8 +320,30 @@ impl ControlStream {
                 .expect("split_sender on a stream with no owned sender"),
             seal: self.seal.take(),
         };
-        self.shared_send = Some(std::sync::Arc::new(tokio::sync::Mutex::new(send_half)));
-        SharedControlSender(self.shared_send.clone().expect("just set"))
+        let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let demoted = DemotedSendQueue {
+            inner: std::sync::Arc::new(DemotedQueueInner {
+                queue: Mutex::new(VecDeque::new()),
+                capacity: DEMOTED_QUEUE_CAPACITY,
+                notified: Notify::new(),
+            }),
+        };
+        tokio::spawn(run_outbound_writer(send_half, request_rx, demoted.clone()));
+        let outbound = std::sync::Arc::new(ControlOutbound {
+            requests: request_tx,
+            demoted,
+        });
+        self.outbound = Some(std::sync::Arc::clone(&outbound));
+        SharedControlSender(outbound)
+    }
+
+    /// Handle to the demoted, bounded, drop-oldest outbound lane for
+    /// latency-tolerant bulk records (host audio). Splits the sender first
+    /// if no writer exists yet. Enqueueing never blocks and never awaits:
+    /// a slow consumer can only make frames drop, never delay a control
+    /// response or a lease ack.
+    pub fn split_audio_sender(&mut self) -> DemotedSendQueue {
+        self.split_sender().demoted()
     }
 
     pub fn into_split(mut self) -> (ControlSendHalf, ControlRecvHalf) {
@@ -333,50 +361,206 @@ impl ControlStream {
             },
         )
     }
+}
 
-    /// Reassemble a stream around a *shared* sender. Used when one outbound
-    /// flow (e.g. a long file download) runs in its own task: the control
-    /// loop keeps the stream (and thus recv) while the download task holds a
-    /// second handle to the same send half. Both serialize on the shared
-    /// tokio mutex, so interleaved writes stay well-formed.
-    pub fn from_shared_send(
-        send: std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>,
-        recv: ControlRecvHalf,
-    ) -> Self {
-        Self {
-            shared_send: Some(send),
-            send: None,
-            recv: recv.recv,
-            seal: None,
-            open: recv.open,
-            recv_buf: recv.recv_buf,
+/// Bounded capacity of the demoted (audio) outbound queue: at a typical
+/// 20 ms frame cadence this is ~0.6 s of audio before the oldest frames
+/// start dropping.
+pub const DEMOTED_QUEUE_CAPACITY: usize = 32;
+
+/// Bounded capacity of the priority control-request queue. Fill-up only
+/// back-pressures control senders (the loop stops until the writer drains),
+/// it never drops.
+const CONTROL_REQUEST_CAPACITY: usize = 64;
+
+/// One prioritized outbound request: the message plus the reply channel the
+/// caller awaits.
+#[derive(Debug)]
+struct OutboundRequest {
+    message: ControlMessage,
+    reply: oneshot::Sender<Result<()>>,
+}
+
+/// Bounded, drop-oldest queue for latency-tolerant bulk records (host audio)
+/// sharing the control stream with latency-sensitive messages.
+///
+/// Audio keeps arriving as `MSG_AUDIO_FRAME` records on the control stream:
+/// every consumer (browser viewer via the web gateway, Android FFI pumps,
+/// the WebRTC path) parses it that way and drains only the control stream,
+/// so a dedicated audio stream would be a coordinated wire-protocol bump on
+/// both sides. This queue is the isolation that fits inside the existing
+/// wire.
+#[derive(Clone)]
+pub struct DemotedSendQueue {
+    inner: std::sync::Arc<DemotedQueueInner>,
+}
+
+struct DemotedQueueInner {
+    queue: Mutex<VecDeque<ControlMessage>>,
+    capacity: usize,
+    notified: Notify,
+}
+
+impl DemotedSendQueue {
+    /// Enqueue one message, dropping the oldest when full. Never blocks,
+    /// never fails: bounded memory is the guarantee, frame loss is the
+    /// backpressure.
+    pub fn try_send(&self, message: ControlMessage) {
+        let mut queue = self.inner.queue.lock();
+        if queue.len() >= self.inner.capacity {
+            queue.pop_front();
         }
+        queue.push_back(message);
+        drop(queue);
+        // Single consumer (the outbound writer): one wakeup suffices.
+        self.inner.notified.notify_one();
     }
 
-    /// A send-only view of a shared sender, for a spawned task that only
-    /// writes control messages.
-    pub fn from_shared_send_only(
-        send: std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>,
-    ) -> SharedControlSender {
-        SharedControlSender(send)
+    fn pop(&self) -> Option<ControlMessage> {
+        self.inner.queue.lock().pop_front()
+    }
+
+    /// Wait for the next message. The wakeup is registered BEFORE re-checking
+    /// the queue so a push between the pop attempt and the await can never
+    /// be missed.
+    async fn pop_async(&self) -> ControlMessage {
+        loop {
+            let notified = self.inner.notified.notified();
+            if let Some(message) = self.pop() {
+                return message;
+            }
+            notified.await;
+        }
     }
 }
 
-/// Send-only handle to a control stream's outbound half, shared with the
-/// owning [`ControlStream`] via an async mutex. Long-running outbound flows
-/// (e.g. remote file downloads) hold one so they do not stall other sends.
-pub struct SharedControlSender(std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>);
+/// Front-end of the single outbound writer task that owns a split control
+/// stream's send half. Two lanes: priority requests (every control message)
+/// and the demoted audio queue. The writer always drains priority first —
+/// see [`pick_outbound`].
+#[derive(Clone)]
+pub struct ControlOutbound {
+    requests: mpsc::Sender<OutboundRequest>,
+    demoted: DemotedSendQueue,
+}
+
+impl ControlOutbound {
+    /// Queue `message` on the priority lane and await the writer's result.
+    /// Fails when the writer task is gone (stream dead or session ending).
+    pub async fn send_message(&self, message: &ControlMessage) -> Result<()> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.requests
+            .send(OutboundRequest {
+                message: message.clone(),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| LuminaError::Transport("control writer stopped".into()))?;
+        match reply_rx.await {
+            Ok(result) => result,
+            Err(_) => Err(LuminaError::Transport(
+                "control writer dropped a pending send".into(),
+            )),
+        }
+    }
+
+    /// The demoted, bounded, drop-oldest lane for latency-tolerant bulk
+    /// records (audio).
+    pub fn demoted(&self) -> DemotedSendQueue {
+        self.demoted.clone()
+    }
+}
+
+/// Send-only handle to a control stream's outbound writer. Long-running
+/// outbound flows (e.g. remote file downloads) hold one so they do not
+/// stall other sends.
+pub struct SharedControlSender(std::sync::Arc<ControlOutbound>);
 
 impl SharedControlSender {
     pub async fn send_message(&self, message: &ControlMessage) -> Result<()> {
-        self.0.lock().await.send_message(message).await
+        self.0.send_message(message).await
+    }
+
+    /// The demoted, bounded, drop-oldest lane (audio).
+    pub fn demoted(&self) -> DemotedSendQueue {
+        self.0.demoted()
+    }
+}
+
+/// What the outbound writer should send next.
+#[cfg_attr(test, derive(Debug))]
+enum OutboundPick {
+    Control(OutboundRequest),
+    Demoted(ControlMessage),
+    Closed,
+}
+
+/// Decision core of the outbound writer: a queued control message strictly
+/// precedes any demoted frame, even one enqueued earlier. Kept as a pure
+/// choice over the two queues so the priority rule is unit-testable without
+/// a QUIC stream.
+async fn pick_outbound(
+    requests: &mut mpsc::Receiver<OutboundRequest>,
+    demoted: &DemotedSendQueue,
+) -> OutboundPick {
+    match requests.try_recv() {
+        Ok(request) => return OutboundPick::Control(request),
+        Err(mpsc::error::TryRecvError::Disconnected) => return OutboundPick::Closed,
+        Err(mpsc::error::TryRecvError::Empty) => {}
+    }
+    if let Some(message) = demoted.pop() {
+        return OutboundPick::Demoted(message);
+    }
+    tokio::select! {
+        biased;
+        request = requests.recv() => match request {
+            Some(request) => OutboundPick::Control(request),
+            None => OutboundPick::Closed,
+        },
+        message = demoted.pop_async() => OutboundPick::Demoted(message),
+    }
+}
+
+/// Single writer for a split control stream. Writes records in pick order,
+/// which keeps the AEAD nonce sequence strictly increasing (required by the
+/// peer's anti-replay decryptor). Exits on the first write error — the
+/// stream is dead and every queued sender observes it via the reply or the
+/// closed request channel — or when all handles are dropped.
+async fn run_outbound_writer(
+    mut send: ControlSendHalf,
+    mut requests: mpsc::Receiver<OutboundRequest>,
+    demoted: DemotedSendQueue,
+) {
+    loop {
+        match pick_outbound(&mut requests, &demoted).await {
+            OutboundPick::Control(request) => {
+                let result = send.send_message(&request.message).await;
+                // A dropped reply means the caller went away; the write has
+                // still happened.
+                let failed = result.is_err();
+                let _ = request.reply.send(result);
+                if failed {
+                    break;
+                }
+            }
+            OutboundPick::Demoted(message) => {
+                // Audio is lossy-tolerant: a failed demoted write ends the
+                // audio flow gracefully (the queue simply stops draining)
+                // without killing the session, whose control loop observes
+                // the same dead stream on its own next send.
+                if send.send_message(&message).await.is_err() {
+                    break;
+                }
+            }
+            OutboundPick::Closed => break,
+        }
     }
 }
 
 impl ControlStream {
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
-        if let Some(shared) = &self.shared_send {
-            return shared.lock().await.send_message(message).await;
+        if let Some(outbound) = &self.outbound {
+            return outbound.send_message(message).await;
         }
         let send = self
             .send
@@ -570,5 +754,150 @@ async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut re
     tokio::select! {
         _ = &mut upstream => {}
         _ = &mut downstream => {}
+    }
+}
+
+#[cfg(test)]
+mod outbound_tests {
+    use super::*;
+
+    fn demoted_queue(capacity: usize) -> DemotedSendQueue {
+        DemotedSendQueue {
+            inner: std::sync::Arc::new(DemotedQueueInner {
+                queue: Mutex::new(VecDeque::new()),
+                capacity,
+                notified: Notify::new(),
+            }),
+        }
+    }
+
+    fn chat(text: &str) -> ControlMessage {
+        ControlMessage::chat(text, false)
+    }
+
+    #[tokio::test]
+    async fn demoted_queue_drops_oldest_and_never_grows() {
+        let queue = demoted_queue(4);
+        // Each chat message embeds its construction timestamp, so expected
+        // values are the very instances that were enqueued.
+        let frames: Vec<ControlMessage> = (0..20)
+            .map(|index| chat(&format!("frame-{index}")))
+            .collect();
+        // Enqueue far past capacity with NO consumer draining: the sender
+        // must never block and memory must stay bounded at the capacity.
+        for frame in &frames {
+            queue.try_send(frame.clone());
+        }
+        let drained: Vec<ControlMessage> = std::iter::from_fn(|| queue.pop()).collect();
+        assert_eq!(drained.len(), 4, "queue must cap at its capacity");
+        // The NEWEST frames survive; the oldest were dropped.
+        assert_eq!(drained[0], frames[16]);
+        assert_eq!(drained[3], frames[19]);
+    }
+
+    #[tokio::test]
+    async fn demoted_queue_wakes_the_waiting_consumer() {
+        let queue = demoted_queue(4);
+        let first_frame = chat("a-1");
+        let second_frame = chat("a-2");
+        let waiter = queue.clone();
+        let task = tokio::spawn(async move {
+            let first = waiter.pop_async().await;
+            let second = waiter.pop_async().await;
+            (first, second)
+        });
+        // Give the waiter a chance to park before producing (the wakeup is
+        // registered before re-checking, so this is race-free either way).
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        queue.try_send(first_frame.clone());
+        queue.try_send(second_frame.clone());
+        let (first, second) = task.await.expect("waiter");
+        assert_eq!(first, first_frame);
+        assert_eq!(second, second_frame);
+    }
+
+    #[tokio::test]
+    async fn control_messages_precede_earlier_queued_audio() {
+        let (request_tx, mut request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        let audio_one = chat("audio-1");
+        let audio_two = chat("audio-2");
+        let control = chat("lease-ack");
+        // Audio is queued FIRST...
+        queue.try_send(audio_one.clone());
+        queue.try_send(audio_two.clone());
+        let (reply_tx, _reply_rx) = oneshot::channel();
+        request_tx
+            .send(OutboundRequest {
+                message: control.clone(),
+                reply: reply_tx,
+            })
+            .await
+            .expect("request enqueue");
+        // ...yet the writer must pick the control message first.
+        match pick_outbound(&mut request_rx, &queue).await {
+            OutboundPick::Control(request) => {
+                assert_eq!(request.message, control);
+            }
+            other => panic!("control must win the pick, got {other:?}"),
+        }
+        // Then the audio drains in FIFO order.
+        match pick_outbound(&mut request_rx, &queue).await {
+            OutboundPick::Demoted(message) => assert_eq!(message, audio_one),
+            other => panic!("audio-1 must drain first, got {other:?}"),
+        }
+        match pick_outbound(&mut request_rx, &queue).await {
+            OutboundPick::Demoted(message) => assert_eq!(message, audio_two),
+            other => panic!("audio-2 must drain second, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn pick_outbound_returns_demoted_when_no_control_is_queued() {
+        let (request_tx, mut request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        let audio_only = chat("audio-only");
+        let late_control = chat("late-control");
+        queue.try_send(audio_only.clone());
+        match pick_outbound(&mut request_rx, &queue).await {
+            OutboundPick::Demoted(message) => assert_eq!(message, audio_only),
+            other => panic!("audio must be picked when idle, got {other:?}"),
+        }
+        // Both lanes empty: the pick waits instead of spinning...
+        let idle = tokio::time::timeout(std::time::Duration::from_millis(25), async {
+            pick_outbound(&mut request_rx, &queue).await
+        });
+        // ...and a late control message still wins over a late audio frame.
+        let late_audio = queue.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            late_audio.try_send(chat("late-audio"));
+        });
+        let (reply_tx, _reply_rx) = oneshot::channel();
+        request_tx
+            .send(OutboundRequest {
+                message: late_control.clone(),
+                reply: reply_tx,
+            })
+            .await
+            .expect("request enqueue");
+        match idle.await.expect("pick resolves") {
+            OutboundPick::Control(request) => assert_eq!(request.message, late_control),
+            other => panic!("late control must beat late audio, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn pick_outbound_closes_when_all_handles_drop() {
+        let (request_tx, mut request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let queue = demoted_queue(8);
+        queue.try_send(chat("leftover-audio"));
+        drop(request_tx);
+        // All senders gone: the writer exits (the session is ending) rather
+        // than spinning on leftover demoted frames.
+        assert!(matches!(
+            pick_outbound(&mut request_rx, &queue).await,
+            OutboundPick::Closed
+        ));
     }
 }

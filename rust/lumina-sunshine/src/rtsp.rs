@@ -666,8 +666,10 @@ mod tests {
 
     #[test]
     fn control_v2_selects_reliable_udp_13() {
-        let mut cfg = AnnounceConfig::default();
-        cfg.encryption_enabled = crate::ENC_CONTROL_V2;
+        let cfg = AnnounceConfig {
+            encryption_enabled: crate::ENC_CONTROL_V2,
+            ..AnnounceConfig::default()
+        };
         assert!(announce(&cfg, Codec::Hevc, "host").contains("useReliableUdp:13"));
     }
 

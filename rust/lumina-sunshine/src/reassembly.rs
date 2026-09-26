@@ -301,7 +301,7 @@ mod tests {
         let mut packet = packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]);
         packet[24] &= !rtp::FLAG_PIC_DATA;
         assert!(r.push(&packet).is_none());
-        assert!(r.take_loss() == false);
+        assert!(!r.take_loss());
     }
 
     #[test]

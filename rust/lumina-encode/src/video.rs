@@ -73,16 +73,6 @@ const MAX_PENDING_DUPLICATE_FRAMES: u8 = 8;
 /// real scene change, long enough to ignore a single-frame motion spike.
 const BUCKET_HYSTERESIS_FRAMES: u32 = 8;
 
-/// Cached chroma planes for the `reuse_chroma` cheat. Only U/V are stored, so
-/// the large luma plane (≈4× the chroma) is never cloned on the hot path.
-#[derive(Clone)]
-struct ChromaPlanes {
-    u_plane: Vec<u8>,
-    v_plane: Vec<u8>,
-    width: u32,
-    height: u32,
-}
-
 pub struct VideoEncoder {
     config: VideoEncoderConfig,
     context: Option<Context<u8>>,
@@ -94,8 +84,6 @@ pub struct VideoEncoder {
     pending_bucket: u8,
     /// Consecutive frames spent at `pending_bucket` without committing.
     bucket_streak: u32,
-    /// Previous chroma planes for the `reuse_chroma` cheat (luma is never stored).
-    previous_chroma: Option<ChromaPlanes>,
     /// Reusable YUV 4:2:0 scratch: `rgba_to_yuv420_into` resizes (never
     /// reallocates) its three planes here every frame, eliminating the per-frame
     /// heap allocations on the rav1e hot path.
@@ -118,7 +106,6 @@ impl VideoEncoder {
             motion_bucket: None,
             pending_bucket: 0,
             bucket_streak: 0,
-            previous_chroma: None,
             yuv_scratch: Yuv420Frame::default(),
             thread_count,
             pending_output: PendingOutput::None,
@@ -213,41 +200,13 @@ impl VideoEncoder {
         // the steady-state frame pays zero allocation (luma is ~3 MiB at 1080p).
         rgba_to_yuv420_into(frame, self.config.color_matrix, &mut self.yuv_scratch)?;
 
-        // Chroma-reuse cheat: freeze U/V at the previous static frame. We paint
-        // the frozen chroma into the scratch (one chroma memcpy, buffer reused)
-        // and establish a new frozen baseline only on the first frame or a
-        // resolution change — the hot static path never moves chroma out of the
-        // scratch, so even the chroma planes keep their capacity. When chroma
-        // reuse is off (motion) we drop the stale baseline so interactive
-        // frames pay nothing.
-        if tuning.reuse_chroma {
-            let needs_baseline = match &self.previous_chroma {
-                Some(prev) => {
-                    prev.width != self.yuv_scratch.width || prev.height != self.yuv_scratch.height
-                }
-                None => true,
-            };
-            if needs_baseline {
-                self.previous_chroma = Some(ChromaPlanes {
-                    // Keep the scratch planes populated for the frame being
-                    // sent. Moving them out here leaves an empty chroma
-                    // buffer and produces an invalid first frame.
-                    u_plane: self.yuv_scratch.u_plane.clone(),
-                    v_plane: self.yuv_scratch.v_plane.clone(),
-                    width: self.yuv_scratch.width,
-                    height: self.yuv_scratch.height,
-                });
-            } else {
-                let prev = self
-                    .previous_chroma
-                    .as_ref()
-                    .expect("baseline present when needs_baseline is false");
-                self.yuv_scratch.u_plane.clone_from(&prev.u_plane);
-                self.yuv_scratch.v_plane.clone_from(&prev.v_plane);
-            }
-        } else {
-            self.previous_chroma = None;
-        }
+        // Chroma is always sent as converted: an earlier "reuse cached chroma
+        // during low luma motion" cheat froze color-only changes on the viewer
+        // (the trigger was luma-motion-only, so identical-luma recolorings
+        // never reached the encoder output). Making the reuse provably
+        // correct would require proving the current U/V planes equal the
+        // cached baseline — at which point reusing them is a no-op. See
+        // fast_av1.rs.
 
         // Copy the scratch into the rav1e frame inside a block so the immutable
         // context borrow ends before we mutably borrow it to send the frame.
@@ -373,7 +332,6 @@ impl VideoEncoder {
         self.context = Some(context);
         self.width = width;
         self.height = height;
-        self.previous_chroma = None;
         self.pending_output = PendingOutput::None;
         Ok(())
     }
@@ -1110,9 +1068,8 @@ mod tests {
     // --- End-to-end rav1e path (Issues 2 & 3 at runtime) --------------------
 
     /// Encode several frames across a static→motion→static transition. This
-    /// exercises the real rav1e Context, the hysteresis reinit logic, and the
-    /// chroma-plane move (partial move out of `yuv`) — none of which the pure
-    /// unit tests above touch.
+    /// exercises the real rav1e Context and the hysteresis reinit logic —
+    /// none of which the pure unit tests above touch.
     #[test]
     fn encode_roundtrip_across_motion_transitions() {
         let mut encoder = VideoEncoder::new(VideoEncoderConfig {
@@ -1135,8 +1092,8 @@ mod tests {
             pixel_buffer: None,
         };
 
-        // static (reuse_chroma on) → high motion (reuse off) → static again.
-        // Toggling reuse_chroma forces the chroma stash move and the drop paths.
+        // static → high motion → static again drives the tuning and bucket
+        // transitions at both extremes.
         for &score in &[0.02_f64, 0.02, 0.8, 0.8, 0.02, 0.02] {
             let motion = MotionMetrics {
                 change_percentage: score,
@@ -1150,6 +1107,114 @@ mod tests {
         encoder.drain_packets().expect("drain must succeed");
     }
 
+    fn solid_rgba(width: u32, height: u32, r: u8, g: u8, b: u8) -> CapturedFrame {
+        let stride = width * 4;
+        let mut data = vec![0u8; (stride * height) as usize];
+        for px in data.chunks_exact_mut(4) {
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+            px[3] = 255;
+        }
+        CapturedFrame {
+            width,
+            height,
+            stride,
+            timestamp_us: 0,
+            data,
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+
+    /// Encoded output of a two-frame sequence (`green` keyframe, then
+    /// `second`), draining the bounded lookahead until output appears.
+    fn encoded_bytes_after_second_frame(second: &CapturedFrame) -> Vec<u8> {
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 10,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        });
+        let low_motion = MotionMetrics {
+            change_percentage: 0.0,
+            luma_change_percentage: 0.0,
+            motion_score: 0.02,
+        };
+        let green = solid_rgba(64, 64, 0, 100, 0);
+        let mut bytes = Vec::new();
+        let mut out = Vec::new();
+        encoder
+            .encode_into(&green, true, &low_motion, &[], &mut out)
+            .expect("first encode");
+        // Discard the first frame's lookahead drain: it is byte-identical in
+        // both runs by construction. What must be compared is the SECOND
+        // frame's own packet, which the one-frame lookahead releases only
+        // after a further input — so always flush at least once.
+        out.clear();
+        encoder
+            .encode_into(second, false, &low_motion, &[], &mut out)
+            .expect("second encode");
+        for packet in &out {
+            bytes.extend_from_slice(&packet.data);
+        }
+        for _ in 0..MAX_PENDING_DUPLICATE_FRAMES {
+            let state = encoder
+                .flush_pending_into(second, &mut out)
+                .expect("bounded flush");
+            for packet in &out {
+                bytes.extend_from_slice(&packet.data);
+            }
+            if !state.can_flush() {
+                break;
+            }
+        }
+        assert!(!bytes.is_empty(), "second-frame output must drain");
+        bytes
+    }
+
+    /// A color-only change (byte-identical BT.709 luma, different chroma)
+    /// must alter the encoded output even while the tuning treats the scene
+    /// as static. Regression test for the removed chroma-reuse cheat: with
+    /// U/V frozen at the first frame's baseline, the recolored second frame
+    /// encoded bit-identically to an unchanged one and the viewer never saw
+    /// the new color. (If rav1e ever lost run-to-run determinism this test
+    /// could false-pass, but never flake: identical inputs yielding
+    /// different bytes is the only failure mode that hides.)
+    #[test]
+    fn color_only_change_reaches_the_bitstream_at_low_motion() {
+        // BT.709 fixed-point luma of (0,100,0) and (196,0,0) is byte-equal
+        // while their chroma differs strongly; verify the precondition with
+        // the crate's own conversion so the colors cannot silently drift.
+        let green = solid_rgba(64, 64, 0, 100, 0);
+        let red = solid_rgba(64, 64, 196, 0, 0);
+        let green_yuv = crate::yuv::rgba_to_yuv420_with_matrix(&green, ColorMatrix::Bt709).unwrap();
+        let red_yuv = crate::yuv::rgba_to_yuv420_with_matrix(&red, ColorMatrix::Bt709).unwrap();
+        assert_eq!(
+            green_yuv.y_plane, red_yuv.y_plane,
+            "test colors must share luma"
+        );
+        assert_ne!(
+            green_yuv.u_plane, red_yuv.u_plane,
+            "test colors must differ in chroma"
+        );
+        assert_ne!(
+            green_yuv.v_plane, red_yuv.v_plane,
+            "test colors must differ in chroma"
+        );
+
+        let unchanged = encoded_bytes_after_second_frame(&green);
+        let recolored = encoded_bytes_after_second_frame(&red);
+        assert!(!unchanged.is_empty(), "second-frame output must drain");
+        assert_ne!(
+            unchanged, recolored,
+            "a chroma-only change must alter the encoded output at static-scene motion"
+        );
+    }
     #[test]
     fn forced_keyframes_emit_without_resetting_the_stream() {
         let mut encoder = VideoEncoder::new(VideoEncoderConfig {

@@ -414,7 +414,7 @@ mod tests {
         fs::write(home.join("target.txt"), b"inside").unwrap();
         fs::write(outside.join("secret.txt"), b"outside").unwrap();
         symlink("target.txt", home.join("link.txt")).unwrap();
-        symlink(&outside.join("secret.txt"), home.join("escape.txt")).unwrap();
+        symlink(outside.join("secret.txt"), home.join("escape.txt")).unwrap();
 
         // A symlink whose target lives under home resolves to that target.
         assert_eq!(
@@ -510,7 +510,7 @@ mod tests {
         fs::write(dir.join("target.txt"), b"via link").unwrap();
         fs::write(outside_dir.join("secret.txt"), b"outside").unwrap();
         symlink("target.txt", dir.join("link.txt")).unwrap();
-        symlink(&outside_dir.join("secret.txt"), dir.join("escape.txt")).unwrap();
+        symlink(outside_dir.join("secret.txt"), dir.join("escape.txt")).unwrap();
 
         // Downloading through an in-home symlink yields the target's name,
         // size, and readable contents.

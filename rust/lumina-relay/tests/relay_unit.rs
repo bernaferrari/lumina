@@ -1978,7 +1978,7 @@ async fn session_close_tears_down_and_promotes_queue() {
     let session_token = json["token"].as_str().unwrap().to_string();
 
     // Second viewer queues behind it.
-    let (status, json) = post_json(
+    let (_status, json) = post_json(
         app.clone(),
         "/v1/devices/connect",
         format!(r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#),
