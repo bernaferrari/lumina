@@ -8,6 +8,7 @@ import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.HostIdleObservation
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.ClipboardContent
@@ -27,6 +28,7 @@ internal class SessionEngineObserver(
     private val scope: CoroutineScope,
     private val onFrameCaptured: suspend (Int, Int) -> Unit,
     private val onMetrics: suspend (StreamMetrics) -> Unit,
+    private val onHostIdle: suspend (HostIdleObservation) -> Unit,
     private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset) -> Unit,
     private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
     private val onClipboardPreview: suspend (String, Boolean) -> Unit,
@@ -64,6 +66,14 @@ internal class SessionEngineObserver(
         observationScope.launch {
             protocolEngine.observeMetrics().collectLatest { metrics ->
                 onMetrics(metrics)
+            }
+        }
+        observationScope.launch {
+            // Plain collect, not collectLatest: every heartbeat event must
+            // be receipt-stamped — cancelling an in-flight stamp because the
+            // next heartbeat arrived would drop receipts.
+            protocolEngine.observeHostIdle().collect { observation ->
+                onHostIdle(observation)
             }
         }
         observationScope.launch {

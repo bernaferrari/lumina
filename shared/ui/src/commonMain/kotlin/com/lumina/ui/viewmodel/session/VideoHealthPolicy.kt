@@ -23,10 +23,11 @@ package com.lumina.ui.viewmodel.session
  *   grace the path is [VideoHealth.Interrupted], not eternally "starting".
  * - [VideoHealth.Live]: a frame was presented within
  *   [VIDEO_PRESENTATION_THRESHOLD_MS].
- * - [VideoHealth.IdleButHealthy]: no recent frame, but a host-originated
- *   idle-healthy signal within [VIDEO_IDLE_FRESHNESS_MS] — the host probed
- *   capture and reports "unchanged desktop, deliberately skipping". A
- *   static desktop is NORMAL, not an alarm: the UI shows nothing.
+ * - [VideoHealth.IdleButHealthy]: no recent frame, but — having presented
+ *   at least one frame earlier in the path — a host-originated idle-healthy
+ *   signal within [VIDEO_IDLE_FRESHNESS_MS]: the host probed capture and
+ *   reports "unchanged desktop, deliberately skipping". A static desktop is
+ *   NORMAL, not an alarm: the UI shows nothing.
  * - [VideoHealth.Interrupted]: connected + video wanted, but neither a
  *   frame nor an idle-healthy statement within their thresholds. This is
  *   the old "stall", now unambiguous: a frozen picture with live metrics
@@ -77,11 +78,15 @@ internal const val VIDEO_HEALTH_WATCH_TICK_MS: Long = 2_000
  * 2. A frame presented within [presentationThresholdMs] →
  *    [VideoHealth.Live].
  * 3. Otherwise, an idle-healthy statement within [idleFreshnessMs] →
- *    [VideoHealth.IdleButHealthy]. This is the ONLY way a frameless path
- *    stays healthy, and it requires the host's explicit production
- *    statement — metrics can never earn it.
- * 4. Otherwise, if neither signal has EVER arrived and the path is within
- *    [startingGraceMs] of [videoPathStartedAtMs] → [VideoHealth.Starting].
+ *    [VideoHealth.IdleButHealthy] — but ONLY when a frame was presented at
+ *    least once in this path ([lastFramePresentedAtMs] > 0): the host's
+ *    desktop being unchanged does not prove this viewer received a usable
+ *    image, so idle statements can never mask a missing first frame. This
+ *    is the ONLY way a frameless path stays healthy, and it requires the
+ *    host's explicit production statement — metrics can never earn it.
+ * 4. Otherwise, if NO frame has EVER been presented (idle statements do
+ *    not count) and the path is within [startingGraceMs] of
+ *    [videoPathStartedAtMs] → [VideoHealth.Starting].
  * 5. Everything else → [VideoHealth.Interrupted]: frames stopped (or never
  *    came past the grace) with no idle statement. Recovery is rule 2 — the
  *    next presented frame.
@@ -101,13 +106,13 @@ internal fun videoHealthDecision(
     if (lastFramePresentedAtMs > 0 && nowMs - lastFramePresentedAtMs <= presentationThresholdMs) {
         return VideoHealth.Live
     }
-    if (lastCaptureIdleHealthyAtMs > 0 && nowMs - lastCaptureIdleHealthyAtMs <= idleFreshnessMs) {
+    if (lastFramePresentedAtMs > 0 &&
+        lastCaptureIdleHealthyAtMs > 0 &&
+        nowMs - lastCaptureIdleHealthyAtMs <= idleFreshnessMs
+    ) {
         return VideoHealth.IdleButHealthy
     }
-    if (lastFramePresentedAtMs <= 0 &&
-        lastCaptureIdleHealthyAtMs <= 0 &&
-        nowMs - videoPathStartedAtMs <= startingGraceMs
-    ) {
+    if (lastFramePresentedAtMs <= 0 && nowMs - videoPathStartedAtMs <= startingGraceMs) {
         return VideoHealth.Starting
     }
     return VideoHealth.Interrupted

@@ -31,10 +31,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override var isConnected: Boolean = false
         private set
 
-    private val _metrics = MutableStateFlow(StreamMetrics())
-    private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
+    private val streams = RustStreamChannels()
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-    private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _fileProgress = MutableSharedFlow<FileTransferProgress>(
         extraBufferCapacity = 128,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -52,13 +50,18 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
      */
     private var nativeSessionOpen = false
 
-    override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+    override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
 
-    override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
+    override fun observeMetrics(): Flow<StreamMetrics> = streams.metrics.asStateFlow()
+
+    override fun observeHostIdle(): Flow<HostIdleObservation> = streams.idleObservations.asSharedFlow()
+
+    /** Connection token heartbeat events are stamped with; see [ConnectionGenerationGuard]. */
+    override val sessionGeneration: Long get() = connectionGeneration.current()
 
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
-    override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = streams.clipboard.asSharedFlow()
 
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
 
@@ -114,12 +117,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             bridge.startControlPump(
                 clipboardTextCallback = { text ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _clipboard.tryEmit(ClipboardPayload(text = text))
+                        streams.emitClipboardText(text)
                     }
                 },
                 clipboardImageCallback = { mimeType, data ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
+                        streams.emitClipboardImage(mimeType, data)
                     }
                 },
                 fileProgressCallback = { id, transferred, total ->
@@ -185,36 +188,15 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             if (!companionMode) {
                 bridge.startFramePump { frame ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        _videoFrames.tryEmit(
-                            VideoFrame(
-                                width = frame.width,
-                                height = frame.height,
-                                timestampUs = frame.timestampUs,
-                                data = frame.data,
-                                stride = frame.stride,
-                            ),
-                        )
+                        streams.emitFrame(frame)
                     }
                 }
             }
             bridge.startMetricsPump { metrics ->
                 connectionGeneration.publishIfCurrent(generation) {
-                    _metrics.value =
-                        StreamMetrics(
-                            latencyMs = metrics.latencyMs,
-                            fps = metrics.fps,
-                            bitrateKbps = metrics.bitrateKbps,
-                            packetLoss = metrics.packetLoss,
-                            jitterMs = metrics.jitterMs,
-                            deliveredFps = metrics.deliveredFps,
-                            decodedFps = metrics.decodedFps,
-                            presentedFps = metrics.presentedFps,
-                            frameAgeMs = metrics.frameAgeMs,
-                            queueDepth = metrics.queueDepth,
-                            queueCapacity = metrics.queueCapacity,
-                            backpressureMs = metrics.backpressureMs,
-                            backpressureEvents = metrics.backpressureEvents,
-                        )
+                    // emitMetrics relays every desktopIdleHealthy heartbeat
+                    // as its own never-conflated event on the side.
+                    streams.emitMetrics(metrics, generation)
                 }
             }
 
@@ -249,7 +231,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // disconnected engine while the native teardown below runs.
         isConnected = false
         _displays.value = emptyList()
-        _metrics.value = StreamMetrics()
+        streams.metrics.value = StreamMetrics()
         latestDesktopSnapshot = null
         runCatching { bridge.stopAudio() }
             .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
@@ -443,6 +425,9 @@ internal class ConnectionGenerationGuard {
     fun isCurrent(generation: Long): Boolean = lock.withLock {
         currentGeneration == generation
     }
+
+    /** The session token live callbacks currently publish under. */
+    fun current(): Long = lock.withLock { currentGeneration }
 
     fun publishIfCurrent(generation: Long, publish: () -> Unit): Boolean = lock.withLock {
         if (currentGeneration != generation) {
