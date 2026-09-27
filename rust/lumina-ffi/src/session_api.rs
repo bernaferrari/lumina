@@ -1243,6 +1243,7 @@ mod tests {
             queue_capacity: 0,
             backpressure_ms: 0.0,
             backpressure_events: 0,
+            desktop_idle_healthy: false,
         }
     }
 

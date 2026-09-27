@@ -71,6 +71,9 @@ pub async fn stream_moq_control_only(
         false,
         permissions,
         None,
+        // MOQ control-only sessions carry no native video subscription on
+        // this loop; a never-set stamp means no idle statement is relayed.
+        Arc::new(std::sync::atomic::AtomicU64::new(0)),
     );
     tokio::pin!(control_fut);
 

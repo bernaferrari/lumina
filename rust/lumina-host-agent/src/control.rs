@@ -107,6 +107,28 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// Freshness window for relaying the capture loop's deliberate-skip stamp:
+/// the skip branches run at frame cadence (≤ ~33 ms apart), so "a skip
+/// within the last 2 s" means the loop is ACTIVELY skipping on an unchanged
+/// desktop — anything staler is an encode path, a failure path, or a dead
+/// worker, none of which may claim idle-but-healthy.
+pub(crate) const DESKTOP_IDLE_SIGNAL_FRESHNESS_MS: u64 = 2_000;
+
+/// Whether this session's control loop should relay the host's idle-but-
+/// healthy production statement (`MSG_DESKTOP_IDLE`) on this tick: the
+/// viewer subscribed to video AND the capture loop deliberately skipped an
+/// unchanged desktop within the freshness window. Bounded to one message
+/// per relay tick per subscribed session.
+pub(crate) fn should_relay_desktop_idle(
+    video_subscribed: bool,
+    last_deliberate_skip_ms: u64,
+    now_ms: u64,
+) -> bool {
+    video_subscribed
+        && last_deliberate_skip_ms > 0
+        && now_ms.saturating_sub(last_deliberate_skip_ms) <= DESKTOP_IDLE_SIGNAL_FRESHNESS_MS
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_control_loop(
     mut stream: ControlStream,
@@ -128,6 +150,9 @@ pub async fn run_control_loop(
     enable_vpn: bool,
     permissions: HostPermissions,
     companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
+    // UNIX-millis stamp of the capture loop's most recent deliberate
+    // static-desktop skip, shared with the capture/encode worker (0 = never).
+    desktop_idle_signal: Arc<AtomicU64>,
 ) -> Result<()> {
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
@@ -151,6 +176,18 @@ pub async fn run_control_loop(
     };
     let mut clipboard_poll = time::interval(Duration::from_secs(1));
     clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+    // Relay gate for the capture loop's deliberate-skip signal: only sessions
+    // whose viewer currently subscribes to video may carry the idle-but-
+    // healthy statement. The watch mirrors the session-intent media policy
+    // (and MSG_VIEWER_VIDEO toggles), exactly like the video pump's own
+    // subscription.
+    let mut media_watch = companion_media
+        .as_ref()
+        .map(|(sender, _)| sender.subscribe());
+    // One idle statement per 2 s per subscribed session — well inside the
+    // viewer-side idle-freshness budget while never approaching frame cadence.
+    let mut idle_heartbeat = time::interval(Duration::from_secs(2));
+    idle_heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
 
     // Active VPN tunnel handle, if the viewer has started one. Teared down on
     // MSG_VPN_STOP or when the control loop exits (handle dropped).
@@ -397,10 +434,69 @@ pub async fn run_control_loop(
                     }
                 }
             }
+                _ = idle_heartbeat.tick() => {
+                    // Idle-but-healthy relay (static-desktop skip): the
+                    // statement is host-originated production evidence, not
+                    // connection activity — it is sent ONLY when the
+                    // capture loop is actively taking deliberate-skip
+                    // branches and this viewer subscribes to video.
+                    let video_subscribed = media_watch
+                        .as_mut()
+                        .map(|watch| *watch.borrow_and_update())
+                        .unwrap_or(false);
+                    if should_relay_desktop_idle(
+                        video_subscribed,
+                        desktop_idle_signal.load(Ordering::Relaxed),
+                        now_millis(),
+                    ) {
+                        if let Err(error) = stream
+                            .send_message(&ControlMessage::desktop_idle_healthy())
+                            .await
+                        {
+                            warn!("failed to relay desktop idle signal: {error}");
+                        }
+                    }
+                }
         }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod desktop_idle_tests {
+    use super::*;
+
+    #[test]
+    fn active_deliberate_skip_relayed_only_to_video_subscribers() {
+        let now = 10_000u64;
+        // Fresh deliberate skip + subscribed viewer: relay.
+        assert!(should_relay_desktop_idle(true, now - 500, now));
+        // Same fresh skip, but the viewer turned video off: never relay —
+        // an unsubscribed session must not consume idle statements.
+        assert!(!should_relay_desktop_idle(false, now - 500, now));
+    }
+
+    #[test]
+    fn stale_or_absent_skip_stamp_never_relayed() {
+        let now = 10_000u64;
+        // The capture loop stopped skipping (encoding, failed, or dead):
+        // past the freshness window the statement must go quiet, so the
+        // viewer's health policy can fall back to Interrupted.
+        assert!(!should_relay_desktop_idle(
+            true,
+            now - DESKTOP_IDLE_SIGNAL_FRESHNESS_MS - 1,
+            now
+        ));
+        // Exactly at the window edge is still fresh.
+        assert!(should_relay_desktop_idle(
+            true,
+            now - DESKTOP_IDLE_SIGNAL_FRESHNESS_MS,
+            now
+        ));
+        // Never skipped (0) — e.g. companion-only host without a worker.
+        assert!(!should_relay_desktop_idle(true, 0, now));
+    }
 }
 
 pub(crate) fn raw_input_authorized(permissions: HostPermissions, owns_lease: bool) -> bool {

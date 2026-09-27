@@ -49,8 +49,10 @@ import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
-import com.lumina.ui.viewmodel.session.VIDEO_STALL_THRESHOLD_MS
-import com.lumina.ui.viewmodel.session.VIDEO_STALL_WATCH_TICK_MS
+import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
+import com.lumina.ui.viewmodel.session.VIDEO_PRESENTATION_THRESHOLD_MS
+import com.lumina.ui.viewmodel.session.VIDEO_STARTING_GRACE_MS
+import com.lumina.ui.viewmodel.session.VideoHealth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,23 +70,27 @@ import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 /**
- * VM-level tests for the live video-stall side-channel, mirroring the
- * [SessionViewModelCharacterizationTest] stand-in pattern (real Orbit
- * container, in-memory collaborators, scripted engine) with one addition: the
- * engine's frame/metrics flows are hot and emittable, and the watcher's clock
- * is driven by the test, so the 8s threshold is exercised on virtual time.
+ * VM-level virtual-time tests for the live video-health side-channel,
+ * mirroring the [SessionViewModelCharacterizationTest] stand-in pattern
+ * (real Orbit container, in-memory collaborators, scripted engine) with one
+ * addition: the engine's frame/metrics flows are hot and emittable, and the
+ * watcher's clock is driven by the test, so every threshold is exercised on
+ * virtual time.
  *
  * Contract under test:
- *  - connected + frames (or the metrics heartbeat) → never stalled;
- *  - connected + neither signal past the threshold → stalled;
- *  - a disconnect is NOT a stall (honest disconnect states own that);
- *  - a new frame recovers the stall.
+ *  - connected + frames → Live;
+ *  - connected + a fresh host idle-healthy statement, no frames →
+ *    IdleButHealthy (static desktop is NOT an alarm);
+ *  - connected + live metrics but no frames and no idle statement past the
+ *    threshold → Interrupted (metrics must never rescue the picture);
+ *  - connected + nothing at all past the Starting grace → Interrupted;
+ *  - a disconnect is NOT an interruption (honest disconnect states own that);
+ *  - a new frame recovers an interruption.
  */
-class SessionVideoStallWatchTest {
+class SessionVideoHealthWatchTest {
     private val vncHost = "vnc://box.local:5900"
     private val vncProfile = ConnectionProfile(
         id = "vnc_box",
@@ -101,7 +107,7 @@ class SessionVideoStallWatchTest {
         private val vmScope: CoroutineScope,
     ) {
         /** Drives the fake clock and the watcher tick together, then lets the Default-thread observer drain. */
-        suspend fun tick(ms: Long = VIDEO_STALL_WATCH_TICK_MS) {
+        suspend fun tick(ms: Long = VIDEO_HEALTH_WATCH_TICK_MS) {
             clock.addAndGet(ms)
             scheduler.advanceTimeBy(ms)
             scheduler.runCurrent()
@@ -195,75 +201,22 @@ class SessionVideoStallWatchTest {
     }
 
     @Test
-    fun connectedStreamWithoutSignalsStallsPastTheThreshold() = runTest {
+    fun connectedStreamWithoutSignalsIsStartingWithinGraceThenInterrupted() = runTest {
         val harness = newHarness()
         try {
             harness.connectAndArm()
-            // One tick per watch cadence up to the boundary: 8s of silence is
-            // exactly at the threshold, not yet a stall…
-            repeat((VIDEO_STALL_THRESHOLD_MS / VIDEO_STALL_WATCH_TICK_MS).toInt()) { harness.tick() }
-            assertFalse(harness.vm.videoStalled.value, "Exactly at the threshold is not yet a stall")
-            // …the next silent tick is.
+            assertEquals(VideoHealth.Starting, harness.vm.videoHealth.value)
+            // One tick per watch cadence up to the grace boundary (15s,
+            // matching the Sunshine watchdog budget): still Starting…
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt()) { harness.tick() }
+            assertEquals(VideoHealth.Starting, harness.vm.videoHealth.value, "Within the grace the path is Starting")
+            // …two more silent ticks cross the 15s grace (14s + 4s).
             harness.tick()
-            assertTrue(harness.vm.videoStalled.value, "No frame or metrics past the threshold must stall")
-        } finally {
-            harness.close()
-        }
-    }
-
-    @Test
-    fun framesKeepAConnectedStreamUnstalled() = runTest {
-        val harness = newHarness()
-        try {
-            harness.connectAndArm()
-            var timestampUs = 0L
-            // Frame every 2s for 20s — three thresholds' worth of live stream.
-            repeat(10) {
-                harness.engine.emitFrame(timestampUs)
-                timestampUs += 1_000_000
-                withContext(Dispatchers.Default) { delay(50) }
-                harness.tick()
-                assertFalse(harness.vm.videoStalled.value, "A stream that keeps decoding frames never stalls")
-            }
-        } finally {
-            harness.close()
-        }
-    }
-
-    @Test
-    fun metricsHeartbeatAloneKeepsAFramelessStreamUnstalled() = runTest {
-        val harness = newHarness()
-        try {
-            harness.connectAndArm()
-            var latency = 1.0
-            // No frame ever arrives (static desktop); metrics keep ticking.
-            repeat(10) {
-                harness.engine.emitMetrics(latency)
-                latency += 1.0
-                withContext(Dispatchers.Default) { delay(50) }
-                harness.tick()
-                assertFalse(harness.vm.videoStalled.value, "Metrics-only liveness must not read as a stall")
-            }
-        } finally {
-            harness.close()
-        }
-    }
-
-    @Test
-    fun disconnectIsNotAStallAndClearsOne() = runTest {
-        val harness = newHarness()
-        try {
-            harness.connectAndArm()
-            repeat((VIDEO_STALL_THRESHOLD_MS / VIDEO_STALL_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
-            assertTrue(harness.vm.videoStalled.value, "Precondition: silent stream past the threshold stalled")
-
-            harness.vm.disconnect()
-            harness.awaitState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
             harness.tick()
-
-            assertFalse(
-                harness.vm.videoStalled.value,
-                "A disconnect already has honest states; the stall flag must not outlive the session",
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "No frame and no idle statement past the grace is an interruption",
             )
         } finally {
             harness.close()
@@ -271,18 +224,139 @@ class SessionVideoStallWatchTest {
     }
 
     @Test
-    fun aNewFrameRecoversAStall() = runTest {
+    fun framesKeepAConnectedStreamLive() = runTest {
         val harness = newHarness()
         try {
             harness.connectAndArm()
-            repeat((VIDEO_STALL_THRESHOLD_MS / VIDEO_STALL_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
-            assertTrue(harness.vm.videoStalled.value, "Precondition: silent stream past the threshold stalled")
+            var timestampUs = 0L
+            // Frame every 2s for 20s — well past one presentation threshold.
+            repeat(10) {
+                harness.engine.emitFrame(timestampUs)
+                timestampUs += 1_000_000
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+                assertEquals(VideoHealth.Live, harness.vm.videoHealth.value, "A stream that keeps presenting frames stays Live")
+            }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun metricsAloneNeverRescueAFrozenPicture() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            // Prime the path with one frame, then the picture freezes while
+            // generic metrics keep ticking — the reviewer's failing case.
+            harness.engine.emitFrame(0)
+            withContext(Dispatchers.Default) { delay(50) }
+            harness.tick()
+            assertEquals(VideoHealth.Live, harness.vm.videoHealth.value)
+            var latency = 1.0
+            repeat((VIDEO_PRESENTATION_THRESHOLD_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) {
+                harness.engine.emitMetrics(latency)
+                latency += 1.0
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+            }
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "Live metrics must never prove a frozen picture healthy",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun idleHealthyStatementsKeepAFramelessStreamIdleButHealthy() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            // Static desktop: no frame EVER arrives, but the host keeps
+            // sending its explicit idle-healthy production statement.
+            repeat(10) {
+                harness.engine.emitIdleHealthy()
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+                assertEquals(
+                    VideoHealth.IdleButHealthy,
+                    harness.vm.videoHealth.value,
+                    "A host-reported unchanged desktop is idle, not interrupted",
+                )
+            }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun idleHealthyGoingQuietDegradesToInterrupted() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            harness.engine.emitIdleHealthy()
+            withContext(Dispatchers.Default) { delay(50) }
+            harness.tick()
+            assertEquals(VideoHealth.IdleButHealthy, harness.vm.videoHealth.value)
+            // The host stops relaying (worker died or encodes elsewhere):
+            // past the idle freshness the path must not stay idle forever.
+            repeat(6) { harness.tick() }
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "A stale idle statement must degrade to Interrupted",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun disconnectIsNotAnInterruptionAndClearsOne() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "Precondition: silent stream past the grace was interrupted",
+            )
+
+            harness.vm.disconnect()
+            harness.awaitState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.tick()
+
+            assertEquals(
+                VideoHealth.Unavailable,
+                harness.vm.videoHealth.value,
+                "A disconnect already has honest states; the health channel must not outlive the session",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun aNewFrameRecoversAnInterruption() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "Precondition: silent stream past the grace was interrupted",
+            )
 
             harness.engine.emitFrame(0)
             withContext(Dispatchers.Default) { delay(100) }
             harness.tick()
 
-            assertFalse(harness.vm.videoStalled.value, "Frames resumed: the stall must clear")
+            assertEquals(VideoHealth.Live, harness.vm.videoHealth.value, "Frames resumed: the interruption must clear to Live")
         } finally {
             harness.close()
         }
@@ -305,6 +379,15 @@ class SessionVideoStallWatchTest {
 
         fun emitMetrics(latencyMs: Double) {
             metrics.value = StreamMetrics(latencyMs = latencyMs)
+        }
+
+        private var idleRelayCount = 0L
+
+        fun emitIdleHealthy() {
+            // Distinct payloads on purpose: the StateFlow dedups equal values,
+            // while the real host relays a fresh statement every 2 s.
+            idleRelayCount += 1
+            metrics.value = StreamMetrics(desktopIdleHealthy = true, latencyMs = idleRelayCount.toDouble())
         }
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {

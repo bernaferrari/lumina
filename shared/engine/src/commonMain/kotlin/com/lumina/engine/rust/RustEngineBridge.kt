@@ -177,6 +177,8 @@ data class RustStreamMetrics(
     val queueCapacity: Int = 0,
     val backpressureMs: Double = 0.0,
     val backpressureEvents: Long = 0,
+    /** Host idle-but-healthy production statement relay; false on measurements. */
+    val desktopIdleHealthy: Boolean = false,
 )
 
 class RustBridgeSerializer {

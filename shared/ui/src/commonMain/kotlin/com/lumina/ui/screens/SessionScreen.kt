@@ -76,6 +76,7 @@ import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.connectivityPathLabel
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
+import com.lumina.ui.viewmodel.session.VideoHealth
 import com.lumina.ui.viewmodel.session.validUndo
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -109,7 +110,13 @@ fun SessionScreen(
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
     }
     val sunshineState by sunshineUiState.collectAsState(initial = SunshineStreamState())
-    val videoStalled by viewModel.videoStalled.collectAsState()
+    // Presentation mapping (kept minimal): only Interrupted renders the
+    // "Video interrupted" card + Retry. Unavailable defers to the existing
+    // honest connection/video-off/FAILED states; Live, IdleButHealthy and
+    // Starting-within-grace render nothing extra (an unchanged desktop is
+    // normal, not an alarm).
+    val videoHealth by viewModel.videoHealth.collectAsState()
+    val videoStalled = videoHealth == VideoHealth.Interrupted
     val diagnosticReport = remember(state, sunshineState) {
         sessionDiagnosticReportFor(state, sunshineState)
     }

@@ -381,6 +381,18 @@ fn static_capture_action(
     }
 }
 
+/// Stamps the shared idle-healthy signal ([`AtomicU64`] of UNIX millis) at
+/// the moment the capture/encode loop takes a DELIBERATE skip branch:
+/// capture succeeded, the desktop is unchanged, and the encode is skipped
+/// on purpose. Called on BOTH deliberate-skip branches (static tile-skip and
+/// motion-threshold skip) and never on encode, flush, capture-failure, or
+/// encode-failure paths — the control loop relays a fresh stamp to viewers
+/// as [`lumina_core::control::MSG_DESKTOP_IDLE`] so their video-health
+/// policy can say "idle but healthy" instead of "interrupted".
+fn note_deliberate_capture_skip(idle_signal: &AtomicU64, now_ms: u64) {
+    idle_signal.store(now_ms, Ordering::Relaxed);
+}
+
 /// The capture/encoder configuration the capture/encode loop is currently
 /// committed to. A viewer-driven reconfiguration swaps this **atomically**:
 /// the replacement pipeline and encoder are both opened first, and all
@@ -1209,6 +1221,13 @@ async fn main() -> anyhow::Result<()> {
         &args.color_space,
     ));
     let display_index = Arc::new(AtomicUsize::new(args.display));
+    // Unix-millis stamp of the capture loop's most recent DELIBERATE skip:
+    // capture succeeded, the desktop was unchanged, and the encode was
+    // skipped on purpose (static tile-skip or motion-threshold skip). The
+    // control loop relays this to subscribed viewers as the idle-but-healthy
+    // production statement (MSG_DESKTOP_IDLE) so their video-health policy
+    // can tell "unchanged desktop" apart from "frames stopped". 0 = never.
+    let desktop_idle_signal = Arc::new(AtomicU64::new(0));
     let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
     let (audio_tx, _) = tokio::sync::broadcast::channel::<lumina_encode::EncodedAudioFrame>(64);
     if args.audio {
@@ -1226,6 +1245,7 @@ async fn main() -> anyhow::Result<()> {
         let capture_packet_tx = packet_tx.clone();
         let capture_stream_config = stream_config.clone();
         let capture_display = display_index.clone();
+        let capture_idle_signal = desktop_idle_signal.clone();
         let capture_speed = args.speed_preset;
         let capture_codec = VideoCodec::from(args.codec);
         let capture_source = args.source;
@@ -1255,6 +1275,7 @@ async fn main() -> anyhow::Result<()> {
                         capture_source,
                         capture_camera_index,
                         capture_state.clone(),
+                        capture_idle_signal,
                     )
                 }));
                 let status = capture_worker_exit_status(outcome);
@@ -1349,6 +1370,7 @@ async fn main() -> anyhow::Result<()> {
         let session_live_trust = live_trust.clone();
         let packet_tx = packet_tx.clone();
         let audio_tx = audio_tx.clone();
+        let desktop_idle_signal = desktop_idle_signal.clone();
         let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
         let allow_power_actions = args.allow_power_actions;
@@ -1411,6 +1433,7 @@ async fn main() -> anyhow::Result<()> {
                 allow_tunnels,
                 host_permissions,
                 video_available && host_permissions.view,
+                desktop_idle_signal,
             )
             .await
         };
@@ -1526,6 +1549,7 @@ async fn stream_to_client(
     allow_tunnels: bool,
     fallback_permissions: control::HostPermissions,
     video_available: bool,
+    desktop_idle_signal: Arc<AtomicU64>,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
@@ -1640,6 +1664,7 @@ async fn stream_to_client(
             enable_vpn,
             permissions,
             Some((media_tx, video_available)),
+            desktop_idle_signal,
         )
         .await
         {
@@ -1846,6 +1871,7 @@ fn run_capture_encode_loop(
     source: Source,
     camera_index: usize,
     sharing_state: SharingState,
+    desktop_idle_signal: Arc<AtomicU64>,
 ) -> Result<(), String> {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
@@ -2174,6 +2200,10 @@ fn run_capture_encode_loop(
         );
         if static_action == StaticCaptureAction::Skip {
             debug!(pending = ?encoder.pending_output(), "Skipping encode: frame identical");
+            // Deliberate skip on an unchanged desktop: the viewer's health
+            // policy may count this as idle-but-healthy (see
+            // `note_deliberate_capture_skip`).
+            note_deliberate_capture_skip(&desktop_idle_signal, now_millis());
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
@@ -2208,6 +2238,10 @@ fn run_capture_encode_loop(
             && !retry.owed
             && motion.change_percentage < CHANGE_SKIP_THRESHOLD
         {
+            // Deliberate skip below the motion threshold: capture succeeded
+            // and the desktop is effectively unchanged — same production
+            // statement as the static tile-skip above.
+            note_deliberate_capture_skip(&desktop_idle_signal, now_millis());
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
@@ -2618,6 +2652,79 @@ mod tests {
             static_capture_action(false, false, PendingOutput::Held, false),
             StaticCaptureAction::Encode
         );
+    }
+
+    #[test]
+    fn deliberate_static_skips_note_the_idle_healthy_signal() {
+        // Decision-level replay of the capture/encode loop: a baseline and
+        // a CHANGED frame encode (no idle statement), then identical
+        // captures take the deliberate-skip branches (static tile-skip and
+        // the motion-threshold skip) and each stamps the shared signal the
+        // control loop relays as MSG_DESKTOP_IDLE.
+        let first = rgba_frame(0x33);
+        let changed = rgba_frame(0x99);
+        let mut differ = FrameDiffer::new();
+        let mut retry = EncodeRetryState::fresh_pipeline();
+        let idle_signal = Arc::new(AtomicU64::new(0));
+        let mut now_ms = 1_000u64;
+
+        // Baseline + changed frame: real encodes, never an idle statement.
+        for frame in [&first, &changed] {
+            let dirty = differ.diff(frame).expect("grid build");
+            let action = static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                PendingOutput::None,
+                retry.owed,
+            );
+            assert_eq!(action, StaticCaptureAction::Encode);
+            retry.note_encode_success();
+            now_ms += 16;
+            assert_eq!(
+                idle_signal.load(Ordering::Relaxed),
+                0,
+                "an encoded frame is production itself, not an idle statement"
+            );
+        }
+
+        // Identical captures: the static tile-skip branch stamps the signal…
+        let dirty = differ.diff(&changed).expect("grid build");
+        let action = static_capture_action(
+            retry.force_keyframe,
+            dirty.is_empty(),
+            PendingOutput::None,
+            retry.owed,
+        );
+        assert_eq!(action, StaticCaptureAction::Skip);
+        note_deliberate_capture_skip(&idle_signal, now_ms);
+        assert_eq!(idle_signal.load(Ordering::Relaxed), now_ms);
+
+        // …and the motion-threshold skip refreshes it on its own branch.
+        now_ms += 16;
+        let motion = MotionMetrics::from_diff(&compute_motion_diff(&changed, &changed));
+        let motion_skip = !retry.force_keyframe
+            && !retry.owed
+            && motion.change_percentage < CHANGE_SKIP_THRESHOLD;
+        assert!(
+            motion_skip,
+            "an unchanged frame is below the motion threshold"
+        );
+        note_deliberate_capture_skip(&idle_signal, now_ms);
+        assert_eq!(idle_signal.load(Ordering::Relaxed), now_ms);
+
+        // The relaying control loop only speaks while the stamp is fresh:
+        // a worker that stops skipping (encodes again, fails, or dies) goes
+        // quiet past the freshness window.
+        assert!(control::should_relay_desktop_idle(
+            true,
+            idle_signal.load(Ordering::Relaxed),
+            now_ms
+        ));
+        assert!(!control::should_relay_desktop_idle(
+            true,
+            idle_signal.load(Ordering::Relaxed),
+            now_ms + control::DESKTOP_IDLE_SIGNAL_FRESHNESS_MS + 1
+        ));
     }
 
     #[test]

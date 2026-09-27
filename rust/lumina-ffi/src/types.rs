@@ -37,6 +37,9 @@ pub struct LuminaStreamMetrics {
     pub queue_capacity: u32,
     pub backpressure_ms: f64,
     pub backpressure_events: u64,
+    /// True only on the relayed host idle-but-healthy production statement;
+    /// every measured snapshot carries false (additive optional signal).
+    pub desktop_idle_healthy: bool,
 }
 
 impl From<StreamMetricsSnapshot> for LuminaStreamMetrics {
@@ -58,6 +61,7 @@ impl From<StreamMetricsSnapshot> for LuminaStreamMetrics {
             queue_capacity: snapshot.queue_capacity,
             backpressure_ms: snapshot.backpressure_ms,
             backpressure_events: snapshot.backpressure_events,
+            desktop_idle_healthy: snapshot.desktop_idle_healthy,
         }
     }
 }

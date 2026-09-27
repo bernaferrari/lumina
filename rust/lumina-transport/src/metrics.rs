@@ -31,6 +31,43 @@ pub struct StreamMetricsSnapshot {
     /// Cumulative bounded time spent waiting on a backpressured stage.
     pub backpressure_ms: f64,
     pub backpressure_events: u64,
+    /// True ONLY on the relayed host production statement
+    /// ([`StreamMetricsSnapshot::desktop_idle_healthy_heartbeat`]): the host
+    /// captured the desktop, found it unchanged, and deliberately skipped
+    /// the encode. Every measured snapshot carries false — this field is an
+    /// additive optional signal, never a measurement.
+    pub desktop_idle_healthy: bool,
+}
+
+impl StreamMetricsSnapshot {
+    /// The host's explicit idle-but-healthy production statement, relayed
+    /// over the control channel when the capture loop takes a deliberate
+    /// static-skip branch (capture succeeded, desktop unchanged, encode
+    /// skipped). All measurement fields are zero on purpose: this is a
+    /// statement about the SENDER's media production, not an observation of
+    /// the viewer's decode/presentation pipeline, and consumers must treat
+    /// only [`Self::desktop_idle_healthy`] as meaningful.
+    pub fn desktop_idle_healthy_heartbeat() -> Self {
+        Self {
+            latency_ms: 0.0,
+            fps: 0.0,
+            bitrate_kbps: 0.0,
+            packet_loss: 0.0,
+            jitter_ms: 0.0,
+            delivered_frames: 0,
+            delivered_fps: 0.0,
+            decoded_frames: 0,
+            decoded_fps: 0.0,
+            presented_frames: 0,
+            presented_fps: 0.0,
+            frame_age_ms: 0.0,
+            queue_depth: 0,
+            queue_capacity: 0,
+            backpressure_ms: 0.0,
+            backpressure_events: 0,
+            desktop_idle_healthy: true,
+        }
+    }
 }
 
 /// Rolling viewer-side stream metrics from frame arrivals.
@@ -208,6 +245,9 @@ impl StreamMetricsSampler {
             queue_capacity: self.queue_capacity,
             backpressure_ms: self.backpressure_ms,
             backpressure_events: self.backpressure_events,
+            // Measured snapshots never claim the idle-healthy production
+            // statement; only the heartbeat constructor sets it.
+            desktop_idle_healthy: false,
         })
     }
 }
@@ -283,5 +323,33 @@ mod tests {
         assert_eq!(snapshot.queue_capacity, 65_535);
         assert_eq!(snapshot.backpressure_ms, MAX_BACKPRESSURE_MS);
         assert_eq!(snapshot.backpressure_events, 1);
+    }
+
+    #[test]
+    fn idle_heartbeat_snapshot_carries_only_the_production_statement() {
+        let snapshot = StreamMetricsSnapshot::desktop_idle_healthy_heartbeat();
+        assert!(snapshot.desktop_idle_healthy);
+        // The heartbeat is a statement, not a measurement: every stage
+        // reading is zero so it can never be mistaken for pipeline
+        // activity by a consumer.
+        assert_eq!(snapshot.fps, 0.0);
+        assert_eq!(snapshot.delivered_frames, 0);
+        assert_eq!(snapshot.decoded_frames, 0);
+        assert_eq!(snapshot.presented_frames, 0);
+        assert_eq!(snapshot.queue_depth, 0);
+        assert_eq!(snapshot.backpressure_events, 0);
+    }
+
+    #[test]
+    fn measured_snapshots_never_claim_idle_healthy() {
+        let mut sampler = StreamMetricsSampler::new(12.0);
+        for index in 0..15u64 {
+            sampler.record_frame(index * 16_667, 4_096);
+        }
+        let snapshot = sampler.maybe_snapshot(15).expect("metrics snapshot");
+        assert!(
+            !snapshot.desktop_idle_healthy,
+            "a measured snapshot must not carry the host production statement"
+        );
     }
 }
