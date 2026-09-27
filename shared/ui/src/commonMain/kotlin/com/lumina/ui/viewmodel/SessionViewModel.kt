@@ -260,10 +260,12 @@ class SessionViewModel(
     private var lastNativeFrameAtMs = 0L
 
     /**
-     * Last host idle-healthy statement, monotonic ms. The ONE metrics-borne
-     * input: the flag rides the metrics callback only because it is an
-     * explicit host production statement ("captured, unchanged, deliberately
-     * skipping"), never a generic activity measurement.
+     * Last host idle-healthy heartbeat receipt, monotonic ms — stamped per
+     * EVENT by the idle-observation collector in [engineObserver]:
+     * consecutive heartbeats on a static desktop are IDENTICAL metrics
+     * values that the metrics StateFlow suppresses, so the engine records
+     * each heartbeat on a dedicated never-conflated flow and only that
+     * path refreshes this clock.
      */
     @Volatile
     private var lastCaptureIdleHealthyAtMs = 0L
@@ -288,6 +290,16 @@ class SessionViewModel(
     internal var videoStallNowMs: () -> Long = { videoHealthClockOrigin.elapsedNow().inWholeMilliseconds }
 
     /**
+     * Engine session generation and selected display the armed native path
+     * last based its evidence on. When either changes, the previous
+     * session/display's frames and idle heartbeats say nothing about the
+     * picture now being watched, so the observations void and the Starting
+     * grace re-arms. Written only by the watcher coroutine.
+     */
+    private var watchEngineGeneration = -1L
+    private var watchDisplayIndex = -1
+
+    /**
      * Clears the native-path clocks and resets the side-channel. Used
      * wherever a native video path (re)starts ([armNow] = true — arms the
      * Starting grace) and wherever the session tears a path down, so a
@@ -298,6 +310,39 @@ class SessionViewModel(
         lastNativeFrameAtMs = 0L
         lastCaptureIdleHealthyAtMs = 0L
         videoHealthSink.value = if (armNow) VideoHealth.Starting else VideoHealth.Unavailable
+    }
+
+    /**
+     * Watcher-tick guard for requirement "observations reset when the
+     * session or display generation changes": while a native path is armed,
+     * a moved engine session token (a replaced session under the same
+     * engine) or a changed display selection voids the old path's frame and
+     * idle-healthy evidence and re-arms the Starting grace — an old
+     * session's heartbeats must not refresh a replacement session's
+     * health. The first tick after an arm merely learns the baseline; a
+     * disarmed watch forgets it.
+     */
+    private fun maybeVoidNativeObservationsForGenerationChange(state: SessionUiState, currentEngine: ProtocolEngine?) {
+        if (nativePathStartedAtMs <= 0L) {
+            watchEngineGeneration = -1L
+            watchDisplayIndex = -1
+            return
+        }
+        val engineGeneration = currentEngine?.sessionGeneration ?: -1L
+        val displayIndex = state.selectedDisplayIndex
+        if (watchEngineGeneration == -1L || watchDisplayIndex == -1) {
+            watchEngineGeneration = engineGeneration
+            watchDisplayIndex = displayIndex
+            return
+        }
+        if (engineGeneration != watchEngineGeneration || displayIndex != watchDisplayIndex) {
+            watchEngineGeneration = engineGeneration
+            watchDisplayIndex = displayIndex
+            nativePathStartedAtMs = videoStallNowMs()
+            lastNativeFrameAtMs = 0L
+            lastCaptureIdleHealthyAtMs = 0L
+            videoHealthSink.value = VideoHealth.Starting
+        }
     }
 
     init {
@@ -331,6 +376,9 @@ class SessionViewModel(
     // event loop serializes on Dispatchers.Default — the single-writer rule below
     // relies on that confinement. close() is the one out-of-intent entry point;
     // its cleanup work is funneled through an intent first (see [close]).
+    // Volatile: the idle-heartbeat collector also reads it from Default
+    // threads to gate stale-generation stamps.
+    @Volatile
     private var engine: ProtocolEngine? = null
 
     /** Independent Sunshine surface; semantic companion controls remain usable without it. */
@@ -429,6 +477,7 @@ class SessionViewModel(
             while (true) {
                 delay(VIDEO_HEALTH_WATCH_TICK_MS)
                 val state = container.stateFlow.value
+                maybeVoidNativeObservationsForGenerationChange(state, engine)
                 val connected = state.connectionStatus == ConnectionStatus.CONNECTED
                 val nativeVideoWanted = connected && !companionSession && engine != null
                 val sunshineVideoWanted =
@@ -509,15 +558,13 @@ class SessionViewModel(
             scope = scope,
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
-                if (metrics.desktopIdleHealthy) {
-                    // The ONE metrics-borne health input: an explicit host
-                    // production statement ("captured, unchanged desktop,
-                    // encode deliberately skipped"), not a measurement. It
-                    // feeds only the idle-healthy clock — never the
-                    // adaptive-quality controller or the metrics surface,
-                    // whose zeroed readings would poison them.
-                    lastCaptureIdleHealthyAtMs = videoStallNowMs()
-                } else {
+                // Idle heartbeats (statement flag set, zeroed measurements)
+                // are receipt-stamped per-event by onHostIdle below — the
+                // metrics StateFlow suppresses their identical repeats
+                // before this collector ever sees them — and their zeroed
+                // readings must not poison the adaptive-quality controller
+                // or the metrics surface.
+                if (!metrics.desktopIdleHealthy) {
                     adaptiveQuality?.updateMetrics(metrics)
                     metricsSink.value = metrics
                     // SessionUiState.metrics still feeds session diagnostics
@@ -529,6 +576,17 @@ class SessionViewModel(
                         lastMetricsRenderKey = renderKey
                         intent { reduce { state.copy(metrics = metrics) } }
                     }
+                }
+            },
+            onHostIdle = { observation ->
+                // One stamp per EVENT: every heartbeat refreshes the
+                // idle-healthy clock, identical metrics values or not. Only
+                // the engine's CURRENT session generation may refresh it —
+                // a heartbeat that raced a session replacement (stale
+                // generation) speaks for a stream this viewer replaced.
+                val currentEngine = engine
+                if (currentEngine != null && currentEngine.sessionGeneration == observation.sessionGeneration) {
+                    lastCaptureIdleHealthyAtMs = videoStallNowMs()
                 }
             },
             onFrame = { frame, presets, resolved ->

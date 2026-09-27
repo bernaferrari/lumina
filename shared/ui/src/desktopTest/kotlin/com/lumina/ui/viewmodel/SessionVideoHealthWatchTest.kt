@@ -28,11 +28,15 @@ import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.HostIdleObservation
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.protocol.RustStreamChannels
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.engine.rust.RustStreamMetrics
+import com.lumina.engine.rust.RustVideoFrame
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.BuiltinPluginLoader
@@ -50,6 +54,7 @@ import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
+import com.lumina.ui.viewmodel.session.VIDEO_IDLE_FRESHNESS_MS
 import com.lumina.ui.viewmodel.session.VIDEO_PRESENTATION_THRESHOLD_MS
 import com.lumina.ui.viewmodel.session.VIDEO_STARTING_GRACE_MS
 import com.lumina.ui.viewmodel.session.VideoHealth
@@ -61,7 +66,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -76,17 +80,25 @@ import kotlin.test.assertEquals
  * VM-level virtual-time tests for the live video-health side-channel,
  * mirroring the [SessionViewModelCharacterizationTest] stand-in pattern
  * (real Orbit container, in-memory collaborators, scripted engine) with one
- * addition: the engine's frame/metrics flows are hot and emittable, and the
- * watcher's clock is driven by the test, so every threshold is exercised on
- * virtual time.
+ * addition: the engine's frame/metrics/idle flows are the REAL bridge
+ * channels ([RustStreamChannels] — real MutableStateFlow metrics plus the
+ * never-conflated idle-observation SharedFlow), and the watcher's clock is
+ * driven by the test, so every threshold is exercised on virtual time.
  *
  * Contract under test:
  *  - connected + frames → Live;
- *  - connected + a fresh host idle-healthy statement, no frames →
- *    IdleButHealthy (static desktop is NOT an alarm);
+ *  - connected + IDENTICAL production idle heartbeats (all-zero metrics +
+ *    the statement flag — equal StreamMetrics values a StateFlow would
+ *    suppress) + one presented frame → IdleButHealthy for as long as they
+ *    keep arriving, past the idle-freshness budget (static desktop is NOT
+ *    an alarm); going quiet degrades to Interrupted;
+ *  - connected + fresh idle statements but NO frame ever presented →
+ *    Starting within the grace, then Interrupted — the host's unchanged
+ *    desktop does not prove this viewer received a usable image;
+ *  - a heartbeat from an OLD session generation does not refresh a
+ *    replacement session's health;
  *  - connected + live metrics but no frames and no idle statement past the
  *    threshold → Interrupted (metrics must never rescue the picture);
- *  - connected + nothing at all past the Starting grace → Interrupted;
  *  - a disconnect is NOT an interruption (honest disconnect states own that);
  *  - a new frame recovers an interruption.
  */
@@ -271,44 +283,128 @@ class SessionVideoHealthWatchTest {
     }
 
     @Test
-    fun idleHealthyStatementsKeepAFramelessStreamIdleButHealthy() = runTest {
+    fun identicalIdleHeartbeatsKeepAStaticDesktopHealthyThenQuietDegrades() = runTest {
         val harness = newHarness()
         try {
             harness.connectAndArm()
-            // Static desktop: no frame EVER arrives, but the host keeps
-            // sending its explicit idle-healthy production statement.
-            repeat(10) {
-                harness.engine.emitIdleHealthy()
+            // The viewer once received a usable image…
+            harness.engine.emitFrame(0)
+            withContext(Dispatchers.Default) { delay(50) }
+            harness.tick()
+            assertEquals(VideoHealth.Live, harness.vm.videoHealth.value)
+            // …then the desktop goes static: the host relays the IDENTICAL
+            // production heartbeat (all-zero metrics + the flag) every 2 s.
+            // Consecutive values are EQUAL, so the real metrics StateFlow
+            // suppresses them — only the never-conflated observation events
+            // can keep refreshing the receipt stamp. Run PAST the idle
+            // freshness budget (10 s) to prove every heartbeat counts.
+            val heartbeats = (VIDEO_IDLE_FRESHNESS_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 3
+            repeat(heartbeats) { beat ->
+                harness.engine.emitIdleHeartbeat()
                 withContext(Dispatchers.Default) { delay(50) }
                 harness.tick()
+                val frameAgeMs = (beat + 2) * VIDEO_HEALTH_WATCH_TICK_MS
+                val expected =
+                    if (frameAgeMs <= VIDEO_PRESENTATION_THRESHOLD_MS) VideoHealth.Live else VideoHealth.IdleButHealthy
                 assertEquals(
-                    VideoHealth.IdleButHealthy,
+                    expected,
                     harness.vm.videoHealth.value,
-                    "A host-reported unchanged desktop is idle, not interrupted",
+                    "Identical heartbeat #${beat + 1} (frame age ${frameAgeMs}ms) must still count as receipt",
                 )
             }
+            // The host stops relaying (worker died or encodes elsewhere):
+            // past the idle freshness the path must not stay idle forever.
+            repeat((VIDEO_IDLE_FRESHNESS_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
+            assertEquals(
+                VideoHealth.Interrupted,
+                harness.vm.videoHealth.value,
+                "A stale idle statement must degrade to Interrupted",
+            )
         } finally {
             harness.close()
         }
     }
 
     @Test
-    fun idleHealthyGoingQuietDegradesToInterrupted() = runTest {
+    fun freshIdleStatementsCannotMaskANeverPresentedStream() = runTest {
         val harness = newHarness()
         try {
             harness.connectAndArm()
-            harness.engine.emitIdleHealthy()
-            withContext(Dispatchers.Default) { delay(50) }
+            // No frame EVER arrives, but the host keeps sending fresh idle
+            // statements — first-frame failure trying to hide behind idle.
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt()) {
+                harness.engine.emitIdleHeartbeat()
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+                assertEquals(
+                    VideoHealth.Starting,
+                    harness.vm.videoHealth.value,
+                    "The host's desktop being unchanged does not prove this viewer received a usable image",
+                )
+            }
+            // Two more heartbeat-less ticks cross the 15s grace (14s + 4s)…
             harness.tick()
-            assertEquals(VideoHealth.IdleButHealthy, harness.vm.videoHealth.value)
-            // The host stops relaying (worker died or encodes elsewhere):
-            // past the idle freshness the path must not stay idle forever.
-            repeat(6) { harness.tick() }
+            harness.tick()
+            // …and heartbeats keep flowing past the grace: still Interrupted.
+            repeat(2) {
+                harness.engine.emitIdleHeartbeat()
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+            }
             assertEquals(
                 VideoHealth.Interrupted,
                 harness.vm.videoHealth.value,
-                "A stale idle statement must degrade to Interrupted",
+                "A never-presented stream is interrupted once the grace expires, idle statements or not",
             )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun oldGenerationHeartbeatsDoNotRefreshAReplacementSession() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndArm()
+            harness.engine.emitFrame(0)
+            withContext(Dispatchers.Default) { delay(50) }
+            harness.tick()
+            assertEquals(VideoHealth.Live, harness.vm.videoHealth.value)
+            harness.engine.emitIdleHeartbeat()
+            withContext(Dispatchers.Default) { delay(50) }
+            harness.tick()
+            // The engine replaces its session (reconnect): new connection
+            // token, the old session's pump callbacks now orphaned.
+            val oldGeneration = harness.engine.sessionGeneration
+            harness.engine.replaceSession()
+            harness.tick()
+            assertEquals(
+                VideoHealth.Starting,
+                harness.vm.videoHealth.value,
+                "A replacement session re-arms the path: old frames and stamps are void",
+            )
+            // The orphaned pump keeps relaying the old session's heartbeats —
+            // carrying the OLD generation, exactly like a callback that
+            // raced the teardown. They must refresh nothing.
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { beat ->
+                harness.engine.emitIdleHeartbeat(sessionGeneration = oldGeneration)
+                withContext(Dispatchers.Default) { delay(50) }
+                harness.tick()
+                val reArmedAgeMs = beat * VIDEO_HEALTH_WATCH_TICK_MS
+                val expected =
+                    if (reArmedAgeMs <=
+                        VIDEO_STARTING_GRACE_MS - VIDEO_HEALTH_WATCH_TICK_MS
+                    ) {
+                        VideoHealth.Starting
+                    } else {
+                        VideoHealth.Interrupted
+                    }
+                assertEquals(
+                    expected,
+                    harness.vm.videoHealth.value,
+                    "Old-generation heartbeat #${beat + 1} must not refresh the replacement session's health",
+                )
+            }
         } finally {
             harness.close()
         }
@@ -364,30 +460,71 @@ class SessionVideoHealthWatchTest {
 
     // ── Stand-ins ─────────────────────────────────────
 
-    /** Scripted engine with hot frame/metrics flows the test can emit into. */
+    /**
+     * Scripted engine driving the REAL bridge channels: the metrics
+     * MutableStateFlow (which suppresses equal values) and the
+     * never-conflated idle-observation SharedFlow, so idle heartbeats travel
+     * the production path end to end.
+     */
     private class EmittableProtocolEngine : ProtocolEngine {
-        private val frames = MutableStateFlow<VideoFrame?>(null)
-        private val metrics = MutableStateFlow(StreamMetrics())
+        private val channels = RustStreamChannels()
+        private val generation = AtomicLong(0L)
         private var connected = false
 
         override val transport: TransportType = TransportType.VNC
         override val isConnected: Boolean get() = connected
 
+        /** The connection token heartbeat events must match to be accepted. */
+        override val sessionGeneration: Long get() = generation.get()
+
         fun emitFrame(timestampUs: Long) {
-            frames.value = VideoFrame(width = 4, height = 4, timestampUs = timestampUs, data = ByteArray(4 * 4 * 4), stride = 16)
+            channels.emitFrame(
+                RustVideoFrame(
+                    width = 4,
+                    height = 4,
+                    timestampUs = timestampUs,
+                    data = ByteArray(4 * 4 * 4),
+                    stride = 16,
+                ),
+            )
         }
 
         fun emitMetrics(latencyMs: Double) {
-            metrics.value = StreamMetrics(latencyMs = latencyMs)
+            channels.emitMetrics(
+                RustStreamMetrics(
+                    latencyMs = latencyMs,
+                    fps = 0.0,
+                    bitrateKbps = 0.0,
+                    packetLoss = 0.0,
+                    jitterMs = 0.0,
+                ),
+                sessionGeneration = generation.get(),
+            )
         }
 
-        private var idleRelayCount = 0L
+        /**
+         * The production idle heartbeat: ALL measurement fields zero plus the
+         * statement flag — IDENTICAL on every relay, exactly what a static
+         * desktop's host sends every ~2 s. No field is varied to fake
+         * distinctness; the real event path carries the receipts.
+         */
+        fun emitIdleHeartbeat(sessionGeneration: Long = generation.get()) {
+            channels.emitMetrics(
+                RustStreamMetrics(
+                    latencyMs = 0.0,
+                    fps = 0.0,
+                    bitrateKbps = 0.0,
+                    packetLoss = 0.0,
+                    jitterMs = 0.0,
+                    desktopIdleHealthy = true,
+                ),
+                sessionGeneration = sessionGeneration,
+            )
+        }
 
-        fun emitIdleHealthy() {
-            // Distinct payloads on purpose: the StateFlow dedups equal values,
-            // while the real host relays a fresh statement every 2 s.
-            idleRelayCount += 1
-            metrics.value = StreamMetrics(desktopIdleHealthy = true, latencyMs = idleRelayCount.toDouble())
+        /** Replaces the session the way an engine reconnect does: new token, old callbacks orphaned. */
+        fun replaceSession() {
+            generation.incrementAndGet()
         }
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {
@@ -400,8 +537,9 @@ class SessionVideoHealthWatchTest {
             return Result.success(Unit)
         }
 
-        override fun observeVideoFrames(): Flow<VideoFrame> = frames.filterNotNull()
-        override fun observeMetrics(): Flow<StreamMetrics> = metrics
+        override fun observeVideoFrames(): Flow<VideoFrame> = channels.videoFrames
+        override fun observeMetrics(): Flow<StreamMetrics> = channels.metrics
+        override fun observeHostIdle(): Flow<HostIdleObservation> = channels.idleObservations
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = Result.success(Unit)
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
         override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
@@ -443,9 +581,11 @@ class SessionVideoHealthWatchTest {
             profiles.removeAll { it.id == profile.id }
             profiles.add(profile)
         }
+
         override suspend fun deleteProfile(id: String) {
-            profiles.removeAll { it.id == id }
+            profiles.clear()
         }
+
         override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) {
             saveProfile(profile)
         }

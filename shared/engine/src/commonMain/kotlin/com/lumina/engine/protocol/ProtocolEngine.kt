@@ -29,6 +29,24 @@ interface ProtocolEngine {
     /** Stream health metrics updated every ~1s. */
     fun observeMetrics(): Flow<StreamMetrics>
 
+    /**
+     * Host idle-but-healthy heartbeats as individual, never-conflated
+     * events: every heartbeat the engine receives is recorded before the
+     * metrics StateFlow can suppress it — consecutive heartbeats on a
+     * static desktop are equal values. Engines whose host never sends the
+     * statement emit nothing here.
+     */
+    fun observeHostIdle(): Flow<HostIdleObservation> = emptyFlow()
+
+    /**
+     * Token of the engine's current connection session (moved by every
+     * connect attempt and teardown). Idle-heartbeat events carry the
+     * generation they belong to, so a consumer can reject a heartbeat that
+     * raced a session replacement. Engines without session tracking report
+     * a constant.
+     */
+    val sessionGeneration: Long get() = 0L
+
     /** Remote host displays (populated after connect). */
     fun observeDisplays(): Flow<List<RemoteDisplay>> = emptyFlow()
 

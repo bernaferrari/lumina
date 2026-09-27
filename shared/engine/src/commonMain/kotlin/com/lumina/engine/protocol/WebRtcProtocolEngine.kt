@@ -47,6 +47,11 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
 
     override fun observeMetrics(): Flow<StreamMetrics> = streams.metrics.asStateFlow()
 
+    override fun observeHostIdle(): Flow<HostIdleObservation> = streams.idleObservations.asSharedFlow()
+
+    /** Connection token heartbeat events are stamped with; see [ConnectionGenerationGuard]. */
+    override val sessionGeneration: Long get() = connectionGeneration.current()
+
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
     override fun observeClipboard(): Flow<ClipboardPayload> = streams.clipboard.asSharedFlow()
@@ -92,7 +97,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
                     connectionGeneration.publishIfCurrent(generation) { streams.emitFrame(frame) }
                 },
                 metricsCallback = { metrics ->
-                    connectionGeneration.publishIfCurrent(generation) { streams.emitMetrics(metrics) }
+                    connectionGeneration.publishIfCurrent(generation) { streams.emitMetrics(metrics, generation) }
                 },
             )
             bridge.startWebrtcControlPump(

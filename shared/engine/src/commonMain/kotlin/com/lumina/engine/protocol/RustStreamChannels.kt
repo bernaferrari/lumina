@@ -1,17 +1,35 @@
 package com.lumina.engine.protocol
 
 import com.lumina.domain.model.StreamMetrics
+import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustStreamMetrics
 import com.lumina.engine.rust.RustVideoFrame
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.time.TimeSource
 
-/** Shared video/metrics/clipboard flows for Rust-backed protocol engines. */
-internal class RustStreamChannels(
+/**
+ * Shared video/metrics/clipboard flows for Rust-backed protocol engines.
+ * Public so viewer-side tests can drive the real emission path.
+ */
+class RustStreamChannels(
     val videoFrames: MutableSharedFlow<VideoFrame> = MutableSharedFlow(extraBufferCapacity = 2),
     val metrics: MutableStateFlow<StreamMetrics> = MutableStateFlow(StreamMetrics()),
     val clipboard: MutableSharedFlow<ClipboardPayload> = MutableSharedFlow(extraBufferCapacity = 4),
+    /**
+     * Host idle-but-healthy heartbeats, one event per heartbeat. The
+     * metrics StateFlow above suppresses equal values — and consecutive
+     * heartbeats on a static desktop ARE equal (all-zero measurements plus
+     * the statement flag) — so receipt is recorded here, where every
+     * emission is delivered and never conflated.
+     */
+    val idleObservations: MutableSharedFlow<HostIdleObservation> =
+        MutableSharedFlow(extraBufferCapacity = IDLE_OBSERVATION_BUFFER_CAPACITY),
 ) {
+    private val idleObservationLock = QualityLock()
+    private var idleObservationSequence = 0L
+    private val idleObservationClockOrigin = TimeSource.Monotonic.markNow()
+
     fun emitClipboardText(text: String) {
         clipboard.tryEmit(ClipboardPayload(text = text))
     }
@@ -37,7 +55,7 @@ internal class RustStreamChannels(
         )
     }
 
-    fun emitMetrics(rustMetrics: RustStreamMetrics) {
+    fun emitMetrics(rustMetrics: RustStreamMetrics, sessionGeneration: Long) {
         metrics.value =
             StreamMetrics(
                 latencyMs = rustMetrics.latencyMs,
@@ -55,5 +73,25 @@ internal class RustStreamChannels(
                 backpressureEvents = rustMetrics.backpressureEvents,
                 desktopIdleHealthy = rustMetrics.desktopIdleHealthy,
             )
+        if (rustMetrics.desktopIdleHealthy) {
+            // The receipt event, stamped before the equal-value StateFlow
+            // above can swallow the next identical heartbeat.
+            idleObservations.tryEmit(
+                HostIdleObservation(
+                    sequence = idleObservationLock.withLock { ++idleObservationSequence },
+                    receivedAtMs = idleObservationClockOrigin.elapsedNow().inWholeMilliseconds,
+                    sessionGeneration = sessionGeneration,
+                ),
+            )
+        }
+    }
+
+    companion object {
+        /**
+         * The host relays the statement roughly every 2 s; 16 buffered
+         * events tolerate a briefly stalled collector without dropping
+         * heartbeats.
+         */
+        const val IDLE_OBSERVATION_BUFFER_CAPACITY = 16
     }
 }
