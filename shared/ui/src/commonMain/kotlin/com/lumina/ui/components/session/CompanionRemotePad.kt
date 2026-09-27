@@ -92,7 +92,7 @@ internal fun CompanionRemotePad(
         onSubmitText = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) {
             // Target-bound paste: bind to the focused-window identity so a
             // focus race is refused by the host instead of landing elsewhere.
-            { text ->
+            { text, onDecided ->
                 val focused = latestSnapshot.windows.firstOrNull { it.focused }
                 val generation = latestSnapshot.generation.takeIf { it > 0 }
                 latestInvoke(
@@ -101,7 +101,7 @@ internal fun CompanionRemotePad(
                         expectedTargetGeneration = focused?.address?.let { generation },
                     ),
                 )
-                null
+                onDecided(null)
             }
         } else {
             null

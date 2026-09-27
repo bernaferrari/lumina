@@ -32,4 +32,6 @@
     <string name="fine_text_activity">Activity</string>
     <string name="fine_text_copy">Copy</string>
     <string name="fine_text_discard">Discard</string>
+    <string name="fine_send_to_current">Send to the focused window</string>
+    <string name="fine_text_more_actions">More message actions</string>
 </resources>

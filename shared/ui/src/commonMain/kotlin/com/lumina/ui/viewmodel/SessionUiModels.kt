@@ -111,6 +111,12 @@ data class SessionUiState(
      * close/reopen and a second submission never replaces the first pending.
      */
     val companionTextSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
+    /**
+     * ONE updatable raw-input interruption line (4c): repeated failed or
+     * uncertain literal batches update this state instead of stacking a
+     * snackbar per batch; the per-batch diagnostics live behind Details.
+     */
+    val literalInputInterruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption? = null,
     val companionLoading: Boolean = false,
     val companionPreviewLoading: Boolean = false,
     val companionPreview: com.lumina.engine.protocol.DesktopCompanionPreview? = null,

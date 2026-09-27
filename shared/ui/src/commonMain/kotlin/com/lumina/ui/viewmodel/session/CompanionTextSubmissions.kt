@@ -3,6 +3,13 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.protocol.COMPANION_MAX_TEXT_BYTES
 
 /**
+ * The composer target used when no companion window is focused: a draft keyed
+ * by this sentinel was never bound to a window address, so it keeps today's
+ * unbound behavior (the paste/type lands in whatever the host focuses).
+ */
+internal const val DESKTOP_COMPOSER_TARGET = "desktop"
+
+/**
  * The session-owned bookkeeping for submitted remote text (N03): one bounded
  * map keyed by composer target, holding every submission that has not been
  * trimmed as resolved history. The keyboard composable only presents these
@@ -18,9 +25,11 @@ enum class SessionTextRoute {
 }
 
 /**
- * Delivery state of one submission. Terminal states ([Failed], [Delivered])
- * are resolved: they may be trimmed to bound memory, but never while an
- * unresolved record would have to be dropped instead.
+ * Delivery state of one submission. Only a host-acknowledged [Delivered]
+ * record may be trimmed to bound memory; a [Failed] record (including an
+ * UNCERTAIN partial send) is user-owned and persists until the user copies,
+ * edits, dismisses, retries or resolves it — bounded memory is enforced by
+ * refusing new admissions, never by deleting unresolved or failed work.
  */
 sealed interface SessionTextDeliveryState {
     /** Dispatch is in flight; the correlated host response has not arrived. */
@@ -40,9 +49,14 @@ sealed interface SessionTextDeliveryState {
     data class Failed(val reason: String) : SessionTextDeliveryState
 }
 
-/** Whether a record's outcome is settled: it may be trimmed, never urgently awaited. */
-internal val SessionTextDeliveryState.isResolved: Boolean
-    get() = this !is SessionTextDeliveryState.Sending && this !is SessionTextDeliveryState.SentUnacknowledged
+/**
+ * Whether this record may be trimmed away to bound memory: ONLY a settled-good
+ * [SessionTextDeliveryState.Delivered] outcome. Unresolved work (Sending,
+ * sent-quiet) and FAILED work — including an uncertain partial send — is
+ * user-owned and is never silently removed.
+ */
+internal val SessionTextDeliveryState.isTrimEligible: Boolean
+    get() = this is SessionTextDeliveryState.Delivered
 
 data class SessionTextSubmission(
     /** Correlation id echoed by the host; a retry always carries a fresh one. */
@@ -53,7 +67,9 @@ data class SessionTextSubmission(
     /**
      * The focused-window identity this paste was bound to at submit time
      * (address + host generation). A retry re-sends to THIS captured target —
-     * never silently retargeted to whatever is focused later.
+     * never silently retargeted to whatever is focused later. Null means the
+     * submission was never destination-bound (the "desktop" composer target,
+     * or any literal-route send).
      */
     val expectedTarget: String? = null,
     val expectedGeneration: Long? = null,
@@ -66,33 +82,82 @@ internal val MAX_TEXT_SUBMISSIONS_PER_TARGET = 8
 /** The literal route's own bound, mirroring the Sunshine text batch encoder. */
 internal val LITERAL_MAX_TEXT_BYTES = 16 * 1024
 
+/** Capacity refusals: actionable copy naming what the user must do. */
+internal const val CAPACITY_FULL_PER_TARGET_REASON =
+    "Delivery history is full - clear or resolve older messages first."
+internal const val CAPACITY_FULL_MAP_REASON =
+    "Delivery history is full for too many destinations - clear or resolve older messages first."
+
 /**
- * Append one submission for [target], keeping order and both bounds. Resolved
- * records trim oldest-first; an unresolved record is only ever dropped when
- * the per-target bound leaves no alternative (callers gate submissions with
- * [textSubmissionCapacityReason] first, so that path stays unreachable).
+ * Retry refusal for a companion-target-bound record whose companion route is
+ * unavailable: the captured destination can only be verified over the
+ * companion route, and retrying over the literal path would silently type
+ * into whatever is focused NOW. The record is kept; sending to the focused
+ * window exists as its own explicit opt-in action.
+ */
+internal const val COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON =
+    "The original window can't be verified right now. Send it to the focused window instead, or wait and retry."
+
+/** One atomic admission step: [Reserved] carries the new records; [Refused] the actionable reason. */
+internal sealed interface TextSubmissionReservation {
+    data class Reserved(val records: Map<String, List<SessionTextSubmission>>) : TextSubmissionReservation
+    data class Refused(val reason: String) : TextSubmissionReservation
+}
+
+/**
+ * The ATOMIC check-and-reserve step for every submission path (submit, retry,
+ * send-to-current): the strict capacity check and the append happen together,
+ * as one pure function of the same records, inside the caller's single
+ * serialized Orbit intent — no other submission can interleave between the
+ * check and the insert and steal the last slot. The caller commits
+ * [TextSubmissionReservation.Reserved.records] BEFORE anything is delivered
+ * and BEFORE the composer is told it may clear its draft; a
+ * [TextSubmissionReservation.Refused] keeps the records (and the draft)
+ * untouched.
+ */
+internal fun reserveTextSubmission(
+    records: Map<String, List<SessionTextSubmission>>,
+    target: String,
+    submission: SessionTextSubmission,
+): TextSubmissionReservation {
+    textSubmissionCapacityReason(records, target)?.let { return TextSubmissionReservation.Refused(it) }
+    val reserved = recordTextSubmission(records, target, submission)
+        ?: return TextSubmissionReservation.Refused(CAPACITY_FULL_PER_TARGET_REASON)
+    return TextSubmissionReservation.Reserved(reserved)
+}
+
+/**
+ * Append one submission for [target], keeping order and both bounds —
+ * STRICTLY. When the target's list is full, only a
+ * [trim-eligible][SessionTextDeliveryState.isTrimEligible] (host-acknowledged
+ * Delivered) record may be dropped to make room; when the map is full, only a
+ * target whose records are ALL trim-eligible may be evicted. Any other append
+ * is REFUSED (null returned, records untouched): unresolved and FAILED work is
+ * user-owned and is never silently removed. Callers reserve through
+ * [reserveTextSubmission] so a refusal keeps the composer's draft.
  */
 internal fun recordTextSubmission(
     records: Map<String, List<SessionTextSubmission>>,
     target: String,
     submission: SessionTextSubmission,
-): Map<String, List<SessionTextSubmission>> {
+): Map<String, List<SessionTextSubmission>>? {
     val existing = records[target].orEmpty()
     val kept = if (existing.size >= MAX_TEXT_SUBMISSIONS_PER_TARGET) {
-        val trimAt = existing.indexOfFirst { it.state.isResolved }
-        existing.toMutableList().apply { removeAt(if (trimAt >= 0) trimAt else 0) }
+        val trimAt = existing.indexOfFirst { it.state.isTrimEligible }
+        if (trimAt < 0) return null // full of unresolved/failed work: refuse, never evict
+        existing.toMutableList().apply { removeAt(trimAt) }
     } else {
         existing
     }
-    var bounded = records + (target to kept + submission)
-    while (bounded.size > MAX_TEXT_SUBMISSION_TARGETS) {
-        // Evict only targets whose records are ALL resolved — never one still
-        // holding unresolved work; the capacity gate makes the fallback
-        // (dropping the oldest key outright) unreachable in practice.
-        val evictable = bounded.entries.firstOrNull { (_, list) -> list.all { it.state.isResolved } }?.key
-        bounded -= (evictable ?: bounded.keys.first())
+    var bounded = records
+    if (target !in bounded && bounded.size >= MAX_TEXT_SUBMISSION_TARGETS) {
+        // Evict only a target whose records are ALL settled-good — never one
+        // still holding unresolved or failed work.
+        val evictable = bounded.entries.firstOrNull { (_, list) -> list.all { it.state.isTrimEligible } }?.key
+            ?: return null
+        bounded -= evictable
     }
-    return bounded
+    return bounded + (target to kept + submission)
 }
 
 /**
@@ -155,22 +220,23 @@ internal fun dismissTextSubmission(
 }
 
 /**
- * Capacity gate run BEFORE a submission is sent (so a rejection never clears
- * the composer's draft): null when the submission may be recorded, otherwise
- * an actionable reason. A target at the per-target bound only rejects when
- * trimming could not free a slot without dropping unresolved work; the map
- * bound only rejects when no fully-resolved target can be evicted instead.
+ * Capacity gate consulted by the SAME strict rule the append enforces (so a
+ * pre-send refusal and an append refusal can never disagree): null when a
+ * submission may be recorded, otherwise an actionable reason. A target at the
+ * per-target bound only rejects when trimming could not free a slot without
+ * dropping unresolved or FAILED work; the map bound only rejects when no
+ * fully settled target can be evicted instead.
  */
 internal fun textSubmissionCapacityReason(records: Map<String, List<SessionTextSubmission>>, target: String): String? {
     val existing = records[target].orEmpty()
-    if (existing.size >= MAX_TEXT_SUBMISSIONS_PER_TARGET && existing.all { !it.state.isResolved }) {
-        return "Delivery history is full - clear or retry older messages first."
+    if (existing.size >= MAX_TEXT_SUBMISSIONS_PER_TARGET && existing.none { it.state.isTrimEligible }) {
+        return CAPACITY_FULL_PER_TARGET_REASON
     }
     if (target !in records &&
         records.size >= MAX_TEXT_SUBMISSION_TARGETS &&
-        records.values.none { list -> list.all { it.state.isResolved } }
+        records.values.none { list -> list.all { it.state.isTrimEligible } }
     ) {
-        return "Delivery history is full for too many destinations - clear or retry older messages first."
+        return CAPACITY_FULL_MAP_REASON
     }
     return null
 }
@@ -198,7 +264,9 @@ internal fun literalTextLimitReason(text: String): String? = if (text.encodeToBy
 
 /**
  * Viewer-facing reason when the host rejects a paste because the window it was
- * bound to is no longer the focused destination. Names the current target so
+ * bound to is no longer the focused destination — and, on the submit side,
+ * when the composer's target window is no longer the focused one at all (the
+ * submission is refused before anything is sent). Names the current target so
  * the user can re-target explicitly (Edit pulls the text into the composer;
  * resubmitting captures the new focused window).
  */
@@ -207,3 +275,28 @@ internal fun staleDestinationReason(currentTarget: String?): String = if (curren
 } else {
     "The destination changed - $currentTarget is focused now. Edit the text to send it there."
 }
+
+/** Bounded per-batch diagnostics kept behind the consolidated line's Details. */
+internal val MAX_INPUT_INTERRUPTION_DETAILS = 12
+
+/**
+ * ONE consolidated raw-input interruption state for the whole session: every
+ * failed or UNCERTAIN literal batch UPDATES this line (count + newest detail)
+ * instead of stacking a snackbar per batch. The full per-batch history stays
+ * reachable behind Details; dismissing the line is always the user's call.
+ */
+data class LiteralInputInterruption(
+    /** How many interrupted batches this notice covers. */
+    val failures: Int,
+    /** The newest batch's full diagnostic line (what a per-batch toast used to say). */
+    val lastReason: String,
+    /** Bounded per-batch diagnostics, OLDEST FIRST. */
+    val details: List<String>,
+)
+
+/** Append one interrupted batch to the consolidated notice (creating it on the first failure). */
+internal fun LiteralInputInterruption?.recordInterruption(detail: String): LiteralInputInterruption = LiteralInputInterruption(
+    failures = (this?.failures ?: 0) + 1,
+    lastReason = detail,
+    details = ((this?.details ?: emptyList()) + detail).takeLast(MAX_INPUT_INTERRUPTION_DETAILS),
+)

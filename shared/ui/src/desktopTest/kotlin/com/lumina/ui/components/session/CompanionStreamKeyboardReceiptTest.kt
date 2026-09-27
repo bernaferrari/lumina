@@ -19,16 +19,20 @@ import kotlin.test.assertTrue
 
 /**
  * The composer's reject-first contract and the compact receipt footer: a
- * rejected submission keeps the draft and shows its reason inline, many
+ * refused submission keeps the draft and shows its reason inline, many
  * pending records collapse into ONE latest-receipt line behind an Activity
- * toggle, a failed latest shows its actions inline, and the line's status
- * text matches the latest record's delivery state.
+ * list that opens even for a single record and includes the newest record,
+ * a failed latest shows its actions inline, and each row's actions live
+ * behind an overflow affordance that expands full-width action rows.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionStreamKeyboardReceiptTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.hasText(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
+    private fun SemanticsNode.hasContentDescription(value: String) =
+        config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+
     private fun ImageComposeScene.draw() {
         Snapshot.sendApplyNotifications()
         repeat(4) { render(System.nanoTime() + it * 16_000_000L) }
@@ -38,12 +42,15 @@ class CompanionStreamKeyboardReceiptTest {
         opId: String,
         text: String = "text-$opId",
         state: SessionTextDeliveryState = SessionTextDeliveryState.SentUnacknowledged,
-    ) = SessionTextSubmission(opId, text, SessionTextRoute.COMPANION, state)
+        route: SessionTextRoute = SessionTextRoute.COMPANION,
+        expectedTarget: String? = null,
+    ) = SessionTextSubmission(opId, text, route, state, expectedTarget)
 
     @Test
-    fun rejectedSubmissionKeepsTheDraftAndShowsTheReasonInline() {
+    fun refusedSubmissionKeepsTheDraftAndShowsTheReasonInline() {
         var draft = "hello world"
         var clearedToEmpty = false
+        val reason = "Text is too long to type at once (limit 16384 bytes). Shorten it and try again."
         val scene = ImageComposeScene(500, 700, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionStreamKeyboard(
@@ -55,13 +62,13 @@ class CompanionStreamKeyboardReceiptTest {
                     },
                     onDismiss = {},
                     onInput = {},
-                    onSubmitText = { "Text is too long to type at once (limit 16384 bytes). Shorten it and try again." },
+                    onSubmitText = { _, onDecided -> onDecided(reason) },
                 )
             }
         }
         try {
             scene.draw()
-            // Open the composer, then submit: the callback refuses.
+            // Open the composer, then submit: the session refuses.
             scene.nodes().single { it.hasText("Send text…") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
@@ -69,10 +76,10 @@ class CompanionStreamKeyboardReceiptTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
 
-            assertTrue(scene.nodes().any { it.hasText("Text is too long to type at once (limit 16384 bytes). Shorten it and try again.") })
+            assertTrue(scene.nodes().any { it.hasText(reason) })
             assertTrue(
                 scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == "hello world" },
-                "the draft survives the rejection",
+                "the draft survives the refusal",
             )
             assertFalse(clearedToEmpty, "the composer never clears a refused draft")
         } finally {
@@ -81,9 +88,10 @@ class CompanionStreamKeyboardReceiptTest {
     }
 
     @Test
-    fun acceptedSubmissionClearsTheDraft() {
+    fun acceptedSubmissionClearsTheDraftOnlyOnceReserved() {
         var draft = "hello world"
         var cleared = false
+        var decided = false
         val scene = ImageComposeScene(500, 700, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionStreamKeyboard(
@@ -95,7 +103,12 @@ class CompanionStreamKeyboardReceiptTest {
                     },
                     onDismiss = {},
                     onInput = {},
-                    onSubmitText = { null },
+                    onSubmitText = { _, onDecided ->
+                        // The decision is asynchronous: the draft clears when
+                        // the reservation is confirmed, not on tap.
+                        decided = true
+                        onDecided(null)
+                    },
                 )
             }
         }
@@ -105,7 +118,8 @@ class CompanionStreamKeyboardReceiptTest {
             scene.draw()
             scene.nodes().single { it.hasText("Send text") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
-            assertTrue(cleared, "an accepted submission clears the draft")
+            assertTrue(decided)
+            assertTrue(cleared, "an admitted submission clears the draft")
         } finally {
             scene.close()
         }
@@ -132,12 +146,161 @@ class CompanionStreamKeyboardReceiptTest {
             assertEquals(1, scene.nodes().count { it.hasText("Sent — delivery not confirmed.") })
             // Older records' texts are collapsed behind the Activity toggle.
             assertFalse(scene.nodes().any { it.hasText("message 1") })
-            assertTrue(scene.nodes().any { it.hasText("Activity (4)") })
+            // The count now covers EVERY record, newest included.
+            assertTrue(scene.nodes().any { it.hasText("Activity (5)") })
 
-            scene.nodes().single { it.hasText("Activity (4)") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.nodes().single { it.hasText("Activity (5)") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertTrue(scene.nodes().any { it.hasText("message 1") }, "the activity list expands")
             assertTrue(scene.nodes().any { it.hasText("message 4") }, "the bounded activity list is scrollable content")
+            assertTrue(scene.nodes().any { it.hasText("message 5") }, "the NEWEST record is in the list too")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun singleRecordReceiptOpensDetailsWithTheOverflowActions() {
+        val pending = listOf(record("op-only", text = "the only message"))
+        val scene = ImageComposeScene(500, 700, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionStreamKeyboard(
+                    visible = true,
+                    draft = "",
+                    onDraftChange = {},
+                    onDismiss = {},
+                    onInput = {},
+                    pending = pending,
+                    onRetryText = { _, onDecided -> onDecided(null) },
+                    targetLabel = "Terminal",
+                )
+            }
+        }
+        try {
+            scene.draw()
+            // Details are reachable even when the latest is the ONLY record.
+            assertTrue(scene.nodes().any { it.hasText("Activity (1)") })
+            assertFalse(scene.nodes().any { it.hasText("the only message") }, "collapsed shows no record text")
+
+            scene.nodes().single { it.hasText("Activity (1)") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertTrue(scene.nodes().any { it.hasText("the only message") }, "the single record's row is in Details")
+
+            // The overflow affordance expands full-width action rows on request.
+            assertFalse(scene.nodes().any { it.hasText("Copy") }, "actions stay behind the overflow affordance")
+            scene.nodes().single { it.hasContentDescription("More message actions") }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertTrue(scene.nodes().any { it.hasText("Copy") })
+            assertTrue(scene.nodes().any { it.hasText("Send again") })
+            assertTrue(scene.nodes().any { it.hasText("Edit") })
+            assertTrue(scene.nodes().any { it.hasText("Discard") })
+            assertFalse(
+                scene.nodes().any { it.hasText("Send to the focused window") },
+                "an unbound record never offers the explicit opt-in",
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun overflowRefusedActionsReportTheirReasonInline() {
+        val pending = listOf(
+            record("op-failed", text = "the failed text", state = SessionTextDeliveryState.Failed("host busy")),
+            record("op-latest", text = "the quiet text"),
+        )
+        val refusal = "The original window can't be verified right now. Send it to the focused window instead, or wait and retry."
+        var retryReported: String? = null
+        val scene = ImageComposeScene(500, 700, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionStreamKeyboard(
+                    visible = true,
+                    draft = "",
+                    onDraftChange = {},
+                    onDismiss = {},
+                    onInput = {},
+                    pending = pending,
+                    onRetryText = { opId, onDecided ->
+                        retryReported = opId
+                        onDecided(refusal)
+                    },
+                )
+            }
+        }
+        try {
+            scene.draw()
+            // Expand Details, then the FAILED row's overflow, then Retry: the
+            // refusal surfaces inline under the row instead of vanishing.
+            // (The compact line shows the sent-quiet LATEST, so the failed
+            // row's Retry is the only one on screen.)
+            scene.nodes().single { it.hasText("Activity (2)") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            // The FAILED record is the first row: expand its overflow.
+            scene.nodes().filter { it.hasContentDescription("More message actions") }
+                .first().config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            scene.nodes().single { it.hasText("Retry") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertEquals("op-failed", retryReported)
+            assertTrue(scene.nodes().any { it.hasText(refusal) }, "the refused retry shows its reason")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun sendToTheFocusedWindowIsOfferedOnlyForCompanionBoundRecords() {
+        val pending = listOf(
+            record("op-bound", text = "bound text", expectedTarget = "0xabc"),
+            record("op-literal", text = "literal text", route = SessionTextRoute.LITERAL),
+        )
+        var sentToCurrent: String? = null
+        val scene = ImageComposeScene(500, 700, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionStreamKeyboard(
+                    visible = true,
+                    draft = "",
+                    onDraftChange = {},
+                    onDismiss = {},
+                    onInput = {},
+                    pending = pending,
+                    onSendToCurrentText = { opId, onDecided ->
+                        sentToCurrent = opId
+                        onDecided(null)
+                    },
+                    targetLabel = "Terminal",
+                )
+            }
+        }
+        try {
+            scene.draw()
+            scene.nodes().single { it.hasText("Activity (2)") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+
+            // Rows appear in record order: the bound record's overflow first.
+            val overflows = scene.nodes().filter { it.hasContentDescription("More message actions") }
+            assertEquals(2, overflows.size)
+            overflows.first().config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+
+            // The action names the destination the text would go to NOW.
+            scene.nodes().single { it.hasText("Send to the focused window · Terminal") }
+
+            // The literal record never offers the unbound opt-in: expanding
+            // its overflow too must not add a second one.
+            scene.nodes().filter { it.hasContentDescription("More message actions") }
+                .last().config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertEquals(
+                1,
+                scene.nodes().count { it.hasText("Send to the focused window · Terminal") },
+                "only the companion-bound record offers the explicit opt-in",
+            )
+
+            scene.nodes().single { it.hasText("Send to the focused window · Terminal") }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertEquals("op-bound", sentToCurrent)
         } finally {
             scene.close()
         }
@@ -163,7 +326,10 @@ class CompanionStreamKeyboardReceiptTest {
                     onDismiss = {},
                     onInput = {},
                     pending = pending,
-                    onRetryText = { retried = it },
+                    onRetryText = { opId, onDecided ->
+                        retried = opId
+                        onDecided(null)
+                    },
                 )
             }
         }

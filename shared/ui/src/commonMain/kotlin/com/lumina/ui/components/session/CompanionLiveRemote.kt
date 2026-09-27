@@ -10,7 +10,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +41,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
+import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import org.jetbrains.compose.resources.stringResource
 
 internal enum class CompanionRemoteLayout {
@@ -161,9 +164,14 @@ internal fun CompanionLiveRemote(
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
-    onSubmitText: (target: String, text: String) -> String? = { _, _ -> null },
-    onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
+    onSubmitText: (target: String, text: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onRetryText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
     onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
+    /** The explicit unbound opt-in for a companion-bound record: send its text to whatever is focused NOW. */
+    onSendToCurrentText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    /** ONE consolidated raw-input interruption line (null hides it); per-batch diagnostics live behind its Details. */
+    inputInterruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption? = null,
+    onDismissInputInterruption: () -> Unit = {},
     /** True while the session accepts companion text submissions (route liveness). */
     textSubmitAvailable: Boolean = true,
     paired: Boolean,
@@ -201,7 +209,7 @@ internal fun CompanionLiveRemote(
     var viewport by remember { mutableStateOf(Size.Zero) }
     var keyboard by remember { mutableStateOf(false) }
     val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
-    val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: "desktop"
+    val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: DESKTOP_COMPOSER_TARGET
     val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
     var toolsMenu by remember { mutableStateOf(false) }
@@ -546,14 +554,20 @@ internal fun CompanionLiveRemote(
                 },
                 // Delivery bookkeeping is session-owned (N03): the correlated
                 // companion result or the literal route's sent-quiet record
-                // drives Retry/Send again/Edit, keyed by operation id. A
-                // rejected submission returns its reason here so the composer
-                // keeps the draft and shows it inline.
+                // drives Retry/Send again/Edit, keyed by operation id. The
+                // submit decision arrives asynchronously — the composer clears
+                // its draft only once the session has RESERVED the record; a
+                // refusal returns its reason so the draft stays and shows
+                // inline. "Send to the focused window" is the explicit unbound
+                // opt-in for a companion-bound record.
                 pending = textSubmissions[keyboardTarget].orEmpty(),
                 onSubmitText = keyboardGate.enabled.takeIf { _ ->
                     "paste_text" in snapshot.capabilities && textSubmitAvailable
-                }?.let { _ -> { text -> onSubmitText(keyboardTarget, text) } },
-                onRetryText = { opId -> onRetryText(keyboardTarget, opId) },
+                }?.let { _ ->
+                    { text, onDecided -> onSubmitText(keyboardTarget, text, onDecided) }
+                },
+                onRetryText = { opId, onDecided -> onRetryText(keyboardTarget, opId, onDecided) },
+                onSendToCurrentText = { opId, onDecided -> onSendToCurrentText(keyboardTarget, opId, onDecided) },
                 onDiscardText = { opId -> onDismissText(keyboardTarget, opId) },
                 onEditText = { record ->
                     // Edit pulls the record's text back into THIS target's draft
@@ -604,6 +618,13 @@ internal fun CompanionLiveRemote(
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )
+        inputInterruption?.let { interruption ->
+            LiteralInputInterruptionLine(
+                interruption = interruption,
+                onDismiss = onDismissInputInterruption,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
     }
     if (pairingDialog) {
         OmarchyAlertDialog(
@@ -635,6 +656,65 @@ internal fun CompanionLiveRemote(
                 }) { Text("Cancel") }
             },
         )
+    }
+}
+
+/**
+ * ONE updatable state line for interrupted raw input (4c): repeated failed or
+ * uncertain batches update this line instead of stacking a snackbar per
+ * batch. "Details" expands the bounded per-batch diagnostics; dismissing is
+ * always the user's call.
+ */
+@Composable
+private fun LiteralInputInterruptionLine(
+    interruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    var detailsOpen by rememberSaveable(interruption.failures) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = colors.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier.padding(8.dp).widthIn(max = 440.dp),
+    ) {
+        Column(Modifier.padding(start = 12.dp, top = 2.dp, end = 2.dp, bottom = 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Input interrupted - some keys may have reached the computer",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.error,
+                )
+                OmarchyTextButton(onClick = { detailsOpen = !detailsOpen }) {
+                    Text(if (detailsOpen) "Hide details" else "Details")
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Dismiss input interruption notice")
+                }
+            }
+            AnimatedVisibility(detailsOpen) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "${interruption.failures} interrupted input ${if (interruption.failures == 1) "batch" else "batches"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    // Newest first: the latest failure is the one to read first.
+                    interruption.details.asReversed().forEach { detail ->
+                        Text(
+                            detail,
+                            Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
