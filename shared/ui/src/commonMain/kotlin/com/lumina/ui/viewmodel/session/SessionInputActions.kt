@@ -13,6 +13,8 @@ import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.components.resolvedKeyCode
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Factory
 
 /** Keep semantic text input bounded to the host input injector's wire limit. */
@@ -220,6 +222,9 @@ internal sealed interface LiteralInputDispatch {
 /** Route-loss reason shared by every literal dispatch caller. */
 internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is unavailable."
 
+/** Permission-gate refusal reason: the viewer lost input rights while the batch was queued behind another. */
+internal const val NO_LITERAL_INPUT_PERMISSION_REASON = "Input is not allowed in this session right now."
+
 /**
  * The session-owned literal input dispatcher: ONE entry for every literal
  * sender — hardware keys, gestures, chords, key accessories, text submissions.
@@ -255,24 +260,48 @@ internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is un
  * keys are swallowed (their release already happened on the press identity),
  * so no sink ever observes an unpaired release.
  *
- * Batches are dispatched one at a time: the ledger commits after the
- * transport's delivery truth arrives, so callers must not run concurrent
- * [dispatch] calls (the session serializes them upstream).
+ * EXCLUSIVE INPUT TRANSACTION. The ENTIRE mutable input transaction — route
+ * selection, the old-route cleanup sweep, ledger planning, the delivery
+ * await, and the ledger commit — runs under one session-owned [Mutex]
+ * ([transaction]) held across [dispatch]'s body, so every entry (raw events,
+ * chords, gestures, accessories, text submissions — anything that reaches
+ * [dispatch]) serializes: no two batches can interleave plan/deliver/commit
+ * and leave the ledger holding a stale entry for a key whose release already
+ * traveled. Availability is RE-CHECKED AFTER the boundary is acquired —
+ * permission via [inputPermitted] and routes via [sunshineRoute]/
+ * [activeEngine] — because state may have changed while a batch was queued
+ * behind an earlier one.
+ *
+ * Cancellation and teardown never wait on this boundary: a dispatch owner
+ * suspended mid-delivery observes cancellation promptly ([Mutex.withLock]
+ * releases in its `finally`, and the queued lock attempt is cancellable),
+ * while teardown/revocation/close paths run COMPLETELY OUTSIDE the boundary —
+ * they never acquire [transaction], so emergency closure cannot block behind
+ * a stalled delivery; the cancelled batch simply never commits and the
+ * affected backend's own teardown raises whatever it still holds.
  */
 internal class SessionLiteralInputDispatcher(
     private val sunshineRoute: () -> SunshineLiteralRoute?,
     private val deliverOverSunshineStream: suspend (events: List<SunshineInputEvent>, sessionGeneration: Long) -> SunshineInputDelivery,
     private val activeEngine: () -> ProtocolEngine?,
+    private val inputPermitted: () -> Boolean = { true },
     private val heldStateHandoff: (HeldStateHandoff) -> Unit = {},
 ) {
     private val mapper = SessionLiteralInputMapper()
     private val ledger = HeldKeyLedger()
-    private var lastIdentity: InputRouteIdentity? = null
+
+    /** The exclusive input transaction: one dispatch's whole body at a time. */
+    private val transaction = Mutex()
+
     private var generationCounter = 0L
 
     /**
-     * Dispatch one batch atomically: the route is read from live state once,
-     * up front, and every event of the batch follows that single decision.
+     * Dispatch one batch atomically UNDER THE EXCLUSIVE INPUT TRANSACTION
+     * ([transaction]): route selection, the cleanup sweep, planning, the
+     * delivery await and the commit happen as one serialized unit, so
+     * concurrent callers queue instead of interleaving. Permission and route
+     * availability are re-checked AFTER the boundary is acquired — state may
+     * have changed while this batch was queued behind an earlier one.
      * [referenceSize] re-targets the mapper's frame when the session geometry
      * changed since the last batch (the tracked cursor re-initializes).
      */
@@ -282,7 +311,14 @@ internal class SessionLiteralInputDispatcher(
             SESSION_INPUT_REFERENCE_WIDTH,
             SESSION_INPUT_REFERENCE_HEIGHT,
         ),
-    ): LiteralInputDispatch {
+    ): LiteralInputDispatch = transaction.withLock { dispatchLocked(events, referenceSize) }
+
+    private suspend fun dispatchLocked(events: List<SunshineInputEvent>, referenceSize: LiteralInputReferenceSize): LiteralInputDispatch {
+        // Re-checked after acquiring the boundary: the viewer may have lost
+        // input permission (or the connection) while queued behind a stalled
+        // earlier batch. Nothing travels and nothing is planned.
+        if (!inputPermitted()) return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_PERMISSION_REASON)
+
         val generation = ++generationCounter
         val engine = activeEngine()
         val sunshine = sunshineRoute()
@@ -296,7 +332,6 @@ internal class SessionLiteralInputDispatcher(
         // releases): release everything those identities still hold, targeted
         // at THEIR senders, BEFORE this batch rides the new identity.
         ledger.pendingCleanupIdentities(exclude = identity).forEach { cleanupIdentity(it) }
-        lastIdentity = identity
 
         if (identity == null) return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
 

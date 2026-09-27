@@ -20,9 +20,18 @@ internal const val MAX_RELEASE_CLEANUP_ATTEMPTS = 3
  * Per-backend-instance ledger of held keys and buttons for the literal input
  * path.
  *
+ * STORAGE SHAPE. Unresolved holds are addressable by (backend identity +
+ * space + code): each space is a map of `(identity, code) -> hold`, so a
+ * press of the SAME code on a DIFFERENT backend adds a SECOND entry instead
+ * of overwriting the first — both facts coexist until each resolves on its
+ * own terms. A separate press-owner map (`(space, code) -> identity`) records
+ * which backend's press a later physical key-up/button-up must pair with,
+ * so the release routes to the OWNING backend (or is swallowed when the
+ * owner's hold was already released by a handoff).
+ *
  * Every key/button press is recorded against the IDENTITY that carried it,
  * with the dispatch generation of the batch that pressed it. The ledger is
- * now planned before a batch travels and committed only from delivery truth:
+ * planned before a batch travels and committed only from delivery truth:
  *
  *  - [plan] computes per-event verdicts and the mutations acceptance WOULD
  *    apply, without touching the ledger;
@@ -33,20 +42,35 @@ internal const val MAX_RELEASE_CLEANUP_ATTEMPTS = 3
  *  - a planned-but-rejected batch commits nothing: the ledger stays exactly
  *    as it was.
  *
- * Releases pair with their press:
- *  - a release whose press is held on the SAME identity is forwarded (and,
- *    once delivered, removes the hold);
- *  - a release whose press a route handoff already released is swallowed —
- *    the handoff synthesized that release on the press identity;
- *  - a release for an item this session never saw pressed is forwarded
- *    (legacy passthrough, e.g. hardware keys pressed before the session).
+ * RELEASE OBLIGATION INVARIANTS. A hold's release obligation survives until
+ * one of exactly three resolutions:
+ *
+ *  1. a release is CONFIRMED ACCEPTED by the backend instance that pressed
+ *     the key (a paired delivery removes the hold, or a cleanup delivery
+ *     confirms the synthesized release);
+ *  2. the obligation is EXPLICITLY HANDED TO TEARDOWN — the original backend
+ *     is unreachable (refused/dead): the entry is flagged handoff-released
+ *     and the route's own teardown raises the held input. Partial cleanup
+ *     failures stay in the ledger for a BOUNDED number of retries
+ *     ([MAX_RELEASE_CLEANUP_ATTEMPTS]) and are then abandoned to teardown;
+ *  3. never because ANOTHER CONNECTION received the same key — a fresh press
+ *     on a new backend takes press OWNERSHIP of the code but leaves the old
+ *     backend's unresolved obligation in place for its own cleanup.
+ *
+ * Releases pair with their press through the press-owner map:
+ *  - a release whose code's owner is the SAME identity (and not
+ *    handoff-released) is forwarded and, once delivered, removes the hold;
+ *  - a release whose owner was already handoff-released is swallowed — the
+ *    handoff synthesized that release on the press identity;
+ *  - a release for a code with no owner (never pressed this session, or the
+ *    owner's pair already completed) is forwarded (legacy passthrough, e.g.
+ *    hardware keys pressed before the session).
  *
  * A route handoff ([heldForHandoff]/[markHandoffReleased]) turns every still
  * held entry of the OLD identity into a synthesized release and marks it
- * handoff-released, which is what later releases of those keys match. Entries
- * leave the ledger only when a real release arrives or a fresh press
- * overwrites them; the tracked key/button spaces are bounded (Windows
- * virtual-key codes and mouse buttons), so the ledger cannot grow unbounded.
+ * handoff-released, which is what later releases of those keys match. The
+ * tracked key/button spaces are bounded (Windows virtual-key codes and mouse
+ * buttons), so the ledger cannot grow unbounded.
  */
 internal class HeldKeyLedger {
     internal enum class Space { KEYS, BUTTONS }
@@ -62,13 +86,21 @@ internal class HeldKeyLedger {
         var cleanupAttempts = 0
     }
 
-    /** keyCode -> hold, in first-press order. */
-    private val keys = LinkedHashMap<Int, Hold>()
+    /** (identity, keyCode) -> hold, in first-press order. Keying by identity too means a press on backend B never overwrites backend A's unresolved hold of the same code. */
+    private val keys = LinkedHashMap<Pair<InputRouteIdentity, Int>, Hold>()
 
-    /** button index -> hold, in first-press order. */
-    private val buttons = LinkedHashMap<Int, Hold>()
+    /** (identity, button index) -> hold, in first-press order. */
+    private val buttons = LinkedHashMap<Pair<InputRouteIdentity, Int>, Hold>()
 
-    private fun space(space: Space): MutableMap<Int, Hold> = when (space) {
+    /**
+     * (space, code) -> the backend identity whose press a later physical
+     * release must pair with. Ownership moves on a fresh press; it says
+     * nothing about OTHER identities' unresolved release obligations for
+     * the same code, which live in the maps above.
+     */
+    private val pressOwners = HashMap<Pair<Space, Int>, InputRouteIdentity>()
+
+    private fun space(space: Space): MutableMap<Pair<InputRouteIdentity, Int>, Hold> = when (space) {
         Space.KEYS -> keys
         Space.BUTTONS -> buttons
     }
@@ -147,14 +179,20 @@ internal class HeldKeyLedger {
         generation: Long,
     ) {
         if (pressed) {
+            // The press takes OWNERSHIP of the code for this identity; any
+            // OTHER identity's unresolved hold of the same code stays in the
+            // committed maps for its own cleanup — both facts coexist.
             overlay[at to code] = Hold(identity, generation)
             ops += Op.Record(at, code)
             return
         }
         val hold = effectiveHold(overlay, at, code)
-        // Same-identity releases are the normal paired case; anything else
-        // was (or should have been) released on its press identity by a
-        // handoff, and must not surface as an unpaired release here.
+        // A release pairs only with the CURRENT OWNER's hold: same-identity
+        // owners are the normal paired case; a handoff-released owner already
+        // had its release synthesized on its press identity (swallow); an
+        // absent owner is legacy passthrough. The owner's hold is what a
+        // later physical key-up routes to, never another identity's
+        // unresolved obligation for the same code.
         if (hold == null) {
             ops += Op.Pass
         } else if (hold.identity == identity && !hold.handoffReleased) {
@@ -165,18 +203,23 @@ internal class HeldKeyLedger {
         }
     }
 
-    /** The hold a planned release would pair with: the batch's own overlay first, then the committed state. */
+    /** The hold a planned release would pair with: the batch's own overlay first, then the committed owner's hold. */
     private fun effectiveHold(overlay: Map<Pair<Space, Int>, Hold?>, at: Space, code: Int): Hold? {
-        val key = at to code
-        return if (overlay.containsKey(key)) overlay[key] else space(at)[code]
+        val slot = at to code
+        return if (overlay.containsKey(slot)) overlay[slot] else committedOwnerHold(at, code)
     }
+
+    /** The hold of the identity that currently owns this code's press, if any. */
+    private fun committedOwnerHold(at: Space, code: Int): Hold? = pressOwners[at to code]?.let { owner -> space(at)[owner to code] }
 
     /**
      * Apply [plan] for the first [deliveredEventCount] events of its batch
-     * (batch order). Delivered presses record; delivered releases remove.
-     * An UNDELIVERED release whose key is still held keeps the hold and
-     * marks it `ReleaseUnresolved` — the backend may still be holding the
-     * key, and only a later confirmed cleanup clears it.
+     * (batch order). A delivered press records its hold AND takes press
+     * ownership of the code; a delivered release removes the pressing
+     * identity's hold and its ownership. An UNDELIVERED release whose key is
+     * still held keeps the hold and marks it `ReleaseUnresolved` — the
+     * backend may still be holding the key, and only a later confirmed
+     * cleanup clears it.
      */
     fun commit(plan: LedgerPlan, deliveredEventCount: Int = plan.ops.size) {
         require(deliveredEventCount in 0..plan.ops.size)
@@ -184,13 +227,25 @@ internal class HeldKeyLedger {
             val op = plan.ops[index]
             if (index < deliveredEventCount) {
                 when (op) {
-                    is Op.Record -> space(op.space)[op.code] = Hold(plan.identity, plan.generation)
-                    is Op.Remove -> space(op.space).remove(op.code)
+                    is Op.Record -> {
+                        space(op.space)[plan.identity to op.code] = Hold(plan.identity, plan.generation)
+                        pressOwners[op.space to op.code] = plan.identity
+                    }
+
+                    is Op.Remove -> {
+                        // The release paired with THIS identity's press
+                        // (Op.Remove is only planned for the owner); other
+                        // identities' holds of the same code stay untouched.
+                        val slot = op.space to op.code
+                        if (pressOwners[slot] == plan.identity) pressOwners.remove(slot)
+                        space(op.space).remove(plan.identity to op.code)
+                    }
+
                     Op.Pass -> Unit
                     Op.Swallow -> Unit
                 }
             } else if (op is Op.Remove) {
-                space(op.space)[op.code]?.releaseUnresolved = true
+                space(op.space)[plan.identity to op.code]?.releaseUnresolved = true
             }
         }
     }
@@ -200,13 +255,13 @@ internal class HeldKeyLedger {
      * first then keys, each in press order. Does not mutate — resolution is
      * explicit through [markHandoffReleased]/[markCleanupPartial].
      */
-    fun heldForHandoff(identity: InputRouteIdentity): List<HeldRelease> = buttons.mapNotNull { (button, hold) ->
+    fun heldForHandoff(identity: InputRouteIdentity): List<HeldRelease> = buttons.mapNotNull { (slot, hold) ->
         hold.takeIf { it.identity == identity && !it.handoffReleased }?.let {
-            HeldRelease(SunshineInputEvent.Button(button, false), it.generation, it.identity, it.releaseUnresolved)
+            HeldRelease(SunshineInputEvent.Button(slot.second, false), it.generation, it.identity, it.releaseUnresolved)
         }
-    } + keys.mapNotNull { (code, hold) ->
+    } + keys.mapNotNull { (slot, hold) ->
         hold.takeIf { it.identity == identity && !it.handoffReleased }?.let {
-            HeldRelease(SunshineInputEvent.Key(code, false), it.generation, it.identity, it.releaseUnresolved)
+            HeldRelease(SunshineInputEvent.Key(slot.second, false), it.generation, it.identity, it.releaseUnresolved)
         }
     }
 

@@ -57,6 +57,7 @@ import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,6 +75,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -107,6 +109,16 @@ class SessionLiteralDispatchTest {
 
         /** Fails every send once this many events already went out (mid-batch stop). */
         var failFromSentCount: Int? = null
+
+        /** Parks every input send until completed; models a stalled native transport. */
+        var sendGate: CompletableDeferred<Unit>? = null
+
+        /** Sends that entered the transport (parked or completed). */
+        val sendAttempts = AtomicInteger()
+
+        /** Completed [disconnect] calls — proof that teardown ran without waiting. */
+        val disconnectCount = AtomicInteger()
+
         var companionSnapshot: com.lumina.engine.protocol.DesktopCompanionSnapshot? = null
         var correlatedResult: Result<com.lumina.engine.protocol.DesktopCompanionActionResult>? = null
 
@@ -114,14 +126,19 @@ class SessionLiteralDispatchTest {
         override val isConnected: Boolean = true
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
-        override suspend fun disconnect(): Result<Unit> = Result.success(Unit)
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
-
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
+            sendAttempts.incrementAndGet()
+            sendGate?.await()
             inputError?.let { return Result.failure(it) }
             failFromSentCount?.let { if (sent.size >= it) return Result.failure(IllegalStateException("broken pipe")) }
             sent += event
+            return Result.success(Unit)
+        }
+
+        override suspend fun disconnect(): Result<Unit> {
+            disconnectCount.incrementAndGet()
             return Result.success(Unit)
         }
 
@@ -314,6 +331,82 @@ class SessionLiteralDispatchTest {
                 harness.engine.sent,
             )
             assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast }, "A delivered batch posts no toast")
+        } finally {
+            harness.close()
+        }
+    }
+
+    /**
+     * The reviewers' interleaving through the REAL view model: a key-down is
+     * parked mid-delivery on the gated engine transport, its key-up and a
+     * move are enqueued as separate Orbit intents, then the gate opens.
+     *
+     * PRE-FIX (executable): the release intent ran while the press was
+     * parked mid-delivery, planned its release against the
+     * still-uncommitted ledger (Op.Pass) and overtook the press onto the
+     * wire — the engine recorded the key-up BEFORE the key-down, and the
+     * press's late commit left the ledger holding a stale Ctrl. The
+     * dispatcher's exclusive input transaction makes every intent wait for
+     * the whole previous transaction instead.
+     */
+    @Test fun concurrentLiteralBatchesThroughTheRealViewModelSerializeOntoTheWire() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            val gate = CompletableDeferred<Unit>()
+            harness.engine.sendGate = gate
+
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x11, true)))
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x11, false)))
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f)))
+
+            harness.awaitFinalState { _ -> harness.engine.sendAttempts.get() == 1 }
+
+            // The press is parked mid-delivery; the queued release and move
+            // have not entered the transport (pre-fix the release overtook
+            // the press and the wire order inverted).
+            assertEquals(1, harness.engine.sendAttempts.get(), "only the parked press entered the transport")
+            assertTrue(harness.engine.sent.isEmpty(), "no event traveled yet")
+
+            gate.complete(Unit)
+
+            harness.awaitFinalState { _ -> harness.engine.sent.size == 3 }
+            assertEquals(
+                listOf(
+                    InputEvent.Key(0x11, true),
+                    InputEvent.Key(0x11, false),
+                    InputEvent.MouseMove(960, 540, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
+                ),
+                harness.engine.sent,
+                "the press strictly precedes its release; every batch landed whole",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    /**
+     * Teardown independence: emergency closure never waits behind a stalled
+     * input delivery. close() and the teardown lane do not acquire the
+     * dispatcher's exclusive transaction — cancelling the lifecycle job
+     * promptly cancels the parked dispatch (its uncommitted batch leaves the
+     * ledger untouched) and the engine teardown completes while the
+     * transport is still gated.
+     */
+    @Test fun closingTheSessionDoesNotWaitBehindAStalledInputDelivery() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            val gate = CompletableDeferred<Unit>()
+            harness.engine.sendGate = gate
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x11, true)))
+            harness.awaitFinalState { _ -> harness.engine.sendAttempts.get() == 1 }
+
+            harness.vm.close() // returns immediately; teardown never acquires the input boundary
+
+            harness.awaitFinalState(timeoutMs = 15_000) { _ -> harness.engine.disconnectCount.get() == 1 }
+            assertTrue(!gate.isCompleted, "close did not need the stalled delivery to finish")
+            assertTrue(harness.engine.sent.isEmpty(), "the parked batch never committed or traveled")
         } finally {
             harness.close()
         }

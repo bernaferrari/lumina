@@ -390,7 +390,12 @@ class SessionViewModel(
      * (remote hardware keys, gestures, chords, key accessories, text
      * submissions) funnels here, and the route is chosen once per batch from
      * live state — streaming Sunshine, else the session connection, else an
-     * explicit failure.
+     * explicit failure. The dispatcher's EXCLUSIVE INPUT TRANSACTION
+     * serializes the whole mutable path (route selection, cleanup sweep,
+     * ledger planning, delivery await, commit), re-checking permission and
+     * route availability after the boundary is acquired; teardown/close/revocation
+     * paths never acquire that boundary, so emergency closure cannot block
+     * behind a stalled delivery.
      */
     private val literalInputDispatcher = SessionLiteralInputDispatcher(
         sunshineRoute = {
@@ -402,6 +407,13 @@ class SessionViewModel(
             sunshineStreamController.sendInputsAwaitingDelivery(events, onlySessionGeneration = sessionGeneration)
         },
         activeEngine = { engine },
+        inputPermitted = {
+            // Re-checked under the transaction boundary: the batch may have
+            // queued behind a stalled earlier dispatch while the viewer's
+            // input rights or the connection went away.
+            val current = container.stateFlow.value
+            current.connectionStatus == ConnectionStatus.CONNECTED && current.permissions.allowsInput()
+        },
         heldStateHandoff = { handoff ->
             // Diagnostics only: an unconfirmed handoff means the old route
             // was unreachable and its teardown owns the release — surfaced
@@ -1748,7 +1760,12 @@ class SessionViewModel(
      * reconnect paths no-op. The snapshot intent is awaited asynchronously on
      * the teardown lane — Main never blocks — and [lifecycleJob] is cancelled
      * after the capture but before teardown, so the teardown below still runs
-     * to completion outside the cancelled tree.
+     * to completion outside the cancelled tree. Emergency closure never
+     * blocks on the literal input dispatcher's exclusive transaction: close
+     * and the teardown lane do not acquire that boundary — cancelling
+     * [lifecycleJob] promptly cancels a dispatch parked mid-delivery, whose
+     * uncommitted batch leaves the ledger untouched while the backend's own
+     * teardown raises whatever it still holds.
      */
     fun close() {
         if (closed) return
@@ -2439,7 +2456,10 @@ class SessionViewModel(
      * session's authenticated connection (MSG_INPUT) with the video fully
      * stopped. The composition-time gate only enables/disables the remote UI;
      * it never decides the route, so a held chord that hands off between
-     * transports mid-press still lands whole on each side. A failed dispatch
+     * transports mid-press still lands whole on each side. Concurrent
+     * senders serialize inside the dispatcher's exclusive input transaction,
+     * so overlapping intents can never interleave one batch's planning with
+     * another's commit. A failed dispatch
      * surfaces as a toast reason, never a silent drop.
      */
     fun sendLiteralInput(events: List<SunshineInputEvent>) = intent {
@@ -2466,9 +2486,11 @@ class SessionViewModel(
     }
 
     /**
-     * One literal dispatch for every caller. The route is decided once per
-     * batch from live state and the outcome is explicit: null is never used,
-     * so a route-loss race reports failure instead of quiet success.
+     * One literal dispatch for every caller, serialized inside the
+     * dispatcher's exclusive input transaction. The route is decided once per
+     * batch from live state — re-read AFTER the transaction boundary is
+     * acquired — and the outcome is explicit: null is never used, so a
+     * route-loss race reports failure instead of quiet success.
      */
     private suspend fun dispatchLiteralInput(events: List<SunshineInputEvent>): LiteralInputDispatch {
         val current = container.stateFlow.value
