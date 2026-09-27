@@ -149,6 +149,10 @@ pub async fn run_control_loop(
     // the host `--enable-vpn` flag.
     enable_vpn: bool,
     permissions: HostPermissions,
+    // The host-operator policy BEFORE the device-scope intersection, so
+    // companion denials can distinguish "disabled on this computer" (operator
+    // opt-in missing) from "not granted to this device" (pairing scopes).
+    host_policy: HostPermissions,
     companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
     // UNIX-millis stamp of the capture loop's most recent deliberate
     // static-desktop skip, shared with the capture/encode worker (0 = never).
@@ -277,6 +281,7 @@ pub async fn run_control_loop(
                             &message,
                             media,
                             permissions,
+                            host_policy,
                             video_available,
                             &session_id,
                             lease_registry,

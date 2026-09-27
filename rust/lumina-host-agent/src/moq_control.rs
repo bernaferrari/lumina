@@ -23,6 +23,7 @@ pub struct MoqControlSession {
     pub idle_timeout_millis: Option<u64>,
     pub allow_power_actions: bool,
     pub permissions: control::HostPermissions,
+    pub host_policy: control::HostPermissions,
 }
 
 /// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
@@ -40,6 +41,7 @@ pub async fn stream_moq_control_only(
         idle_timeout_millis,
         allow_power_actions,
         permissions,
+        host_policy,
     } = session;
     let control_stream = connection.accept_control_stream().await?;
     info!(
@@ -70,6 +72,7 @@ pub async fn stream_moq_control_only(
         // VPN is not offered on MOQ control-only sessions.
         false,
         permissions,
+        host_policy,
         None,
         // MOQ control-only sessions carry no native video subscription on
         // this loop; a never-set stamp means no idle statement is relayed.

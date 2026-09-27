@@ -282,15 +282,34 @@ class CompanionSnapshotWireTest {
         // the host's "... permission is disabled" error; the viewer must
         // see the consent reason, not host jargon.
         for (error in listOf(
-            "companion app-launch permission is disabled",
-            "companion theme permission is disabled",
-            "companion system permission is disabled",
+            "companion app-launch permission is disabled on this computer",
+            "companion theme permission is disabled on this computer",
+            "companion system permission is disabled on this computer",
         )) {
             val response = Json.decodeFromString<CompanionWireResponse>(
                 """{"request_id":"denied-1","error":"$error"}""",
             )
             val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
-            assertEquals("Not permitted by this computer.", denial.message)
+            assertEquals(
+                "This computer does not allow this. Enable it in the host's sharing setup.",
+                denial.message,
+            )
+        }
+
+        // A device-scope miss reads as a pairing/grant issue, not a host
+        // configuration one - the recovery instructions differ.
+        for (error in listOf(
+            "companion app-launch permission is not granted to this device",
+            "companion theme permission is not granted to this device",
+        )) {
+            val response = Json.decodeFromString<CompanionWireResponse>(
+                """{"request_id":"denied-2","error":"$error"}""",
+            )
+            val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
+            assertEquals(
+                "This phone was not granted this. Re-pair or extend its grants on the computer.",
+                denial.message,
+            )
         }
 
         // Unrelated host errors keep their exact message.

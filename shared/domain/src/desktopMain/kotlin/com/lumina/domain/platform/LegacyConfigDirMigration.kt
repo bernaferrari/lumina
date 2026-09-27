@@ -229,7 +229,10 @@ private fun migrateEncryptionCohort(
                 "WARN [LegacyConfigDirMigration] could not move $source to $target; rolling back the " +
                     "encryption cohort so neither side keeps half of it. ${error::class.simpleName}: ${error.message}",
             )
-            rollBackMovedCohortMembers(cohort.takeWhile { it != name }, legacyDir, currentDir, journalPath, cohortMover)
+            // Include the current member: a failed move is harmlessly skipped
+            // (rollback filters to members actually away from the origin), but
+            // a move that succeeded past a late I/O error must not stay split.
+            rollBackMovedCohortMembers(cohort.takeWhile { it != name } + name, legacyDir, currentDir, journalPath, cohortMover)
             return
         }
         if (!appendJournalMoveForced(journalPath, name)) {
@@ -237,7 +240,10 @@ private fun migrateEncryptionCohort(
                 "WARN [LegacyConfigDirMigration] cannot journal the move of $name; rolling back the " +
                     "encryption cohort so neither side keeps half of it.",
             )
-            rollBackMovedCohortMembers(cohort.takeWhile { it != name }, legacyDir, currentDir, journalPath, cohortMover)
+            // The move SUCCEEDED but its journal record did not: the current
+            // member is away from the origin and must roll back with the rest,
+            // or this run leaves the key/database split until a restart.
+            rollBackMovedCohortMembers(cohort.takeWhile { it != name } + name, legacyDir, currentDir, journalPath, cohortMover)
             return
         }
     }
