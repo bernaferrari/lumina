@@ -432,9 +432,14 @@ fun SessionScreen(
                             sessionInputAvailable = sessionInputAvailable,
                             onSessionInput = { viewModel.sendLiteralInput(it) },
                             textSubmissions = state.companionTextSubmissions,
-                            onSubmitText = { target, text -> viewModel.submitSessionText(target, text) },
-                            onRetryText = { target, opId -> viewModel.retrySessionText(target, opId) },
+                            onSubmitText = { target, text, onDecided -> viewModel.submitSessionText(target, text, onDecided) },
+                            onRetryText = { target, opId, onDecided -> viewModel.retrySessionText(target, opId, onDecided) },
                             onDismissText = { target, opId -> viewModel.dismissSessionText(target, opId) },
+                            onSendToCurrentText = { target, opId, onDecided ->
+                                viewModel.sendSessionTextToCurrentFocus(target, opId, onDecided)
+                            },
+                            inputInterruption = state.literalInputInterruption,
+                            onDismissInputInterruption = { viewModel.dismissLiteralInputInterruption() },
                             onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
                             onProbeSunshine = { viewModel.probeSunshine() },
                             onBeginSunshinePairing = { viewModel.beginSunshinePairing() },

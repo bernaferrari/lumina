@@ -57,9 +57,11 @@ import com.lumina.ui.components.session.streamTextSubmission
 import com.lumina.ui.platform.isSessionRecordingExportSupported
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.AutoReconnectDecision
+import com.lumina.ui.viewmodel.session.COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON
 import com.lumina.ui.viewmodel.session.CertTrustDecision
 import com.lumina.ui.viewmodel.session.CompanionActionFeedback
 import com.lumina.ui.viewmodel.session.CompanionRequestGate
+import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import com.lumina.ui.viewmodel.session.LiteralInputDispatch
 import com.lumina.ui.viewmodel.session.SessionChatController
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
@@ -79,6 +81,7 @@ import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.SunshineLiteralRoute
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
+import com.lumina.ui.viewmodel.session.TextSubmissionReservation
 import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
 import com.lumina.ui.viewmodel.session.VideoHealth
 import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
@@ -90,12 +93,12 @@ import com.lumina.ui.viewmodel.session.literalInputReferenceSize
 import com.lumina.ui.viewmodel.session.literalTextLimitReason
 import com.lumina.ui.viewmodel.session.markTextSentUnacknowledged
 import com.lumina.ui.viewmodel.session.mergedVideoHealth
-import com.lumina.ui.viewmodel.session.recordTextSubmission
+import com.lumina.ui.viewmodel.session.recordInterruption
+import com.lumina.ui.viewmodel.session.reserveTextSubmission
 import com.lumina.ui.viewmodel.session.staleDestinationReason
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
 import com.lumina.ui.viewmodel.session.sunshineVideoHealth
-import com.lumina.ui.viewmodel.session.textSubmissionCapacityReason
 import com.lumina.ui.viewmodel.session.validUndo
 import com.lumina.ui.viewmodel.session.videoHealthDecision
 import kotlinx.coroutines.CoroutineScope
@@ -845,6 +848,7 @@ class SessionViewModel(
                 companionDeckLayout = viewerConfig.companionDeckLayout(hostId),
                 companionSnapshot = null,
                 companionTextSubmissions = emptyMap(),
+                literalInputInterruption = null,
                 companionFeedback = null,
                 companionPreviewLoading = false,
                 companionPreview = null,
@@ -2140,82 +2144,183 @@ class SessionViewModel(
 
     /**
      * Submit composed remote text through the session-owned pending bookkeeping
-     * (N03): the record is created before the send and transitions on the
-     * correlated result. The companion route (`paste_text`) is acknowledged by
-     * the host's operation-id echo; the literal route has no application-level
-     * acknowledgment and stays sent-quiet — never shown as a failure.
+     * (N03): the recovery record is RESERVED before the send — one atomic
+     * check-and-reserve step inside a single serialized intent — and the
+     * delivery result then transitions it. The companion route (`paste_text`)
+     * is acknowledged by the host's operation-id echo; the literal route has
+     * no application-level acknowledgment and stays sent-quiet — never shown
+     * as a failure.
      *
-     * The submission contract is reject-first: null means accepted (the caller
-     * may clear its draft); a non-null reason means NOTHING was sent or
-     * recorded and the draft must survive. Validation — route limits
-     * (companion wire limit, literal batch limit), delivery-history capacity,
-     * and the input permission — all run here, BEFORE the composer clears the
-     * draft, so oversized text can no longer vanish between the two.
+     * The submission contract is reject-first and asynchronous: [onDecided]
+     * receives null exactly once the record is RESERVED (the caller may clear
+     * its draft then, and not before), or the actionable reason when NOTHING
+     * was sent or recorded and the draft must survive. Every state-dependent
+     * check — input permission, route limits (companion wire limit, literal
+     * batch limit), destination binding, delivery-history capacity — runs
+     * inside that one intent, so two racing submissions can never both pass
+     * the capacity check and steal each other's slot, and a rejection never
+     * clears the draft.
      */
-    fun submitSessionText(target: String, text: String): String? {
-        if (text.isEmpty()) return null
-        if (target.isBlank()) return "No destination window is focused."
-        val current = container.stateFlow.value
-        if (!current.permissions.allowsInput()) return "Typing is not allowed in this session right now."
-        val companionRoute = companionTextRouteAvailable()
-        val limitReason = if (companionRoute) companionTextLimitReason(text) else literalTextLimitReason(text)
-        if (limitReason != null) return limitReason
-        textSubmissionCapacityReason(current.companionTextSubmissions, target)?.let { return it }
-        // Bind the paste to the focused-window identity the composer keyed
-        // this draft by, so the host can refuse a stale destination instead
-        // of delivering into whatever gained focus meanwhile.
-        val snapshot = current.companionSnapshot
-        val focusedAddress = snapshot?.windows?.firstOrNull { it.focused }?.address
-        val expectedTarget = focusedAddress?.takeIf { it == target }
-        val expectedGeneration = expectedTarget?.let { snapshot?.generation?.takeIf { generation -> generation > 0 } }
+    fun submitSessionText(target: String, text: String, onDecided: (String?) -> Unit) {
+        if (text.isEmpty()) {
+            onDecided(null)
+            return
+        }
+        if (target.isBlank()) {
+            onDecided("No destination window is focused.")
+            return
+        }
         intent {
-            if (companionRoute) {
-                submitCompanionSessionText(target, text, expectedTarget, expectedGeneration)
-            } else {
-                submitLiteralSessionText(target, text)
+            if (!state.permissions.allowsInput()) {
+                onDecided("Typing is not allowed in this session right now.")
+                return@intent
+            }
+            val companionRoute = companionTextRouteAvailableIn(state)
+            val limitReason = if (companionRoute) companionTextLimitReason(text) else literalTextLimitReason(text)
+            if (limitReason != null) {
+                onDecided(limitReason)
+                return@intent
+            }
+            // Bind the paste to the focused-window identity the composer keyed
+            // this draft by, so the host can refuse a stale destination instead
+            // of delivering into whatever gained focus meanwhile. When the
+            // composer target names a companion window that is NOT the focused
+            // one anymore, REFUSE before accepting — never silently downgrade
+            // a bound draft to an unbound paste. (The "desktop" target was
+            // never bound to a window; it keeps the unbound behavior.)
+            val snapshot = state.companionSnapshot
+            val focusedAddress = snapshot?.windows?.firstOrNull { it.focused }?.address
+            val expectedTarget = focusedAddress?.takeIf { it == target }
+            val expectedGeneration = expectedTarget?.let { snapshot?.generation?.takeIf { generation -> generation > 0 } }
+            if (companionRoute && expectedTarget == null && target != DESKTOP_COMPOSER_TARGET) {
+                onDecided(staleDestinationReason(focusedAddress))
+                return@intent
+            }
+            // One atomic check-and-reserve inside this serialized intent: the
+            // recovery slot exists BEFORE anything is sent and before the
+            // composer is told it may clear the draft.
+            val opId = "text-${++companionTextSequence}"
+            val reservation = SessionTextSubmission(
+                opId,
+                text,
+                if (companionRoute) SessionTextRoute.COMPANION else SessionTextRoute.LITERAL,
+                SessionTextDeliveryState.Sending,
+                expectedTarget,
+                expectedGeneration,
+            )
+            when (val reserved = reserveTextSubmission(state.companionTextSubmissions, target, reservation)) {
+                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
+                is TextSubmissionReservation.Reserved -> {
+                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    onDecided(null)
+                    if (companionRoute) {
+                        deliverCompanionText(target, text, opId, expectedTarget, expectedGeneration)
+                    } else {
+                        deliverLiteralText(target, text, opId)
+                    }
+                }
             }
         }
-        return null
     }
 
     /**
      * Retry/Send-again re-submits the recorded text with a NEW operation id,
      * bound to the record's CAPTURED destination identity — never silently
-     * retargeted to the current focus. A rejected retry (permission, capacity)
-     * keeps the record and marks it failed with the reason instead of losing
-     * the text.
+     * retargeted to the current focus. A record that was companion-target-
+     * bound REFUSES when the companion route is unavailable (the destination
+     * cannot be verified over the literal path, which would type into
+     * whatever is focused NOW); "send to the focused window" is a separate
+     * explicit action. Every refusal reports its reason through [onDecided]
+     * and keeps the record untouched; a capacity refusal keeps it too, since
+     * the replacement is reserved in the same serialized step that dismisses
+     * the old record.
      */
-    fun retrySessionText(target: String, opId: String) {
-        val record = container.stateFlow.value.companionTextSubmissions[target]?.firstOrNull { it.opId == opId } ?: return
-        val current = container.stateFlow.value
-        val rejection = when {
-            !current.permissions.allowsInput() -> "Typing is not allowed in this session right now."
-            record.route == SessionTextRoute.COMPANION && companionTextRouteAvailable() -> companionTextLimitReason(record.text)
-            record.route == SessionTextRoute.COMPANION -> literalTextLimitReason(record.text)
-            else -> literalTextLimitReason(record.text)
-        } ?: textSubmissionCapacityReason(current.companionTextSubmissions, target)
-        if (rejection != null) {
-            intent {
-                reduce {
-                    state.copy(
-                        companionTextSubmissions = failTextSubmission(state.companionTextSubmissions, target, opId, rejection),
-                    )
+    fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) {
+        intent {
+            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
+            if (record == null) {
+                onDecided("That message is no longer in the delivery history.")
+                return@intent
+            }
+            if (!state.permissions.allowsInput()) {
+                onDecided("Typing is not allowed in this session right now.")
+                return@intent
+            }
+            val companionRoute = companionTextRouteAvailableIn(state)
+            val overCompanion = record.route == SessionTextRoute.COMPANION && companionRoute
+            val rejection = when {
+                record.route == SessionTextRoute.COMPANION && record.expectedTarget != null && !companionRoute ->
+                    COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON
+
+                overCompanion -> companionTextLimitReason(record.text)
+                else -> literalTextLimitReason(record.text)
+            }
+            if (rejection != null) {
+                onDecided(rejection)
+                return@intent
+            }
+            // The retry replaces its own record: dismissal, strict capacity
+            // check and reservation happen inside this one serialized intent.
+            val newOpId = "text-${++companionTextSequence}"
+            val replacement = if (overCompanion) {
+                record.copy(opId = newOpId, state = SessionTextDeliveryState.Sending)
+            } else {
+                SessionTextSubmission(newOpId, record.text, SessionTextRoute.LITERAL, SessionTextDeliveryState.Sending)
+            }
+            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
+            when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
+                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
+                is TextSubmissionReservation.Reserved -> {
+                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    onDecided(null)
+                    if (overCompanion) {
+                        deliverCompanionText(target, record.text, newOpId, record.expectedTarget, record.expectedGeneration)
+                    } else {
+                        deliverLiteralText(target, record.text, newOpId)
+                    }
                 }
             }
-            return
         }
+    }
+
+    /**
+     * The EXPLICIT unbound opt-in: send one record's text into whatever is
+     * focused NOW, as a NEW unbound literal submission that replaces the
+     * record it was launched from. Retry never takes this path implicitly —
+     * a companion-bound record keeps its destination guarantee and refuses
+     * instead — so this is the only way a captured destination is traded for
+     * the current one, and the UI labels the action with that destination.
+     */
+    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) {
         intent {
-            reduce { state.copy(companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId)) }
-            if (record.route == SessionTextRoute.COMPANION && companionTextRouteAvailable()) {
-                // Re-bound to the record's captured target identity: a stale
-                // destination fails loudly (with the current target named)
-                // rather than silently landing in a different window.
-                submitCompanionSessionText(target, record.text, record.expectedTarget, record.expectedGeneration)
-            } else {
-                // A companion record whose route went away (stream of
-                // capabilities changed) still retries honestly over the
-                // literal path.
-                submitLiteralSessionText(target, record.text)
+            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
+            if (record == null) {
+                onDecided("That message is no longer in the delivery history.")
+                return@intent
+            }
+            val rejection = when {
+                !state.permissions.allowsInput() -> "Typing is not allowed in this session right now."
+                else -> literalTextLimitReason(record.text)
+            }
+            if (rejection != null) {
+                onDecided(rejection)
+                return@intent
+            }
+            val newOpId = "text-${++companionTextSequence}"
+            val replacement = SessionTextSubmission(
+                newOpId,
+                record.text,
+                SessionTextRoute.LITERAL,
+                SessionTextDeliveryState.Sending,
+            )
+            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
+            when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
+                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
+                is TextSubmissionReservation.Reserved -> {
+                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    onDecided(null)
+                    deliverLiteralText(target, record.text, newOpId)
+                }
             }
         }
     }
@@ -2225,45 +2330,27 @@ class SessionViewModel(
         reduce { state.copy(companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId)) }
     }
 
-    private fun companionTextRouteAvailable(): Boolean {
-        val current = container.stateFlow.value
-        return current.connectionStatus == ConnectionStatus.CONNECTED &&
-            !current.watchOnlyMode &&
-            current.companionErrorMessage == null &&
-            current.companionSnapshot?.supported == true &&
-            "paste_text" in (current.companionSnapshot?.capabilities ?: emptyList())
-    }
+    private fun companionTextRouteAvailableIn(state: SessionUiState): Boolean = state.connectionStatus == ConnectionStatus.CONNECTED &&
+        !state.watchOnlyMode &&
+        state.companionErrorMessage == null &&
+        state.companionSnapshot?.supported == true &&
+        "paste_text" in (state.companionSnapshot?.capabilities ?: emptyList())
 
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.submitCompanionSessionText(
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverCompanionText(
         target: String,
         text: String,
+        opId: String,
         expectedTarget: String?,
         expectedGeneration: Long?,
     ) {
         val activeEngine = engine ?: run {
-            recordTextFailure(target, text, SessionTextRoute.COMPANION, "The session is not connected.")
+            // The slot is already reserved: settle it honestly as failed.
+            failTextDelivery(target, opId, "The session is not connected.")
             return
         }
         fun isCurrent() = engine === activeEngine && state.connectionStatus == ConnectionStatus.CONNECTED
-        val opId = "text-${++companionTextSequence}"
-        // In-flight before the send: the correlated host response settles it
-        // as Delivered (op-id echo), quiet-sent, or Failed.
-        reduce {
-            state.copy(
-                companionTextSubmissions = recordTextSubmission(
-                    state.companionTextSubmissions,
-                    target,
-                    SessionTextSubmission(
-                        opId,
-                        text,
-                        SessionTextRoute.COMPANION,
-                        SessionTextDeliveryState.Sending,
-                        expectedTarget,
-                        expectedGeneration,
-                    ),
-                ),
-            )
-        }
+        // In-flight (reserved by the caller) before the send: the correlated
+        // host response settles it as Delivered (op-id echo), quiet-sent, or Failed.
         companionRequests.action {
             if (!isCurrent()) return@action
             val result = activeEngine.invokeDesktopActionCorrelated(
@@ -2287,94 +2374,79 @@ class SessionViewModel(
                             )
                         }
                     } else {
-                        reduce {
-                            state.copy(
-                                companionTextSubmissions = markTextSentUnacknowledged(
-                                    state.companionTextSubmissions,
-                                    target,
-                                    opId,
-                                ),
-                            )
-                        }
+                        quietTextDelivery(target, opId)
                     }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    reduce {
-                        state.copy(
-                            companionTextSubmissions = failTextSubmission(
-                                state.companionTextSubmissions,
-                                target,
-                                opId,
-                                // A stale destination names the current target
-                                // so the user can re-target explicitly; a
-                                // retry stays bound to the record's captured
-                                // target and never lands elsewhere silently.
-                                if (error is DesktopCompanionStaleDestinationException) {
-                                    staleDestinationReason(error.currentTarget)
-                                } else {
-                                    error.message ?: "The text could not be delivered."
-                                },
-                            ),
-                        )
-                    }
+                    // A stale destination names the current target so the user
+                    // can re-target explicitly; a retry stays bound to the
+                    // record's captured target and never lands elsewhere silently.
+                    failTextDelivery(
+                        target,
+                        opId,
+                        if (error is DesktopCompanionStaleDestinationException) {
+                            staleDestinationReason(error.currentTarget)
+                        } else {
+                            error.message ?: "The text could not be delivered."
+                        },
+                    )
                 }
         }
     }
 
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.submitLiteralSessionText(
+    /**
+     * Deliver one reserved literal submission: the fire-and-forget transport
+     * has no application-level ack, so a drained batch settles sent-quiet; a
+     * dispatch that found no live route — or stopped mid-batch, leaving an
+     * UNCERTAIN outcome — settles FAILED, never a quiet success and never an
+     * automatic retry.
+     */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverLiteralText(
         target: String,
         text: String,
+        opId: String,
     ) {
         val events = streamTextSubmission(text)
         if (events.isEmpty()) {
             // Unreachable through the reject-first gate (the literal limit is
-            // checked before the draft clears); record honestly regardless.
-            recordTextFailure(
-                target,
-                text,
-                SessionTextRoute.LITERAL,
-                literalTextLimitReason(text) ?: "The text could not be encoded for this transport.",
-            )
+            // checked before anything is reserved); settle honestly regardless.
+            failTextDelivery(target, opId, literalTextLimitReason(text) ?: "The text could not be encoded for this transport.")
             return
         }
-        val opId = "text-${++companionTextSequence}"
-        // Fire-and-forget transport: no application-level ack exists, so a sent
-        // batch stays sent-quiet; a dispatch that finds no live route records
-        // FAILED instead of pretending the text went out.
-        val delivery = when (val dispatch = dispatchLiteralInput(events)) {
-            is LiteralInputDispatch.Sent -> SessionTextDeliveryState.SentUnacknowledged
-            is LiteralInputDispatch.PartialSend -> SessionTextDeliveryState.Failed(
+        when (val dispatch = dispatchLiteralInput(events)) {
+            is LiteralInputDispatch.Sent -> quietTextDelivery(target, opId)
+            is LiteralInputDispatch.PartialSend -> failTextDelivery(
+                target,
+                opId,
                 "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
                     "Sending again may duplicate it.",
             )
 
-            is LiteralInputDispatch.Failed -> SessionTextDeliveryState.Failed(dispatch.reason)
+            is LiteralInputDispatch.Failed -> failTextDelivery(target, opId, dispatch.reason)
         }
+    }
+
+    /** Settle one reserved in-flight record as sent-quiet (no application-level ack exists). */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.quietTextDelivery(
+        target: String,
+        opId: String,
+    ) {
         reduce {
             state.copy(
-                companionTextSubmissions = recordTextSubmission(
-                    state.companionTextSubmissions,
-                    target,
-                    SessionTextSubmission(opId, text, SessionTextRoute.LITERAL, delivery),
-                ),
+                companionTextSubmissions = markTextSentUnacknowledged(state.companionTextSubmissions, target, opId),
             )
         }
     }
 
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.recordTextFailure(
+    /** Settle one reserved record as FAILED with [reason] — the text stays user-owned in the record. */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.failTextDelivery(
         target: String,
-        text: String,
-        route: SessionTextRoute,
+        opId: String,
         reason: String,
     ) {
-        val opId = "text-${++companionTextSequence}"
         reduce {
             state.copy(
-                companionTextSubmissions = recordTextSubmission(
-                    state.companionTextSubmissions,
-                    target,
-                    SessionTextSubmission(opId, text, route, SessionTextDeliveryState.Failed(reason)),
-                ),
+                companionTextSubmissions = failTextSubmission(state.companionTextSubmissions, target, opId, reason),
             )
         }
     }
@@ -2459,8 +2531,9 @@ class SessionViewModel(
      * transports mid-press still lands whole on each side. Concurrent
      * senders serialize inside the dispatcher's exclusive input transaction,
      * so overlapping intents can never interleave one batch's planning with
-     * another's commit. A failed dispatch
-     * surfaces as a toast reason, never a silent drop.
+     * another's commit. A failed dispatch updates the ONE consolidated
+     * interruption line in the session state (never a stack of per-batch
+     * toasts): the per-batch reason stays reachable behind Details.
      */
     fun sendLiteralInput(events: List<SunshineInputEvent>) = intent {
         if (events.isEmpty() ||
@@ -2470,18 +2543,30 @@ class SessionViewModel(
             return@intent
         }
         when (val dispatch = dispatchLiteralInput(events)) {
-            is LiteralInputDispatch.Failed -> postSideEffect(
-                SessionSideEffect.ShowToast("Input couldn’t reach the computer: ${dispatch.reason}"),
+            is LiteralInputDispatch.Failed -> recordLiteralInputInterruption(
+                "Input couldn’t reach the computer: ${dispatch.reason}",
             )
 
-            is LiteralInputDispatch.PartialSend -> postSideEffect(
-                SessionSideEffect.ShowToast(
-                    "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
-                        "(${dispatch.reason}). Nothing was re-sent automatically.",
-                ),
+            is LiteralInputDispatch.PartialSend -> recordLiteralInputInterruption(
+                "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
+                    "(${dispatch.reason}). Nothing was re-sent automatically.",
             )
 
             is LiteralInputDispatch.Sent -> Unit
+        }
+    }
+
+    /** Append one interrupted batch to the consolidated line — one state, updated, never N toasts. */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.recordLiteralInputInterruption(
+        detail: String,
+    ) {
+        reduce { state.copy(literalInputInterruption = state.literalInputInterruption.recordInterruption(detail)) }
+    }
+
+    /** The user acknowledges the interruption line; the diagnostics history goes with it. */
+    fun dismissLiteralInputInterruption() = intent {
+        if (state.literalInputInterruption != null) {
+            reduce { state.copy(literalInputInterruption = null) }
         }
     }
 

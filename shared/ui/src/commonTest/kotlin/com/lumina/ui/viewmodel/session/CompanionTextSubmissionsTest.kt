@@ -3,6 +3,7 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.protocol.COMPANION_MAX_TEXT_BYTES
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -14,26 +15,33 @@ class CompanionTextSubmissionsTest {
         state = SessionTextDeliveryState.SentUnacknowledged,
     )
 
+    /** Strict append: admissions under the bounds always succeed in these fixtures. */
+    private fun admit(
+        records: Map<String, List<SessionTextSubmission>>,
+        target: String,
+        submission: SessionTextSubmission,
+    ): Map<String, List<SessionTextSubmission>> = recordTextSubmission(records, target, submission)!!
+
     @Test fun secondSubmissionIsRetainedBesideTheFirstInOrder() {
-        var records = recordTextSubmission(emptyMap(), "desktop", pending("a"))
-        records = recordTextSubmission(records, "desktop", pending("b"))
+        var records = admit(emptyMap(), "desktop", pending("a"))
+        records = admit(records, "desktop", pending("b"))
 
         assertEquals(listOf("a", "b"), records.getValue("desktop").map { it.opId })
         assertEquals(2, records.getValue("desktop").size)
     }
 
     @Test fun submissionsForDifferentTargetsNeverMix() {
-        var records = recordTextSubmission(emptyMap(), "0x1", pending("a"))
-        records = recordTextSubmission(records, "0x2", pending("b"))
+        var records = admit(emptyMap(), "0x1", pending("a"))
+        records = admit(records, "0x2", pending("b"))
 
         assertEquals(listOf("a"), records.getValue("0x1").map { it.opId })
         assertEquals(listOf("b"), records.getValue("0x2").map { it.opId })
     }
 
     @Test fun lateAcknowledgmentForADeliversOnlyA() {
-        var records = recordTextSubmission(emptyMap(), "desktop", pending("a"))
-        records = recordTextSubmission(records, "desktop", pending("b"))
-        records = recordTextSubmission(records, "desktop", pending("c"))
+        var records = admit(emptyMap(), "desktop", pending("a"))
+        records = admit(records, "desktop", pending("b"))
+        records = admit(records, "desktop", pending("c"))
 
         val afterLateAckForA = acknowledgeTextSubmission(records, "desktop", "a")
 
@@ -47,13 +55,13 @@ class CompanionTextSubmissionsTest {
     }
 
     @Test fun acknowledgingTheLastRecordKeepsItAsDeliveredHistory() {
-        var records = recordTextSubmission(emptyMap(), "desktop", pending("only"))
+        var records = admit(emptyMap(), "desktop", pending("only"))
         records = acknowledgeTextSubmission(records, "desktop", "only")
         assertEquals(listOf(SessionTextDeliveryState.Delivered), records.getValue("desktop").map { it.state })
     }
 
     @Test fun aTerminalUnmatchedResponseQuietsTheSendingRecord() {
-        var records = recordTextSubmission(
+        var records = admit(
             emptyMap(),
             "desktop",
             pending("a").copy(state = SessionTextDeliveryState.Sending),
@@ -65,8 +73,8 @@ class CompanionTextSubmissionsTest {
     }
 
     @Test fun failureTransitionsOnlyTheMatchingRecord() {
-        var records = recordTextSubmission(emptyMap(), "desktop", pending("a"))
-        records = recordTextSubmission(records, "desktop", pending("b"))
+        var records = admit(emptyMap(), "desktop", pending("a"))
+        records = admit(records, "desktop", pending("b"))
         records = failTextSubmission(records, "desktop", "b", "Connection reset")
 
         val byId = records.getValue("desktop").associateBy { it.opId }
@@ -75,31 +83,41 @@ class CompanionTextSubmissionsTest {
     }
 
     @Test fun editRemovesItsOwnRecordOnly() {
-        var records = recordTextSubmission(emptyMap(), "desktop", pending("a"))
-        records = recordTextSubmission(records, "desktop", pending("b"))
+        var records = admit(emptyMap(), "desktop", pending("a"))
+        records = admit(records, "desktop", pending("b"))
         records = dismissTextSubmission(records, "desktop", "a")
 
         assertEquals(listOf("b"), records.getValue("desktop").map { it.opId })
     }
 
-    @Test fun bookkeepingIsBoundedPerTargetAndOverall() {
+    @Test fun boundedPerTargetRefusesWhenOnlyUnresolvedWorkRemains() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
-        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET + 3) { index ->
-            records = recordTextSubmission(records, "desktop", pending("op-$index"))
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+            records = admit(records, "desktop", pending("op-$index"))
         }
         assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, records.getValue("desktop").size)
-        assertEquals(
-            (3 until MAX_TEXT_SUBMISSIONS_PER_TARGET + 3).map { "op-$it" },
-            records.getValue("desktop").map { it.opId },
-            "The oldest submissions are dropped first",
-        )
 
-        var manyTargets = emptyMap<String, List<SessionTextSubmission>>()
-        repeat(MAX_TEXT_SUBMISSION_TARGETS + 2) { index ->
-            manyTargets = recordTextSubmission(manyTargets, "target-$index", pending("op-$index"))
+        // The list is full of unresolved work: the append REFUSES (null) and
+        // the records are untouched — never a silent eviction of the oldest
+        // unresolved record.
+        assertNull(recordTextSubmission(records, "desktop", pending("op-overflow")))
+        assertEquals(
+            (0 until MAX_TEXT_SUBMISSIONS_PER_TARGET).map { "op-$it" },
+            records.getValue("desktop").map { it.opId },
+        )
+    }
+
+    @Test fun mapBoundRefusesWhenNoTargetIsFullySettled() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
+            records = admit(records, "target-$index", pending("op-$index"))
         }
-        assertEquals(MAX_TEXT_SUBMISSION_TARGETS, manyTargets.size)
-        assertTrue("target-0" !in manyTargets && "target-1" !in manyTargets)
+        assertNull(
+            recordTextSubmission(records, "target-fresh", pending("fresh-op")),
+            "no fully-settled target can be evicted, so the append refuses",
+        )
+        assertFalse("target-fresh" in records)
+        assertEquals(MAX_TEXT_SUBMISSION_TARGETS, records.size)
     }
 
     @Test fun oversizedTextIsRejectedClientSideWithTheLimitInTheMessage() {
@@ -113,24 +131,36 @@ class CompanionTextSubmissionsTest {
         assertTrue(reason!!.contains("$COMPANION_MAX_TEXT_BYTES"), "The limit must be in the message: $reason")
     }
 
-    @Test fun fullTargetRejectsNewSubmissionsOnlyWhileAllRecordsAreUnresolved() {
+    @Test fun fullTargetRejectsNewSubmissionsOnlyWhileNoRecordIsTrimEligible() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
         repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
-            records = recordTextSubmission(records, "desktop", pending("op-$index"))
+            records = admit(records, "desktop", pending("op-$index"))
         }
         val reason = textSubmissionCapacityReason(records, "desktop")
         assertTrue(reason != null && reason.contains("Delivery history is full"), "actionable reason: $reason")
+        assertTrue(reason.contains("clear or resolve older messages first"), "the copy names the user action: $reason")
 
         records = acknowledgeTextSubmission(records, "desktop", "op-0")
-        assertNull(textSubmissionCapacityReason(records, "desktop"))
+        assertNull(textSubmissionCapacityReason(records, "desktop"), "a settled-good record is trim-eligible")
+
+        // FAILED work is user-owned: it never frees capacity by itself.
         records = failTextSubmission(records, "desktop", "op-1", "broken pipe")
-        assertNull(textSubmissionCapacityReason(records, "desktop"))
+        assertNull(
+            textSubmissionCapacityReason(records, "desktop"),
+            "the settled record still admits; the failed one does not trim anything but does not block either",
+        )
+
+        var allFailed = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+            allFailed = failTextSubmission(admit(allFailed, "desktop", pending("f-$index")), "desktop", "f-$index", "broken pipe")
+        }
+        assertTrue(textSubmissionCapacityReason(allFailed, "desktop") != null, "a target full of failed work refuses admissions")
     }
 
-    @Test fun mapLevelCapacityRejectsOnlyWhenNoTargetIsFullyResolved() {
+    @Test fun mapLevelCapacityRejectsOnlyWhenNoTargetIsFullySettled() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
         repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
-            records = recordTextSubmission(records, "target-$index", pending("op-$index"))
+            records = admit(records, "target-$index", pending("op-$index"))
         }
         val reason = textSubmissionCapacityReason(records, "target-new")
         assertTrue(reason != null && reason.contains("Delivery history is full"), "map-level reason: $reason")
@@ -139,14 +169,55 @@ class CompanionTextSubmissionsTest {
         assertNull(textSubmissionCapacityReason(records, "target-new"))
     }
 
+    @Test fun reservationRefusesExactlyWhenTheStrictAppendWould() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+            records = admit(records, "desktop", pending("op-$index"))
+        }
+        val refused = reserveTextSubmission(records, "desktop", pending("new"))
+        assertTrue(
+            refused is TextSubmissionReservation.Refused && refused.reason.contains("clear or resolve older messages first"),
+            "the atomic gate refuses with the actionable copy: $refused",
+        )
+        assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, records.getValue("desktop").size)
+
+        records = acknowledgeTextSubmission(records, "desktop", "op-0")
+        val reserved = reserveTextSubmission(records, "desktop", pending("new")) as TextSubmissionReservation.Reserved
+        assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, reserved.records.getValue("desktop").size)
+        assertTrue(reserved.records.getValue("desktop").none { it.opId == "op-0" }, "only the settled record is trimmed")
+        assertTrue(reserved.records.getValue("desktop").any { it.opId == "new" })
+    }
+
+    @Test fun failedRecordsAreNeverSilentlyRemovedAndOneDismissalFreesExactlyOneSlot() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
+            records = failTextSubmission(admit(records, "desktop", pending("f-$index")), "desktop", "f-$index", "broken pipe")
+        }
+
+        // Eight failed records: a new submission is rejected and NOTHING is removed.
+        assertNull(recordTextSubmission(records, "desktop", pending("more")))
+        assertTrue(textSubmissionCapacityReason(records, "desktop")!!.contains("clear or resolve older messages first"))
+        assertEquals(
+            (0 until MAX_TEXT_SUBMISSIONS_PER_TARGET).map { "f-$it" },
+            records.getValue("desktop").map { it.opId },
+        )
+
+        // The user dismisses one record: exactly one slot frees.
+        records = dismissTextSubmission(records, "desktop", "f-0")
+        assertNull(textSubmissionCapacityReason(records, "desktop"))
+        records = admit(records, "desktop", pending("after-dismiss"))
+        assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, records.getValue("desktop").size)
+        assertTrue(records.getValue("desktop").any { it.opId == "after-dismiss" })
+    }
+
     @Test fun resolvedRecordTrimmingStillBoundsMemory() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
         repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET - 1) { index ->
-            records = recordTextSubmission(records, "desktop", pending("unresolved-$index"))
+            records = admit(records, "desktop", pending("unresolved-$index"))
         }
-        records = recordTextSubmission(records, "desktop", pending("settled").copy(state = SessionTextDeliveryState.Delivered))
+        records = admit(records, "desktop", pending("settled").copy(state = SessionTextDeliveryState.Delivered))
 
-        records = recordTextSubmission(records, "desktop", pending("newest"))
+        records = admit(records, "desktop", pending("newest"))
 
         val ids = records.getValue("desktop").map { it.opId }
         assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, ids.size)
@@ -155,19 +226,36 @@ class CompanionTextSubmissionsTest {
         assertTrue(ids.contains("newest"))
     }
 
-    @Test fun mapEvictionTakesOnlyFullyResolvedTargets() {
+    @Test fun failedRecordsAreNotTrimEligibleEvenBesideSettledOnes() {
+        var records = emptyMap<String, List<SessionTextSubmission>>()
+        repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET - 2) { index ->
+            records = admit(records, "desktop", pending("unresolved-$index"))
+        }
+        records = admit(records, "desktop", pending("delivered").copy(state = SessionTextDeliveryState.Delivered))
+        records = failTextSubmission(admit(records, "desktop", pending("failed")), "desktop", "failed", "route lost")
+
+        records = admit(records, "desktop", pending("newest"))
+
+        val ids = records.getValue("desktop").map { it.opId }
+        assertTrue(!ids.contains("delivered"), "the settled-good record is trimmed first")
+        assertTrue(ids.contains("failed"), "failed work is user-owned and never silently removed")
+        assertTrue(ids.contains("newest"))
+    }
+
+    @Test fun mapEvictionTakesOnlyFullySettledTargets() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
         repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
-            records = recordTextSubmission(records, "target-$index", pending("op-$index"))
+            records = admit(records, "target-$index", pending("op-$index"))
         }
+        // Only target-0 becomes fully settled (its single record acknowledged);
+        // target-1 holds a FAILED record — user-owned, not evictable.
         records = acknowledgeTextSubmission(records, "target-0", "op-0")
-        records = recordTextSubmission(records, "target-1", pending("op-1b"))
-        records = acknowledgeTextSubmission(records, "target-1", "op-1")
+        records = failTextSubmission(records, "target-1", "op-1", "route lost")
 
-        records = recordTextSubmission(records, "target-fresh", pending("fresh-op"))
+        records = admit(records, "target-fresh", pending("fresh-op"))
 
-        assertTrue(!records.containsKey("target-0"), "the fully-resolved target is evicted")
-        assertTrue(records.containsKey("target-1"), "a target holding unresolved work is never evicted")
+        assertTrue(!records.containsKey("target-0"), "the fully-settled target is evicted")
+        assertTrue(records.containsKey("target-1"), "a target holding failed work is never evicted")
         assertTrue(records.containsKey("target-fresh"))
         assertEquals(MAX_TEXT_SUBMISSION_TARGETS, records.size)
     }
@@ -183,5 +271,25 @@ class CompanionTextSubmissionsTest {
         assertTrue(staleDestinationReason("0xdef").contains("0xdef"))
         assertTrue(staleDestinationReason(null).contains("no window"), "an unconfirmable focus is said plainly")
         assertTrue(staleDestinationReason("  ").contains("no window"))
+    }
+
+    @Test fun interruptionsAccumulateIntoOneUpdatableNotice() {
+        var notice: LiteralInputInterruption? = null
+        repeat(3) { index -> notice = notice.recordInterruption("failure ${index + 1}") }
+
+        val accumulated = notice!!
+        assertEquals(3, accumulated.failures)
+        assertEquals("failure 3", accumulated.lastReason)
+        assertEquals(listOf("failure 1", "failure 2", "failure 3"), accumulated.details)
+    }
+
+    @Test fun interruptionDetailsStayBounded() {
+        var notice: LiteralInputInterruption? = null
+        repeat(MAX_INPUT_INTERRUPTION_DETAILS + 4) { index -> notice = notice.recordInterruption("failure $index") }
+
+        val bounded = notice!!
+        assertEquals(MAX_INPUT_INTERRUPTION_DETAILS + 4, bounded.failures, "the count keeps growing")
+        assertEquals(MAX_INPUT_INTERRUPTION_DETAILS, bounded.details.size, "the diagnostics history is bounded")
+        assertEquals("failure ${MAX_INPUT_INTERRUPTION_DETAILS + 3}", bounded.details.last(), "the newest detail is kept")
     }
 }

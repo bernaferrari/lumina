@@ -66,9 +66,14 @@ internal fun SessionControlDeck(
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
-    onSubmitText: (target: String, text: String) -> String? = { _, _ -> null },
-    onRetryText: (target: String, opId: String) -> Unit = { _, _ -> },
+    onSubmitText: (target: String, text: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onRetryText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
     onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
+    /** The explicit unbound opt-in for a companion-bound record: send its text to whatever is focused NOW. */
+    onSendToCurrentText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    /** ONE consolidated raw-input interruption line (null hides it). */
+    inputInterruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption? = null,
+    onDismissInputInterruption: () -> Unit = {},
     textSubmitAvailable: Boolean = true,
     onProbeSunshine: () -> Unit = {},
     onBeginSunshinePairing: () -> Unit = {},
@@ -695,6 +700,9 @@ internal fun SessionControlDeck(
                                                 onSubmitText = onSubmitText,
                                                 onRetryText = onRetryText,
                                                 onDismissText = onDismissText,
+                                                onSendToCurrentText = onSendToCurrentText,
+                                                inputInterruption = inputInterruption,
+                                                onDismissInputInterruption = onDismissInputInterruption,
                                                 textSubmitAvailable = textSubmitAvailable,
                                                 paired = sunshineIdentityAvailable,
                                                 pairing = sunshinePairing,

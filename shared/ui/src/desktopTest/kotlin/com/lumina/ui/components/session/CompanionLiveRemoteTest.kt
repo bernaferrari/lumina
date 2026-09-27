@@ -71,4 +71,67 @@ class CompanionLiveRemoteTest {
             scene.close()
         }
     }
+
+    @Test fun repeatedInputInterruptionsSurfaceOneDismissibleLineWithDetails() {
+        val interruption = com.lumina.ui.viewmodel.session.LiteralInputInterruption(
+            failures = 3,
+            lastReason = "Input couldn’t reach the computer: broken pipe",
+            details = listOf(
+                "Input couldn’t reach the computer: broken pipe",
+                "Input outcome is uncertain: 1 of 2 events may have applied (broken pipe). Nothing was re-sent automatically.",
+                "Input couldn’t reach the computer: broken pipe",
+            ),
+        )
+        var dismissed = 0
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionLiveRemote(
+                    snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true), enabled = true,
+                    literalInputEnabled = true,
+                    invoke = {}, controller = null,
+                    stream = SunshineStreamState(),
+                    videoWanted = true, paired = true, pairing = false, pairingPin = null,
+                    host = "computer.local", error = null,
+                    onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Trackpad, fitRequest = 0,
+                    inputInterruption = interruption,
+                    onDismissInputInterruption = { dismissed++ },
+                )
+            }
+        }
+        try {
+            scene.render()
+            Snapshot.sendApplyNotifications()
+            // ONE state line — not a stack of toasts.
+            assertEquals(
+                1,
+                scene.nodes().count { it.hasText("Input interrupted - some keys may have reached the computer") },
+            )
+            // Per-batch diagnostics live behind Details (exact text nodes).
+            assertFalse(
+                scene.nodes().any { it.hasText("Input couldn’t reach the computer: broken pipe") },
+            )
+            scene.nodes().single { it.hasText("Details") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            // AnimatedVisibility needs a few frames to compose the details.
+            Snapshot.sendApplyNotifications()
+            repeat(4) { scene.render(System.nanoTime() + it * 16_000_000L) }
+            assertTrue(scene.nodes().any { it.hasText("3 interrupted input batches") })
+            assertTrue(
+                scene.nodes().any {
+                    it.hasText(
+                        "Input outcome is uncertain: 1 of 2 events may have applied (broken pipe). Nothing was re-sent automatically.",
+                    )
+                },
+            )
+
+            // Dismissing is the user's call.
+            scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss input interruption notice") == true
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.render()
+            assertEquals(1, dismissed)
+        } finally {
+            scene.close()
+        }
+    }
 }
