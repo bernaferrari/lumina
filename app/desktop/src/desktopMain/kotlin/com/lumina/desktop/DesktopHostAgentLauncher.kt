@@ -198,6 +198,9 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 idleTimeoutMinutes = app.security.idleTimeoutMinutes,
                 maxSessionMinutes = app.security.maxSessionMinutes,
                 allowCidrs = app.security.allowCidrList,
+                allowAppLaunch = app.features.hostAllowAppLaunch,
+                allowTheme = app.features.hostAllowTheme,
+                allowSystem = app.features.hostAllowSystem,
             )
             starting = true
             if (linux) {
