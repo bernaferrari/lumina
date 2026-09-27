@@ -398,3 +398,24 @@ These settings persist for subsequent CLI starts. Desktop starts apply the app's
 streaming settings. Secret values and identity overrides are not accepted as
 service arguments. The existing low-level `lumina-host-agent` foreground command
 retains its development options; use managed sharing for authenticated defaults.
+
+### Phone companion capabilities
+
+Each phone-companion capability is off until the host operator opts in through
+the managed sharing command:
+
+```sh
+lumina-host-agent sharing start -- --allow-app-launch --allow-theme --allow-system
+```
+
+`--allow-app-launch` lets paired phones launch apps, `--allow-theme` lets them
+switch the host theme, and `--allow-system` lets them run host system controls
+from the companion deck. The flags persist in
+`$XDG_CONFIG_HOME/lumina/sharing/config.json` and are re-applied on every
+service restart and upgrade, exactly like the other sharing options.
+
+Pairing files created afterwards include only the enabled capabilities. A phone
+paired before a capability was enabled does not gain it when the flag turns on;
+pair it again to extend its grant. Turning a flag off removes the capability
+for every device, including those whose grant includes it, at the next
+permission check.

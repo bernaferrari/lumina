@@ -223,6 +223,14 @@ data class FeatureFlags(
      * Config-file only, default off; the locked indicator and the stream keyboard remain.
      */
     val unlockLab: Boolean = false,
+    /**
+     * Host companion capability opt-ins for the desktop app's managed sharing start
+     * (--allow-app-launch/--allow-theme/--allow-system). Config-file only, default off;
+     * they are host UPPER bounds - a device still needs the scope granted at pairing.
+     */
+    val hostAllowAppLaunch: Boolean = false,
+    val hostAllowTheme: Boolean = false,
+    val hostAllowSystem: Boolean = false,
     /** Enables interaction event logs, verbose host output, and other debug surfaces. */
     val developerMode: Boolean = false,
 )

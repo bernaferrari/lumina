@@ -141,13 +141,30 @@ fn managed_arguments(base: &Path) -> Vec<String> {
     })
     .collect()
 }
-fn install(base: &Path, config: &Config) -> Result<()> {
-    let binary = std::env::current_exe()?;
+fn host_arguments(config: &Config, base: &Path) -> Vec<String> {
     let mut arguments = config.arguments.clone();
     arguments.extend(managed_arguments(base));
     if !config.nearby {
         arguments.push("--no-nearby".into());
     }
+    arguments
+}
+
+/// Companion-permission flags forwarded from the persisted configuration to
+/// the pairing export: the exported device grant carries only the scopes the
+/// operator opted into, so a pairing file never promises more than the host
+/// was configured to allow.
+fn pairing_permission_arguments(arguments: &[String]) -> Vec<String> {
+    ["--allow-app-launch", "--allow-theme", "--allow-system"]
+        .into_iter()
+        .filter(|flag| arguments.iter().any(|argument| argument == flag))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn install(base: &Path, config: &Config) -> Result<()> {
+    let binary = std::env::current_exe()?;
+    let arguments = host_arguments(config, base);
     let command = std::iter::once(binary.to_string_lossy().into_owned())
         .chain(arguments)
         .map(|s| quote(&s))
@@ -182,9 +199,16 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--relay-device-id",
         "--relay-device-token-file",
     ];
+    let boolean = [
+        "--audio",
+        "--allow-power-actions",
+        "--allow-app-launch",
+        "--allow-theme",
+        "--allow-system",
+    ];
     let mut iter = arguments.iter();
     while let Some(flag) = iter.next() {
-        if flag == "--audio" || flag == "--allow-power-actions" {
+        if boolean.contains(&flag.as_str()) {
             continue;
         }
         if !valued.contains(&flag.as_str()) {
@@ -310,6 +334,7 @@ pub fn dispatch() -> Result<bool> {
             }
             let status = Command::new(std::env::current_exe()?)
                 .args(managed_arguments(&base))
+                .args(pairing_permission_arguments(&config.arguments))
                 .args([
                     "--pairing-device-id",
                     &format!(
@@ -371,5 +396,75 @@ mod tests {
         let args = managed_arguments(Path::new("/tmp/lumina"));
         assert!(args.contains(&"--device-password-file".to_string()));
         assert!(!args.contains(&"--device-password".to_string()));
+    }
+    #[test]
+    fn companion_permission_flags_are_valid_sharing_options() {
+        assert!(validate_arguments(&["--allow-app-launch".into()]).is_ok());
+        assert!(validate_arguments(&["--allow-theme".into()]).is_ok());
+        assert!(validate_arguments(&["--allow-system".into()]).is_ok());
+        assert!(validate_arguments(&[
+            "--fps".into(),
+            "30".into(),
+            "--audio".into(),
+            "--allow-app-launch".into(),
+            "--allow-theme".into(),
+            "--allow-system".into(),
+        ])
+        .is_ok());
+        // Unknown options stay rejected.
+        assert!(validate_arguments(&["--watch-only".into()]).is_err());
+    }
+    #[test]
+    fn companion_permission_flags_survive_config_reload_and_unit_rebuild() {
+        let config = Config {
+            nearby: false,
+            arguments: vec![
+                "--fps".into(),
+                "30".into(),
+                "--allow-app-launch".into(),
+                "--allow-theme".into(),
+            ],
+        };
+        // A restart or binary upgrade loads config.json and rebuilds the
+        // service unit from it; persisted permission flags must survive.
+        let reloaded: Config =
+            serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
+        assert_eq!(reloaded.arguments, config.arguments);
+        let rebuilt = host_arguments(&reloaded, Path::new("/tmp/lumina"));
+        assert!(rebuilt.contains(&"--allow-app-launch".to_string()));
+        assert!(rebuilt.contains(&"--allow-theme".to_string()));
+        assert!(!rebuilt.contains(&"--allow-system".to_string()));
+        // A config written before the flags existed is preserved verbatim.
+        let legacy: Config =
+            serde_json::from_str(r#"{"nearby":true,"arguments":["--fps","30","--audio"]}"#)
+                .unwrap();
+        assert_eq!(legacy.arguments, vec!["--fps", "30", "--audio"]);
+    }
+    #[test]
+    fn pairing_export_carries_only_persisted_permission_flags() {
+        let persisted = [
+            "--fps".to_owned(),
+            "30".to_owned(),
+            "--audio".to_owned(),
+            "--allow-theme".to_owned(),
+        ];
+        let forwarded = pairing_permission_arguments(&persisted);
+        assert_eq!(forwarded, vec!["--allow-theme".to_owned()]);
+        assert!(pairing_permission_arguments(&["--fps".to_owned(), "30".to_owned()]).is_empty());
+        // Composed with the host's export logic, a fresh pair grants exactly
+        // the scopes forwarded from the persisted configuration.
+        use clap::Parser as _;
+        let parsed = crate::Args::try_parse_from(
+            std::iter::once("lumina-host-agent".to_owned()).chain(forwarded),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::pairing_companion_scopes(
+                parsed.allow_app_launch,
+                parsed.allow_theme,
+                parsed.allow_system
+            ),
+            vec!["theme".to_owned()]
+        );
     }
 }

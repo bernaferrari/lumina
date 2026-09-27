@@ -3175,4 +3175,40 @@ mod tests {
         assert!(!without_scope.theme);
         assert!(!without_scope.system);
     }
+
+    #[test]
+    fn enabling_companion_flags_later_grants_nothing_to_existing_devices() {
+        // A device paired before the operator enabled a capability keeps its
+        // pairing-time scopes: the stored grant is the record enrolled at
+        // pairing, and host flags turning on later never rewrite it.
+        let root = std::env::temp_dir().join(format!("lumina-flags-later-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = trust_store::DeviceTrustStore::load_or_migrate(
+            root.join("device-trust.json"),
+            b"host-certificate",
+            None,
+        )
+        .unwrap();
+        let pairing_time_scopes = vec![
+            "view".to_owned(),
+            "input".to_owned(),
+            "clipboard".to_owned(),
+            "file_transfer".to_owned(),
+        ];
+        store
+            .enroll("phone-a", "Phone A", "secret-a", &pairing_time_scopes)
+            .unwrap();
+        // The host restarts with every companion capability enabled.
+        let host = sample_permissions();
+        for credential in store.active_credentials() {
+            assert_eq!(credential.scopes, pairing_time_scopes);
+            let permissions =
+                control::effective_permissions(&host, &credential.scopes, &sample_permissions());
+            assert!(!permissions.app_launch);
+            assert!(!permissions.theme);
+            assert!(!permissions.system);
+        }
+        assert_eq!(store.list().next().unwrap().scopes, pairing_time_scopes);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

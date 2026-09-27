@@ -45,6 +45,10 @@ object HostAgentLauncher {
         val allowCidrs: List<String> = emptyList(),
         /** When true, host may execute reboot/shutdown/lock/logoff requested by the viewer. */
         val allowPowerActions: Boolean = false,
+        /** Companion capability opt-ins (must match the raw host / sharing-service flags). */
+        val allowAppLaunch: Boolean = false,
+        val allowTheme: Boolean = false,
+        val allowSystem: Boolean = false,
     ) {
         companion object {
             fun fromStreaming(settings: StreamingSettings): Config {
@@ -208,6 +212,9 @@ object HostAgentLauncher {
         if (config.allowPowerActions) {
             add("--allow-power-actions")
         }
+        if (config.allowAppLaunch) add("--allow-app-launch")
+        if (config.allowTheme) add("--allow-theme")
+        if (config.allowSystem) add("--allow-system")
     }
 
     fun start(config: Config): ProcessBuilder = ProcessBuilder(buildCommand(config))
