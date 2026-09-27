@@ -16,8 +16,10 @@ actual class SunshineStreamController actual constructor() {
     actual val state = session.state
     actual fun start(request: SunshineStreamRequest) = session.start(request)
     actual fun stop() = session.stop()
-    actual fun sendInput(event: SunshineInputEvent) = session.sendInput(event)
-    actual fun sendInputs(events: List<SunshineInputEvent>) = session.sendInputs(events)
+    actual fun sendInput(event: SunshineInputEvent): InputAdmission = session.sendInput(event)
+    actual fun sendInputs(events: List<SunshineInputEvent>): InputAdmission = session.sendInputs(events)
+    actual suspend fun sendInputsAwaitingDelivery(events: List<SunshineInputEvent>, onlySessionGeneration: Long): SunshineInputDelivery =
+        session.sendInputsAwaitingDelivery(events, onlySessionGeneration)
     actual fun close() {
         captureState.clear()
         session.close()

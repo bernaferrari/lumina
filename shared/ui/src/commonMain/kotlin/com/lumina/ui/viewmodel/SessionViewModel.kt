@@ -77,6 +77,7 @@ import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
+import com.lumina.ui.viewmodel.session.SunshineLiteralRoute
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
 import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
 import com.lumina.ui.viewmodel.session.VideoHealth
@@ -392,8 +393,14 @@ class SessionViewModel(
      * explicit failure.
      */
     private val literalInputDispatcher = SessionLiteralInputDispatcher(
-        sunshinePhase = { sunshineStreamController.state.value.phase },
-        sendOverSunshineStream = { sunshineStreamController.sendInputs(it) },
+        sunshineRoute = {
+            sunshineStreamController.state.value
+                .takeIf { it.phase == SunshineStreamPhase.STREAMING }
+                ?.let { SunshineLiteralRoute(it.sessionGeneration, sunshineStreamController) }
+        },
+        deliverOverSunshineStream = { events, sessionGeneration ->
+            sunshineStreamController.sendInputsAwaitingDelivery(events, onlySessionGeneration = sessionGeneration)
+        },
         activeEngine = { engine },
         heldStateHandoff = { handoff ->
             // Diagnostics only: an unconfirmed handoff means the old route
@@ -2319,6 +2326,11 @@ class SessionViewModel(
         // FAILED instead of pretending the text went out.
         val delivery = when (val dispatch = dispatchLiteralInput(events)) {
             is LiteralInputDispatch.Sent -> SessionTextDeliveryState.SentUnacknowledged
+            is LiteralInputDispatch.PartialSend -> SessionTextDeliveryState.Failed(
+                "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
+                    "Sending again may duplicate it.",
+            )
+
             is LiteralInputDispatch.Failed -> SessionTextDeliveryState.Failed(dispatch.reason)
         }
         reduce {
@@ -2441,6 +2453,14 @@ class SessionViewModel(
             is LiteralInputDispatch.Failed -> postSideEffect(
                 SessionSideEffect.ShowToast("Input couldn’t reach the computer: ${dispatch.reason}"),
             )
+
+            is LiteralInputDispatch.PartialSend -> postSideEffect(
+                SessionSideEffect.ShowToast(
+                    "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
+                        "(${dispatch.reason}). Nothing was re-sent automatically.",
+                ),
+            )
+
             is LiteralInputDispatch.Sent -> Unit
         }
     }
