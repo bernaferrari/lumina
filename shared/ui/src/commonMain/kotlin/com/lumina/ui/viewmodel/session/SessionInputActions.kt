@@ -74,6 +74,13 @@ internal const val SESSION_INPUT_REFERENCE_HEIGHT = 1080
  * Windows virtual-key codes). The host injects absolute positions only, so
  * relative motion is applied to a tracked cursor position.
  *
+ * Every absolute move carries the reference frame it was resolved in
+ * (`ref_width`/`ref_height` on the wire): the host maps the position FROM
+ * that carried frame into the selected display instead of guessing the
+ * client's coordinate space from its own stream configuration. Relative
+ * motion stays absolute-with-reference on this route — the MSG_INPUT path has
+ * no relative form (see [SessionLiteralInputDispatcher]).
+ *
  * Pointer and scroll state accumulates in Float and quantizes to the integer
  * wire ONLY on the emitted event: fractional motion keeps its remainder
  * between events, so a +0.25 px move is no longer truncated away each event
@@ -112,12 +119,12 @@ internal class SessionLiteralInputMapper(
         is SunshineInputEvent.MoveAbsolute -> {
             cursorX = (event.x * referenceWidth).coerceIn(0f, (referenceWidth - 1).toFloat())
             cursorY = (event.y * referenceHeight).coerceIn(0f, (referenceHeight - 1).toFloat())
-            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt())
+            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt(), referenceWidth, referenceHeight)
         }
         is SunshineInputEvent.MoveRelative -> {
             cursorX = (cursorX + event.dx).coerceIn(0f, (referenceWidth - 1).toFloat())
             cursorY = (cursorY + event.dy).coerceIn(0f, (referenceHeight - 1).toFloat())
-            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt())
+            InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt(), referenceWidth, referenceHeight)
         }
         is SunshineInputEvent.Button -> InputEvent.MouseButton(event.button, event.pressed)
         is SunshineInputEvent.Scroll -> {
@@ -199,16 +206,31 @@ internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is un
  * carries the batch on its own connection, otherwise the WHOLE batch is mapped
  * through [SessionLiteralInputMapper] onto the session engine's MSG_INPUT
  * route, and with neither route alive the dispatch fails explicitly. A batch
- * is never split across transports, so a held chord that starts on one
- * transport and releases on another stays balanced — each side lands whole on
- * exactly one sink.
+ * is never split across transports.
+ *
+ * Held keys/buttons are owned PER ROUTE by [HeldKeyLedger]. When the chosen
+ * route differs from the previous batch's route — or no route is alive at all
+ * — the previous route's held state is released FIRST with synthesized
+ * release events dispatched to THAT route (best effort: a Sunshine stream that
+ * already left STREAMING drops them, and its stop/teardown closes the
+ * connection, on which the Sunshine host raises every held key/button; an
+ * engine whose session connection is gone leaves the release to the host's
+ * input-owner teardown, which also raises held input). A handoff that could
+ * not deliver its releases is reported UNCONFIRMED through [heldStateHandoff]
+ * for diagnostics — it is never claimed as a confirmed handoff. Later release
+ * events for handoff-released keys are swallowed (their release already
+ * happened on the press route), so no sink ever observes an unpaired release.
  */
 internal class SessionLiteralInputDispatcher(
     private val sunshinePhase: () -> SunshineStreamPhase,
     private val sendOverSunshineStream: (List<SunshineInputEvent>) -> Unit,
     private val activeEngine: () -> ProtocolEngine?,
+    private val heldStateHandoff: (HeldStateHandoff) -> Unit = {},
 ) {
     private val mapper = SessionLiteralInputMapper()
+    private val ledger = HeldKeyLedger()
+    private var lastRoute: LiteralInputRoute? = null
+    private var generationCounter = 0L
 
     /**
      * Dispatch one batch atomically: the route is read from live state once,
@@ -223,21 +245,131 @@ internal class SessionLiteralInputDispatcher(
             SESSION_INPUT_REFERENCE_HEIGHT,
         ),
     ): LiteralInputDispatch {
-        if (sunshinePhase() == SunshineStreamPhase.STREAMING) {
-            sendOverSunshineStream(events)
-            return LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+        val generation = ++generationCounter
+        val route = currentRoute()
+        if (route != lastRoute) releasePreviousRouteHeldState()
+        lastRoute = route
+
+        // The ledger pairs every press with its release on the press route:
+        // releases whose press a route handoff already released are swallowed
+        // here so the wire never carries an unpaired release. A batch with no
+        // route records nothing — it never reaches a sink.
+        val admitted =
+            if (route == null) {
+                emptyList()
+            } else {
+                events.filter { event ->
+                    ledger.apply(route, event, generation) !is HoldDecision.Swallow
+                }
+            }
+
+        return when (route) {
+            LiteralInputRoute.SUNSHINE_STREAM -> {
+                if (admitted.isNotEmpty()) sendOverSunshineStream(admitted)
+                LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+            }
+
+            LiteralInputRoute.SESSION_CONNECTION -> {
+                val engine = activeEngine() ?: return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
+                mapper.updateReference(referenceSize.width, referenceSize.height)
+                var failure: Throwable? = null
+                mapper.applyAll(admitted).forEach { event ->
+                    engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+                }
+                failure?.let { error ->
+                    LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
+                } ?: LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION)
+            }
+
+            null -> LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
         }
-        val engine = activeEngine() ?: return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
-        mapper.updateReference(referenceSize.width, referenceSize.height)
-        var failure: Throwable? = null
-        mapper.applyAll(events).forEach { event ->
-            engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+    }
+
+    private fun currentRoute(): LiteralInputRoute? = when {
+        sunshinePhase() == SunshineStreamPhase.STREAMING -> LiteralInputRoute.SUNSHINE_STREAM
+        activeEngine() != null -> LiteralInputRoute.SESSION_CONNECTION
+        else -> null
+    }
+
+    /**
+     * Release the previous route's held keys/buttons before anything rides the
+     * new route. Releases are synthesized to the OLD route; when that route is
+     * dead the release relies on its teardown (documented per route above) and
+     * the handoff is reported unconfirmed.
+     */
+    private suspend fun releasePreviousRouteHeldState() {
+        val previous = lastRoute ?: return
+        val held = ledger.heldForHandoff(previous)
+        ledger.markHandoffReleased(previous)
+        if (held.isEmpty()) return
+        val events = held.map { it.event }
+        when (previous) {
+            LiteralInputRoute.SUNSHINE_STREAM -> {
+                // Best effort: SunshineSession drops sends once the phase left
+                // STREAMING, and its teardown closes the connection — the
+                // Sunshine host raises all held input on disconnect.
+                sendOverSunshineStream(events)
+                val confirmed = sunshinePhase() == SunshineStreamPhase.STREAMING
+                heldStateHandoff(
+                    HeldStateHandoff(
+                        route = previous,
+                        releases = events,
+                        generations = held.map { it.generation },
+                        confirmed = confirmed,
+                        reason = if (confirmed) {
+                            null
+                        } else {
+                            "sunshine stream stopped; held input released by stream teardown (connection close)"
+                        },
+                    ),
+                )
+            }
+
+            LiteralInputRoute.SESSION_CONNECTION -> {
+                val engine = activeEngine()
+                if (engine == null) {
+                    heldStateHandoff(
+                        HeldStateHandoff(
+                            route = previous,
+                            releases = events,
+                            generations = held.map { it.generation },
+                            confirmed = false,
+                            reason = "session connection unavailable; held input left to the host input-owner teardown",
+                        ),
+                    )
+                } else {
+                    var failure: Throwable? = null
+                    mapper.applyAll(events).forEach { event ->
+                        engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+                    }
+                    heldStateHandoff(
+                        HeldStateHandoff(
+                            route = previous,
+                            releases = events,
+                            generations = held.map { it.generation },
+                            confirmed = failure == null,
+                            reason = failure?.message,
+                        ),
+                    )
+                }
+            }
         }
-        return failure?.let { error ->
-            LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
-        } ?: LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION)
     }
 }
+
+/** Diagnostic report for one held-state handoff between literal input routes. */
+internal data class HeldStateHandoff(
+    /** The route whose held keys/buttons were released. */
+    val route: LiteralInputRoute,
+    /** The synthesized release events dispatched to that route. */
+    val releases: List<SunshineInputEvent>,
+    /** The dispatch generations the released items were pressed under. */
+    val generations: List<Long>,
+    /** False when the old route was unreachable and its teardown owns the release. */
+    val confirmed: Boolean,
+    /** Why the handoff is unconfirmed; null on a confirmed handoff. */
+    val reason: String? = null,
+)
 
 /**
  * Session input dispatch helpers (engine sends only; VM owns Orbit). Each helper
@@ -327,7 +459,7 @@ class SessionInputActions {
     ) {
         if (!permissions.allowsInput()) return
         val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height) ?: return
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y, frame.width, frame.height))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
     }
@@ -351,7 +483,7 @@ class SessionInputActions {
     ) {
         if (!permissions.allowsInput()) return
         val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height) ?: return
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y, frame.width, frame.height))
     }
 
     suspend fun sendAbsoluteDragStart(
@@ -363,7 +495,7 @@ class SessionInputActions {
     ) {
         if (!permissions.allowsInput()) return
         val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height) ?: return
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y, frame.width, frame.height))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
     }
 
@@ -381,7 +513,7 @@ class SessionInputActions {
     ) {
         if (!permissions.allowsInput()) return
         val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height) ?: return
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y, frame.width, frame.height))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = true))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = false))
     }

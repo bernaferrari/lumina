@@ -49,6 +49,8 @@ import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.LITERAL_MAX_TEXT_BYTES
 import com.lumina.ui.viewmodel.session.MAX_TEXT_SUBMISSIONS_PER_TARGET
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
+import com.lumina.ui.viewmodel.session.SESSION_INPUT_REFERENCE_HEIGHT
+import com.lumina.ui.viewmodel.session.SESSION_INPUT_REFERENCE_WIDTH
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
@@ -274,9 +276,13 @@ class SessionLiteralDispatchTest {
 
             harness.awaitFinalState { _ -> harness.engine.sent.isNotEmpty() }
             // No displays are known on this fixture, so the documented fallback
-            // frame (1920×1080) places the center touch at (960, 540).
+            // frame (1920×1080) places the center touch at (960, 540) — and the
+            // move now CARRIES that frame so the host maps it explicitly.
             assertEquals(
-                listOf(InputEvent.MouseMove(960, 540), InputEvent.MouseButton(0, true)),
+                listOf(
+                    InputEvent.MouseMove(960, 540, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
+                    InputEvent.MouseButton(0, true),
+                ),
                 harness.engine.sent,
             )
             assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast }, "A delivered batch posts no toast")

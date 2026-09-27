@@ -374,6 +374,44 @@ impl OutputMapping {
         y: f64,
         expected_generation: Option<u64>,
     ) -> Result<InputPoint, MappingError> {
+        self.surface_to_input(x, y, expected_generation)
+    }
+
+    /// Map an absolute point carried with an EXPLICIT client reference frame
+    /// (the `ref_width`×`ref_height` rectangle the viewer resolved its
+    /// pointer in) into native input coordinates. The carried reference maps
+    /// proportionally onto the content rectangle, so the CLIENT's frame — not
+    /// this mapping's stream configuration — defines the coordinate space.
+    /// Points outside the reference fall outside the content and are
+    /// rejected, exactly like out-of-stream points on the legacy path.
+    pub(crate) fn reference_to_input(
+        &self,
+        x: f64,
+        y: f64,
+        reference_width: f64,
+        reference_height: f64,
+        expected_generation: Option<u64>,
+    ) -> Result<InputPoint, MappingError> {
+        if !reference_width.is_finite()
+            || !reference_height.is_finite()
+            || reference_width <= 0.0
+            || reference_height <= 0.0
+        {
+            return Err(MappingError::InvalidPoint);
+        }
+        let surface_x = self.content.x + (x / reference_width) * self.content.width;
+        let surface_y = self.content.y + (y / reference_height) * self.content.height;
+        self.surface_to_input(surface_x, surface_y, expected_generation)
+    }
+
+    /// Map a point already expressed in this mapping's input surface into
+    /// native input coordinates (generation-checked, content-clamped).
+    fn surface_to_input(
+        &self,
+        x: f64,
+        y: f64,
+        expected_generation: Option<u64>,
+    ) -> Result<InputPoint, MappingError> {
         let (desktop_x, desktop_y) = self.stream_to_desktop(x, y, expected_generation)?;
         let local_x = (desktop_x - self.geometry.origin_x).round();
         let local_y = (desktop_y - self.geometry.origin_y).round();
@@ -807,5 +845,66 @@ mod tests {
             "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1
         }))
         .is_some());
+    }
+
+    #[test]
+    fn carried_reference_maps_onto_the_content_rectangle_not_the_raw_surface() {
+        // A 2560×1600 display (16:10) carrying a 1920×1080 (16:9) stream in a
+        // 2560×1600 surface letterboxes the stream into content rect
+        // (0, 80, 2560, 1440). The client's reference is the DISPLAY, so a
+        // carried reference must map onto that content rectangle — the
+        // stream's picture — not the raw surface.
+        let mut state = MappingState::default();
+        let mapping = state
+            .publish(
+                descriptor("DP-3", 0, 0, 2560, 1600, 1.0, 0),
+                1920,
+                1080,
+                2560,
+                1600,
+            )
+            .unwrap();
+
+        let point = mapping
+            .reference_to_input(960.0, 540.0, 1920.0, 1080.0, None)
+            .unwrap();
+        assert_eq!(point.x, 1280);
+        assert_eq!(point.y, 800);
+        assert_eq!(point.width, 2560);
+        assert_eq!(point.height, 1600);
+
+        // Degenerate references are rejected before they can poison the math.
+        assert_eq!(
+            mapping.reference_to_input(960.0, 540.0, 0.0, 1080.0, None),
+            Err(MappingError::InvalidPoint)
+        );
+        assert_eq!(
+            mapping.reference_to_input(960.0, 540.0, f64::NAN, 1080.0, None),
+            Err(MappingError::InvalidPoint)
+        );
+    }
+
+    #[test]
+    fn carried_reference_rejects_points_outside_the_reference_frame() {
+        let mut state = MappingState::default();
+        let mapping = state
+            .publish(
+                descriptor("DP-1", 0, 0, 3840, 2160, 1.0, 0),
+                1920,
+                1080,
+                1920,
+                1080,
+            )
+            .unwrap();
+        // x=2880 in a 1920-wide reference is outside the frame the client
+        // declared; it lands outside the content rectangle and is ignored —
+        // exactly like an out-of-stream point on the legacy path.
+        assert!(matches!(
+            mapping.reference_to_input(2880.0, 540.0, 1920.0, 1080.0, None),
+            Err(MappingError::OutsideContent)
+        ));
+        assert!(mapping
+            .reference_to_input(1919.0, 1079.0, 1920.0, 1080.0, None)
+            .is_ok());
     }
 }

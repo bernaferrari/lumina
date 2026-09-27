@@ -649,6 +649,12 @@ async fn handle_control_message(
             ),
             Err(error) => warn!("invalid viewer video: {error}"),
         },
+        // Coordinate contract: a `mouse_move` payload may carry its own
+        // reference frame (`ref_width`/`ref_height`); the injector maps the
+        // position FROM that carried frame into the selected display, and
+        // falls back to the stream-config interpretation below only for
+        // legacy payloads without the reference fields. The golden vectors
+        // pinning both interpretations live in input_injection.rs tests.
         MSG_INPUT if permissions.input => match message.parse_input_json() {
             Ok(json) => {
                 let display_idx = display_index.load(Ordering::SeqCst);
