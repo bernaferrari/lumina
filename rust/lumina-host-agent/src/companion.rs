@@ -309,12 +309,13 @@ impl CompanionPermissions {
 pub(crate) async fn handle(
     request: CompanionRequest,
     permissions: CompanionPermissions,
+    host_policy: CompanionPermissions,
     input: InputInjector,
 ) -> (CompanionResponse, InputInjector) {
     let request_id = request.request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let mut input = input;
-        let response = handle_sync(&request, permissions, &mut input);
+        let response = handle_sync(&request, permissions, host_policy, &mut input);
         (response, input)
     })
     .await
@@ -352,9 +353,10 @@ pub(crate) fn strip_notification_content(snapshot: &mut DesktopCompanionSnapshot
 fn handle_sync(
     request: &CompanionRequest,
     permissions: CompanionPermissions,
+    host_policy: CompanionPermissions,
     input: &mut InputInjector,
 ) -> CompanionResponse {
-    let kind = match authorize(request, permissions) {
+    let kind = match authorize(request, permissions, host_policy) {
         Ok(kind) => kind,
         Err(error) => return CompanionResponse::rejected(&request.request_id, error),
     };
@@ -455,6 +457,7 @@ fn semantic_action_outcome(
 fn authorize(
     request: &CompanionRequest,
     permissions: CompanionPermissions,
+    host_policy: CompanionPermissions,
 ) -> Result<CompanionActionKind, String> {
     request.correlation_id()?;
     let kind = request.action.kind();
@@ -467,7 +470,7 @@ fn authorize(
         CompanionPermission::None => {}
         CompanionPermission::View => {
             if !permissions.view {
-                return Err("companion viewing permission is disabled".to_owned());
+                return Err(permission_denial_message("viewing", host_policy.view));
             }
         }
         CompanionPermission::Input => {
@@ -477,7 +480,10 @@ fn authorize(
         }
         CompanionPermission::Clipboard => {
             if !permissions.clipboard {
-                return Err("companion clipboard permission is disabled".to_owned());
+                return Err(permission_denial_message(
+                    "clipboard",
+                    host_policy.clipboard,
+                ));
             }
         }
         CompanionPermission::InputAndClipboard => {
@@ -485,32 +491,41 @@ fn authorize(
                 return Err("companion actions are disabled".to_owned());
             }
             if !permissions.clipboard {
-                return Err("companion clipboard permission is disabled".to_owned());
+                return Err(permission_denial_message(
+                    "clipboard",
+                    host_policy.clipboard,
+                ));
             }
         }
         CompanionPermission::Files => {
             if !permissions.files {
-                return Err("companion file permission is disabled".to_owned());
+                return Err(permission_denial_message("file", host_policy.files));
             }
         }
         CompanionPermission::AppLaunch => {
             if !permissions.app_launch {
-                return Err("companion app-launch permission is disabled".to_owned());
+                return Err(permission_denial_message(
+                    "app-launch",
+                    host_policy.app_launch,
+                ));
             }
         }
         CompanionPermission::Theme => {
             if !permissions.theme {
-                return Err("companion theme permission is disabled".to_owned());
+                return Err(permission_denial_message("theme", host_policy.theme));
             }
         }
         CompanionPermission::System => {
             if !permissions.system {
-                return Err("companion system permission is disabled".to_owned());
+                return Err(permission_denial_message("system", host_policy.system));
             }
         }
         CompanionPermission::Admin => {
             if !permissions.admin {
-                return Err("companion administration permission is disabled".to_owned());
+                return Err(permission_denial_message(
+                    "administration",
+                    host_policy.admin,
+                ));
             }
         }
     }
@@ -518,6 +533,19 @@ fn authorize(
     validate_snapshot_token(&request.action)?;
     check_live_capability(kind, request.action.policy().capability)?;
     Ok(kind)
+}
+
+/// Distinguishes WHY a companion permission is missing: the operator disabled
+/// it on this computer (enable it in the host's sharing setup), versus the
+/// pairing grant for this device not including it (re-pair or extend grants).
+/// Both end with the shared `permission is disabled`-family suffixes the
+/// client maps on; only the recovery instructions differ.
+fn permission_denial_message(capability: &str, host_allows: bool) -> String {
+    if host_allows {
+        format!("companion {capability} permission is not granted to this device")
+    } else {
+        format!("companion {capability} permission is disabled on this computer")
+    }
 }
 
 fn required_permission(
@@ -2413,6 +2441,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            CompanionPermissions::new(true, true),
             &mut input,
         );
         assert_eq!(
@@ -2441,6 +2470,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            CompanionPermissions::new(true, true),
             &mut input,
         );
         assert_eq!(
@@ -2468,6 +2498,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            CompanionPermissions::new(true, true),
             &mut input,
         );
         assert_eq!(
@@ -2495,11 +2526,12 @@ mod tests {
                 },
             },
             CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
+            CompanionPermissions::from_scopes(true, true, true, true, true, true, true, true),
             &mut input,
         );
         assert_eq!(
             response.error.as_deref(),
-            Some("companion viewing permission is disabled")
+            Some("companion viewing permission is not granted to this device")
         );
     }
 
@@ -2521,11 +2553,12 @@ mod tests {
                 },
             },
             CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
+            CompanionPermissions::from_scopes(true, true, true, true, true, true, true, true),
             &mut input,
         );
         assert_eq!(
             response.error.as_deref(),
-            Some("companion theme permission is disabled")
+            Some("companion theme permission is not granted to this device")
         );
     }
 
@@ -2560,7 +2593,12 @@ mod tests {
             },
         };
         let mut input = InputInjector::new();
-        let response = handle_sync(&request, CompanionPermissions::new(true, true), &mut input);
+        let response = handle_sync(
+            &request,
+            CompanionPermissions::new(true, true),
+            CompanionPermissions::new(true, true),
+            &mut input,
+        );
         assert_eq!(
             response.error.as_deref(),
             Some("desktop state is stale; host generation changed")
@@ -2583,10 +2621,15 @@ mod tests {
             },
         };
         let mut input = InputInjector::new();
-        let response = handle_sync(&request, CompanionPermissions::new(true, false), &mut input);
+        let response = handle_sync(
+            &request,
+            CompanionPermissions::new(true, false),
+            CompanionPermissions::new(true, true),
+            &mut input,
+        );
         assert_eq!(
             response.error.as_deref(),
-            Some("companion clipboard permission is disabled")
+            Some("companion clipboard permission is not granted to this device")
         );
     }
 

@@ -240,8 +240,10 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
         // "... permission is disabled" wire shape. Surface the viewer-facing
         // reason instead of the host's internal jargon, so a denied
         // companion action reads as a consent boundary, not a failure.
-        throw if (hostPermissionDenied(it)) {
-            DeniedProtocolOperation("Not permitted by this computer.")
+        throw if (hostDisabledOnComputer(it)) {
+            DeniedProtocolOperation("This computer does not allow this. Enable it in the host's sharing setup.")
+        } else if (notGrantedToThisDevice(it)) {
+            DeniedProtocolOperation("This phone was not granted this. Re-pair or extend its grants on the computer.")
         } else {
             FailedProtocolOperation(it)
         }
@@ -263,7 +265,10 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
 }
 
 /** Whether a host companion error string is a permission denial ("... permission is disabled"). */
-internal fun hostPermissionDenied(error: String): Boolean = error.endsWith("permission is disabled")
+internal fun hostDisabledOnComputer(error: String): Boolean =
+    error.endsWith("permission is disabled on this computer") || error == "companion actions are disabled"
+
+internal fun notGrantedToThisDevice(error: String): Boolean = error.endsWith("permission is not granted to this device")
 
 @Serializable
 data class DesktopCompanionSnapshot(

@@ -1413,6 +1413,7 @@ async fn main() -> anyhow::Result<()> {
                     idle_timeout_millis,
                     allow_power_actions,
                     permissions: host_permissions,
+                    host_policy: host_permissions,
                 },
             )
             .await
@@ -1574,7 +1575,7 @@ async fn stream_to_client(
         .iter()
         .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
         .collect();
-    let (video_key, permissions, credential_id) =
+    let (video_key, permissions, host_permissions, credential_id) =
         match lumina_transport::server_handshake_io_with_credentials(
             &mut control_stream,
             &credential_candidates,
@@ -1610,9 +1611,11 @@ async fn stream_to_client(
                         )
                     })
                     .unwrap_or(fallback_permissions);
+                let host_policy = fallback_permissions;
                 (
                     authenticated.secret.key(LABEL_VIDEO_S2C),
                     permissions,
+                    host_policy,
                     authenticated.credential_id,
                 )
             }
@@ -1663,6 +1666,7 @@ async fn stream_to_client(
             allow_power_actions,
             enable_vpn,
             permissions,
+            host_permissions,
             Some((media_tx, video_available)),
             desktop_idle_signal,
         )
