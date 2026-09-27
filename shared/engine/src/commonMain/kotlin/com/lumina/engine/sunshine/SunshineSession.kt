@@ -1,6 +1,7 @@
 package com.lumina.engine.sunshine
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -47,45 +48,75 @@ class SunshineHostBusyException : Exception()
 
 /** Shared Android/iOS lifecycle. Replacement waits for native cleanup before opening. */
 class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
-    private class Request(val config: SunshineStreamRequest)
+    private class Request(val config: SunshineStreamRequest, val generation: Long)
     private data class Intent<S>(val request: Request? = null, val surface: S? = null, val closed: Boolean = false)
-    private data class Active<S>(val intent: Intent<S>, val connection: SunshineSessionConnection)
-    private data class Input<S>(val active: Active<S>, val events: List<SunshineInputEvent>)
+    private data class Active<S>(val intent: Intent<S>, val connection: SunshineSessionConnection, val sessionGeneration: Long)
+
+    /** Drain outcome for one awaited batch; delivered counts original events in batch order. */
+    private class BatchOutcome(val delivered: Int, val error: Throwable?, val abandoned: Boolean)
+
+    private data class Input<S>(
+        val active: Active<S>,
+        val events: List<SunshineInputEvent>,
+        val completion: CompletableDeferred<BatchOutcome>?,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val intent = MutableStateFlow(Intent<S>())
     private val active = MutableStateFlow<Active<S>?>(null)
     private val failedRequest = MutableStateFlow<Request?>(null)
+    private val generationCounter = MutableStateFlow(0L)
     private val mutableState = MutableStateFlow(SunshineStreamState())
     private val inputs = Channel<Input<S>>(256)
     val state: StateFlow<SunshineStreamState> = mutableState.asStateFlow()
 
     init {
         scope.launch {
-            for (input in inputs) {
-                if (active.value !== input.active ||
-                    intent.value !== input.active.intent ||
-                    state.value.phase != SunshineStreamPhase.STREAMING
-                ) {
-                    continue
-                }
-                try {
-                    for (event in input.events) {
-                        if (active.value !== input.active ||
-                            intent.value !== input.active.intent ||
-                            state.value.phase != SunshineStreamPhase.STREAMING
+            try {
+                for (input in inputs) {
+                    var delivered = 0
+                    var failure: Throwable? = null
+                    var abandoned = false
+                    fun stale() = active.value !== input.active ||
+                        intent.value !== input.active.intent ||
+                        state.value.phase != SunshineStreamPhase.STREAMING
+                    if (stale()) {
+                        abandoned = true
+                    } else {
+                        try {
+                            for (event in input.events) {
+                                if (stale()) {
+                                    abandoned = true
+                                    break
+                                }
+                                input.active.connection.sendInput(event)
+                                delivered++
+                            }
+                        } catch (timeout: TimeoutCancellationException) {
+                            failure = timeout
+                            fail(input.active.intent, timeout, SunshineFailureContext.INPUT)
+                        } catch (
+                            cancelled: CancellationException,
                         ) {
-                            break
+                            // The consumer is dying (session close): report the
+                            // prefix that did reach the backend as abandoned and
+                            // leave the rest to the connection's teardown.
+                            input.completion?.complete(BatchOutcome(delivered, null, abandoned = true))
+                            throw cancelled
+                        } catch (error: Exception) {
+                            failure = error
+                            fail(input.active.intent, error, SunshineFailureContext.INPUT)
                         }
-                        input.active.connection.sendInput(event)
                     }
-                } catch (timeout: TimeoutCancellationException) {
-                    fail(input.active.intent, timeout, SunshineFailureContext.INPUT)
-                } catch (
-                    cancelled: CancellationException,
-                ) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    fail(input.active.intent, error, SunshineFailureContext.INPUT)
+                    input.completion?.complete(BatchOutcome(delivered, failure, abandoned))
+                }
+            } finally {
+                // close() cancels this consumer with batches still buffered:
+                // their awaiters must learn the batch never drained (the
+                // teardown raises held input) instead of hanging forever.
+                while (true) {
+                    val leftover = inputs.tryReceive().getOrNull() ?: break
+                    leftover.completion?.complete(BatchOutcome(0, null, abandoned = true))
                 }
             }
         }
@@ -101,6 +132,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                 if (output == null) {
                     mutableState.value = SunshineStreamState(
                         phase = SunshineStreamPhase.WAITING_FOR_SURFACE,
+                        sessionGeneration = request.generation,
                         width = request.config.width,
                         height = request.config.height,
                         diagnosticReport = reportFor(request.config),
@@ -111,13 +143,14 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                 try {
                     mutableState.value = SunshineStreamState(
                         phase = SunshineStreamPhase.CONNECTING,
+                        sessionGeneration = request.generation,
                         width = request.config.width,
                         height = request.config.height,
                         diagnosticReport = reportFor(request.config),
                     )
                     connection = backend.open(request.config, output)
                     ensureActive()
-                    val owner = Active(current, connection)
+                    val owner = Active(current, connection, request.generation)
                     active.value = owner
                     var frames = 0L
                     var lastFrame = TimeSource.Monotonic.markNow()
@@ -133,6 +166,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                             lastFrame = TimeSource.Monotonic.markNow()
                             mutableState.value = SunshineStreamState(
                                 phase = SunshineStreamPhase.STREAMING,
+                                sessionGeneration = request.generation,
                                 decodedFrames = frames,
                                 width = frame.width,
                                 height = frame.height,
@@ -174,8 +208,10 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         require(request.codec in setOf("av1", "hevc", "h264"))
         require(request.width in 1..7680 && request.height in 1..4320)
         require(request.fps in 1..120 && request.bitrateKbps in 1..100_000)
-        // A new identity makes retrying identical settings an explicit new attempt.
-        val newRequest = Request(request)
+        // A new identity (fresh generation) makes retrying identical settings
+        // an explicit new attempt: batches pinned to the previous generation
+        // are refused instead of silently riding the replacement.
+        val newRequest = Request(request, nextSessionGeneration())
         intent.update {
             check(!it.closed) { "Sunshine controller is closed" }
             it.copy(request = newRequest)
@@ -190,16 +226,82 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     fun stop() {
         intent.update { it.copy(request = null) }
     }
-    fun sendInput(event: SunshineInputEvent) = sendInputs(listOf(event))
+    fun sendInput(event: SunshineInputEvent): InputAdmission = sendInputs(listOf(event))
 
     /** A chord is admitted as a unit and cannot interleave with pointer or other key input. */
-    fun sendInputs(events: List<SunshineInputEvent>) {
-        if (events.isEmpty()) return
+    fun sendInputs(events: List<SunshineInputEvent>): InputAdmission = enqueueInputs(events, null, null)
+
+    /**
+     * Admission plus drain truth. [onlySessionGeneration] pins the batch to
+     * one backend instance: a replaced session refuses it (the caller learns
+     * the replacement happened) instead of quietly delivering it to the new
+     * native session. Awaiters are completed even when the consumer dies
+     * (close/teardown) — an abandoned batch reports its delivered prefix.
+     */
+    suspend fun sendInputsAwaitingDelivery(events: List<SunshineInputEvent>, onlySessionGeneration: Long? = null): SunshineInputDelivery {
+        val completion = CompletableDeferred<BatchOutcome>()
+        return when (val admission = enqueueInputs(events, onlySessionGeneration, completion)) {
+            is InputAdmission.Accepted -> completion.await().let { outcome ->
+                when {
+                    outcome.error == null && !outcome.abandoned ->
+                        SunshineInputDelivery.Delivered(admission.sessionGeneration)
+
+                    outcome.error != null ->
+                        SunshineInputDelivery.PartiallyDelivered(
+                            sessionGeneration = admission.sessionGeneration,
+                            delivered = outcome.delivered,
+                            reason = outcome.error.message ?: "Remote input stopped.",
+                            error = outcome.error,
+                        )
+
+                    else ->
+                        SunshineInputDelivery.PartiallyDelivered(
+                            sessionGeneration = admission.sessionGeneration,
+                            delivered = outcome.delivered,
+                            reason = "The Sunshine stream was replaced or stopped before the batch finished; " +
+                                "the replaced session's teardown releases its held input.",
+                            error = null,
+                        )
+                }
+            }
+
+            is InputAdmission.Rejected -> SunshineInputDelivery.NotAdmitted(admission)
+            is InputAdmission.SessionFailed -> SunshineInputDelivery.NotAdmitted(admission)
+        }
+    }
+
+    private fun enqueueInputs(
+        events: List<SunshineInputEvent>,
+        onlySessionGeneration: Long?,
+        completion: CompletableDeferred<BatchOutcome>?,
+    ): InputAdmission {
+        if (events.isEmpty()) return InputAdmission.Rejected("The input batch was empty.")
         require(events.size <= 32) { "Input batches must be bounded" }
-        val owner = active.value ?: return
-        if (owner.intent !== intent.value || state.value.phase != SunshineStreamPhase.STREAMING) return
-        if (inputs.trySend(Input(owner, events.toList())).isFailure) {
-            fail(owner.intent, SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.INPUT_FAILURE))
+        val owner = active.value ?: return InputAdmission.Rejected("No Sunshine session is carrying input.")
+        if (onlySessionGeneration != null && onlySessionGeneration != owner.sessionGeneration) {
+            return InputAdmission.Rejected(
+                "The Sunshine session was replaced; the batch was refused for its original session.",
+            )
+        }
+        if (owner.intent !== intent.value) {
+            return InputAdmission.Rejected("The Sunshine session was replaced before the batch was admitted.")
+        }
+        if (state.value.phase != SunshineStreamPhase.STREAMING) {
+            return InputAdmission.Rejected("The Sunshine stream is not carrying input (${state.value.phase.name}).")
+        }
+        if (inputs.trySend(Input(owner, events.toList(), completion)).isFailure) {
+            val diagnostic = SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.INPUT_FAILURE)
+            fail(owner.intent, diagnostic)
+            return InputAdmission.SessionFailed(diagnostic.userMessage)
+        }
+        return InputAdmission.Accepted(owner.sessionGeneration)
+    }
+
+    /** Monotonic backend-session identity; CAS-retried so every start() gets a distinct generation. */
+    private fun nextSessionGeneration(): Long {
+        while (true) {
+            val current = generationCounter.value
+            if (generationCounter.compareAndSet(current, current + 1)) return current + 1
         }
     }
     private fun fail(owner: Intent<S>, error: Throwable, context: SunshineFailureContext) =
@@ -211,6 +313,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         val request = owner.request?.config
         mutableState.value = SunshineStreamState(
             phase = SunshineStreamPhase.FAILED,
+            sessionGeneration = owner.request?.generation ?: 0,
             error = diagnostic.userMessage,
             diagnostic = diagnostic,
             diagnosticReport = request?.let { reportFor(it, diagnostic = diagnostic) },

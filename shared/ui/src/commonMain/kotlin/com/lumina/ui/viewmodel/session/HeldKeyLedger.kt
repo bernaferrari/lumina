@@ -3,43 +3,63 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.sunshine.SunshineInputEvent
 
 /**
- * The ledger's verdict for one literal input event.
+ * Identity of ONE literal-input backend instance. The route enum alone cannot
+ * tell two native sessions apart: replacing Sunshine session A with Sunshine
+ * session B (restart, reconnect) is a DIFFERENT backend whose held input must
+ * not be conflated with A's — [sessionGeneration] distinguishes instances of
+ * the same kind, and [sender] (compared by reference) distinguishes whole
+ * controller/engine swaps. Cleanup releases always target the identity that
+ * PRESSED the key, captured here at press time.
  */
-internal sealed interface HoldDecision {
-    /** The event travels its batch's route. */
-    object Forward : HoldDecision
+internal data class InputRouteIdentity(val routeKind: LiteralInputRoute, val sessionGeneration: Long, val sender: Any?)
 
-    /**
-     * The event is dropped: its press was already released by a route handoff
-     * ([route] pressed it, [generation] is the batch that did), so forwarding
-     * the release to the current route would hand that sink an unpaired
-     * release.
-     */
-    data class Swallow(val route: LiteralInputRoute, val generation: Long) : HoldDecision
-}
+/** Cleanup releases are retried a bounded number of times, then abandoned to the route's own teardown. */
+internal const val MAX_RELEASE_CLEANUP_ATTEMPTS = 3
 
 /**
- * Per-route ledger of held keys and buttons for the literal input path.
+ * Per-backend-instance ledger of held keys and buttons for the literal input
+ * path.
  *
- * Every key/button press is recorded against the ROUTE that carried it, with
- * the dispatch generation of the batch that pressed it. Releases pair with
- * their press:
- *  - a release whose press is held on the SAME route is forwarded (paired);
+ * Every key/button press is recorded against the IDENTITY that carried it,
+ * with the dispatch generation of the batch that pressed it. The ledger is
+ * now planned before a batch travels and committed only from delivery truth:
+ *
+ *  - [plan] computes per-event verdicts and the mutations acceptance WOULD
+ *    apply, without touching the ledger;
+ *  - [commit] applies exactly the events known delivered. A release that did
+ *    NOT deliver leaves its key held and marked `ReleaseUnresolved`, so the
+ *    ledger never forgets a release the backend may still be holding — a
+ *    later route-change cleanup synthesizes it again (bounded retries);
+ *  - a planned-but-rejected batch commits nothing: the ledger stays exactly
+ *    as it was.
+ *
+ * Releases pair with their press:
+ *  - a release whose press is held on the SAME identity is forwarded (and,
+ *    once delivered, removes the hold);
  *  - a release whose press a route handoff already released is swallowed —
- *    the handoff synthesized that release on the press route;
+ *    the handoff synthesized that release on the press identity;
  *  - a release for an item this session never saw pressed is forwarded
  *    (legacy passthrough, e.g. hardware keys pressed before the session).
  *
  * A route handoff ([heldForHandoff]/[markHandoffReleased]) turns every still
- * held entry of the OLD route into a synthesized release and marks it
+ * held entry of the OLD identity into a synthesized release and marks it
  * handoff-released, which is what later releases of those keys match. Entries
  * leave the ledger only when a real release arrives or a fresh press
  * overwrites them; the tracked key/button spaces are bounded (Windows
  * virtual-key codes and mouse buttons), so the ledger cannot grow unbounded.
  */
 internal class HeldKeyLedger {
-    private class Hold(val route: LiteralInputRoute, val generation: Long) {
-        var releasedByHandoff = false
+    internal enum class Space { KEYS, BUTTONS }
+
+    private class Hold(val identity: InputRouteIdentity, val generation: Long) {
+        /** A release was planned for this key but never confirmed delivered. */
+        var releaseUnresolved = false
+
+        /** A handoff/cleanup owns this key's release; later releases swallow. */
+        var handoffReleased = false
+
+        /** Failed cleanup attempts since the release became unresolved. */
+        var cleanupAttempts = 0
     }
 
     /** keyCode -> hold, in first-press order. */
@@ -48,68 +68,196 @@ internal class HeldKeyLedger {
     /** button index -> hold, in first-press order. */
     private val buttons = LinkedHashMap<Int, Hold>()
 
+    private fun space(space: Space): MutableMap<Int, Hold> = when (space) {
+        Space.KEYS -> keys
+        Space.BUTTONS -> buttons
+    }
+
     /**
      * One synthesized release for a held key/button: the release event plus
      * the dispatch generation its press arrived under.
      */
-    data class HeldRelease(val event: SunshineInputEvent, val generation: Long)
+    data class HeldRelease(
+        val event: SunshineInputEvent,
+        val generation: Long,
+        val identity: InputRouteIdentity,
+        /** True when a previous release attempt never confirmed delivery. */
+        val unresolved: Boolean,
+    )
 
-    /**
-     * Synthesized releases for everything still held on [route], buttons first
-     * then keys, each in press order. Does not mutate — pair with
-     * [markHandoffReleased] once the handoff owns the release.
-     */
-    fun heldForHandoff(route: LiteralInputRoute): List<HeldRelease> = buttons.mapNotNull { (button, hold) ->
-        hold.takeIf { it.route == route && !it.releasedByHandoff }?.let {
-            HeldRelease(SunshineInputEvent.Button(button, false), it.generation)
-        }
-    } + keys.mapNotNull { (code, hold) ->
-        hold.takeIf { it.route == route && !it.releasedByHandoff }?.let {
-            HeldRelease(SunshineInputEvent.Key(code, false), it.generation)
-        }
+    /** One planned outcome per event; mutations are committed only by [commit]. */
+    internal sealed interface Op {
+        /** A press that travels; delivery records the hold. */
+        data class Record(val space: Space, val code: Int) : Op
+
+        /** A paired release that travels; delivery removes the hold. */
+        data class Remove(val space: Space, val code: Int) : Op
+
+        /** A release with nothing held (legacy passthrough) or a non-hold event: travels, no mutation. */
+        data object Pass : Op
+
+        /** Swallowed: its press was already released by a handoff; it must not travel. */
+        data object Swallow : Op
     }
 
     /**
-     * Record one event against its batch's route and decide whether it may
-     * travel: presses update the ledger, releases pair with their press.
+     * The planned verdicts and mutations for one batch against one identity.
+     * Immutable snapshot: [commit] is the only way to apply it.
      */
-    fun apply(route: LiteralInputRoute, event: SunshineInputEvent, generation: Long): HoldDecision = when (event) {
-        is SunshineInputEvent.Key -> applyHold(keys, event.keyCode, event.pressed, route, generation)
-        is SunshineInputEvent.Button -> applyHold(buttons, event.button, event.pressed, route, generation)
-        else -> HoldDecision.Forward
+    class LedgerPlan internal constructor(
+        val identity: InputRouteIdentity,
+        val generation: Long,
+        internal val events: List<SunshineInputEvent>,
+        internal val ops: List<Op>,
+    ) {
+        /** Indices of the events that may travel: everything not swallowed. */
+        val admittedIndices: List<Int> = ops.indices.filter { ops[it] !is Op.Swallow }
     }
 
-    private fun applyHold(
-        held: MutableMap<Int, Hold>,
+    /**
+     * Compute the batch's verdicts and would-be mutations WITHOUT mutating
+     * the ledger. Swallowed events never travel; presses record; paired
+     * releases remove. Intra-batch sequences (press then release of the same
+     * key) are simulated so a chord that presses and releases in one batch
+     * plans as a net no-op.
+     */
+    fun plan(identity: InputRouteIdentity, events: List<SunshineInputEvent>, generation: Long): LedgerPlan {
+        val ops = ArrayList<Op>(events.size)
+        // Simulated overlay over the committed maps: a missing key reads the
+        // committed hold; a null value is a simulated removal.
+        val overlay = HashMap<Pair<Space, Int>, Hold?>()
+
+        for (event in events) {
+            when (event) {
+                is SunshineInputEvent.Key -> planHold(overlay, ops, Space.KEYS, event.keyCode, event.pressed, identity, generation)
+                is SunshineInputEvent.Button -> planHold(overlay, ops, Space.BUTTONS, event.button, event.pressed, identity, generation)
+                else -> ops += Op.Pass
+            }
+        }
+        return LedgerPlan(identity, generation, events, ops)
+    }
+
+    private fun planHold(
+        overlay: MutableMap<Pair<Space, Int>, Hold?>,
+        ops: MutableList<Op>,
+        at: Space,
         code: Int,
         pressed: Boolean,
-        route: LiteralInputRoute,
+        identity: InputRouteIdentity,
         generation: Long,
-    ): HoldDecision {
+    ) {
         if (pressed) {
-            held[code] = Hold(route, generation)
-            return HoldDecision.Forward
+            overlay[at to code] = Hold(identity, generation)
+            ops += Op.Record(at, code)
+            return
         }
-        val hold = held.remove(code) ?: return HoldDecision.Forward
-        // Same-route releases are the normal paired case; anything else was
-        // (or should have been) released on its press route by a handoff, and
-        // must not surface as an unpaired release on this route.
-        return if (hold.route == route && !hold.releasedByHandoff) {
-            HoldDecision.Forward
+        val hold = effectiveHold(overlay, at, code)
+        // Same-identity releases are the normal paired case; anything else
+        // was (or should have been) released on its press identity by a
+        // handoff, and must not surface as an unpaired release here.
+        if (hold == null) {
+            ops += Op.Pass
+        } else if (hold.identity == identity && !hold.handoffReleased) {
+            ops += Op.Remove(at, code)
+            overlay[at to code] = null
         } else {
-            HoldDecision.Swallow(hold.route, hold.generation)
+            ops += Op.Swallow
+        }
+    }
+
+    /** The hold a planned release would pair with: the batch's own overlay first, then the committed state. */
+    private fun effectiveHold(overlay: Map<Pair<Space, Int>, Hold?>, at: Space, code: Int): Hold? {
+        val key = at to code
+        return if (overlay.containsKey(key)) overlay[key] else space(at)[code]
+    }
+
+    /**
+     * Apply [plan] for the first [deliveredEventCount] events of its batch
+     * (batch order). Delivered presses record; delivered releases remove.
+     * An UNDELIVERED release whose key is still held keeps the hold and
+     * marks it `ReleaseUnresolved` — the backend may still be holding the
+     * key, and only a later confirmed cleanup clears it.
+     */
+    fun commit(plan: LedgerPlan, deliveredEventCount: Int = plan.ops.size) {
+        require(deliveredEventCount in 0..plan.ops.size)
+        for (index in plan.ops.indices) {
+            val op = plan.ops[index]
+            if (index < deliveredEventCount) {
+                when (op) {
+                    is Op.Record -> space(op.space)[op.code] = Hold(plan.identity, plan.generation)
+                    is Op.Remove -> space(op.space).remove(op.code)
+                    Op.Pass -> Unit
+                    Op.Swallow -> Unit
+                }
+            } else if (op is Op.Remove) {
+                space(op.space)[op.code]?.releaseUnresolved = true
+            }
         }
     }
 
     /**
-     * Mark every still-held entry of [route] as released by handoff. Called
-     * even when the releases could not be delivered (dead route): the ledger
-     * mirrors the logical session input stream, and an undeliverable release
-     * is reported as an unconfirmed handoff by the dispatcher instead.
+     * Synthesized releases for everything still held on [identity], buttons
+     * first then keys, each in press order. Does not mutate — resolution is
+     * explicit through [markHandoffReleased]/[markCleanupPartial].
      */
-    fun markHandoffReleased(route: LiteralInputRoute) {
-        (buttons.values + keys.values)
-            .filter { it.route == route && !it.releasedByHandoff }
-            .forEach { it.releasedByHandoff = true }
+    fun heldForHandoff(identity: InputRouteIdentity): List<HeldRelease> = buttons.mapNotNull { (button, hold) ->
+        hold.takeIf { it.identity == identity && !it.handoffReleased }?.let {
+            HeldRelease(SunshineInputEvent.Button(button, false), it.generation, it.identity, it.releaseUnresolved)
+        }
+    } + keys.mapNotNull { (code, hold) ->
+        hold.takeIf { it.identity == identity && !it.handoffReleased }?.let {
+            HeldRelease(SunshineInputEvent.Key(code, false), it.generation, it.identity, it.releaseUnresolved)
+        }
     }
+
+    /**
+     * Mark every still-held entry of [identity] as released by handoff: a
+     * confirmed cleanup, a cleanup delegated to the identity's own teardown,
+     * or an exhausted bounded retry. Later releases of those keys swallow.
+     */
+    fun markHandoffReleased(identity: InputRouteIdentity) {
+        matching(identity).forEach {
+            it.handoffReleased = true
+            it.releaseUnresolved = false
+        }
+    }
+
+    /**
+     * Resolve a PARTIAL cleanup: the first [deliveredReleases] synthesized
+     * releases (in [heldForHandoff] order) are confirmed delivered; the rest
+     * stay held with an unresolved release and one more cleanup attempt
+     * counted. Returns the highest attempt count among the kept entries, for
+     * the caller's bounded-retry decision.
+     */
+    fun markCleanupPartial(identity: InputRouteIdentity, deliveredReleases: Int): Int {
+        val matching = matching(identity)
+        var attempts = 0
+        matching.forEachIndexed { index, hold ->
+            if (index < deliveredReleases) {
+                hold.handoffReleased = true
+                hold.releaseUnresolved = false
+            } else {
+                hold.cleanupAttempts++
+                hold.releaseUnresolved = true
+                attempts = maxOf(attempts, hold.cleanupAttempts)
+            }
+        }
+        return attempts
+    }
+
+    /**
+     * Identities that still own unreleased holds (any state), in press
+     * order, excluding [exclude] (the identity about to carry the next
+     * batch). This is the cleanup sweep set: the just-left identity plus any
+     * older identity whose releases remain unresolved.
+     */
+    fun pendingCleanupIdentities(exclude: InputRouteIdentity?): List<InputRouteIdentity> = (buttons.values + keys.values)
+        .asSequence()
+        .filter { !it.handoffReleased && it.identity != exclude }
+        .map { it.identity }
+        .distinct()
+        .toList()
+
+    private fun matching(identity: InputRouteIdentity): List<Hold> =
+        (buttons.values + keys.values).filter { it.identity == identity && !it.handoffReleased }
 }

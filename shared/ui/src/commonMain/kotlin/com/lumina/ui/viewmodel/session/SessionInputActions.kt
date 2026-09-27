@@ -7,8 +7,9 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.sunshine.InputAdmission
+import com.lumina.engine.sunshine.SunshineInputDelivery
 import com.lumina.engine.sunshine.SunshineInputEvent
-import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.components.resolvedKeyCode
@@ -185,12 +186,32 @@ internal enum class LiteralInputRoute {
 }
 
 /**
+ * The Sunshine literal route's live backend instance, read once per batch:
+ * the streaming session's generation plus the controller ref wired to it.
+ * Null when the stream is not streaming.
+ */
+internal data class SunshineLiteralRoute(
+    val sessionGeneration: Long,
+    /** The controller instance bound to this route — compared by reference for backend-instance identity. */
+    val sender: Any?,
+)
+
+/**
  * Explicit outcome of one literal-input batch. Null is never used to report a
  * dispatch: a lost route is [Failed], never a silent success.
  */
 internal sealed interface LiteralInputDispatch {
     /** The whole batch was handed to one live transport. */
     data class Sent(val route: LiteralInputRoute) : LiteralInputDispatch
+
+    /**
+     * UNCERTAIN outcome: only [delivered] events of the batch (in batch
+     * order) provably reached the backend before [reason] stopped the drain.
+     * The UI must never auto-retry through the alternative route — part of
+     * the batch may already be applied, so a retry could duplicate it. Print
+     * the ambiguity and leave the retry decision explicit.
+     */
+    data class PartialSend(val route: LiteralInputRoute, val delivered: Int, val reason: String) : LiteralInputDispatch
 
     /** Nothing was sent; [reason] explains the route loss or transport error. */
     data class Failed(val reason: String) : LiteralInputDispatch
@@ -208,28 +229,45 @@ internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is un
  * route, and with neither route alive the dispatch fails explicitly. A batch
  * is never split across transports.
  *
- * Held keys/buttons are owned PER ROUTE by [HeldKeyLedger]. When the chosen
- * route differs from the previous batch's route — or no route is alive at all
- * — the previous route's held state is released FIRST with synthesized
- * release events dispatched to THAT route (best effort: a Sunshine stream that
- * already left STREAMING drops them, and its stop/teardown closes the
- * connection, on which the Sunshine host raises every held key/button; an
- * engine whose session connection is gone leaves the release to the host's
- * input-owner teardown, which also raises held input). A handoff that could
- * not deliver its releases is reported UNCONFIRMED through [heldStateHandoff]
- * for diagnostics — it is never claimed as a confirmed handoff. Later release
- * events for handoff-released keys are swallowed (their release already
- * happened on the press route), so no sink ever observes an unpaired release.
+ * Truthful receipts. The Sunshine route returns [LiteralInputDispatch.Sent]
+ * ONLY when the session admitted AND drained the batch
+ * ([SunshineInputDelivery.Delivered]); a refusal — stream stopped/replaced
+ * between selection and admission, saturated queue (SessionFailed) — is
+ * [LiteralInputDispatch.Failed], never a quiet success. A batch that stopped
+ * mid-drain is [LiteralInputDispatch.PartialSend]: UNCERTAIN, and the caller
+ * must not auto-retry it through the alternative route.
+ *
+ * Held keys/buttons are owned PER BACKEND INSTANCE by [HeldKeyLedger], keyed
+ * by [InputRouteIdentity] (route kind, session generation, sender ref) —
+ * replacing one native session with another native session is a different
+ * identity. When the chosen identity differs from the previous batch's — or
+ * no route is alive at all — the previous identities' held state is released
+ * FIRST with synthesized release events dispatched to THE ORIGINAL
+ * IDENTITY'S sender, pinned to its session generation so a replacement
+ * session can never receive an unpaired release. The ledger follows
+ * acceptance: hold decisions are planned before the send and committed only
+ * from delivery truth, so a rejected batch leaves the ledger untouched and a
+ * partially delivered release keeps its key marked unresolved for a later
+ * bounded-retry cleanup (cleanup retries releases only — never a user-action
+ * replay). A handoff that could not deliver its releases is reported
+ * UNCONFIRMED through [heldStateHandoff] for diagnostics — it is never
+ * claimed as a confirmed handoff. Later release events for handoff-released
+ * keys are swallowed (their release already happened on the press identity),
+ * so no sink ever observes an unpaired release.
+ *
+ * Batches are dispatched one at a time: the ledger commits after the
+ * transport's delivery truth arrives, so callers must not run concurrent
+ * [dispatch] calls (the session serializes them upstream).
  */
 internal class SessionLiteralInputDispatcher(
-    private val sunshinePhase: () -> SunshineStreamPhase,
-    private val sendOverSunshineStream: (List<SunshineInputEvent>) -> Unit,
+    private val sunshineRoute: () -> SunshineLiteralRoute?,
+    private val deliverOverSunshineStream: suspend (events: List<SunshineInputEvent>, sessionGeneration: Long) -> SunshineInputDelivery,
     private val activeEngine: () -> ProtocolEngine?,
     private val heldStateHandoff: (HeldStateHandoff) -> Unit = {},
 ) {
     private val mapper = SessionLiteralInputMapper()
     private val ledger = HeldKeyLedger()
-    private var lastRoute: LiteralInputRoute? = null
+    private var lastIdentity: InputRouteIdentity? = null
     private var generationCounter = 0L
 
     /**
@@ -246,113 +284,243 @@ internal class SessionLiteralInputDispatcher(
         ),
     ): LiteralInputDispatch {
         val generation = ++generationCounter
-        val route = currentRoute()
-        if (route != lastRoute) releasePreviousRouteHeldState()
-        lastRoute = route
+        val engine = activeEngine()
+        val sunshine = sunshineRoute()
+        val identity = when {
+            sunshine != null -> InputRouteIdentity(LiteralInputRoute.SUNSHINE_STREAM, sunshine.sessionGeneration, sunshine.sender)
+            engine != null -> InputRouteIdentity(LiteralInputRoute.SESSION_CONNECTION, 0L, engine)
+            else -> null
+        }
 
-        // The ledger pairs every press with its release on the press route:
-        // releases whose press a route handoff already released are swallowed
-        // here so the wire never carries an unpaired release. A batch with no
-        // route records nothing — it never reaches a sink.
-        val admitted =
-            if (route == null) {
-                emptyList()
-            } else {
-                events.filter { event ->
-                    ledger.apply(route, event, generation) !is HoldDecision.Swallow
-                }
-            }
+        // Route/identity change (or an older identity with unresolved
+        // releases): release everything those identities still hold, targeted
+        // at THEIR senders, BEFORE this batch rides the new identity.
+        ledger.pendingCleanupIdentities(exclude = identity).forEach { cleanupIdentity(it) }
+        lastIdentity = identity
 
-        return when (route) {
+        if (identity == null) return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
+
+        // Hold decisions are planned, not applied: the ledger only changes
+        // once the transport reports what actually happened.
+        val plan = ledger.plan(identity, events, generation)
+        val admitted = plan.admittedIndices.map { events[it] }
+
+        return when (identity.routeKind) {
             LiteralInputRoute.SUNSHINE_STREAM -> {
-                if (admitted.isNotEmpty()) sendOverSunshineStream(admitted)
-                LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+                if (admitted.isEmpty()) {
+                    ledger.commit(plan)
+                    return LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+                }
+                // Pinned to the selected identity's generation: a session
+                // replaced between selection and admission refuses the batch
+                // instead of quietly re-routing it to the new backend.
+                when (val delivery = deliverOverSunshineStream(admitted, identity.sessionGeneration)) {
+                    is SunshineInputDelivery.Delivered -> {
+                        ledger.commit(plan)
+                        LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM)
+                    }
+
+                    is SunshineInputDelivery.PartiallyDelivered -> {
+                        ledger.commit(plan, deliveredOriginalCount(plan, delivery.delivered))
+                        if (delivery.delivered == 0) {
+                            LiteralInputDispatch.Failed(delivery.reason)
+                        } else {
+                            LiteralInputDispatch.PartialSend(LiteralInputRoute.SUNSHINE_STREAM, delivery.delivered, delivery.reason)
+                        }
+                    }
+
+                    is SunshineInputDelivery.NotAdmitted -> LiteralInputDispatch.Failed(
+                        when (val admission = delivery.admission) {
+                            is InputAdmission.Accepted -> "The input was admitted but never delivered."
+                            is InputAdmission.Rejected -> admission.reason
+                            is InputAdmission.SessionFailed -> admission.reason
+                        },
+                    )
+                }
             }
 
             LiteralInputRoute.SESSION_CONNECTION -> {
-                val engine = activeEngine() ?: return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
+                val sessionEngine = identity.sender as? ProtocolEngine
+                    ?: return LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
                 mapper.updateReference(referenceSize.width, referenceSize.height)
                 var failure: Throwable? = null
-                mapper.applyAll(admitted).forEach { event ->
-                    engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+                var deliveredOriginal = 0
+                for (event in admitted) {
+                    val mapped = mapper.apply(event)
+                    if (mapped != null) {
+                        val result = sessionEngine.sendInputEvent(mapped)
+                        if (result.isFailure) {
+                            failure = result.exceptionOrNull()
+                            break
+                        }
+                    }
+                    deliveredOriginal++
                 }
+                ledger.commit(plan, deliveredOriginalCount(plan, deliveredOriginal))
                 failure?.let { error ->
-                    LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
+                    if (deliveredOriginal == 0) {
+                        LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
+                    } else {
+                        LiteralInputDispatch.PartialSend(
+                            LiteralInputRoute.SESSION_CONNECTION,
+                            deliveredOriginal,
+                            error.message ?: "The input could not be delivered.",
+                        )
+                    }
                 } ?: LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION)
             }
-
-            null -> LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON)
         }
     }
 
-    private fun currentRoute(): LiteralInputRoute? = when {
-        sunshinePhase() == SunshineStreamPhase.STREAMING -> LiteralInputRoute.SUNSHINE_STREAM
-        activeEngine() != null -> LiteralInputRoute.SESSION_CONNECTION
-        else -> null
+    /**
+     * Translate a delivered count over the ADMITTED sub-batch back into a
+     * count over the ORIGINAL batch order: everything up to and including
+     * the last delivered admitted event is settled (swallowed events in
+     * between never travel).
+     */
+    private fun deliveredOriginalCount(plan: HeldKeyLedger.LedgerPlan, deliveredAdmitted: Int): Int {
+        val admitted = plan.admittedIndices
+        if (deliveredAdmitted <= 0) return 0
+        val bounded = minOf(deliveredAdmitted, admitted.size)
+        return admitted[bounded - 1] + 1
     }
 
     /**
-     * Release the previous route's held keys/buttons before anything rides the
-     * new route. Releases are synthesized to the OLD route; when that route is
-     * dead the release relies on its teardown (documented per route above) and
-     * the handoff is reported unconfirmed.
+     * Release one identity's held keys/buttons, targeted at the identity
+     * that PRESSED them. Sunshine cleanup is pinned to the press generation
+     * (a replacement session refuses it; its teardown owns the release) and
+     * engine cleanup goes to the press-time engine instance. Partial
+     * cleanups keep their undelivered releases in the ledger for a bounded
+     * retry on a later route change; a confirmed cleanup or a refused
+     * (dead/replaced) identity resolves the entries — its own teardown
+     * raises the held input.
      */
-    private suspend fun releasePreviousRouteHeldState() {
-        val previous = lastRoute ?: return
+    private suspend fun cleanupIdentity(previous: InputRouteIdentity) {
         val held = ledger.heldForHandoff(previous)
-        ledger.markHandoffReleased(previous)
         if (held.isEmpty()) return
         val events = held.map { it.event }
-        when (previous) {
+        when (previous.routeKind) {
             LiteralInputRoute.SUNSHINE_STREAM -> {
-                // Best effort: SunshineSession drops sends once the phase left
-                // STREAMING, and its teardown closes the connection — the
-                // Sunshine host raises all held input on disconnect.
-                sendOverSunshineStream(events)
-                val confirmed = sunshinePhase() == SunshineStreamPhase.STREAMING
-                heldStateHandoff(
-                    HeldStateHandoff(
-                        route = previous,
-                        releases = events,
-                        generations = held.map { it.generation },
-                        confirmed = confirmed,
-                        reason = if (confirmed) {
-                            null
-                        } else {
-                            "sunshine stream stopped; held input released by stream teardown (connection close)"
-                        },
-                    ),
-                )
+                when (val delivery = deliverOverSunshineStream(events, previous.sessionGeneration)) {
+                    is SunshineInputDelivery.Delivered -> {
+                        ledger.markHandoffReleased(previous)
+                        heldStateHandoff(
+                            HeldStateHandoff(
+                                route = previous.routeKind,
+                                releases = events,
+                                generations = held.map { it.generation },
+                                confirmed = true,
+                                reason = null,
+                            ),
+                        )
+                    }
+
+                    is SunshineInputDelivery.NotAdmitted -> {
+                        ledger.markHandoffReleased(previous)
+                        heldStateHandoff(
+                            HeldStateHandoff(
+                                route = previous.routeKind,
+                                releases = events,
+                                generations = held.map { it.generation },
+                                confirmed = false,
+                                reason = when (val admission = delivery.admission) {
+                                    is InputAdmission.SessionFailed ->
+                                        "sunshine session failed (${admission.reason}); held input left to session teardown"
+
+                                    else ->
+                                        "sunshine stream stopped or replaced; held input released by stream teardown (connection close)"
+                                },
+                            ),
+                        )
+                    }
+
+                    is SunshineInputDelivery.PartiallyDelivered -> resolvePartialCleanup(previous, held, delivery.delivered) {
+                        "held-input cleanup only partially delivered (${delivery.delivered} of ${events.size}); " +
+                            "kept in the ledger for bounded retry"
+                    }
+                }
             }
 
             LiteralInputRoute.SESSION_CONNECTION -> {
-                val engine = activeEngine()
+                val engine = previous.sender as? ProtocolEngine
                 if (engine == null) {
+                    ledger.markHandoffReleased(previous)
                     heldStateHandoff(
                         HeldStateHandoff(
-                            route = previous,
+                            route = previous.routeKind,
                             releases = events,
                             generations = held.map { it.generation },
                             confirmed = false,
                             reason = "session connection unavailable; held input left to the host input-owner teardown",
                         ),
                     )
-                } else {
-                    var failure: Throwable? = null
-                    mapper.applyAll(events).forEach { event ->
-                        engine.sendInputEvent(event).onFailure { error -> if (failure == null) failure = error }
+                    return
+                }
+                var failure: Throwable? = null
+                var delivered = 0
+                for (release in events) {
+                    mapper.apply(release)?.let { mapped ->
+                        val result = engine.sendInputEvent(mapped)
+                        if (result.isFailure) {
+                            if (failure == null) failure = result.exceptionOrNull()
+                            break
+                        }
                     }
+                    delivered++
+                }
+                val error = failure
+                if (error == null) {
+                    ledger.markHandoffReleased(previous)
                     heldStateHandoff(
                         HeldStateHandoff(
-                            route = previous,
+                            route = previous.routeKind,
                             releases = events,
                             generations = held.map { it.generation },
-                            confirmed = failure == null,
-                            reason = failure?.message,
+                            confirmed = true,
+                            reason = null,
                         ),
                     )
+                } else {
+                    resolvePartialCleanup(previous, held, delivered) {
+                        "held-input cleanup only partially delivered ($delivered of ${events.size}: ${error.message}); " +
+                            "kept in the ledger for bounded retry"
+                    }
                 }
             }
+        }
+    }
+
+    /** Common resolution for a cleanup that stopped mid-delivery: bounded retries, never a user-action replay. */
+    private suspend fun resolvePartialCleanup(
+        previous: InputRouteIdentity,
+        held: List<HeldKeyLedger.HeldRelease>,
+        delivered: Int,
+        reason: () -> String,
+    ) {
+        val events = held.map { it.event }
+        val attempts = ledger.markCleanupPartial(previous, delivered)
+        if (attempts >= MAX_RELEASE_CLEANUP_ATTEMPTS) {
+            ledger.markHandoffReleased(previous)
+            heldStateHandoff(
+                HeldStateHandoff(
+                    route = previous.routeKind,
+                    releases = events,
+                    generations = held.map { it.generation },
+                    confirmed = false,
+                    reason = "held-input cleanup retried $attempts times without confirmation; " +
+                        "releases abandoned to the route's own teardown",
+                ),
+            )
+        } else {
+            heldStateHandoff(
+                HeldStateHandoff(
+                    route = previous.routeKind,
+                    releases = events,
+                    generations = held.map { it.generation },
+                    confirmed = false,
+                    reason = reason(),
+                ),
+            )
         }
     }
 }

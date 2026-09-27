@@ -104,6 +104,9 @@ class SessionLiteralDispatchTest {
     private class RecordingInputEngine : ProtocolEngine {
         val sent = mutableListOf<InputEvent>()
         var inputError: Throwable? = null
+
+        /** Fails every send once this many events already went out (mid-batch stop). */
+        var failFromSentCount: Int? = null
         var companionSnapshot: com.lumina.engine.protocol.DesktopCompanionSnapshot? = null
         var correlatedResult: Result<com.lumina.engine.protocol.DesktopCompanionActionResult>? = null
 
@@ -117,6 +120,7 @@ class SessionLiteralDispatchTest {
 
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
             inputError?.let { return Result.failure(it) }
+            failFromSentCount?.let { if (sent.size >= it) return Result.failure(IllegalStateException("broken pipe")) }
             sent += event
             return Result.success(Unit)
         }
@@ -260,6 +264,30 @@ class SessionLiteralDispatchTest {
             harness.awaitFinalState { _ -> harness.sideEffects().any { it is SessionSideEffect.ShowToast } }
             val toast = harness.sideEffects().filterIsInstance<SessionSideEffect.ShowToast>().single()
             assertEquals("Input couldn’t reach the computer: broken pipe", toast.message)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun aMidBatchStopSurfacesAnUncertainOutcomeAndNeverAutoRetries() = runTest {
+        val harness = newHarness()
+        try {
+            // The press goes out; the key-up's send fails mid-batch.
+            harness.engine.failFromSentCount = 1
+            harness.connectAndAwait()
+
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)))
+
+            harness.awaitFinalState { _ -> harness.sideEffects().any { it is SessionSideEffect.ShowToast } }
+            val toast = harness.sideEffects().filterIsInstance<SessionSideEffect.ShowToast>().single()
+            assertTrue(toast.message.startsWith("Input outcome is uncertain: 1 of 2 events"), toast.message)
+            assertTrue(toast.message.contains("broken pipe"), toast.message)
+            assertTrue(toast.message.contains("Nothing was re-sent automatically"), toast.message)
+            assertEquals(
+                listOf<InputEvent>(InputEvent.Key(0x0D, true)),
+                harness.engine.sent,
+                "exactly the delivered prefix went out — the ambiguous rest is never replayed",
+            )
         } finally {
             harness.close()
         }

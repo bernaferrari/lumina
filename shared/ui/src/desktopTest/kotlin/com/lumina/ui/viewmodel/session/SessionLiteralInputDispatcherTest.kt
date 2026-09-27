@@ -13,6 +13,8 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.sunshine.InputAdmission
+import com.lumina.engine.sunshine.SunshineInputDelivery
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import kotlinx.coroutines.flow.Flow
@@ -29,11 +31,22 @@ import kotlin.test.assertTrue
  * BATCH from live state. A live Sunshine stream carries the batch on its own
  * connection; otherwise the whole batch maps through the literal mapper onto
  * the session engine; with neither route alive the dispatch fails explicitly.
+ * Receipts are truthful: Sent only on admitted-and-drained batches, Failed on
+ * refused ones (stopped/replaced stream, saturated queue), PartialSend for
+ * uncertain mid-batch stops — and the held-key ledger follows acceptance,
+ * keyed by backend-instance identity so cleanup releases always target the
+ * ORIGINAL sender.
  */
 class SessionLiteralInputDispatcherTest {
     private class RecordingProtocolEngine : ProtocolEngine {
         val sent = mutableListOf<InputEvent>()
         var sendError: Throwable? = null
+
+        /** Fails every send once this many events have already gone out (partial-batch scripting). */
+        var failFromSentCount: Int? = null
+
+        /** Models a dropped session connection: the object lives, the transport is gone. */
+        var connected = true
 
         override val transport: TransportType = TransportType.QUIC
         override val isConnected: Boolean = true
@@ -45,6 +58,8 @@ class SessionLiteralInputDispatcherTest {
 
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
             sendError?.let { return Result.failure(it) }
+            if (!connected) return Result.failure(IllegalStateException("session connection unavailable"))
+            failFromSentCount?.let { if (sent.size >= it) return Result.failure(IllegalStateException("broken pipe")) }
             sent += event
             return Result.success(Unit)
         }
@@ -58,18 +73,60 @@ class SessionLiteralInputDispatcherTest {
         override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
     }
 
+    /**
+     * Real dispatcher objects with fake transports. The Sunshine transport
+     * mimics the real controller contract: it records every attempt with its
+     * pinned session generation and refuses sends whose pin no longer
+     * matches the live session (replacement) or whose phase left STREAMING.
+     */
     private class Fixture(engineAlive: Boolean = true) {
         val sunshine = mutableListOf<List<SunshineInputEvent>>()
+        val sunshinePins = mutableListOf<Long>()
+        var sunshineDelivery: SunshineInputDelivery? = null
         val engine = RecordingProtocolEngine()
+        var replacementEngine: RecordingProtocolEngine? = null
         val phase = MutableStateFlow(SunshineStreamPhase.IDLE)
+        val sunshineGeneration = MutableStateFlow(0L)
+        val sunshineSender = Any()
         var enginePresent = engineAlive
         val handoffs = mutableListOf<HeldStateHandoff>()
         val dispatcher = SessionLiteralInputDispatcher(
-            sunshinePhase = { phase.value },
-            sendOverSunshineStream = { sunshine += it },
-            activeEngine = { if (enginePresent) engine else null },
+            sunshineRoute = {
+                if (phase.value == SunshineStreamPhase.STREAMING) {
+                    SunshineLiteralRoute(sunshineGeneration.value, sunshineSender)
+                } else {
+                    null
+                }
+            },
+            deliverOverSunshineStream = { events, sessionGeneration ->
+                sunshine += events
+                sunshinePins += sessionGeneration
+                sunshineDelivery ?: if (
+                    phase.value == SunshineStreamPhase.STREAMING &&
+                    sessionGeneration == sunshineGeneration.value
+                ) {
+                    SunshineInputDelivery.Delivered(sessionGeneration)
+                } else if (sessionGeneration != sunshineGeneration.value) {
+                    SunshineInputDelivery.NotAdmitted(
+                        InputAdmission.Rejected(
+                            "The Sunshine session was replaced; the batch was refused for its original session.",
+                        ),
+                    )
+                } else {
+                    SunshineInputDelivery.NotAdmitted(
+                        InputAdmission.Rejected("The Sunshine stream is not carrying input (${phase.value.name})."),
+                    )
+                }
+            },
+            activeEngine = { replacementEngine ?: if (enginePresent) engine else null },
             heldStateHandoff = { handoffs += it },
         )
+
+        /** The engine object survives but its transport is gone — identity capture must still target it. */
+        fun killEngine() {
+            enginePresent = false
+            engine.connected = false
+        }
 
         /** Sunshine-sink ledger: presses/releases this route actually received. */
         fun sunshineKeyPresses(code: Int) = sunshine.flatten().count { it is SunshineInputEvent.Key && it.keyCode == code && it.pressed }
@@ -98,9 +155,10 @@ class SessionLiteralInputDispatcherTest {
         fun engineButtonReleases(button: Int) = engine.sent.count { it is InputEvent.MouseButton && it.button == button && !it.pressed }
     }
 
-    @Test fun aStreamingSessionCarriesEachBatchWholeOnTheSunshineRoute() = runTest {
+    @Test fun aStreamingSessionCarriesEachBatchWholeOnTheSunshineRoutePinnedToItsGeneration() = runTest {
         val fixture = Fixture()
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 7
         val chord = listOf(
             SunshineInputEvent.Key(0x11, true),
             SunshineInputEvent.Key(0x0D, true),
@@ -112,21 +170,22 @@ class SessionLiteralInputDispatcherTest {
 
         assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM), dispatch)
         assertEquals(listOf<List<SunshineInputEvent>>(chord), fixture.sunshine, "the batch lands on exactly one sink, whole and unsplit")
+        assertEquals(listOf(7L), fixture.sunshinePins, "the batch is pinned to the selected session generation")
         assertTrue(fixture.engine.sent.isEmpty(), "the session engine is not touched while the stream carries input")
     }
 
     /**
      * Scenario 1 — Sunshine → engine: a key pressed while streaming is
      * released BY SUNSHINE when the route changes. The synthesized release
-     * goes to the Sunshine route (its teardown also raises held input once
-     * the connection closes), the engine ledger never sees an unpaired
-     * release, and the handoff is reported unconfirmed because the stream
-     * had already stopped.
+     * is pinned to the press session, the (now dead) stream refuses it, and
+     * the handoff is reported unconfirmed because the stream's teardown owns
+     * the release. The engine ledger never sees an unpaired release.
      */
     @Test fun aKeyHeldOnSunshineIsReleasedOnSunshineWhenTheRouteChangesAndTheEngineLedgerStaysClean() = runTest {
         val fixture = Fixture()
 
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
         fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, true)))
 
         fixture.phase.value = SunshineStreamPhase.IDLE
@@ -135,6 +194,7 @@ class SessionLiteralInputDispatcherTest {
         assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION), dispatch)
         assertEquals(1, fixture.sunshineKeyPresses(0x41), "the press landed on Sunshine")
         assertEquals(1, fixture.sunshineKeyReleases(0x41), "SUNSHINE's ledger got the synthesized release")
+        assertEquals(listOf(1L, 1L), fixture.sunshinePins, "press and synthesized release are both pinned to the press generation")
         assertEquals(0, fixture.engineKeyReleases(0x41), "the engine ledger never sees an unpaired release")
         assertTrue(fixture.engine.sent.isEmpty(), "the swallowed release produces no engine traffic at all")
         assertEquals(
@@ -144,7 +204,7 @@ class SessionLiteralInputDispatcherTest {
                     releases = listOf(SunshineInputEvent.Key(0x41, false)),
                     generations = listOf(1L),
                     confirmed = false,
-                    reason = "sunshine stream stopped; held input released by stream teardown (connection close)",
+                    reason = "sunshine stream stopped or replaced; held input released by stream teardown (connection close)",
                 ),
             ),
             fixture.handoffs,
@@ -163,6 +223,7 @@ class SessionLiteralInputDispatcherTest {
         fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, true)))
 
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, false)))
 
         assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM), dispatch)
@@ -191,13 +252,13 @@ class SessionLiteralInputDispatcherTest {
 
     /**
      * Scenario 3 — route loss mid-drag: the button went down on the engine,
-     * the session connection died, and the next batch finds no route. The old
-     * route's teardown owns the release (the host input owner raises held
-     * input on disconnect — pinned by `disconnect_releases_held_keys_and_buttons`
-     * on the Rust side), the handoff is flagged unconfirmed, and a later
-     * batch on a revived route starts from a clean ledger.
+     * the session connection died, and the next batch finds no route. The
+     * cleanup still targets the ORIGINAL engine instance (captured at press
+     * time); its dead transport refuses the release, the entry stays in the
+     * ledger with an unresolved release for bounded retry, and the handoff
+     * is flagged unconfirmed.
      */
-    @Test fun routeLossDuringAHeldDragReleasesViaTheOldRouteTeardownAndIsFlaggedUnconfirmed() = runTest {
+    @Test fun routeLossDuringAHeldDragKeepsAnUnresolvedReleaseForBoundedRetry() = runTest {
         val fixture = Fixture()
 
         val down = fixture.dispatcher.dispatch(
@@ -205,7 +266,7 @@ class SessionLiteralInputDispatcherTest {
         )
         assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION), down)
 
-        fixture.enginePresent = false
+        fixture.killEngine()
         val lost = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Button(0, false)))
 
         assertEquals(LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON), lost)
@@ -219,15 +280,17 @@ class SessionLiteralInputDispatcherTest {
                     releases = listOf(SunshineInputEvent.Button(0, false)),
                     generations = listOf(1L),
                     confirmed = false,
-                    reason = "session connection unavailable; held input left to the host input-owner teardown",
+                    reason = "held-input cleanup only partially delivered (0 of 1: session connection unavailable); " +
+                        "kept in the ledger for bounded retry",
                 ),
             ),
             fixture.handoffs,
-            "the dead route's release is delegated to teardown and never claimed as confirmed",
+            "the dead route's release attempt is kept in the ledger, never claimed as confirmed",
         )
 
-        // The route revives: a fresh pair starts from a clean per-route ledger.
+        // The route revives: a fresh pair starts clean on its own identity.
         fixture.enginePresent = true
+        fixture.engine.connected = true
         val revived = fixture.dispatcher.dispatch(
             listOf(SunshineInputEvent.Key(0x42, true), SunshineInputEvent.Key(0x42, false)),
         )
@@ -245,6 +308,7 @@ class SessionLiteralInputDispatcherTest {
         val fixture = Fixture()
 
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
         fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0xA0, true))) // VK_LSHIFT
 
         fixture.phase.value = SunshineStreamPhase.IDLE
@@ -266,6 +330,7 @@ class SessionLiteralInputDispatcherTest {
         val fixture = Fixture()
 
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
         fixture.dispatcher.dispatch(
             listOf(SunshineInputEvent.Key(0x41, true), SunshineInputEvent.Key(0x42, true)),
         )
@@ -296,6 +361,7 @@ class SessionLiteralInputDispatcherTest {
     @Test fun aThreeEventChordLandsOnExactlyOneSinkEvenAcrossARouteChange() = runTest {
         val fixture = Fixture()
         fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
         val chord = listOf(
             SunshineInputEvent.Key(0x11, true),
             SunshineInputEvent.Key(0x0D, true),
@@ -350,6 +416,257 @@ class SessionLiteralInputDispatcherTest {
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
 
         assertEquals(LiteralInputDispatch.Failed("broken pipe"), dispatch)
+    }
+
+    // ── Truthful admission (no false Sent receipts) ────────────────────────────
+
+    /**
+     * (a) The stream stopped between route selection and admission: the
+     * pinned send is refused, the dispatch surfaces Failed, and nothing is
+     * ever reported Sent. The refused press records no hold — the ledger
+     * stays untouched, proven by the later release passing through as an
+     * untracked legacy release.
+     */
+    @Test fun aStreamStoppedBetweenSelectionAndAdmissionSurfacesAsFailedNeverSent() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        fixture.sunshineDelivery = SunshineInputDelivery.NotAdmitted(
+            InputAdmission.Rejected("The Sunshine stream is not carrying input (IDLE)."),
+        )
+
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
+
+        assertEquals(LiteralInputDispatch.Failed("The Sunshine stream is not carrying input (IDLE)."), dispatch)
+        assertTrue(dispatch !is LiteralInputDispatch.Sent, "a refused batch is never a Sent receipt")
+        assertEquals(1, fixture.sunshine.size, "the send was attempted and refused — observed, not silent")
+
+        fixture.phase.value = SunshineStreamPhase.IDLE
+        val release = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, false)))
+        assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION), release)
+        assertEquals(
+            listOf<InputEvent>(InputEvent.Key(0x0D, false)),
+            fixture.engine.sent,
+            "no hold was recorded for the refused press, so its release is a plain passthrough",
+        )
+        assertTrue(fixture.handoffs.isEmpty(), "nothing was ever held, so no handoff is invented")
+    }
+
+    /** (a, replacement flavor) a batch pinned to a replaced session is refused, not re-routed to the new backend. */
+    @Test fun aBatchPinnedToAReplacedSessionIsRefusedInsteadOfRidingTheReplacement() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        fixture.sunshineDelivery = SunshineInputDelivery.NotAdmitted(
+            InputAdmission.Rejected("The Sunshine session was replaced; the batch was refused for its original session."),
+        )
+
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
+
+        assertEquals(
+            LiteralInputDispatch.Failed("The Sunshine session was replaced; the batch was refused for its original session."),
+            dispatch,
+        )
+        assertEquals(listOf(1L), fixture.sunshinePins, "the attempt targeted the ORIGINAL generation")
+    }
+
+    /** (b) a saturated input queue fails the session AND the dispatch — never a quiet success. */
+    @Test fun aSaturatedQueueReportsSessionFailureAsAFailedDispatch() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        fixture.sunshineDelivery = SunshineInputDelivery.NotAdmitted(
+            InputAdmission.SessionFailed("Remote input stopped. Reconnect to try again."),
+        )
+
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
+
+        assertEquals(LiteralInputDispatch.Failed("Remote input stopped. Reconnect to try again."), dispatch)
+        assertTrue(dispatch !is LiteralInputDispatch.Sent)
+        assertTrue(fixture.engine.sent.isEmpty(), "the failed batch is not silently re-routed")
+    }
+
+    /**
+     * (c) A native key-up that never reached the backend leaves the key in
+     * the ledger with an unresolved release; a later route change
+     * synthesizes its cleanup release TO THE ORIGINAL BACKEND — pinned to
+     * the press generation, never to the replacement session.
+     */
+    @Test fun aFailedNativeKeyUpStaysUnresolvedAndLaterCleanupTargetsTheOriginalBackend() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0xA0, true)))
+
+        fixture.sunshineDelivery = SunshineInputDelivery.PartiallyDelivered(
+            sessionGeneration = 1,
+            delivered = 0,
+            reason = "native key-up send failed",
+            error = IllegalStateException("native key-up send failed"),
+        )
+        val release = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0xA0, false)))
+        assertEquals(LiteralInputDispatch.Failed("native key-up send failed"), release)
+
+        fixture.sunshineDelivery = null
+
+        // The native session is replaced by another native session.
+        fixture.sunshineGeneration.value = 2
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x42, true)))
+
+        assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM), dispatch)
+        assertEquals(
+            listOf(
+                listOf<SunshineInputEvent>(SunshineInputEvent.Key(0xA0, true)), // press, gen 1
+                listOf(SunshineInputEvent.Key(0xA0, false)), // failed release attempt, gen 1
+                listOf(SunshineInputEvent.Key(0xA0, false)), // synthesized cleanup, STILL gen 1
+                listOf(SunshineInputEvent.Key(0x42, true)), // new batch rides gen 2
+            ),
+            fixture.sunshine,
+            "the unresolved release is synthesized again, to the ORIGINAL backend",
+        )
+        assertEquals(listOf(1L, 1L, 1L, 2L), fixture.sunshinePins)
+        assertEquals(
+            listOf(
+                HeldStateHandoff(
+                    route = LiteralInputRoute.SUNSHINE_STREAM,
+                    releases = listOf(SunshineInputEvent.Key(0xA0, false)),
+                    generations = listOf(1L),
+                    confirmed = false,
+                    reason = "sunshine stream stopped or replaced; held input released by stream teardown (connection close)",
+                ),
+            ),
+            fixture.handoffs,
+            "the replacement refused the pinned cleanup: unconfirmed, teardown owns it",
+        )
+
+        // A later physical release of the unresolved key is swallowed — its
+        // release was already synthesized (or teardown-owned) on gen 1.
+        val later = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0xA0, false)))
+        assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM), later)
+        assertEquals(4, fixture.sunshine.size, "no unpaired release reaches the replacement session")
+    }
+
+    /**
+     * (d) Same-backend-kind replacement (native session A → native session
+     * B): distinct ledger identities; the original gets the cleanup, the
+     * replacement only carries fresh input.
+     */
+    @Test fun sameBackendKindSessionReplacementUsesDistinctIdentitiesAndTheOriginalGetsCleanup() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, true)))
+
+        fixture.sunshineGeneration.value = 2
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x42, true)))
+
+        assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SUNSHINE_STREAM), dispatch)
+        assertEquals(
+            listOf(
+                listOf<SunshineInputEvent>(SunshineInputEvent.Key(0x41, true)),
+                listOf(SunshineInputEvent.Key(0x41, false)),
+                listOf(SunshineInputEvent.Key(0x42, true)),
+            ),
+            fixture.sunshine,
+            "session A's key is released to session A before session B carries anything",
+        )
+        assertEquals(listOf(1L, 1L, 2L), fixture.sunshinePins, "cleanup went to the ORIGINAL identity, the batch to the new one")
+        assertEquals(1, fixture.handoffs.size)
+        assertEquals(false, fixture.handoffs.single().confirmed)
+
+        // The swallowed release of A's key never surfaces on session B.
+        fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, false)))
+        assertEquals(3, fixture.sunshine.size, "no unpaired release reaches session B")
+    }
+
+    /** (d, engine flavor) replacing the session engine sends the cleanup to the ORIGINAL engine instance. */
+    @Test fun anEngineReplacementSendsTheHeldStateCleanupToTheOriginalEngine() = runTest {
+        val fixture = Fixture()
+        fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, true)))
+
+        val replacement = RecordingProtocolEngine()
+        fixture.replacementEngine = replacement
+        val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x42, true)))
+
+        assertEquals(LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION), dispatch)
+        assertEquals(
+            listOf<InputEvent>(InputEvent.Key(0x41, true), InputEvent.Key(0x41, false)),
+            fixture.engine.sent,
+            "the ORIGINAL engine got the press and its synthesized release",
+        )
+        assertEquals(
+            listOf<InputEvent>(InputEvent.Key(0x42, true)),
+            replacement.sent,
+            "the replacement engine only carries the new batch",
+        )
+        assertEquals(true, fixture.handoffs.single().confirmed)
+    }
+
+    /**
+     * (e) A partially delivered native batch is an UNCERTAIN outcome:
+     * PartialSend, not Sent and not Failed, and nothing is ever re-sent
+     * through the alternative route automatically.
+     */
+    @Test fun aPartialNativeBatchIsUncertainAndNeverAutoRetriedThroughTheAlternativeRoute() = runTest {
+        val fixture = Fixture()
+        fixture.phase.value = SunshineStreamPhase.STREAMING
+        fixture.sunshineGeneration.value = 1
+        val batch = listOf(SunshineInputEvent.Key(0x11, true), SunshineInputEvent.Key(0x11, false))
+        fixture.sunshineDelivery = SunshineInputDelivery.PartiallyDelivered(
+            sessionGeneration = 1,
+            delivered = 1,
+            reason = "native send stopped after the first event",
+            error = null,
+        )
+
+        val dispatch = fixture.dispatcher.dispatch(batch)
+
+        assertEquals(
+            LiteralInputDispatch.PartialSend(LiteralInputRoute.SUNSHINE_STREAM, 1, "native send stopped after the first event"),
+            dispatch,
+        )
+        assertTrue(dispatch !is LiteralInputDispatch.Sent && dispatch !is LiteralInputDispatch.Failed)
+
+        // The stream dies right after: no route exists, and STILL nothing is
+        // re-dispatched automatically — the retry decision stays explicit.
+        fixture.phase.value = SunshineStreamPhase.IDLE
+        fixture.enginePresent = false
+        assertTrue(fixture.engine.sent.isEmpty(), "the ambiguous batch is never replayed on the session connection")
+    }
+
+    /** (e, engine flavor) a mid-batch engine failure reports the delivered prefix as PartialSend. */
+    @Test fun aPartialEngineBatchReportsTheDeliveredPrefix() = runTest {
+        val fixture = Fixture()
+        fixture.engine.failFromSentCount = 1
+
+        val dispatch = fixture.dispatcher.dispatch(
+            listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)),
+        )
+
+        assertEquals(LiteralInputDispatch.PartialSend(LiteralInputRoute.SESSION_CONNECTION, 1, "broken pipe"), dispatch)
+        assertEquals(listOf<InputEvent>(InputEvent.Key(0x0D, true)), fixture.engine.sent, "exactly the delivered prefix went out")
+    }
+
+    /** (e) cleanup retries are bounded: after MAX attempts the entries are abandoned to the route's teardown. */
+    @Test fun unresolvedReleaseCleanupsStopAfterBoundedRetries() = runTest {
+        val fixture = Fixture()
+        fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Button(0, true)))
+        fixture.killEngine()
+
+        repeat(MAX_RELEASE_CLEANUP_ATTEMPTS) {
+            val lost = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.MoveRelative(0f, 0f)))
+            assertEquals(LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON), lost)
+        }
+        assertEquals(MAX_RELEASE_CLEANUP_ATTEMPTS, fixture.handoffs.size, "one unconfirmed handoff per bounded retry")
+        assertTrue(
+            fixture.handoffs.last().reason!!.contains("retried $MAX_RELEASE_CLEANUP_ATTEMPTS times"),
+            "the final retry reports abandonment: ${fixture.handoffs.last().reason}",
+        )
+
+        // The entries are resolved: further dispatches report no handoff at all.
+        val quiet = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.MoveRelative(0f, 0f)))
+        assertEquals(LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON), quiet)
+        assertEquals(MAX_RELEASE_CLEANUP_ATTEMPTS, fixture.handoffs.size)
     }
 
     // ── Reference geometry resolution ──────────────────────────────────────────
