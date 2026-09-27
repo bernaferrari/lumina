@@ -328,6 +328,20 @@ class SessionViewModel(
         sunshinePhase = { sunshineStreamController.state.value.phase },
         sendOverSunshineStream = { sunshineStreamController.sendInputs(it) },
         activeEngine = { engine },
+        heldStateHandoff = { handoff ->
+            // Diagnostics only: an unconfirmed handoff means the old route
+            // was unreachable and its teardown owns the release — surfaced
+            // here instead of being claimed as a clean switch.
+            interactionLogger.action(
+                "session.input",
+                "route_handoff",
+                mapOf(
+                    "route" to handoff.route.name,
+                    "releases" to handoff.releases.size.toString(),
+                    "confirmed" to handoff.confirmed.toString(),
+                ) + (handoff.reason?.let { mapOf("reason" to it) } ?: emptyMap()),
+            )
+        },
     )
 
     /** Cross-thread flag: set from Main during composition disposal, read by intents. */
@@ -2436,7 +2450,7 @@ class SessionViewModel(
                 trackpadCursorY = norm.second,
             )
         }
-        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y), state.permissions)
+        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y, frame.width, frame.height), state.permissions)
     }
 
     fun togglePointerMode() = viewportController.togglePointerMode()

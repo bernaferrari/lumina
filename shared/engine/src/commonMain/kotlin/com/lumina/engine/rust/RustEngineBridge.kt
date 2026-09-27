@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.koin.core.annotation.Singleton
 
 /**
@@ -206,54 +207,61 @@ class RustBridgeSerializer {
         return json.encodeToString(JsonObject(merged))
     }
 
+    /**
+     * One wire input event as the JSON the host's MSG_INPUT path parses.
+     * Keys are emitted in a fixed order (type first, then payload fields,
+     * reference dimensions last) so the bytes are stable enough to golden-test
+     * across the Kotlin/Rust boundary. Mouse moves carry `ref_width`/
+     * `ref_height` only when the sender resolved a reference frame — the
+     * legacy payload shape (no reference fields) stays byte-identical.
+     */
     fun input(event: InputEvent): String = json.encodeToString(
         when (event) {
-            is InputEvent.MouseMove -> mapOf("type" to "mouse_move", "x" to event.x, "y" to event.y)
-            is InputEvent.MouseButton ->
-                mapOf(
-                    "type" to "mouse_button",
-                    "button" to event.button,
-                    "pressed" to event.pressed,
-                )
-            is InputEvent.MouseScroll ->
-                mapOf(
-                    "type" to "mouse_scroll",
-                    "dx" to event.deltaX,
-                    "dy" to event.deltaY,
-                )
-            is InputEvent.Key ->
-                mapOf(
-                    "type" to "key",
-                    "code" to event.keyCode,
-                    "pressed" to event.pressed,
-                    "mods" to event.modifiers,
-                )
-            is InputEvent.Text ->
-                mapOf(
-                    "type" to "text",
-                    "text" to event.text,
-                )
-            is InputEvent.PasteText ->
-                mapOf(
-                    "type" to "paste_text",
-                    "text" to event.text,
-                )
-            is InputEvent.Touch ->
-                mapOf(
-                    "type" to "touch",
-                    "id" to event.pointerId,
-                    "x" to event.x,
-                    "y" to event.y,
-                    "action" to event.action.name,
-                )
-            is InputEvent.Stylus ->
-                mapOf(
-                    "type" to "stylus",
-                    "x" to event.x,
-                    "y" to event.y,
-                    "pressure" to event.pressure,
-                    "action" to event.action.name,
-                )
+            is InputEvent.MouseMove -> buildJsonObject {
+                put("type", "mouse_move")
+                put("x", event.x)
+                put("y", event.y)
+                event.refWidth?.let { put("ref_width", it) }
+                event.refHeight?.let { put("ref_height", it) }
+            }
+            is InputEvent.MouseButton -> buildJsonObject {
+                put("type", "mouse_button")
+                put("button", event.button)
+                put("pressed", event.pressed)
+            }
+            is InputEvent.MouseScroll -> buildJsonObject {
+                put("type", "mouse_scroll")
+                put("dx", event.deltaX)
+                put("dy", event.deltaY)
+            }
+            is InputEvent.Key -> buildJsonObject {
+                put("type", "key")
+                put("code", event.keyCode)
+                put("pressed", event.pressed)
+                put("mods", event.modifiers)
+            }
+            is InputEvent.Text -> buildJsonObject {
+                put("type", "text")
+                put("text", event.text)
+            }
+            is InputEvent.PasteText -> buildJsonObject {
+                put("type", "paste_text")
+                put("text", event.text)
+            }
+            is InputEvent.Touch -> buildJsonObject {
+                put("type", "touch")
+                put("id", event.pointerId)
+                put("x", event.x)
+                put("y", event.y)
+                put("action", event.action.name)
+            }
+            is InputEvent.Stylus -> buildJsonObject {
+                put("type", "stylus")
+                put("x", event.x)
+                put("y", event.y)
+                put("pressure", event.pressure)
+                put("action", event.action.name)
+            }
         },
     )
 }

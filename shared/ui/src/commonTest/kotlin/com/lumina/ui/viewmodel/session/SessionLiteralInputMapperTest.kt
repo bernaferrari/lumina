@@ -19,20 +19,25 @@ class SessionLiteralInputMapperTest {
     @Test fun absoluteMovesScaleIntoTheReferenceFrameAndClampAtTheEdges() {
         val mapper = SessionLiteralInputMapper()
         assertEquals(
-            InputEvent.MouseMove(0, 0),
+            InputEvent.MouseMove(0, 0, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
             mapper.apply(SunshineInputEvent.MoveAbsolute(0f, 0f)),
         )
         assertEquals(
-            InputEvent.MouseMove(SESSION_INPUT_REFERENCE_WIDTH - 1, SESSION_INPUT_REFERENCE_HEIGHT - 1),
+            InputEvent.MouseMove(
+                SESSION_INPUT_REFERENCE_WIDTH - 1,
+                SESSION_INPUT_REFERENCE_HEIGHT - 1,
+                SESSION_INPUT_REFERENCE_WIDTH,
+                SESSION_INPUT_REFERENCE_HEIGHT,
+            ),
             mapper.apply(SunshineInputEvent.MoveAbsolute(1f, 1f)),
         )
         assertEquals(
-            InputEvent.MouseMove(960, 540),
+            InputEvent.MouseMove(960, 540, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
             mapper.apply(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f)),
         )
         // Out-of-range normalized input clamps instead of landing off-screen.
         assertEquals(
-            InputEvent.MouseMove(SESSION_INPUT_REFERENCE_WIDTH - 1, 0),
+            InputEvent.MouseMove(SESSION_INPUT_REFERENCE_WIDTH - 1, 0, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
             mapper.apply(SunshineInputEvent.MoveAbsolute(7f, -7f)),
         )
     }
@@ -40,11 +45,11 @@ class SessionLiteralInputMapperTest {
     @Test fun relativeMovesAccumulateOntoTheTrackedCursorAndClamp() {
         val mapper = SessionLiteralInputMapper()
         assertEquals(
-            InputEvent.MouseMove(970, 544),
+            InputEvent.MouseMove(970, 544, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
             mapper.apply(SunshineInputEvent.MoveRelative(10.6f, 4.9f)),
         )
         assertEquals(
-            InputEvent.MouseMove(980, 549),
+            InputEvent.MouseMove(980, 549, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
             mapper.apply(SunshineInputEvent.MoveRelative(10f, 5f)),
         )
         // A long blind drag stops at the frame edge rather than leaving it.
@@ -116,7 +121,7 @@ class SessionLiteralInputMapperTest {
     @Test fun customReferenceFrameMapsAbsoluteMovesAndResetsOnDimensionChange() {
         val mapper = SessionLiteralInputMapper(referenceWidth = 1280, referenceHeight = 720)
         assertEquals(
-            InputEvent.MouseMove(640, 360),
+            InputEvent.MouseMove(640, 360, 1280, 720),
             mapper.apply(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f)),
             "a 1280×720 reference maps the center touch to (640, 360)",
         )
@@ -124,7 +129,7 @@ class SessionLiteralInputMapperTest {
 
         assertTrue(mapper.updateReference(2560, 1440), "a real geometry change bumps the tracked frame")
         assertEquals(
-            InputEvent.MouseMove(1280, 720),
+            InputEvent.MouseMove(1280, 720, 2560, 1440),
             mapper.apply(SunshineInputEvent.MoveRelative(0f, 0f)),
             "the tracked cursor re-initializes at the new frame's center",
         )
@@ -153,7 +158,7 @@ class SessionLiteralInputMapperTest {
         )
         assertEquals(
             listOf(
-                InputEvent.MouseMove(480, 810),
+                InputEvent.MouseMove(480, 810, SESSION_INPUT_REFERENCE_WIDTH, SESSION_INPUT_REFERENCE_HEIGHT),
                 InputEvent.MouseButton(0, true),
                 InputEvent.MouseButton(0, false),
             ),

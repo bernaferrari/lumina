@@ -265,7 +265,17 @@ enum class PowerAction(val wireName: String) {
 }
 
 sealed interface InputEvent {
-    data class MouseMove(val x: Int, val y: Int) : InputEvent
+    /**
+     * Absolute pointer move in the sender's reference frame.
+     *
+     * [refWidth]/[refHeight] carry that frame's full dimensions on the wire
+     * (serialized only when present, always as a pair in practice): the host
+     * maps the position from the CARRIED reference into the selected display.
+     * Absent fields keep the legacy interpretation — the position is read in
+     * the host's stream-configuration space — so older hosts and viewers
+     * interoperate unchanged.
+     */
+    data class MouseMove(val x: Int, val y: Int, val refWidth: Int? = null, val refHeight: Int? = null) : InputEvent
 
     data class MouseButton(val button: Int, val pressed: Boolean) : InputEvent
 

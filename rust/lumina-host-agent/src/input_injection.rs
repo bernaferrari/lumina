@@ -14,6 +14,12 @@ use crate::output_mapping;
 #[cfg(target_os = "linux")]
 mod uinput;
 
+/// Upper bound for a client-carried reference dimension (`ref_width`/
+/// `ref_height`). A reference outside 1..=16384 is not sane geometry: the
+/// payload falls back to the legacy stream-space interpretation instead of
+/// misplacing the pointer against a garbage frame.
+const MAX_CARRIED_REFERENCE_DIMENSION: u64 = 16_384;
+
 /// Negate vertical scroll delta when reverse-scroll is requested. Kept as a
 /// free function so the inversion logic is unit-testable without the OS
 /// injection layer.
@@ -903,8 +909,43 @@ impl Drop for InputInjector {
     }
 }
 
+/// The reference frame a `mouse_move` payload carries for its absolute
+/// position (`ref_width`/`ref_height`), as (width, height) in f64 pixels.
+///
+/// Both fields must be present, integral, and in 1..=[MAX_CARRIED_REFERENCE_DIMENSION];
+/// anything else — a missing half, a zero, a float, an absurd panel size —
+/// yields None and the position falls back to the legacy stream-space
+/// interpretation. Rejecting (rather than clamping) a bogus reference keeps
+/// a malformed payload from silently misplacing the pointer.
+fn carried_reference(value: &Value) -> Option<(f64, f64)> {
+    let width = value.get("ref_width").and_then(Value::as_u64)?;
+    let height = value.get("ref_height").and_then(Value::as_u64)?;
+    if width == 0
+        || height == 0
+        || width > MAX_CARRIED_REFERENCE_DIMENSION
+        || height > MAX_CARRIED_REFERENCE_DIMENSION
+    {
+        return None;
+    }
+    Some((width as f64, height as f64))
+}
+
 /// Inject a remote input event (JSON from the viewer) into the host OS.
-/// Coordinates are in stream space and scaled to native display resolution.
+///
+/// Absolute mouse coordinates are read in the frame the payload carries: a
+/// `mouse_move` with sane `ref_width`/`ref_height` (both present, both in
+/// 1..=[MAX_CARRIED_REFERENCE_DIMENSION]) is mapped FROM that client
+/// reference frame into the selected display via
+/// [`OutputMapping::reference_to_input`]; a payload without the reference
+/// fields keeps the legacy interpretation — coordinates in the host's
+/// stream-configuration space, scaled to the native display resolution.
+///
+/// Relative pointer motion is deliberately NOT carried on this wire: the
+/// native input queue has no relative move command (the Linux uinput device
+/// registers relative axes for wheels only, and the enigo backends inject
+/// absolute positions), and a `mouse_move_relative` type would be silently
+/// dropped by every existing host. Viewers accumulate relative motion into
+/// absolute-with-reference moves instead.
 fn inject_input_with(
     injector: &mut InputInjector,
     json: &str,
@@ -943,19 +984,28 @@ fn inject_input_with(
             {
                 return InputStatus::StaleGeneration;
             }
-            let point = match mapping.stream_to_input(x, y, expected_generation) {
-                Ok(point) => point,
-                Err(output_mapping::MappingError::StaleGeneration) => {
-                    return InputStatus::StaleGeneration;
-                }
-                Err(_) => return InputStatus::Ignored,
+            let point = match carried_reference(&value) {
+                // The client carried its reference frame: map FROM it.
+                Some((reference_width, reference_height)) => mapping.reference_to_input(
+                    x,
+                    y,
+                    reference_width,
+                    reference_height,
+                    expected_generation,
+                ),
+                // Legacy payload: the position is in stream space.
+                None => mapping.stream_to_input(x, y, expected_generation),
             };
-            enqueue(InputCommand::Move(
-                point.x,
-                point.y,
-                point.width,
-                point.height,
-            ))
+            match point {
+                Ok(point) => enqueue(InputCommand::Move(
+                    point.x,
+                    point.y,
+                    point.width,
+                    point.height,
+                )),
+                Err(output_mapping::MappingError::StaleGeneration) => InputStatus::StaleGeneration,
+                Err(_) => InputStatus::Ignored,
+            }
         }
         "mouse_button" => {
             let button = value.get("button").and_then(|v| v.as_i64()).unwrap_or(0) as u32;
@@ -1950,5 +2000,224 @@ mod tests {
             InputStatus::Ignored
         );
         assert_eq!(injector.state(), InputState::Active);
+    }
+
+    /// The final native coordinates injected for each golden payload: the
+    /// SAME table the Kotlin serializer-side twin asserts byte-for-byte
+    /// (shared/ui/src/commonTest/kotlin/com/lumina/ui/viewmodel/session/
+    /// SessionInputCoordinateContractTest.kt). Stream config is 1920×1080 in
+    /// every row; carried rows map FROM their reference frame, legacy rows
+    /// stay in stream space.
+    #[test]
+    fn carried_reference_golden_vectors_map_identically_on_both_sides_of_the_wire() {
+        // (wire payload, display, expected native Move)
+        // Golden fixture row: name, ref dims, stream-space (x, y), carried reference.
+        type GoldenVector<'a> = (&'a str, u32, u32, (i32, i32, u32, u32));
+        let vectors: &[GoldenVector<'_>] = &[
+            // 1920×1080 reference onto 3840×2160
+            (
+                r#"{"type":"mouse_move","x":960,"y":540,"ref_width":1920,"ref_height":1080}"#,
+                3840,
+                2160,
+                (1920, 1080, 3840, 2160),
+            ),
+            (
+                r#"{"type":"mouse_move","x":480,"y":270,"ref_width":1920,"ref_height":1080}"#,
+                3840,
+                2160,
+                (960, 540, 3840, 2160),
+            ),
+            (
+                r#"{"type":"mouse_move","x":1919,"y":1079,"ref_width":1920,"ref_height":1080}"#,
+                3840,
+                2160,
+                (3838, 2158, 3840, 2160),
+            ),
+            // 1920×1080 reference onto 1280×720
+            (
+                r#"{"type":"mouse_move","x":960,"y":540,"ref_width":1920,"ref_height":1080}"#,
+                1280,
+                720,
+                (640, 360, 1280, 720),
+            ),
+            (
+                r#"{"type":"mouse_move","x":480,"y":270,"ref_width":1920,"ref_height":1080}"#,
+                1280,
+                720,
+                (320, 180, 1280, 720),
+            ),
+            (
+                r#"{"type":"mouse_move","x":1919,"y":1079,"ref_width":1920,"ref_height":1080}"#,
+                1280,
+                720,
+                (1279, 719, 1280, 720),
+            ),
+            // 2560×1440 reference onto 2560×1440 (identity; legacy stream
+            // space would place these at 1707/853/…)
+            (
+                r#"{"type":"mouse_move","x":1280,"y":720,"ref_width":2560,"ref_height":1440}"#,
+                2560,
+                1440,
+                (1280, 720, 2560, 1440),
+            ),
+            (
+                r#"{"type":"mouse_move","x":640,"y":360,"ref_width":2560,"ref_height":1440}"#,
+                2560,
+                1440,
+                (640, 360, 2560, 1440),
+            ),
+            (
+                r#"{"type":"mouse_move","x":2559,"y":1439,"ref_width":2560,"ref_height":1440}"#,
+                2560,
+                1440,
+                (2559, 1439, 2560, 1440),
+            ),
+            // The reviewer's misalignment repro: display-sized 3840×2160
+            // reference against a 1920×1080 stream config. Legacy read the
+            // x=1920 position in stream space (far-right clamp) and dropped
+            // x=2880 as outside the 1920-wide content rect.
+            (
+                r#"{"type":"mouse_move","x":1920,"y":540,"ref_width":3840,"ref_height":2160}"#,
+                3840,
+                2160,
+                (1920, 540, 3840, 2160),
+            ),
+            (
+                r#"{"type":"mouse_move","x":2880,"y":540,"ref_width":3840,"ref_height":2160}"#,
+                3840,
+                2160,
+                (2880, 540, 3840, 2160),
+            ),
+            // Legacy payloads (no reference fields) keep the exact
+            // stream-space interpretation.
+            (
+                r#"{"type":"mouse_move","x":960,"y":540}"#,
+                3840,
+                2160,
+                (1920, 1080, 3840, 2160),
+            ),
+            (
+                r#"{"type":"mouse_move","x":1919,"y":1079}"#,
+                3840,
+                2160,
+                (3838, 2158, 3840, 2160),
+            ),
+        ];
+
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(
+            16,
+            move || events,
+            |events, command| {
+                if let InputCommand::Move(x, y, width, height) = command {
+                    events.send((x, y, width, height)).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+
+        for (payload, display_width, display_height, expected) in vectors {
+            let status =
+                injector.inject_input(payload, 1920, 1080, *display_width, *display_height);
+            assert_eq!(status, InputStatus::Accepted, "payload: {payload}");
+            let injected = observed
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("no native move for payload: {payload}"));
+            assert_eq!(injected, *expected, "payload: {payload}");
+        }
+    }
+
+    /// A legacy position outside the stream's content rectangle is ignored
+    /// (the reviewer's x=2880 against a 1920-wide stream config), while the
+    /// same position in a carried 3840-wide reference lands exactly where the
+    /// client pointed.
+    #[test]
+    fn legacy_positions_outside_the_stream_content_are_ignored() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(
+            4,
+            move || events,
+            |events, command| {
+                if let InputCommand::Move(x, y, width, height) = command {
+                    events.send((x, y, width, height)).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"mouse_move","x":2880,"y":540}"#,
+                1920,
+                1080,
+                3840,
+                2160
+            ),
+            InputStatus::Ignored,
+            "2880 is outside the 1920-wide legacy content rect"
+        );
+        assert!(observed.try_recv().is_err(), "nothing reaches the device");
+    }
+
+    #[test]
+    fn malformed_carried_references_fall_back_to_the_stream_space_interpretation() {
+        let fallbacks = [
+            // Missing half of the pair.
+            r#"{"type":"mouse_move","x":960,"y":540,"ref_width":1920}"#,
+            // Zero and oversized dimensions.
+            r#"{"type":"mouse_move","x":960,"y":540,"ref_width":0,"ref_height":1080}"#,
+            r#"{"type":"mouse_move","x":960,"y":540,"ref_width":1920,"ref_height":999999}"#,
+            // Non-integral dimensions.
+            r#"{"type":"mouse_move","x":960,"y":540,"ref_width":1920.5,"ref_height":1080}"#,
+            // Negative dimensions parse as i64, not u64.
+            r#"{"type":"mouse_move","x":960,"y":540,"ref_width":-1920,"ref_height":1080}"#,
+        ];
+
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(
+            4,
+            move || events,
+            |events, command| {
+                if let InputCommand::Move(x, y, width, height) = command {
+                    events.send((x, y, width, height)).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+
+        for payload in fallbacks {
+            let status = injector.inject_input(payload, 1920, 1080, 3840, 2160);
+            assert_eq!(status, InputStatus::Accepted, "payload: {payload}");
+            let injected = observed
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|_| panic!("no native move for payload: {payload}"));
+            // Every malformed reference degrades to the legacy mapping of
+            // (960, 540) in 1920×1080 stream space onto the 3840×2160 display.
+            assert_eq!(injected, (1920, 1080, 3840, 2160), "payload: {payload}");
+        }
     }
 }
