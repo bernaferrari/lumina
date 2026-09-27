@@ -79,6 +79,13 @@ pub const MSG_SESSION_OPEN: u8 = 48;
 pub const MSG_SESSION_OPEN_ACK: u8 = 49;
 pub const MSG_COMPANION_REQUEST: u8 = 50;
 pub const MSG_COMPANION_RESPONSE: u8 = 51;
+/// Host → viewer: the capture loop probed the desktop, found it unchanged,
+/// and deliberately skipped the encode (static-desktop skip). This is an
+/// explicit media-PRODUCTION statement — the viewer's video-health policy
+/// counts it as "idle but healthy"; it is never a substitute for presented
+/// frames and never derived from connection activity or generic metrics.
+/// No payload.
+pub const MSG_DESKTOP_IDLE: u8 = 52;
 
 /// The only session-intent protocol version currently understood on the wire.
 pub const SESSION_PROTOCOL_VERSION: i32 = 1;
@@ -512,6 +519,15 @@ impl ControlMessage {
     pub fn list_displays() -> Self {
         Self {
             kind: MSG_LIST_DISPLAYS,
+            payload: Vec::new(),
+        }
+    }
+
+    /// The host's idle-but-healthy production statement
+    /// ([`MSG_DESKTOP_IDLE`]); no payload.
+    pub fn desktop_idle_healthy() -> Self {
+        Self {
+            kind: MSG_DESKTOP_IDLE,
             payload: Vec::new(),
         }
     }
@@ -1229,6 +1245,17 @@ mod tests {
         let decoded = ControlMessage::decode(&encoded).expect("decode");
         assert_eq!(decoded.kind, MSG_CLIPBOARD);
         assert_eq!(decoded.clipboard_text().expect("text"), "hello lumina");
+    }
+
+    #[test]
+    fn round_trips_desktop_idle_production_statement() {
+        let encoded = ControlMessage::desktop_idle_healthy().encode();
+        let decoded = ControlMessage::decode(&encoded).expect("decode");
+        assert_eq!(decoded.kind, MSG_DESKTOP_IDLE);
+        assert!(
+            decoded.payload.is_empty(),
+            "the idle statement carries no payload by design"
+        );
     }
 
     #[test]

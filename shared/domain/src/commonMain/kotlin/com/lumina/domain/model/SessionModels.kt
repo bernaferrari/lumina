@@ -147,6 +147,16 @@ data class StreamMetrics(
     val queueCapacity: Int = 0,
     val backpressureMs: Double = 0.0,
     val backpressureEvents: Long = 0,
+    /**
+     * Host-originated production statement (NOT a measurement): true only on
+     * the idle-but-healthy heartbeat the native host sends when its capture
+     * loop deliberately skips encoding an unchanged desktop. Carried on the
+     * metrics channel because the session already drains it, but video health
+     * must read ONLY this flag — generic metrics never prove the picture is
+     * healthy. Defaults false/absent for every measured snapshot and every
+     * engine without the signal (VNC/RDP/WebRTC/Sunshine).
+     */
+    val desktopIdleHealthy: Boolean = false,
     val resolution: Resolution = Resolution.HD_1080P,
 )
 

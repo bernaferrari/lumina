@@ -53,6 +53,7 @@ internal class RustStreamChannels(
                 queueCapacity = rustMetrics.queueCapacity,
                 backpressureMs = rustMetrics.backpressureMs,
                 backpressureEvents = rustMetrics.backpressureEvents,
+                desktopIdleHealthy = rustMetrics.desktopIdleHealthy,
             )
     }
 }

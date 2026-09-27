@@ -322,6 +322,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                             queueCapacity = metrics.queueCapacity.toInt(),
                             backpressureMs = metrics.backpressureMs,
                             backpressureEvents = metrics.backpressureEvents.toLong(),
+                            desktopIdleHealthy = metrics.desktopIdleHealthy,
                         ),
                     )
                 }

@@ -78,7 +78,8 @@ import com.lumina.ui.viewmodel.session.SessionTextSubmission
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
-import com.lumina.ui.viewmodel.session.VIDEO_STALL_WATCH_TICK_MS
+import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
+import com.lumina.ui.viewmodel.session.VideoHealth
 import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
 import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
@@ -87,13 +88,15 @@ import com.lumina.ui.viewmodel.session.failTextSubmission
 import com.lumina.ui.viewmodel.session.literalInputReferenceSize
 import com.lumina.ui.viewmodel.session.literalTextLimitReason
 import com.lumina.ui.viewmodel.session.markTextSentUnacknowledged
+import com.lumina.ui.viewmodel.session.mergedVideoHealth
 import com.lumina.ui.viewmodel.session.recordTextSubmission
 import com.lumina.ui.viewmodel.session.staleDestinationReason
-import com.lumina.ui.viewmodel.session.stallDecision
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
+import com.lumina.ui.viewmodel.session.sunshineVideoHealth
 import com.lumina.ui.viewmodel.session.textSubmissionCapacityReason
 import com.lumina.ui.viewmodel.session.validUndo
+import com.lumina.ui.viewmodel.session.videoHealthDecision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,48 +240,64 @@ class SessionViewModel(
     private var lastFrameViewport: ViewportPreset? = null
 
     /**
-     * Live video-stall side-channel, mirroring [frameFlow]: stall flips are
+     * Live video-health side-channel, mirroring [frameFlow]: health flips are
      * low-frequency but must never queue behind Orbit intents, and the chrome
-     * that renders them must not wait on a [SessionUiState] reduce. True only
-     * while the connection itself is CONNECTED and a wanted video path
-     * (native stream, or an enabled live Sunshine stream) went quiet past
-     * [com.lumina.ui.viewmodel.session.VIDEO_STALL_THRESHOLD_MS] — a
-     * disconnect or error already has honest states of its own, so the only
-     * reason this channel can carry is "frames stopped while connected".
+     * that renders them must not wait on a [SessionUiState] reduce. Carries
+     * the merged state of every wanted video path (native stream, enabled
+     * live Sunshine stream) per
+     * [com.lumina.ui.viewmodel.session.videoHealthDecision]; only
+     * [VideoHealth.Interrupted] renders a card ("Video interrupted" +
+     * Retry). [VideoHealth.Unavailable] defers to the existing honest
+     * connection/video-off/FAILED states, and
+     * [VideoHealth.IdleButHealthy] renders nothing — an unchanged desktop
+     * is normal, not an alarm.
      */
-    private val videoStalledSink = MutableStateFlow(false)
-    val videoStalled: StateFlow<Boolean> = videoStalledSink.asStateFlow()
+    private val videoHealthSink = MutableStateFlow(VideoHealth.Unavailable)
+    val videoHealth: StateFlow<VideoHealth> = videoHealthSink.asStateFlow()
 
-    /** Last decoded-frame arrival, monotonic ms; written from the engine observer threads. */
+    /** Last decoded-frame arrival on the NATIVE path, monotonic ms; written from engine-observer threads. */
     @Volatile
-    private var lastVideoFrameAtMs = 0L
+    private var lastNativeFrameAtMs = 0L
 
     /**
-     * Last metrics-tick arrival, monotonic ms. The metrics heartbeat is the
-     * secondary liveness signal for the native path (see
-     * [com.lumina.ui.viewmodel.session.stallDecision]).
+     * Last host idle-healthy statement, monotonic ms. The ONE metrics-borne
+     * input: the flag rides the metrics callback only because it is an
+     * explicit host production statement ("captured, unchanged, deliberately
+     * skipping"), never a generic activity measurement.
      */
     @Volatile
-    private var lastVideoMetricsAtMs = 0L
+    private var lastCaptureIdleHealthyAtMs = 0L
+
+    /** Native-path start (grace origin), monotonic ms; 0 while no path is armed. */
+    @Volatile
+    private var nativePathStartedAtMs = 0L
+
+    /** Last Sunshine decoded-frames bump, monotonic ms — Sunshine's own signal only. */
+    @Volatile
+    private var lastSunshineFrameAtMs = 0L
+
+    /** Sunshine-path start (grace origin), re-armed on every phase transition. */
+    @Volatile
+    private var sunshinePathStartedAtMs = 0L
 
     /**
-     * Monotonic clock for the stall watcher, one origin for the VM's lifetime.
+     * Monotonic clock for the health watcher, one origin for the VM's lifetime.
      * A var so tests can drive it; production never replaces it.
      */
-    private val videoStallClockOrigin = TimeSource.Monotonic.markNow()
-    internal var videoStallNowMs: () -> Long = { videoStallClockOrigin.elapsedNow().inWholeMilliseconds }
+    private val videoHealthClockOrigin = TimeSource.Monotonic.markNow()
+    internal var videoStallNowMs: () -> Long = { videoHealthClockOrigin.elapsedNow().inWholeMilliseconds }
 
     /**
-     * Clears the frame clock and stall flag. Used wherever a video path
-     * (re)starts ([armNow] = true — a wanted path that never produces a signal
-     * past the threshold is itself an interruption) and wherever the session
-     * tears a path down, so a stale stall never outlives its stream.
+     * Clears the native-path clocks and resets the side-channel. Used
+     * wherever a native video path (re)starts ([armNow] = true — arms the
+     * Starting grace) and wherever the session tears a path down, so a
+     * stale state never outlives its stream.
      */
     private fun resetVideoStallWatch(armNow: Boolean) {
-        val now = if (armNow) videoStallNowMs() else 0L
-        lastVideoFrameAtMs = now
-        lastVideoMetricsAtMs = now
-        videoStalledSink.value = false
+        nativePathStartedAtMs = if (armNow) videoStallNowMs() else 0L
+        lastNativeFrameAtMs = 0L
+        lastCaptureIdleHealthyAtMs = 0L
+        videoHealthSink.value = if (armNow) VideoHealth.Starting else VideoHealth.Unavailable
     }
 
     init {
@@ -367,7 +386,7 @@ class SessionViewModel(
         }
     }
 
-    /** Sunshine phases in which video was wanted and a stream is live or starting: only these can stall. */
+    /** Sunshine phases in which video was wanted and a stream is live or starting: only these are health-relevant. */
     private val sunshineVideoLivePhases =
         setOf(
             SunshineStreamPhase.WAITING_FOR_SURFACE,
@@ -377,41 +396,71 @@ class SessionViewModel(
 
     init {
         scope.launch {
-            // The Sunshine controller's own state is the frame clock for its
-            // platform-decoded stream: a decoded-frames bump is a frame
-            // arrival, and a phase change restarts the clock (a fresh connect
-            // attempt is not a stall, no matter how long the previous one sat).
+            // The Sunshine controller's own state is the ONLY signal source
+            // for the Sunshine path's health: a decoded-frames bump is a
+            // frame arrival, and a phase change restarts that path's grace
+            // clock (a fresh connect attempt is not an interruption, no
+            // matter how long the previous one sat). Nothing from the
+            // session's companion connection — connection state, metrics,
+            // input activity — is ever written here.
             var lastPhase = sunshineStreamController.state.value.phase
             var lastDecoded = -1L
             sunshineStreamController.state.collect { stream ->
-                if (stream.decodedFrames != lastDecoded || stream.phase != lastPhase) {
-                    lastDecoded = stream.decodedFrames
+                if (stream.phase != lastPhase) {
                     lastPhase = stream.phase
-                    lastVideoFrameAtMs = videoStallNowMs()
+                    sunshinePathStartedAtMs = videoStallNowMs()
+                    lastSunshineFrameAtMs = 0L
+                }
+                if (stream.decodedFrames != lastDecoded) {
+                    lastDecoded = stream.decodedFrames
+                    lastSunshineFrameAtMs = videoStallNowMs()
                 }
             }
         }
         scope.launch {
-            // Stall watcher: one state read per tick, no Orbit traffic; only
-            // the boolean flip ever escapes. The plain reads of engine/
+            // Health watcher: one state read per tick, no Orbit traffic;
+            // only a health CHANGE ever escapes. The plain reads of engine/
             // companionSession are fine to glimpse one tick late — the
-            // watcher only arms on them, it never mutates.
+            // watcher only arms on them, it never mutates. NOTE the
+            // isolation: the Sunshine path is evaluated purely from its own
+            // phase/decode clocks; the session connection gates only the
+            // NATIVE path. Companion activity (metrics, input, snapshots)
+            // is not an input to any path.
             while (true) {
-                delay(VIDEO_STALL_WATCH_TICK_MS)
+                delay(VIDEO_HEALTH_WATCH_TICK_MS)
                 val state = container.stateFlow.value
                 val connected = state.connectionStatus == ConnectionStatus.CONNECTED
                 val nativeVideoWanted = connected && !companionSession && engine != null
-                val sunshineVideoWanted = connected &&
+                val sunshineVideoWanted =
                     state.sunshineVideoEnabled &&
-                    sunshineStreamController.state.value.phase in sunshineVideoLivePhases
-                val stalled = stallDecision(
-                    connected = connected,
-                    videoWanted = nativeVideoWanted || sunshineVideoWanted,
-                    lastFrameAtMs = lastVideoFrameAtMs,
-                    lastMetricsAtMs = lastVideoMetricsAtMs,
-                    nowMs = videoStallNowMs(),
-                )
-                if (videoStalledSink.value != stalled) videoStalledSink.value = stalled
+                        sunshineStreamController.state.value.phase in sunshineVideoLivePhases
+                val nowMs = videoStallNowMs()
+                val paths = buildList {
+                    if (nativeVideoWanted) {
+                        add(
+                            videoHealthDecision(
+                                connected = connected,
+                                videoWanted = true,
+                                lastFramePresentedAtMs = lastNativeFrameAtMs,
+                                lastCaptureIdleHealthyAtMs = lastCaptureIdleHealthyAtMs,
+                                videoPathStartedAtMs = nativePathStartedAtMs,
+                                nowMs = nowMs,
+                            ),
+                        )
+                    }
+                    if (sunshineVideoWanted) {
+                        add(
+                            sunshineVideoHealth(
+                                sunshineVideoWanted = true,
+                                lastFramePresentedAtMs = lastSunshineFrameAtMs,
+                                sunshinePathStartedAtMs = sunshinePathStartedAtMs,
+                                nowMs = nowMs,
+                            ),
+                        )
+                    }
+                }
+                val health = mergedVideoHealth(paths)
+                if (videoHealthSink.value != health) videoHealthSink.value = health
             }
         }
     }
@@ -460,23 +509,32 @@ class SessionViewModel(
             scope = scope,
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
-                // Metrics are the stall watcher's secondary liveness heartbeat.
-                lastVideoMetricsAtMs = videoStallNowMs()
-                adaptiveQuality?.updateMetrics(metrics)
-                metricsSink.value = metrics
-                // SessionUiState.metrics still feeds session diagnostics and the
-                // developer metrics panel; mirror it through Orbit only when a
-                // value those consumers render changes, so an unchanged tick
-                // skips the reduce pipeline entirely.
-                val renderKey = metricsRenderKey(metrics)
-                if (renderKey != lastMetricsRenderKey) {
-                    lastMetricsRenderKey = renderKey
-                    intent { reduce { state.copy(metrics = metrics) } }
+                if (metrics.desktopIdleHealthy) {
+                    // The ONE metrics-borne health input: an explicit host
+                    // production statement ("captured, unchanged desktop,
+                    // encode deliberately skipped"), not a measurement. It
+                    // feeds only the idle-healthy clock — never the
+                    // adaptive-quality controller or the metrics surface,
+                    // whose zeroed readings would poison them.
+                    lastCaptureIdleHealthyAtMs = videoStallNowMs()
+                } else {
+                    adaptiveQuality?.updateMetrics(metrics)
+                    metricsSink.value = metrics
+                    // SessionUiState.metrics still feeds session diagnostics
+                    // and the developer metrics panel; mirror it through Orbit
+                    // only when a value those consumers render changes, so an
+                    // unchanged tick skips the reduce pipeline entirely.
+                    val renderKey = metricsRenderKey(metrics)
+                    if (renderKey != lastMetricsRenderKey) {
+                        lastMetricsRenderKey = renderKey
+                        intent { reduce { state.copy(metrics = metrics) } }
+                    }
                 }
             },
             onFrame = { frame, presets, resolved ->
-                // Every decoded frame refreshes the stall clock (primary liveness).
-                lastVideoFrameAtMs = videoStallNowMs()
+                // Every decoded frame refreshes the native path's
+                // presentation clock (primary liveness).
+                lastNativeFrameAtMs = videoStallNowMs()
                 sessionMedia.maybeRecordVideoFrame(frame)
                 // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
                 // and must not contend with input intents. Only RemoteDesktopCanvas observes
@@ -1221,9 +1279,10 @@ class SessionViewModel(
                         )
                     }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    // Arm the stall clock from stream start: a wanted video path
-                    // that never produces a frame or metrics tick past the
-                    // threshold is itself an interruption.
+                    // Arm the health clocks from stream start: a wanted
+                    // video path that produces neither a frame nor an
+                    // idle-healthy statement past the Starting grace is
+                    // itself an interruption.
                     resetVideoStallWatch(armNow = true)
                     if (state.sunshineVideoEnabled && companionSession) sunshineOrchestrator.startStream(autoStart = true)
                     // The semantic deck is useful alongside video as well as in

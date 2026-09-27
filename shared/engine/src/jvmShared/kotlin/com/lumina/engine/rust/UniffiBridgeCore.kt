@@ -58,6 +58,7 @@ internal object UniffiBridgeCore {
                             queueCapacity = metrics.queueCapacity.toInt(),
                             backpressureMs = metrics.backpressureMs,
                             backpressureEvents = metrics.backpressureEvents.toLong(),
+                            desktopIdleHealthy = metrics.desktopIdleHealthy,
                         ),
                     )
                 }
@@ -644,6 +645,7 @@ internal object UniffiBridgeCore {
                             queueCapacity = metrics.queueCapacity.toInt(),
                             backpressureMs = metrics.backpressureMs,
                             backpressureEvents = metrics.backpressureEvents.toLong(),
+                            desktopIdleHealthy = metrics.desktopIdleHealthy,
                         ),
                     )
                 }
@@ -852,6 +854,7 @@ internal class NativeViewerSessionAdapter private constructor(private val native
                             queueCapacity = metrics.queueCapacity.toInt(),
                             backpressureMs = metrics.backpressureMs,
                             backpressureEvents = metrics.backpressureEvents.toLong(),
+                            desktopIdleHealthy = metrics.desktopIdleHealthy,
                         ),
                     )
                 }

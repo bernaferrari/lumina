@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use lumina_core::control::{
     MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_COMPANION_RESPONSE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    MSG_COMPANION_RESPONSE, MSG_DESKTOP_IDLE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
+    MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
@@ -700,6 +700,27 @@ pub(crate) fn start_control_pump_for(
                                     samples,
                                 );
                             }
+                        }
+                    }
+                    MSG_DESKTOP_IDLE => {
+                        // The host's explicit production statement: capture
+                        // succeeded, the desktop was unchanged, and the
+                        // encode was deliberately skipped. Relayed through
+                        // the metrics callback because that is the one
+                        // channel the session already drains for stream
+                        // signals — but it is NOT a measurement: the
+                        // snapshot carries only the idle-healthy flag, and
+                        // the Kotlin health policy must never read any other
+                        // field of it (generic metrics never prove the
+                        // picture healthy).
+                        let callback = ENGINE
+                            .lock()
+                            .with_session(&pump_session, |state| state.metrics_callback.clone())
+                            .flatten();
+                        if let Some(callback) = callback {
+                            callback.on_metrics(
+                                lumina_transport::StreamMetricsSnapshot::desktop_idle_healthy_heartbeat().into(),
+                            );
                         }
                     }
                     MSG_VIEWER_VIDEO => {}
