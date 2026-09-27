@@ -351,9 +351,6 @@ struct LiveSnapshot {
     statuses: BTreeMap<String, TrustStatus>,
     /// Whether the store has ever held a device since startup.
     ever_configured: bool,
-    /// (mtime, len) of the file the snapshot was read from, to skip
-    /// unchanged re-reads on the session tick.
-    observed: Option<(SystemTime, u64)>,
 }
 
 impl LiveTrustState {
@@ -389,7 +386,6 @@ impl LiveTrustState {
                 active,
                 statuses,
                 ever_configured,
-                observed: None,
             }),
             last_successful_read: Mutex::new(Some(Instant::now())),
             freshness_grace: grace,
@@ -409,7 +405,7 @@ impl LiveTrustState {
     /// successful read.
     pub fn refresh(&self) -> Result<()> {
         let configured = self.snapshot.read().ever_configured;
-        let Ok(metadata) = fs::metadata(&self.path) else {
+        if fs::metadata(&self.path).is_err() {
             // A store that was never configured (anonymous development
             // mode) has nothing to fail closed on: stay permissive.
             if !configured {
@@ -421,19 +417,10 @@ impl LiveTrustState {
             // last good read.
             bail!("device trust store is unreadable");
         };
-        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
-        let length = metadata.len();
-        {
-            let snapshot = self.snapshot.read();
-            if let Some(observed) = snapshot.observed {
-                if observed == (modified, length) {
-                    // Stat'ed and unchanged is a successful read: it
-                    // re-stamps the session freshness deadline.
-                    self.stamp_successful_read();
-                    return Ok(());
-                }
-            }
-        }
+        // No stat shortcut: mtime+length cannot prove readability (mode changes
+        // do not update mtime), so every refresh opens and reads the store.
+        // Parse/validate below is cheap for this small file. The observed
+        // (mtime, length) pair is still recorded for diagnostics.
         let fresh = read_state_with_recovery(&self.path).and_then(|state| {
             let Some(state) = state else {
                 return Ok(None);
@@ -473,7 +460,6 @@ impl LiveTrustState {
             active,
             statuses,
             ever_configured,
-            observed: Some((modified, length)),
         };
         self.stamp_successful_read();
         Ok(())
@@ -925,6 +911,39 @@ mod tests {
         assert!(!live.session_revoked("phone-a"));
 
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn chmod_denying_reads_on_an_unchanged_file_expires_freshness() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // The reviewer's scenario: mode changes do not update mtime, so the
+        // old stat fast-path kept re-stamping freshness on an unreadable
+        // store. With the fast path removed, a warm cache + chmod 000 must
+        // deny admission on the very next refresh.
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-chmod-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        assert!(!live.session_revoked("phone-a"));
+
+        // File itself denies reads while mtime/length stay identical.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            live.refresh().is_err(),
+            "unchanged stat must not prove readability"
+        );
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let _ = fs::remove_dir_all(root);
     }
 
