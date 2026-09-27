@@ -179,4 +179,31 @@ class HeldKeyLedgerTest {
             "the identity carrying the next batch is not cleaned up",
         )
     }
+
+    /**
+     * Defect (b) at the storage level: a re-press of the SAME code on
+     * backend B must coexist with A's unresolved release obligation — B
+     * owns the next release; A's entry stays for its own cleanup. Pre-fix
+     * the single code-keyed slot let B's press overwrite A's obligation.
+     */
+    @Test fun aRePressOnAnotherBackendKeepsTheOldBackendsUnresolvedObligationAndOwnsTheNextRelease() {
+        ledger.commit(ledger.plan(engineA, listOf(SunshineInputEvent.Key(0x5B, true)), 1))
+        // The release on A never confirmed delivery.
+        ledger.commit(ledger.plan(engineA, listOf(SunshineInputEvent.Key(0x5B, false)), 2), deliveredEventCount = 0)
+
+        // B presses the SAME code: both facts must coexist.
+        ledger.commit(ledger.plan(engineB, listOf(SunshineInputEvent.Key(0x5B, true)), 3))
+
+        assertEquals(1, ledger.heldForHandoff(engineA).size, "A's unresolved release obligation survives B's press")
+        assertTrue(ledger.heldForHandoff(engineA).single().unresolved)
+        assertEquals(1, ledger.heldForHandoff(engineB).size, "B's press is recorded on its own identity")
+
+        // The physical release pairs with B — the owner — not with A's entry.
+        val release = ledger.plan(engineB, listOf(SunshineInputEvent.Key(0x5B, false)), 4)
+        assertEquals(listOf(0), release.admittedIndices, "the key-up routes to the owning backend")
+        ledger.commit(release)
+        assertTrue(ledger.heldForHandoff(engineB).isEmpty())
+        assertEquals(1, ledger.heldForHandoff(engineA).size, "A's obligation is untouched by B's completed pair")
+        assertEquals(listOf(engineA), ledger.pendingCleanupIdentities(exclude = engineB))
+    }
 }
