@@ -1,4 +1,23 @@
 fn main() {
+    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+    {
+        let libraries = ["libavcodec", "libavutil", "libva", "libva-drm"];
+        let mut build = cc::Build::new();
+        build.file("native/vaapi_bridge.c");
+        for name in libraries {
+            let library = pkg_config::Config::new()
+                .probe(name)
+                .unwrap_or_else(|error| {
+                    panic!("vaapi-encode needs {name} development headers and library: {error}")
+                });
+            for include_dir in library.include_paths {
+                build.include(include_dir);
+            }
+        }
+        build.compile("lumina_vaapi_bridge");
+        println!("cargo:rerun-if-changed=native/vaapi_bridge.c");
+        println!("cargo:rerun-if-changed=native/vaapi_bridge.h");
+    }
     #[cfg(feature = "vpx")]
     {
         let mut build = cc::Build::new();

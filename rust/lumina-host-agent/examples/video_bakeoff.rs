@@ -24,6 +24,9 @@ struct Args {
     credential_file: PathBuf,
     #[arg(long, default_value_t = 30)]
     seconds: u64,
+    /// Codec configured on the temporary native host.
+    #[arg(long, default_value = "av1")]
+    codec: String,
 }
 
 fn percentile(values: &mut [f64], quantile: f64) -> f64 {
@@ -40,6 +43,12 @@ async fn main() -> anyhow::Result<()> {
         .install_default()
         .ok();
     let args = Args::parse();
+    let codec = match args.codec.as_str() {
+        "av1" => lumina_core::capabilities::VideoCodec::Av1,
+        "h264" => lumina_core::capabilities::VideoCodec::H264,
+        "hevc" => lumina_core::capabilities::VideoCodec::H265,
+        _ => anyhow::bail!("codec must be av1, h264, or hevc"),
+    };
     anyhow::ensure!(
         (1..=300).contains(&args.seconds),
         "seconds must be between 1 and 300"
@@ -77,8 +86,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
-    let mut decoder =
-        lumina_decode::VideoDecoder::try_new(lumina_core::capabilities::VideoCodec::Av1)?;
+    let mut decoder = lumina_decode::VideoDecoder::try_new(codec)?;
     let mut packets = 0u64;
     let mut decoded = 0u64;
     let mut bytes = 0u64;
@@ -134,7 +142,7 @@ async fn main() -> anyhow::Result<()> {
     let p50 = percentile(&mut intervals_ms, 0.50);
     let p95 = percentile(&mut intervals_ms, 0.95);
     println!(
-        "native decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} silent_5s_intervals={silent_intervals}",
+        "native codec={codec:?} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} silent_5s_intervals={silent_intervals}",
         decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
         first_decoded_ms.unwrap_or_default(), p50, p95,
         (bytes as f64 * 8.0) / elapsed / 1_000_000.0, connection.rtt_ms(),
