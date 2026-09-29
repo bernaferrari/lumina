@@ -18,6 +18,7 @@
 
 use std::net::SocketAddr;
 
+use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::ControlMessage;
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
@@ -381,4 +382,71 @@ async fn authenticated_control_only_session_negotiates_without_video() {
             .expect("host timeout")
             .expect("host panic")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_video_session_reports_the_hosts_actual_codec() {
+    install_ring_provider();
+    for codec in [VideoCodec::H264, VideoCodec::H265] {
+        let server = QuicServer::new(loopback_config()).expect("server bind");
+        let server_addr = server.local_addr().expect("local addr");
+        let trusted_cert = server.identity().cert();
+        let host = tokio::spawn(async move {
+            let conn = server.accept().await.expect("accept connection");
+            let mut control = conn.accept_control_stream().await.expect("accept control");
+            server_handshake(&mut control, CREDENTIAL)
+                .await
+                .expect("host handshake");
+            let video = session_intent::server_with_media_codec(&mut control, true, codec)
+                .await
+                .expect("video intent");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            video
+        });
+        let client =
+            QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
+        let conn = client.connect(server_addr).await.expect("connect");
+        let mut control = conn.open_control_stream().await.expect("open control");
+        client_handshake(&mut control, CREDENTIAL)
+            .await
+            .expect("client handshake");
+        assert_eq!(
+            session_intent::client_with_host_codec(&mut control)
+                .await
+                .unwrap(),
+            codec
+        );
+        assert!(host.await.expect("host task"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn video_client_rejects_hosts_without_a_codec_report() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).expect("server bind");
+    let server_addr = server.local_addr().expect("local addr");
+    let trusted_cert = server.identity().cert();
+    let host = tokio::spawn(async move {
+        let conn = server.accept().await.expect("accept connection");
+        let mut control = conn.accept_control_stream().await.expect("accept control");
+        server_handshake(&mut control, CREDENTIAL)
+            .await
+            .expect("host handshake");
+        let video = session_intent::server_with_media_policy(&mut control, true)
+            .await
+            .expect("legacy video intent");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        video
+    });
+    let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
+    let conn = client.connect(server_addr).await.expect("connect");
+    let mut control = conn.open_control_stream().await.expect("open control");
+    client_handshake(&mut control, CREDENTIAL)
+        .await
+        .expect("client handshake");
+    assert!(matches!(
+        session_intent::client_with_host_codec(&mut control).await,
+        Err(LuminaError::NegotiationFailed(_))
+    ));
+    assert!(host.await.expect("host task"));
 }

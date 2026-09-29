@@ -23,6 +23,12 @@ class RustBridgeErrorMappingTest {
             RustBridgeErrorMapping.classify(FfiException("handshake rejected by host", code = "AuthFailed")),
         )
         assertEquals(ConnectionFailureKind.Timeout, RustBridgeErrorMapping.classify(FfiException("operation aborted", code = "Timeout")))
+        assertEquals(
+            ConnectionFailureKind.Negotiation("host selected H264, but this viewer cannot decode it"),
+            RustBridgeErrorMapping.classify(
+                FfiException("host selected H264, but this viewer cannot decode it", code = "NegotiationFailed"),
+            ),
+        )
         // Codes without classification semantics (Rust's coarse ConnectionFailed
         // bucket, iOS NSError domains) fall back to the message keywords.
         assertEquals(

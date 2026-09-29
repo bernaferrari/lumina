@@ -75,6 +75,14 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun connect() {
         UniffiBridgeCore.connect()
+        synchronized(decoderLock) {
+            val selected = UniffiBridgeCore.negotiatedVideoCodec()
+            if (selected != null) {
+                decoder?.release()
+                decoder = null
+                videoCodec = VideoCodec.valueOf(selected)
+            }
+        }
     }
 
     actual fun disconnect() {

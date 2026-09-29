@@ -1393,6 +1393,7 @@ async fn main() -> anyhow::Result<()> {
         // both are deliberate product decisions, not mechanical ones. New
         // sessions re-evaluate this flag at their own admission.
         let video_available = !args.companion_only && sharing_state.video_offered();
+        let configured_video_codec = VideoCodec::from(args.codec);
         direct_sessions.spawn(async move {
         let _slot = slot;
         let session_id = next_session_id();
@@ -1434,6 +1435,7 @@ async fn main() -> anyhow::Result<()> {
                 allow_tunnels,
                 host_permissions,
                 video_available && host_permissions.view,
+                configured_video_codec,
                 desktop_idle_signal,
             )
             .await
@@ -1550,6 +1552,7 @@ async fn stream_to_client(
     allow_tunnels: bool,
     fallback_permissions: control::HostPermissions,
     video_available: bool,
+    configured_video_codec: VideoCodec,
     desktop_idle_signal: Arc<AtomicU64>,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
@@ -1638,9 +1641,10 @@ async fn stream_to_client(
         session_id.clone(),
         connection.clone(),
     );
-    let video_enabled = lumina_transport::session_intent::server_with_media_policy(
+    let video_enabled = lumina_transport::session_intent::server_with_media_codec(
         &mut control_stream,
         video_available && permissions.view,
+        configured_video_codec,
     )
     .await?;
     let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);

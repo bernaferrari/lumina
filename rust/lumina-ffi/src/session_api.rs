@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use lumina_core::capabilities::{CapabilitySet, TransportKind};
+use lumina_core::capabilities::{CapabilitySet, TransportKind, VideoCodec};
 use lumina_core::control::{
     AudioFramePayload, CollabCursorPayload, ControlMessage, StreamConfigPayload,
     ViewerVideoPayload, MSG_DISPLAY_LIST,
@@ -49,6 +49,24 @@ fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson
         companion_mode: false,
     });
     (caps, json)
+}
+
+/// The authenticated host's active encoder codec, available after a QUIC
+/// connection completes. Mobile decoders must use this instead of the
+/// provisional codec supplied at initialize().
+#[uniffi::export]
+pub fn negotiated_video_codec() -> Option<String> {
+    let state = ENGINE.lock();
+    state.connected.then(|| {
+        match state.negotiated_caps.video_codec {
+            VideoCodec::Av1 => "AV1",
+            VideoCodec::Vp9 => "VP9",
+            VideoCodec::Vp8 => "VP8",
+            VideoCodec::H265 => "H265",
+            VideoCodec::H264 => "H264",
+        }
+        .to_owned()
+    })
 }
 
 fn configure_session(
@@ -863,13 +881,27 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         .lock()
         .with_session(&session, |session| session.companion_mode)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    runtime
-        .block_on(connection_step(
+    let selected_video_codec = if companion_mode {
+        runtime.block_on(connection_step(
             deadline,
             &mut cancelled,
-            lumina_transport::session_intent::client(&mut control_stream, !companion_mode),
-        ))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+            lumina_transport::session_intent::client(&mut control_stream, false),
+        ))?;
+        None
+    } else {
+        let codec = runtime.block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            lumina_transport::session_intent::client_with_host_codec(&mut control_stream),
+        ))?;
+        #[cfg(feature = "software-decode")]
+        lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
+            LuminaFfiError::NegotiationFailed(format!(
+                "host selected {codec:?}, but this viewer cannot decode it: {error}"
+            ))
+        })?;
+        Some(codec)
+    };
     let video_stream = if companion_mode {
         None
     } else {
@@ -949,6 +981,9 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                     .install_transport(&session_lease, NativeTransportKind::Quic)
                     .ok_or(LuminaFfiError::ConnectionFailed)?;
                 session.displays = displays;
+                if let Some(codec) = selected_video_codec {
+                    session.negotiated_caps.video_codec = codec;
+                }
                 session.latency_ms = latency_ms;
                 session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
                 session.connected = true;

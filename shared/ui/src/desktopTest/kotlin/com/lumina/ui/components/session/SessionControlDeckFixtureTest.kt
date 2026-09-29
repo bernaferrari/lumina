@@ -14,6 +14,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import kotlin.test.Test
@@ -41,6 +42,47 @@ class SessionControlDeckFixtureTest {
     )
 
     private val sunshineOnlySnapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true)
+
+    @Test fun sunshineOnlyRetryStartsTheStreamAfterAnUnreachableProbe() {
+        var streamStarts = 0
+        var probes = 0
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true,
+                    snapshot = sunshineOnlySnapshot,
+                    loading = false,
+                    errorMessage = null,
+                    watchOnly = false,
+                    onRefresh = {},
+                    onDismiss = {},
+                    onDisconnect = {},
+                    onInvokeAction = {},
+                    fullScreen = true,
+                    videoOnly = true,
+                    sunshineVideoEnabled = true,
+                    sunshineState = SunshineStreamState(),
+                    sunshineIdentityAvailable = false,
+                    sunshineError = "Sunshine request timed out",
+                    onProbeSunshine = { probes++ },
+                    onStartSunshine = { streamStarts++ },
+                )
+            }
+        }
+        try {
+            scene.draw()
+            val initialProbes = probes
+            assertTrue(initialProbes == 1, "Sunshine-only startup probes once to surface reachability errors")
+            scene.nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry connection" } == true &&
+                    node.config.getOrNull(SemanticsActions.OnClick) != null
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            assertTrue(streamStarts == 1, "Retry must attempt the Sunshine stream, including its live probe")
+            assertTrue(probes == initialProbes, "Retry must not stop after a probe without starting video")
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test fun sunshineOnlyShowsNoWorkspaceChipAndNoBell() {
         val scene = ImageComposeScene(390, 844, Density(1f)) {

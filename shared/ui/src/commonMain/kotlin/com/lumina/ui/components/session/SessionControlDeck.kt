@@ -118,12 +118,19 @@ internal fun SessionControlDeck(
     onNotificationContentChange: (Boolean) -> Unit = {},
 ) {
     if (!visible) return
-    LaunchedEffect(Unit) {
-        onRefresh()
-        if (fullScreen) onProbeSunshine()
-        while (true) {
-            delay(2_000)
+    LaunchedEffect(videoOnly, fullScreen) {
+        // A Sunshine-only session has no companion engine to poll. Probe once
+        // so an unavailable host gets a bounded error instead of an endless
+        // "Connecting video" spinner while stream startup is pending.
+        if (videoOnly) {
+            if (sunshineVideoEnabled) onProbeSunshine()
+        } else {
             onRefresh()
+            if (fullScreen) onProbeSunshine()
+            while (true) {
+                delay(2_000)
+                onRefresh()
+            }
         }
     }
     var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
@@ -709,7 +716,9 @@ internal fun SessionControlDeck(
                                                 error = sunshineError,
                                                 videoSurface = videoSurface,
                                                 onEnableVideo = { onSunshineVideoEnabledChange(true) },
-                                                onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
+                                                onRetry = {
+                                                    if (videoOnly || sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine()
+                                                },
                                                 videoStalled = videoStalled,
                                                 // The stall card's recovery is path-honest: a
                                                 // companion/Sunshine session restarts only its
@@ -717,7 +726,9 @@ internal fun SessionControlDeck(
                                                 // restart than a full reconnect, and the card
                                                 // labels it as one.
                                                 onRetryVideo = if (fullScreen || videoOnly) {
-                                                    { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() }
+                                                    {
+                                                        if (videoOnly || sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine()
+                                                    }
                                                 } else {
                                                     onReconnect
                                                 },

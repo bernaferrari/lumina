@@ -1,11 +1,12 @@
 //! Explicit media intent after authentication; no timeout-based protocol fallback.
 use crate::quic::ControlStream;
+use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
-    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_VIDEO,
-    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
-    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
-    SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_CONTROL_ONLY,
+    SESSION_FEATURE_VIDEO, SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES,
+    SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
+    SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -124,6 +125,36 @@ pub async fn client_with_payload(
     stream: &mut ControlStream,
     payload: SessionOpenPayload,
 ) -> Result<()> {
+    client_with_payload_ack(stream, payload).await.map(|_| ())
+}
+
+/// Ask an authenticated host which codec its active encoder will actually send.
+/// A host that cannot report this must be updated before a native video session
+/// can safely select a decoder.
+pub async fn client_with_host_codec(stream: &mut ControlStream) -> Result<VideoCodec> {
+    let mut payload = SessionOpenPayload::versioned(true);
+    payload
+        .features
+        .push(SESSION_FEATURE_CODEC_REPORT.to_owned());
+    let ack = client_with_payload_ack(stream, payload).await?;
+    if !ack
+        .features
+        .iter()
+        .any(|feature| feature == SESSION_FEATURE_CODEC_REPORT)
+    {
+        return Err(LuminaError::NegotiationFailed(
+            "host does not report its video codec; update the host".into(),
+        ));
+    }
+    ack.video_codec.ok_or_else(|| {
+        LuminaError::NegotiationFailed("host omitted its selected video codec".into())
+    })
+}
+
+async fn client_with_payload_ack(
+    stream: &mut ControlStream,
+    payload: SessionOpenPayload,
+) -> Result<SessionOpenAckPayload> {
     if !stream.crypto_enabled() {
         return Err(LuminaError::Auth(
             "session intent requires authentication".into(),
@@ -161,7 +192,7 @@ pub async fn client_with_payload(
             "host acknowledged a different media mode".into(),
         ));
     }
-    Ok(())
+    Ok(ack)
 }
 
 pub async fn server(stream: &mut ControlStream) -> Result<bool> {
@@ -171,6 +202,24 @@ pub async fn server(stream: &mut ControlStream) -> Result<bool> {
 pub async fn server_with_media_policy(
     stream: &mut ControlStream,
     video_available: bool,
+) -> Result<bool> {
+    server_with_codec_policy(stream, video_available, None).await
+}
+
+/// Report the encoder selected by the host, but only to viewers that opt into
+/// the extension. Legacy viewers keep the exact ACK shape they understand.
+pub async fn server_with_media_codec(
+    stream: &mut ControlStream,
+    video_available: bool,
+    codec: VideoCodec,
+) -> Result<bool> {
+    server_with_codec_policy(stream, video_available, Some(codec)).await
+}
+
+async fn server_with_codec_policy(
+    stream: &mut ControlStream,
+    video_available: bool,
+    codec: Option<VideoCodec>,
 ) -> Result<bool> {
     if !stream.crypto_enabled() {
         return Err(LuminaError::Auth(
@@ -204,7 +253,19 @@ pub async fn server_with_media_policy(
             "this companion host delegates screen sharing to Sunshine".into(),
         ));
     }
-    let ack = SessionOpenAckPayload::accepted_for(&requested.payload, requested.video);
+    let mut ack = SessionOpenAckPayload::accepted_for(&requested.payload, requested.video);
+    if requested.video
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|feature| feature == SESSION_FEATURE_CODEC_REPORT)
+    {
+        if let Some(codec) = codec {
+            ack.video_codec = Some(codec);
+            ack.features.push(SESSION_FEATURE_CODEC_REPORT.to_owned());
+        }
+    }
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,

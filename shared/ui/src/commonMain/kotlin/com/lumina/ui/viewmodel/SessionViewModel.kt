@@ -2645,6 +2645,7 @@ class SessionViewModel(
         companionSession = true
         val name = knownName ?: sunshineOrchestrator.probeHost(address).getOrNull()?.name?.takeIf { it.isNotBlank() } ?: address
         val sunshineHostIdValue = sunshineHostId(address)
+        val savedSunshineIdentity = credentialVault.sunshineIdentity(sunshineHostIdValue) != null
         val contentConsent = configRepository.getConfig().viewer.notificationContentHosts.contains(sunshineHostIdValue)
         reduce {
             state.copy(
@@ -2653,6 +2654,7 @@ class SessionViewModel(
                 companionMode = true,
                 companionDeckVisible = true,
                 sunshineOnly = true,
+                sunshineIdentityAvailable = savedSunshineIdentity,
                 companionLoading = false,
                 companionSnapshot = com.lumina.engine.protocol.DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true),
                 resolvedEndpoint = address,
@@ -2890,6 +2892,8 @@ internal fun classifyConnectionError(error: Throwable): String = when (RustBridg
     ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
     ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
     ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
+    is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
+        ?.takeIf(String::isNotBlank) ?: "Video settings are incompatible. Update the host and try again."
     // Unsupported certificates, unreachable routes and generic transport blips
     // have no dedicated copy — they read as a plain "couldn't connect".
     ConnectionFailureKind.Unsupported,

@@ -175,6 +175,7 @@ class SessionLiteralDispatchTest {
 
     private class Harness(
         val vm: SessionViewModel,
+        val vault: CredentialVault,
         val engine: RecordingInputEngine,
         val effects: ConcurrentLinkedQueue<SessionSideEffect>,
         private val collectors: CoroutineScope,
@@ -294,7 +295,7 @@ class SessionLiteralDispatchTest {
         val effects = ConcurrentLinkedQueue<SessionSideEffect>()
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
-        return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
+        return Harness(vm, vault, engine, effects, collectors, vmScope, testScheduler)
     }
 
     private suspend fun Harness.connectAndAwait() {
@@ -397,6 +398,20 @@ class SessionLiteralDispatchTest {
 
             assertNull(harness.vm.container.stateFlow.value.literalInputInterruption)
             assertEquals(0, harness.engine.sendAttempts.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun sunshineOnlyConnectionRecognizesSavedPairingBeforeItsFirstProbe() = runTest {
+        val harness = newHarness()
+        try {
+            val hostId = "sunshine://omarchy.test"
+            harness.vault.saveSunshineIdentity(hostId, "omarchy", "saved-identity")
+            harness.vm.connect(hostId, ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId))
+
+            val state = harness.awaitFinalState { it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertTrue(state.sunshineIdentityAvailable, "A saved paired host must not briefly claim pairing is required")
         } finally {
             harness.close()
         }

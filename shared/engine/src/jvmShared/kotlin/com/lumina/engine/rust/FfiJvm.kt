@@ -6,6 +6,7 @@ internal fun ffiErrorMessage(error: LuminaFfiException): String = when (error) {
     is LuminaFfiException.NotInitialized -> "Engine not initialized"
     is LuminaFfiException.AlreadyConnected -> "Already connected"
     is LuminaFfiException.ConnectionFailed -> "Connection failed"
+    is LuminaFfiException.NegotiationFailed -> error.v1
     is LuminaFfiException.Transport -> "Transport error"
     is LuminaFfiException.FileTransfer -> "File transfer failed"
     is LuminaFfiException.AuthFailed -> "Authentication failed"

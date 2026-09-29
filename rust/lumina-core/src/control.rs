@@ -4,6 +4,7 @@ use serde::de::{
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use crate::capabilities::VideoCodec;
 use crate::error::{LuminaError, Result};
 
 pub const CONTROL_MAGIC: [u8; 4] = *b"LMNC";
@@ -97,6 +98,8 @@ pub const SESSION_INTENT_MAX_FEATURES: usize = 8;
 pub const SESSION_INTENT_MAX_FEATURE_NAME_LENGTH: usize = 32;
 pub const SESSION_FEATURE_CONTROL_ONLY: &str = "control_only";
 pub const SESSION_FEATURE_VIDEO: &str = "video";
+/// A viewer may request the host's selected encoder in the authenticated ACK.
+pub const SESSION_FEATURE_CODEC_REPORT: &str = "codec_report";
 pub const SESSION_UNSUPPORTED_VERSION_CODE: &str = "unsupported_version";
 pub const SESSION_UNSUPPORTED_VERSION_MESSAGE: &str =
     "Update the host and viewer to a compatible protocol version.";
@@ -157,6 +160,9 @@ pub struct SessionOpenAckPayload {
     pub features: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<bool>,
+    /// Only sent when the viewer requested codec_report. Legacy ACKs stay byte-compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<VideoCodec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<SessionOpenErrorPayload>,
 }
@@ -173,6 +179,7 @@ impl SessionOpenAckPayload {
                 protocol_version: None,
                 features: Vec::new(),
                 video: Some(video),
+                video_codec: None,
                 error: None,
             };
         }
@@ -184,6 +191,7 @@ impl SessionOpenAckPayload {
                 SESSION_FEATURE_CONTROL_ONLY.to_owned()
             }],
             video: Some(video),
+            video_codec: None,
             error: None,
         }
     }
@@ -194,6 +202,7 @@ impl SessionOpenAckPayload {
             protocol_version: None,
             features: Vec::new(),
             video: None,
+            video_codec: None,
             error: Some(SessionOpenErrorPayload {
                 code: SESSION_UNSUPPORTED_VERSION_CODE.to_owned(),
                 message: SESSION_UNSUPPORTED_VERSION_MESSAGE.to_owned(),
@@ -1262,6 +1271,9 @@ mod tests {
     fn session_intent_preserves_legacy_wire_shape() {
         let payload = SessionOpenPayload::legacy(true);
         assert_eq!(serde_json::to_vec(&payload).unwrap(), br#"{"video":true}"#);
+
+        let ack = SessionOpenAckPayload::accepted_for(&payload, true);
+        assert_eq!(serde_json::to_vec(&ack).unwrap(), br#"{"video":true}"#);
 
         let decoded: SessionOpenPayload = serde_json::from_slice(br#"{"video":false}"#).unwrap();
         assert_eq!(decoded, SessionOpenPayload::legacy(false));

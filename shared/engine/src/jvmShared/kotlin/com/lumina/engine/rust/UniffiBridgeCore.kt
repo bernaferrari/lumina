@@ -32,6 +32,8 @@ internal object UniffiBridgeCore {
 
     fun connect() = ffiJvmCall { uniffi.lumina_ffi.connect() }
 
+    fun negotiatedVideoCodec(): String? = uniffi.lumina_ffi.negotiatedVideoCodec()
+
     fun disconnect() = ffiJvmCall { uniffi.lumina_ffi.disconnect() }
 
     fun companionRequest(actionJson: String): String = uniffi.lumina_ffi.companionRequest(actionJson)
@@ -760,7 +762,7 @@ internal class NativeViewerSessionAdapter private constructor(private val native
             NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
     }
 
-    fun connect() = native.connect()
+    fun connect() = ffiJvmCall { native.connect() }
 
     fun disconnect() = native.disconnect()
 

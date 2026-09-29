@@ -3,7 +3,9 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.domain.model.AppSettings
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.engine.rust.FfiException
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.ui.viewmodel.classifyConnectionError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -57,6 +59,12 @@ class SessionLifecyclePolicyTest {
         assertEquals("Connection timed out", RustBridgeErrorMapping.humanizeFfiFailure("timeout waiting"))
         assertEquals("Rust engine error", RustBridgeErrorMapping.humanizeFfiFailure(null))
         assertEquals("Connection refused", RustBridgeErrorMapping.humanizeFfiFailure("connection refused"))
+    }
+
+    @Test
+    fun nativeCodecMismatchShowsTheHostUpgradeAction() {
+        val detail = "host does not report its video codec; update the host"
+        assertEquals(detail, classifyConnectionError(FfiException(detail, code = "NegotiationFailed")))
     }
 
     @Test

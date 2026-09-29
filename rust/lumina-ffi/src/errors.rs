@@ -3,6 +3,8 @@ pub enum LuminaFfiError {
     NotInitialized,
     AlreadyConnected,
     ConnectionFailed,
+    /// The host's active encoder could not be matched to a viewer decoder.
+    NegotiationFailed(String),
     Transport,
     FileTransfer,
     /// E2EE handshake failed: the peer could not be authenticated (wrong
@@ -26,6 +28,7 @@ impl std::fmt::Display for LuminaFfiError {
             Self::NotInitialized => write!(f, "engine not initialized"),
             Self::AlreadyConnected => write!(f, "already connected"),
             Self::ConnectionFailed => write!(f, "connection failed"),
+            Self::NegotiationFailed(msg) => write!(f, "video negotiation failed: {msg}"),
             Self::Transport => write!(f, "transport error"),
             Self::FileTransfer => write!(f, "file transfer failed"),
             Self::AuthFailed => write!(f, "authentication failed"),
@@ -40,6 +43,9 @@ impl From<lumina_core::error::LuminaError> for LuminaFfiError {
     fn from(error: lumina_core::error::LuminaError) -> Self {
         match error {
             lumina_core::error::LuminaError::Auth(_) => LuminaFfiError::AuthFailed,
+            lumina_core::error::LuminaError::NegotiationFailed(message) => {
+                LuminaFfiError::NegotiationFailed(message)
+            }
             lumina_core::error::LuminaError::SessionNotFound(_) => LuminaFfiError::NotInitialized,
             _ => LuminaFfiError::ConnectionFailed,
         }

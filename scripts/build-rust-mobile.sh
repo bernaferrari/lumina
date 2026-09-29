@@ -101,8 +101,10 @@ for abi in arm64-v8a x86_64; do
   export PKG_CONFIG_ALLOW_CROSS=1
   cargo ndk -t "$abi" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
 
-  android_readelf="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-readelf' -type f -print -quit)"
-  android_strip="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' -type f -print -quit)"
+  # Current Android NDK releases ship these tools as symlinks. Follow them
+  # when locating the binary so a successful ABI build is not rejected here.
+  android_readelf="$(find -L "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-readelf' -type f -print -quit)"
+  android_strip="$(find -L "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' -type f -print -quit)"
   if [[ -z "$android_readelf" ]]; then
     echo "error: llvm-readelf not found under $ANDROID_NDK_HOME" >&2
     exit 1

@@ -17,6 +17,9 @@ sealed interface ConnectionFailureKind {
     /** Host identity or capability the client refuses to accept (untrusted certificate). */
     data object Unsupported : ConnectionFailureKind
 
+    /** Host and viewer disagree on the active video codec. */
+    data class Negotiation(val message: String) : ConnectionFailureKind
+
     /** Connection or bounded wait deadline elapsed. */
     data object Timeout : ConnectionFailureKind
 
@@ -51,6 +54,7 @@ object RustBridgeErrorMapping {
     /** Typed codes that always classify without looking at the message. */
     private const val CODE_AUTH_FAILED = "AuthFailed"
     private const val CODE_TIMEOUT = "Timeout"
+    private const val CODE_NEGOTIATION_FAILED = "NegotiationFailed"
 
     fun classify(error: Throwable): ConnectionFailureKind = classify(error.message, (error as? FfiException)?.code)
 
@@ -58,6 +62,7 @@ object RustBridgeErrorMapping {
         when (code) {
             CODE_AUTH_FAILED -> return ConnectionFailureKind.Auth
             CODE_TIMEOUT -> return ConnectionFailureKind.Timeout
+            CODE_NEGOTIATION_FAILED -> return ConnectionFailureKind.Negotiation(message?.trim().orEmpty())
         }
         val m = message?.lowercase().orEmpty()
         return when {
@@ -91,6 +96,7 @@ object RustBridgeErrorMapping {
         if (m.isEmpty()) return fallback
         return when (classify(message)) {
             ConnectionFailureKind.Unsupported -> "Host certificate is not trusted"
+            is ConnectionFailureKind.Negotiation -> m
             ConnectionFailureKind.Timeout -> "Connection timed out"
             ConnectionFailureKind.Refused -> "Connection refused"
             ConnectionFailureKind.Unreachable -> "Host unreachable"

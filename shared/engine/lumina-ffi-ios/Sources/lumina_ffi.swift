@@ -1257,6 +1257,11 @@ public func FfiConverterTypeNativeViewerSession_lower(_ value: NativeViewerSessi
 
 public protocol SunshineConnectionProtocol: AnyObject, Sendable {
 
+    /**
+     * Read a bounded screenshot cache without forcing readback on every frame.
+     */
+    func captureScreenshotFrame()  -> LuminaVideoFrame?
+
     func mediaQueueStats() throws  -> SunshineMediaQueueStats
 
     /**
@@ -1295,6 +1300,12 @@ public protocol SunshineConnectionProtocol: AnyObject, Sendable {
     func sendScroll(dx: Float, dy: Float) throws
 
     func sendText(text: String) throws
+
+    /**
+     * Set or clear the UI-owned desktop view. The caller must clear it and
+     * wait for this call to return before destroying that view.
+     */
+    func setPresentationView(view: UInt64) throws
 
     func stop()
 
@@ -1377,6 +1388,18 @@ public static func `open`(host: String, identityJson: String, codec: String, wid
 }
 
 
+
+    /**
+     * Read a bounded screenshot cache without forcing readback on every frame.
+     */
+open func captureScreenshotFrame() -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_sunshineconnection_capture_screenshot_frame(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
 
 open func mediaQueueStats()throws  -> SunshineMediaQueueStats  {
     return try  FfiConverterTypeSunshineMediaQueueStats_lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
@@ -1501,6 +1524,19 @@ open func sendText(text: String)throws   {try rustCallWithError(FfiConverterType
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_text(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(text),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Set or clear the UI-owned desktop view. The caller must clear it and
+     * wait for this call to return before destroying that view.
+     */
+open func setPresentationView(view: UInt64)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_sunshineconnection_set_presentation_view(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(view),uniffiCallStatus
     )
 }
 }
@@ -2534,10 +2570,19 @@ public struct LuminaStreamMetrics: Equatable, Hashable {
     public var queueCapacity: UInt32
     public var backpressureMs: Double
     public var backpressureEvents: UInt64
+    /**
+     * True only on the relayed host idle-but-healthy production statement;
+     * every measured snapshot carries false (additive optional signal).
+     */
+    public var desktopIdleHealthy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(latencyMs: Double, fps: Double, bitrateKbps: Double, packetLoss: Double, jitterMs: Double, deliveredFrames: UInt64, deliveredFps: Double, decodedFrames: UInt64, decodedFps: Double, presentedFrames: UInt64, presentedFps: Double, frameAgeMs: Double, queueDepth: UInt32, queueCapacity: UInt32, backpressureMs: Double, backpressureEvents: UInt64) {
+    public init(latencyMs: Double, fps: Double, bitrateKbps: Double, packetLoss: Double, jitterMs: Double, deliveredFrames: UInt64, deliveredFps: Double, decodedFrames: UInt64, decodedFps: Double, presentedFrames: UInt64, presentedFps: Double, frameAgeMs: Double, queueDepth: UInt32, queueCapacity: UInt32, backpressureMs: Double, backpressureEvents: UInt64,
+        /**
+         * True only on the relayed host idle-but-healthy production statement;
+         * every measured snapshot carries false (additive optional signal).
+         */desktopIdleHealthy: Bool) {
         self.latencyMs = latencyMs
         self.fps = fps
         self.bitrateKbps = bitrateKbps
@@ -2554,6 +2599,7 @@ public struct LuminaStreamMetrics: Equatable, Hashable {
         self.queueCapacity = queueCapacity
         self.backpressureMs = backpressureMs
         self.backpressureEvents = backpressureEvents
+        self.desktopIdleHealthy = desktopIdleHealthy
     }
 
 
@@ -2587,7 +2633,8 @@ public struct FfiConverterTypeLuminaStreamMetrics: FfiConverterRustBuffer {
                 queueDepth: FfiConverterUInt32.read(from: &buf),
                 queueCapacity: FfiConverterUInt32.read(from: &buf),
                 backpressureMs: FfiConverterDouble.read(from: &buf),
-                backpressureEvents: FfiConverterUInt64.read(from: &buf)
+                backpressureEvents: FfiConverterUInt64.read(from: &buf),
+                desktopIdleHealthy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2608,6 +2655,7 @@ public struct FfiConverterTypeLuminaStreamMetrics: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.queueCapacity, into: &buf)
         FfiConverterDouble.write(value.backpressureMs, into: &buf)
         FfiConverterUInt64.write(value.backpressureEvents, into: &buf)
+        FfiConverterBool.write(value.desktopIdleHealthy, into: &buf)
     }
 }
 
@@ -3342,6 +3390,11 @@ enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError
     case NotInitialized
     case AlreadyConnected
     case ConnectionFailed
+    /**
+     * The host's active encoder could not be matched to a viewer decoder.
+     */
+    case NegotiationFailed(String
+    )
     case Transport
     case FileTransfer
     /**
@@ -3399,14 +3452,17 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         case 1: return .NotInitialized
         case 2: return .AlreadyConnected
         case 3: return .ConnectionFailed
-        case 4: return .Transport
-        case 5: return .FileTransfer
-        case 6: return .AuthFailed
-        case 7: return .Crypto
-        case 8: return .InvalidInput(
+        case 4: return .NegotiationFailed(
             try FfiConverterString.read(from: &buf)
             )
-        case 9: return .Timeout(
+        case 5: return .Transport
+        case 6: return .FileTransfer
+        case 7: return .AuthFailed
+        case 8: return .Crypto
+        case 9: return .InvalidInput(
+            try FfiConverterString.read(from: &buf)
+            )
+        case 10: return .Timeout(
             try FfiConverterString.read(from: &buf)
             )
 
@@ -3433,29 +3489,34 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
 
 
-        case .Transport:
+        case let .NegotiationFailed(v1):
             writeInt(&buf, Int32(4))
+            FfiConverterString.write(v1, into: &buf)
 
 
-        case .FileTransfer:
+        case .Transport:
             writeInt(&buf, Int32(5))
 
 
-        case .AuthFailed:
+        case .FileTransfer:
             writeInt(&buf, Int32(6))
 
 
-        case .Crypto:
+        case .AuthFailed:
             writeInt(&buf, Int32(7))
 
 
-        case let .InvalidInput(v1):
+        case .Crypto:
             writeInt(&buf, Int32(8))
+
+
+        case let .InvalidInput(v1):
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(v1, into: &buf)
 
 
         case let .Timeout(v1):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -6551,6 +6612,18 @@ public func moqConnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFf
 }
 }
 /**
+ * The authenticated host's active encoder codec, available after a QUIC
+ * connection completes. Mobile decoders must use this instead of the
+ * provisional codec supplied at initialize().
+ */
+public func negotiatedVideoCodec() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_negotiated_video_codec(uniffiCallStatus
+    )
+})
+}
+/**
  * Snapshot of in-process pipeline stage timings. Not glass-to-glass.
  */
 public func pipelineLatencySnapshotJson() -> String  {
@@ -6922,22 +6995,6 @@ public func startVpnTunnel(configJson: String)throws   {try rustCallWithError(Ff
 public func stopVpnTunnel()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(uniffiCallStatus
-    )
-}
-}
-public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
-    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
-        FfiConverterString.lower(codec),
-        FfiConverterData.lower(payload),
-        FfiConverterUInt64.lower(timestampUs),uniffiCallStatus
-    )
-})
-}
-public func releaseVpxDecoder()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_release_vpx_decoder(uniffiCallStatus
     )
 }
 }
@@ -7356,6 +7413,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_moq_connect() != 31997) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_negotiated_video_codec() != 37026) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_pipeline_latency_snapshot_json() != 25699) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7479,12 +7539,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 22265) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 35476) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 34447) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 50139) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7605,6 +7659,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_stop_audio() != 56110) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_capture_screenshot_frame() != 22432) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_media_queue_stats() != 63152) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7639,6 +7696,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_text() != 47076) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_set_presentation_view() != 8378) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_stop() != 20220) {
