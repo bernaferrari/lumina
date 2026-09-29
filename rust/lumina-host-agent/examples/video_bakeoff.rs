@@ -55,6 +55,26 @@ async fn main() -> anyhow::Result<()> {
     let mut control = connection.open_control_stream().await?;
     let secret = client_handshake(&mut control, credential.as_bytes()).await?;
     lumina_transport::session_intent::client(&mut control, true).await?;
+    if std::env::var("NATIVE_WIRE_PROBE").as_deref() == Ok("1") {
+        let (_, mut raw) = connection.accept_bi_stream().await?;
+        let mut header = [0u8; 25];
+        tokio::time::timeout(Duration::from_secs(5), raw.read_exact(&mut header)).await??;
+        let payload_len = u32::from_le_bytes(header[21..25].try_into()?) as usize;
+        anyhow::ensure!(
+            payload_len <= lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES,
+            "video payload length exceeds limit"
+        );
+        println!(
+            "native_wire magic_ok={} keyframe={} encrypted={} payload_len={payload_len}",
+            &header[..4] == b"LMN1",
+            header[4] & 1 != 0,
+            header[4] & 2 != 0
+        );
+        let mut payload = vec![0u8; payload_len];
+        tokio::time::timeout(Duration::from_secs(5), raw.read_exact(&mut payload)).await??;
+        println!("native_wire payload_received={}", payload.len());
+        return Ok(());
+    }
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
     let mut decoder =
@@ -66,12 +86,27 @@ async fn main() -> anyhow::Result<()> {
     let mut last_frame = None;
     let mut intervals_ms = Vec::new();
     let mut dimensions = (0u32, 0u32);
+    let mut silent_intervals = 0u64;
     let deadline = start + Duration::from_secs(args.seconds);
     while Instant::now() < deadline {
-        let packet = match tokio::time::timeout(Duration::from_secs(5), video.recv_packet()).await {
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(5));
+        if wait.is_zero() {
+            break;
+        }
+        let packet = match tokio::time::timeout(wait, video.recv_packet()).await {
             Ok(Ok(packet)) => packet,
             Ok(Err(error)) => return Err(error.into()),
-            Err(_) => anyhow::bail!("video stalled for five seconds"),
+            Err(_) => {
+                if Instant::now() < deadline {
+                    // A static desktop can legitimately stop sending frames.
+                    // The benchmark has no control-stream idle signal, so keep
+                    // the ambiguity visible instead of claiming a stall.
+                    silent_intervals += 1;
+                }
+                continue;
+            }
         };
         anyhow::ensure!(packet.encrypted, "video packet was not encrypted");
         packets += 1;
@@ -99,7 +134,7 @@ async fn main() -> anyhow::Result<()> {
     let p50 = percentile(&mut intervals_ms, 0.50);
     let p95 = percentile(&mut intervals_ms, 0.95);
     println!(
-        "native decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2}",
+        "native decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} silent_5s_intervals={silent_intervals}",
         decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
         first_decoded_ms.unwrap_or_default(), p50, p95,
         (bytes as f64 * 8.0) / elapsed / 1_000_000.0, connection.rtt_ms(),
