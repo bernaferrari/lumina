@@ -25,3 +25,7 @@
 This run does not establish the requested 8.5–9/10 or public-release quality bar. The desktop Sunshine decode path, compositor stability, native video acceptance, and measured visual/input latency remain open. The comparison must use the same display, resolution, frame rate, network route, and test duration, and must name the different encoder and decoder paths. Frame cadence alone must not be presented as glass-to-glass latency.
 
 Tracked work: `remote-r6je` (Hyprland crash), `remote-wgfq` (desktop Sunshine decode), `remote-m5ge` (native video acceptance), `remote-ne8j.1` (truthful session action failures).
+
+## Desktop decoder follow-up
+
+After the live run, the macOS VideoToolbox bridge was repaired to create H.264/HEVC format descriptions from stream parameter sets and submit length-prefixed NAL units. Six release-profile regression tests pass, including RGBA and zero-copy decoding of the captured Sunshine HEVC keyframe, H.264 keyframe and P-frame continuity, and rejection of incomplete replacement parameters. This resolves the reproduced local decoder failure, but it does not change the live stream or latency result above. A sustained Omarchy session remains unverified until the compositor crash is understood.
