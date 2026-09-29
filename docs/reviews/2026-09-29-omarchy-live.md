@@ -153,3 +153,21 @@ A reference-only inspection of Moonlight's [SDP negotiation](https://github.com/
 The installed Sunshine source supports the same audio/video ping payload and treats Start A/Start B as no-op callbacks; those differences are not established causes. Its control timeout is refreshed by received ENet events, so the formerly periodic loss-stat messages could keep an actively polled session alive. The new independent heartbeat addresses starvation during stalled or suspended presentation; it does not prove that starvation caused the user's earlier 39-second timeout. A new stream is still required to measure the result.
 
 Sunshine capture remains stopped. The host and its configuration were not changed for this comparison. Protocol and FFI tests pass after these client corrections, including the existing captured-frame decode cases. These are source/regression gates, not real keyboard/mouse or GPU-stability acceptance. The remaining comparison needs the phone's working codec/resolution/FPS/bitrate/HDR, a controlled matching stream, and simultaneous host/client logs.
+
+### Default phone profile clarification
+
+The user subsequently confirmed that the working phone/tablet Moonlight session used default settings. Current upstream defaults provide a comparison baseline without requiring a settings screenshot:
+
+| Setting | Moonlight Android | Moonlight iPhone/iPad | Lumina uncapped default |
+| --- | --- | --- | --- |
+| Resolution | 1280×720 | 1280×720 | 1920×1080 |
+| Frame rate | 60 fps | 60 fps | 60 fps |
+| Requested bitrate | 10,000 kbps | 10,000 kbps | 12,000 kbps |
+| Codec preference | Automatic; actual codec depends on decoder/host | Current data model encodes the H.264 preference | Best mutually supported codec |
+| HDR | Off | Off | No HDR request in the current Sunshine request model |
+
+Android values come from [PreferenceConfiguration](https://github.com/moonlight-stream/moonlight-android/blob/master/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java): the 720p bitrate factor is 5 and 60 fps contributes a factor of 2, yielding 10 Mbps. iOS values come from the current [Moonlight v1.10 data model](https://github.com/moonlight-stream/moonlight-ios/blob/master/Limelight/Limelight.xcdatamodeld/Moonlight%20v1.10.xcdatamodel/contents); its integer codec default is encoded as `YES`, with H.264 mapped to value 1 in [TemporarySettings](https://github.com/moonlight-stream/moonlight-ios/blob/master/Limelight/Database/TemporarySettings.h). These are upstream fresh-install defaults, not a capture of the user's installed version or negotiated codec.
+
+Lumina's real UI request uses the resolved quality profile, not the 720p/30 defaults on the lower-level request constructor. Saved caps can alter the profile. Thus the earlier 720p/30, 2.5 Mbps Lumina runs are not matched to the reported default Moonlight session, and Lumina's uncapped default requests 2.25 times as many pixels per frame. Neither observation establishes the cause of the timeout, input failure or AMD reset. The comparison baseline is now 1280×720, 60 fps, 10,000 kbps, SDR; Android/iOS and success timing relative to recovery remain pending clarification. No production quality defaults or host settings were changed based only on this workload difference.
+
+A read-only host check found Sunshine still stopped and its existing log last modified at 19:08:24 local, at the recorded graphics failure. There is no later successful session in that log to identify the user's negotiated codec. A new capture run was not started.
