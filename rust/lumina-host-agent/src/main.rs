@@ -1795,6 +1795,13 @@ async fn stream_to_client(
             video.send_packet(&packet).await?;
         }
         frames_sent += 1;
+        if frames_sent == 1 {
+            info!(
+                keyframe = packet.keyframe,
+                bytes = packet.payload.len(),
+                "first video packet sent to viewer"
+            );
+        }
         if frames_sent.is_multiple_of(60) {
             info!("streamed {frames_sent} video packets to viewer");
         }
@@ -2313,6 +2320,16 @@ fn run_capture_encode_loop(
             encoded.timestamp_us = frame_timestamp_us;
         }
         let delivered = packet_buf.len();
+        if delivered > 0 {
+            debug!(
+                delivered,
+                keyframes = packet_buf
+                    .iter()
+                    .filter(|packet| packet.is_keyframe)
+                    .count(),
+                "capture/encode produced packets"
+            );
+        }
         for encoded in packet_buf.drain(..) {
             // The final viewer may leave between receiver_count and send.
             // The next loop iteration will idle until another viewer arrives.

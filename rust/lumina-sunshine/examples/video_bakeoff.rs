@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => (Codec::Hevc, VideoCodec::H265),
     };
     let encoded_only = std::env::var("SUNSHINE_ENCODED_ONLY").as_deref() == Ok("1");
+    let zero_copy = std::env::var("SUNSHINE_ZERO_COPY").as_deref() == Ok("1");
     let mut decoder = if encoded_only {
         None
     } else {
@@ -62,27 +63,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             packets += 1;
             bytes += frame.payload.len() as u64;
             host_latency_ms.push(frame.host_latency_tenths_ms as f64 / 10.0);
-            let image = if let Some(decoder) = decoder.as_mut() {
-                decoder.decode(
-                    &frame.payload,
-                    frame.local_timestamp_us,
-                    frame.width,
-                    frame.height,
-                    frame.keyframe,
-                )?
+            let decoded_dimensions = if let Some(decoder) = decoder.as_mut() {
+                if zero_copy {
+                    decoder
+                        .decode_zero_copy(
+                            &frame.payload,
+                            frame.local_timestamp_us,
+                            frame.width,
+                            frame.height,
+                            frame.keyframe,
+                        )?
+                        .map(|image| (image.width, image.height))
+                } else {
+                    decoder
+                        .decode(
+                            &frame.payload,
+                            frame.local_timestamp_us,
+                            frame.width,
+                            frame.height,
+                            frame.keyframe,
+                        )?
+                        .map(|image| (image.width, image.height))
+                }
             } else {
                 None
             };
-            if encoded_only || image.is_some() {
+            if encoded_only || decoded_dimensions.is_some() {
                 let now = Instant::now();
                 if let Some(previous) = last_frame {
                     intervals_ms.push(now.duration_since(previous).as_secs_f64() * 1000.0);
                 }
                 last_frame = Some(now);
                 first_frame_ms.get_or_insert_with(|| now.duration_since(start).as_millis());
-                dimensions = image
-                    .map(|image| (image.width, image.height))
-                    .unwrap_or((frame.width, frame.height));
+                dimensions = decoded_dimensions.unwrap_or((frame.width, frame.height));
                 if !encoded_only {
                     decoded += 1;
                 }
@@ -100,7 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host_p50 = percentile(&mut host_latency_ms, 0.50);
     let host_p95 = percentile(&mut host_latency_ms, 0.95);
     println!(
-        "sunshine codec={codec:?} encoded_only={encoded_only} decoded={decoded} packets={packets} width={} height={} elapsed_s={elapsed:.2} fps={:.2} first_frame_ms={} interval_p50_ms={interval_p50:.2} interval_p95_ms={interval_p95:.2} host_latency_p50_ms={host_p50:.2} host_latency_p95_ms={host_p95:.2} dropped={} stale={} expired={} payload_mbps={:.2}",
+        "sunshine codec={codec:?} encoded_only={encoded_only} zero_copy={zero_copy} decoded={decoded} packets={packets} width={} height={} elapsed_s={elapsed:.2} fps={:.2} first_frame_ms={} interval_p50_ms={interval_p50:.2} interval_p95_ms={interval_p95:.2} host_latency_p50_ms={host_p50:.2} host_latency_p95_ms={host_p95:.2} dropped={} stale={} expired={} payload_mbps={:.2}",
         dimensions.0, dimensions.1, measured_frames as f64 / elapsed,
         first_frame_ms.unwrap_or_default(), stats.dropped_frames, stats.stale_frames,
         stats.expired_frames, (bytes as f64 * 8.0) / elapsed / 1_000_000.0,
