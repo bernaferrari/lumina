@@ -89,6 +89,8 @@ data class SunshineStreamState(
     val diagnosticReport: SessionDiagnosticReport? = null,
     val recoveryState: SunshineSessionRecoveryState = SunshineSessionRecoveryState.NONE,
     val lastFrame: SunshineScreenshot? = null,
+    /** The desktop native view failed over to its RGBA/Skia fallback this session. */
+    val nativePresentationFallback: Boolean = false,
 )
 
 data class SunshineScreenshot(val width: Int, val height: Int, val rgba: ByteArray, val stride: Int)

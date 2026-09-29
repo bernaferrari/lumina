@@ -300,7 +300,7 @@ internal fun CompanionLiveRemote(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                // Keep the native view attached through connecting/failure; no still-image fallback.
+                // Keep the video area visible through connecting and failure states.
                 if (controller != null) {
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val ratio = videoSize.width / videoSize.height

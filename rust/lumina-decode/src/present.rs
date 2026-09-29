@@ -23,8 +23,11 @@ mod ffi {
             width: f64,
             height: f64,
         );
-        pub fn lumina_present_impl_set_active(view: *mut c_void);
-        pub fn lumina_present_impl_enqueue(pixel_buffer: *mut c_void, pts_us: i64) -> i32;
+        pub fn lumina_present_impl_enqueue_for(
+            view: *mut c_void,
+            pixel_buffer: *mut c_void,
+            pts_us: i64,
+        ) -> i32;
     }
 }
 
@@ -105,10 +108,7 @@ pub fn enqueue_for(view: *mut c_void, pixel_buffer: *mut c_void, pts_us: i64) ->
         if view.is_null() || pixel_buffer.is_null() {
             return false;
         }
-        unsafe {
-            ffi::lumina_present_impl_set_active(view);
-            ffi::lumina_present_impl_enqueue(pixel_buffer, pts_us) != 0
-        }
+        unsafe { ffi::lumina_present_impl_enqueue_for(view, pixel_buffer, pts_us) != 0 }
     }
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     {

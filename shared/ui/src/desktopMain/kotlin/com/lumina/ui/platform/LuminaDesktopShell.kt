@@ -5,7 +5,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
@@ -22,6 +24,7 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val hostSharing by DesktopHostLauncher.current.isRunning.collectAsState()
     val showTray = shouldShowDesktopTray(config.app, hostSharing)
+    var windowReady by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         config.app.hideDockWhenBackgrounded,
@@ -33,19 +36,6 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
             windowVisible = DesktopWindowController.isWindowVisible,
             hostSharing = hostSharing,
             trayVisible = showTray,
-        )
-    }
-
-    if (showTray) {
-        DesktopHostTray(
-            onOpenApp = { DesktopWindowController.showAndFocus() },
-            onQuit = {
-                // Synchronous: the process dies with the JVM, so the agent
-                // must be torn down before exitApplication runs or it is
-                // orphaned (the fire-and-forget stop() raced the exit).
-                DesktopHostLauncher.current.stopSharingAndWait()
-                onQuit()
-            },
         )
     }
 
@@ -67,12 +57,30 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
     ) {
         DisposableEffect(window) {
             DesktopWindowController.attach(window)
-            onDispose { DesktopWindowController.detach() }
+            windowReady = true
+            onDispose {
+                windowReady = false
+                DesktopWindowController.detach()
+            }
         }
 
         val sessionWindowHost = remember(windowState, window) {
             DesktopSessionWindowHost(windowState, window, defaultSize.width, defaultSize.height)
         }
         LuminaApp(sessionWindowHost = sessionWindowHost, logAppClose = true)
+    }
+
+    // Tray image conversion requires the graphics implementation registered
+    // by a Compose window. Creating the tray first crashes app startup.
+    if (showTray && windowReady) {
+        DesktopHostTray(
+            onOpenApp = { DesktopWindowController.showAndFocus() },
+            onQuit = {
+                // The process dies with the JVM; stop synchronously so the
+                // sharing agent cannot be left running after Quit.
+                DesktopHostLauncher.current.stopSharingAndWait()
+                onQuit()
+            },
+        )
     }
 }

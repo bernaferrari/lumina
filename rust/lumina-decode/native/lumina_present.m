@@ -3,8 +3,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
-#import <stdatomic.h>
 #import <stdlib.h>
 
 #if TARGET_OS_IPHONE
@@ -15,7 +15,32 @@
 #define LuminaView NSView
 #endif
 
-static _Atomic(void *) g_active_present = NULL;
+@interface LuminaMainThreadTask : NSObject
+@property (nonatomic, copy) void (^work)(void);
+- (void)run;
+@end
+
+@implementation LuminaMainThreadTask
+- (void)run {
+    self.work();
+}
+@end
+
+// The packaged JVM runs AppKit's event loop inside a nested CFRunLoop. GCD
+// dispatch_sync to the main queue does not drain there and deadlocks the AWT
+// event thread. NSObject's main-thread selector uses the active run loop.
+static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
+    if ([NSThread isMainThread]) {
+        work();
+        return;
+    }
+    LuminaMainThreadTask *task = [[LuminaMainThreadTask alloc] init];
+    task.work = work;
+    [task performSelectorOnMainThread:@selector(run)
+                          withObject:nil
+                       waitUntilDone:wait
+                               modes:@[NSRunLoopCommonModes]];
+}
 
 @interface LuminaPresentView : LuminaView
 @property (nonatomic, strong) AVSampleBufferDisplayLayer *displayLayer;
@@ -120,11 +145,7 @@ void *lumina_present_impl_create(void) {
         view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 #endif
     };
-    if ([NSThread isMainThread]) {
-        create();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), create);
-    }
+    LuminaRunOnMain(create, YES);
     return (__bridge_retained void *)view;
 }
 
@@ -133,19 +154,11 @@ void lumina_present_impl_destroy(void *view_ptr) {
         return;
     }
     LuminaPresentView *view = (__bridge_transfer LuminaPresentView *)view_ptr;
-    void *active = atomic_load(&g_active_present);
-    if (active == (__bridge void *)view) {
-        atomic_store(&g_active_present, NULL);
-    }
     void (^destroy)(void) = ^{
         [view removeFromSuperview];
         view.displayLayer = nil;
     };
-    if ([NSThread isMainThread]) {
-        destroy();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), destroy);
-    }
+    LuminaRunOnMain(destroy, NO);
 }
 
 int lumina_present_impl_attach_to_parent(void *view_ptr, void *parent_view) {
@@ -153,9 +166,8 @@ int lumina_present_impl_attach_to_parent(void *view_ptr, void *parent_view) {
         return 0;
     }
     LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
-    __block int ok = 0;
+    LuminaView *parent = (__bridge LuminaView *)parent_view;
     void (^attach)(void) = ^{
-        LuminaView *parent = (__bridge LuminaView *)parent_view;
         if (view.superview != parent) {
             [view removeFromSuperview];
             [parent addSubview:view];
@@ -166,14 +178,9 @@ int lumina_present_impl_attach_to_parent(void *view_ptr, void *parent_view) {
 #else
         view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 #endif
-        ok = 1;
     };
-    if ([NSThread isMainThread]) {
-        attach();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), attach);
-    }
-    return ok;
+    LuminaRunOnMain(attach, NO);
+    return 1;
 }
 
 void lumina_present_impl_detach_from_parent(void *view_ptr) {
@@ -184,11 +191,7 @@ void lumina_present_impl_detach_from_parent(void *view_ptr) {
     void (^detach)(void) = ^{
         [view removeFromSuperview];
     };
-    if ([NSThread isMainThread]) {
-        detach();
-    } else {
-        dispatch_sync(dispatch_get_main_queue(), detach);
-    }
+    LuminaRunOnMain(detach, NO);
 }
 
 void lumina_present_impl_set_bounds(void *view_ptr, double x, double y, double width, double height) {
@@ -204,37 +207,22 @@ void lumina_present_impl_set_bounds(void *view_ptr, double x, double y, double w
 #endif
         view.displayLayer.frame = view.bounds;
     };
-    if ([NSThread isMainThread]) {
-        setBounds();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), setBounds);
-    }
+    LuminaRunOnMain(setBounds, NO);
 }
 
-void lumina_present_impl_set_active(void *view) {
-    atomic_store(&g_active_present, view);
-}
-
-int lumina_present_impl_is_active(void) {
-    return atomic_load(&g_active_present) != NULL ? 1 : 0;
-}
-
-int lumina_present_impl_enqueue(void *pixel_buffer, int64_t pts_us) {
-    if (pixel_buffer == NULL) {
+int lumina_present_impl_enqueue_for(void *view_ptr, void *pixel_buffer, int64_t pts_us) {
+    if (view_ptr == NULL || pixel_buffer == NULL) {
         return 0;
     }
-    LuminaPresentView *view = (__bridge LuminaPresentView *)atomic_load(&g_active_present);
-    if (view == nil) {
-        return 0;
-    }
+    // Capture a strong reference to the intended view. Looking up the global
+    // active view inside the asynchronous block can send a frame to a newer
+    // session's surface after a view switch.
+    LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
     CVPixelBufferRef buffer = (CVPixelBufferRef)pixel_buffer;
     CVPixelBufferRetain(buffer);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        LuminaPresentView *active = (__bridge LuminaPresentView *)atomic_load(&g_active_present);
-        if (active != nil) {
-            [active enqueuePixelBuffer:buffer ptsUs:pts_us];
-        }
+    LuminaRunOnMain(^{
+        [view enqueuePixelBuffer:buffer ptsUs:pts_us];
         CVPixelBufferRelease(buffer);
-    });
+    }, NO);
     return 1;
 }

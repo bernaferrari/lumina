@@ -133,6 +133,13 @@ fun SessionScreen(
             }
         }
     }
+    LaunchedEffect(state.hostId, state.sunshineOnly, state.connectionStatus) {
+        // Sunshine-only sessions have no Lumina control handshake to start the
+        // stream. Start after their connected state reaches the screen.
+        if (state.sunshineOnly && state.connectionStatus == ConnectionStatus.CONNECTED && state.sunshineVideoEnabled) {
+            viewModel.startSunshineStream()
+        }
+    }
     ObserveAppBackground(
         onBackground = { viewModel.stopSunshineStream() },
         onForeground = { viewModel.resumeSunshineStream() },

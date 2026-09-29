@@ -9,9 +9,16 @@ use parking_lot::Mutex;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+#[cfg(feature = "software-decode")]
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "software-decode")]
-struct SunshineVideoDecoder(lumina_decode::VideoDecoder);
+struct SunshineVideoDecoder {
+    decoder: lumina_decode::VideoDecoder,
+    last_screenshot_at: Option<Instant>,
+    screenshot: Option<LuminaVideoFrame>,
+    consecutive_no_output: u32,
+}
 
 // The decoder is accessed only while holding `video_decoder`. The native
 // codec handles are therefore never used concurrently or moved after the
@@ -46,6 +53,10 @@ pub enum SunshineError {
 }
 
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 32;
+#[cfg(feature = "software-decode")]
+const SCREENSHOT_INTERVAL: Duration = Duration::from_millis(500);
+#[cfg(feature = "software-decode")]
+const HARDWARE_STALL_LIMIT: u32 = 120;
 
 #[derive(uniffi::Enum, Clone, Copy)]
 pub enum SunshineSyncAction {
@@ -233,6 +244,11 @@ pub struct SunshineConnection {
     codec: String,
     #[cfg(feature = "software-decode")]
     video_decoder: Mutex<Option<SunshineVideoDecoder>>,
+    /// A view is borrowed from the desktop UI. This lock is held through
+    /// decoding and enqueue, so clearing it completes before the UI destroys
+    /// the view. No connection owns or frees the view itself.
+    #[cfg(feature = "software-decode")]
+    presentation_view: Mutex<usize>,
     audio_decoder: Mutex<Option<SunshineOpusDecoder>>,
     input_tx: Mutex<Option<SyncSender<InputCommand>>>,
     input_thread: Mutex<Option<JoinHandle<()>>>,
@@ -325,6 +341,8 @@ impl SunshineConnection {
             codec: codec_name(&codec).to_owned(),
             #[cfg(feature = "software-decode")]
             video_decoder: Mutex::new(None),
+            #[cfg(feature = "software-decode")]
+            presentation_view: Mutex::new(0),
             audio_decoder: Mutex::new(audio_decoder),
             input_tx: Mutex::new(Some(input_tx)),
             input_thread: Mutex::new(Some(input_thread)),
@@ -353,6 +371,37 @@ impl SunshineConnection {
             .map_err(|_| SunshineError::Session)
     }
 
+    /// Set or clear the UI-owned desktop view. The caller must clear it and
+    /// wait for this call to return before destroying that view.
+    pub fn set_presentation_view(&self, view: u64) -> Result<(), SunshineError> {
+        #[cfg(feature = "software-decode")]
+        {
+            let value = usize::try_from(view).map_err(|_| SunshineError::InvalidInput)?;
+            *self.presentation_view.lock() = value;
+            Ok(())
+        }
+        #[cfg(not(feature = "software-decode"))]
+        {
+            let _ = view;
+            Err(SunshineError::UnsupportedCodec)
+        }
+    }
+
+    /// Read a bounded screenshot cache without forcing readback on every frame.
+    pub fn capture_screenshot_frame(&self) -> Option<LuminaVideoFrame> {
+        #[cfg(feature = "software-decode")]
+        {
+            self.video_decoder
+                .lock()
+                .as_ref()
+                .and_then(|decoder| decoder.screenshot.clone())
+        }
+        #[cfg(not(feature = "software-decode"))]
+        {
+            None
+        }
+    }
+
     /// Poll and decode one Sunshine video access unit to bounded RGBA pixels.
     ///
     /// This is primarily the desktop fallback boundary: Android uses MediaCodec
@@ -374,15 +423,88 @@ impl SunshineConnection {
                 "hevc" => lumina_core::capabilities::VideoCodec::H265,
                 _ => return Err(SunshineError::UnsupportedCodec),
             };
+            let presentation_view = self.presentation_view.lock();
+            let view = *presentation_view;
             let mut decoder = self.video_decoder.lock();
             if decoder.is_none() {
                 *decoder = lumina_decode::VideoDecoder::try_new(codec)
                     .ok()
-                    .map(SunshineVideoDecoder);
+                    .map(|decoder| SunshineVideoDecoder {
+                        decoder,
+                        last_screenshot_at: None,
+                        screenshot: None,
+                        consecutive_no_output: 0,
+                    });
             }
             let decoder = decoder.as_mut().ok_or(SunshineError::UnsupportedCodec)?;
+            if view != 0 {
+                match decoder.decoder.decode_zero_copy(
+                    &packet.payload,
+                    packet.timestamp_us,
+                    packet.width,
+                    packet.height,
+                    packet.keyframe,
+                ) {
+                    Ok(Some(decoded)) => {
+                        decoder.consecutive_no_output = 0;
+                        let ptr = decoded.pixel_buffer_ptr();
+                        if !lumina_decode::present::enqueue_for(
+                            view as *mut std::ffi::c_void,
+                            ptr,
+                            i64::try_from(decoded.timestamp_us).unwrap_or(i64::MAX),
+                        ) {
+                            return Err(SunshineError::Session);
+                        }
+                        let now = Instant::now();
+                        if decoder
+                            .last_screenshot_at
+                            .is_none_or(|last| now.duration_since(last) >= SCREENSHOT_INTERVAL)
+                        {
+                            if let Some((width, height, rgba)) =
+                                lumina_decode::copy_pixel_buffer_rgba(ptr)
+                            {
+                                if let Some(stride) = width.checked_mul(4) {
+                                    decoder.screenshot = Some(LuminaVideoFrame {
+                                        width,
+                                        height,
+                                        timestamp_us: decoded.timestamp_us,
+                                        data: rgba,
+                                        stride,
+                                    });
+                                    decoder.last_screenshot_at = Some(now);
+                                }
+                            }
+                        }
+                        return Ok(Some(LuminaVideoFrame {
+                            width: decoded.width,
+                            height: decoded.height,
+                            timestamp_us: decoded.timestamp_us,
+                            data: Vec::new(),
+                            stride: 0,
+                        }));
+                    }
+                    Ok(None) if decoder.decoder.uses_hardware_decode() => {
+                        decoder.consecutive_no_output =
+                            decoder.consecutive_no_output.saturating_add(1);
+                        if decoder.consecutive_no_output >= HARDWARE_STALL_LIMIT {
+                            if decoder.decoder.stall_fallback_supported() {
+                                decoder
+                                    .decoder
+                                    .swap_to_software_after_stall()
+                                    .map_err(|_| SunshineError::UnsupportedCodec)?;
+                            } else {
+                                return Err(SunshineError::UnsupportedCodec);
+                            }
+                            decoder.consecutive_no_output = 0;
+                        }
+                        return Ok(None);
+                    }
+                    Ok(None) => {}
+                    Err(_) => return Err(SunshineError::UnsupportedCodec),
+                }
+            }
             let Some(decoded) = decoder
-                .0
+                .decoder
                 .decode(
                     &packet.payload,
                     packet.timestamp_us,
@@ -394,6 +516,10 @@ impl SunshineConnection {
             else {
                 return Ok(None);
             };
+            // Once presentation has fallen back to RGBA, prefer the latest
+            // frame in shared state over a stale hardware screenshot.
+            decoder.screenshot = None;
+            decoder.last_screenshot_at = None;
             let stride = decoded.width.checked_mul(4).ok_or(SunshineError::Session)?;
             Ok(Some(LuminaVideoFrame {
                 width: decoded.width,
