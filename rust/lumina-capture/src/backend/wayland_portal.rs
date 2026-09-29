@@ -32,7 +32,8 @@ use pipewire::{
     properties,
     spa::{
         param::{
-            format::{format_utils, FormatProperties, MediaSubtype, MediaType},
+            format::{FormatProperties, MediaSubtype, MediaType},
+            format_utils,
             video::{VideoFormat, VideoInfoRaw},
             ParamType,
         },
@@ -400,14 +401,11 @@ fn run_pipewire(
                 return;
             };
             let datas = buffer.datas_mut();
-            let Some(data) = datas.first().and_then(|data| data.data()) else {
+            let Some(data) = datas.first_mut().and_then(|data| data.data()) else {
                 return;
             };
             let size = user_data.format.size();
-            let (Ok(width), Ok(height)) = (u32::try_from(size.width), u32::try_from(size.height))
-            else {
-                return;
-            };
+            let (width, height) = (size.width, size.height);
             if width == 0 || height == 0 || width > 4096 || height > 4096 {
                 return;
             }
@@ -474,7 +472,7 @@ fn run_pipewire(
             Rectangle {
                 width: 4096,
                 height: 4096
-            },
+            }
         ),
         pod::property!(
             FormatProperties::VideoFramerate,
@@ -486,7 +484,7 @@ fn run_pipewire(
             Fraction {
                 num: 1000,
                 denom: 1
-            },
+            }
         ),
     );
     let values = PodSerializer::serialize(Cursor::new(Vec::new()), &pod::Value::Object(obj))

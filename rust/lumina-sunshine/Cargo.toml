@@ -17,3 +17,8 @@ cbc = "0.2"
 # Starfire is an Apache-2.0 clean-room protocol core. Keep this revision pinned
 # until the protocol fixtures have been independently validated against Sunshine.
 starfire-core = { git = "https://github.com/Remade-With-Rust/starfire", rev = "a3d4e9157a026fe3a8ee3df4c8fad9105ab92478" }
+
+[dev-dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-decode = { path = "../lumina-decode", features = ["videotoolbox"] }
+serde_json = { workspace = true }

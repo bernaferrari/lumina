@@ -18,6 +18,8 @@ struct Args {
     cert: PathBuf,
     #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
     credential: Option<String>,
+    #[arg(long)]
+    credential_file: Option<PathBuf>,
 }
 
 async fn probe_once(args: &Args) -> anyhow::Result<()> {
@@ -25,11 +27,12 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
     let client = QuicClient::with_trusted_cert(QuicConfig::client_for(args.host), &cert)?;
     let connection = client.connect(args.host).await?;
     let mut control = connection.open_control_stream().await?;
-    let secret = client_handshake(
-        &mut control,
-        args.credential.as_deref().unwrap_or_default().as_bytes(),
-    )
-    .await?;
+    let credential = if let Some(path) = &args.credential_file {
+        std::fs::read_to_string(path)?.trim().to_owned()
+    } else {
+        args.credential.clone().unwrap_or_default()
+    };
+    let secret = client_handshake(&mut control, credential.as_bytes()).await?;
     lumina_transport::session_intent::client(&mut control, true).await?;
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));

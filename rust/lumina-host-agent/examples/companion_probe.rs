@@ -17,7 +17,9 @@ struct Args {
     #[arg(long)]
     cert: PathBuf,
     #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
-    credential: String,
+    credential: Option<String>,
+    #[arg(long)]
+    credential_file: Option<PathBuf>,
     /// Exercise only the already-active workspace and already-focused window.
     #[arg(long)]
     exercise_current: bool,
@@ -64,12 +66,21 @@ async fn main() -> anyhow::Result<()> {
         .install_default()
         .ok();
     let args = Args::parse();
+    let credential = if let Some(path) = &args.credential_file {
+        std::fs::read_to_string(path)?.trim().to_owned()
+    } else {
+        args.credential.clone().unwrap_or_default()
+    };
+    anyhow::ensure!(
+        !credential.is_empty(),
+        "a credential or credential file is required"
+    );
     for attempt in 1..=2 {
         let cert = tls::load_certificate(&args.cert)?;
         let client = QuicClient::with_trusted_cert(QuicConfig::client_for(args.host), &cert)?;
         let connection = client.connect(args.host).await?;
         let mut control = connection.open_control_stream().await?;
-        lumina_transport::client_handshake(&mut control, args.credential.as_bytes()).await?;
+        lumina_transport::client_handshake(&mut control, credential.as_bytes()).await?;
         lumina_transport::session_intent::client(&mut control, false).await?;
         let reply = request(&mut control, "snapshot", "snapshot", None).await?;
         anyhow::ensure!(reply.error.is_none(), "snapshot failed: {:?}", reply.error);
