@@ -333,7 +333,7 @@ fun SessionScreen(
     // The session's authenticated connection can carry literal input (MSG_INPUT on the
     // control stream) whenever it is connected and input is permitted — with or
     // without any video stream. This is the video-free companion input route.
-    val sessionInputAvailable = connected && !state.watchOnlyMode && state.permissions.allowsInput()
+    val sessionInputAvailable = connected && !state.sunshineOnly && !state.watchOnlyMode && state.permissions.allowsInput()
     LaunchedEffect(connected) { if (connected) onConnected() }
     if (overHome) {
         // Until the first frame arrives, the computer list stays visible underneath. Password and

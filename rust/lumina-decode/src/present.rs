@@ -28,6 +28,7 @@ mod ffi {
             pixel_buffer: *mut c_void,
             pts_us: i64,
         ) -> i32;
+        pub fn lumina_present_impl_ready_for_display(view: *mut c_void) -> i32;
     }
 }
 
@@ -113,6 +114,19 @@ pub fn enqueue_for(view: *mut c_void, pixel_buffer: *mut c_void, pts_us: i64) ->
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     {
         let _ = (view, pixel_buffer, pts_us);
+        false
+    }
+}
+
+/// Whether an attached native view has prepared its first frame for display.
+pub fn ready_for_display(view: *mut c_void) -> bool {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    {
+        !view.is_null() && unsafe { ffi::lumina_present_impl_ready_for_display(view) != 0 }
+    }
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    {
+        let _ = view;
         false
     }
 }

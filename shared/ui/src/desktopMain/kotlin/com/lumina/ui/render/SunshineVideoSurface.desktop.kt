@@ -20,7 +20,9 @@ import com.lumina.engine.decode.DesktopNativePresent
 import com.lumina.engine.sunshine.SunshineScreenshot
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.engine.sunshine.captureScreenshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -54,7 +56,7 @@ actual fun SunshineVideoSurface(
     }
 
     if (DesktopNativePresent.available && state.phase == SunshineStreamPhase.STREAMING && !state.nativePresentationFallback) {
-        NativeSunshineSurface(controller, transformed, bitmap)
+        NativeSunshineSurface(controller, transformed, bitmap, state.decodedFrames > 0)
     } else if (bitmap == null) {
         androidx.compose.foundation.layout.Box(transformed.background(Color.Black))
     } else {
@@ -72,8 +74,11 @@ private fun NativeSunshineSurface(
     controller: SunshineStreamController,
     modifier: Modifier,
     fallbackBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    hasDecodedFrame: Boolean,
 ) {
     var viewHandle by remember(controller) { mutableStateOf(0L) }
+    var useRasterFallback by remember(controller) { mutableStateOf(false) }
+    var lastNativeScreenshot by remember(controller) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val disposed = remember(controller) { AtomicBoolean(false) }
     LaunchedEffect(controller) {
         val created = AtomicLong(0L)
@@ -98,6 +103,31 @@ private fun NativeSunshineSurface(
             DesktopNativePresent.destroyView(handle)
             viewHandle = 0L
         }
+    }
+
+    LaunchedEffect(viewHandle, hasDecodedFrame) {
+        val handle = viewHandle
+        if (handle == 0L || !hasDecodedFrame || useRasterFallback) return@LaunchedEffect
+        // An accepted enqueue is not proof that AppKit presented it. If the
+        // first decoded frame never reaches the layer, show the cached frame
+        // and let subsequent packets use the existing RGBA decoder route.
+        delay(2_000)
+        if (!withContext(Dispatchers.IO) { DesktopNativePresent.isReadyForDisplay(handle) }) {
+            lastNativeScreenshot = controller.captureScreenshot()?.toImageBitmap() ?: fallbackBitmap
+            withContext(Dispatchers.IO) { controller.detachPresentationView(handle) }
+            DesktopNativePresent.detachFromParent(handle)
+            useRasterFallback = true
+        }
+    }
+
+    if (useRasterFallback) {
+        val image = fallbackBitmap ?: lastNativeScreenshot
+        if (image == null) {
+            androidx.compose.foundation.layout.Box(modifier.background(Color.Black))
+        } else {
+            Image(image, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
+        }
+        return
     }
 
     if (viewHandle == 0L) {

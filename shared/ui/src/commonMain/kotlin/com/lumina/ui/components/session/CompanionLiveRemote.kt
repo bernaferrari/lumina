@@ -360,7 +360,28 @@ internal fun CompanionLiveRemote(
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                     Text("Waiting for pairing…")
                                 }
-                                // Not paired yet is a step to take, not a failure; any pairing error shows in its dialog.
+                                failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
+                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
+                                    Text(
+                                        if (videoOnly) "Screen connection unavailable" else "Video interrupted",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        failure ?: "The stream stopped.",
+                                        modifier = Modifier.widthIn(max = 300.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    OmarchyTextButton(onClick = onRetry) { Text("Retry connection") }
+                                    if (!paired && failure?.contains("pair", ignoreCase = true) == true) {
+                                        OmarchyButton(onClick = {
+                                            pairingDialog = true
+                                        }) { Text(stringResource(Res.string.ux_screen_setup)) }
+                                    }
+                                }
+                                // Not paired yet is a step to take, not a failure.
                                 !paired -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
                                     Text(
@@ -379,24 +400,6 @@ internal fun CompanionLiveRemote(
                                         textAlign = TextAlign.Center,
                                     )
                                     OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
-                                }
-                                failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
-                                    Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                                    Text(
-                                        failure ?: "The stream stopped.",
-                                        modifier = Modifier.widthIn(max = 300.dp),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    if (paired) {
-                                        OmarchyTextButton(onClick = onRetry) { Text("Retry") }
-                                    } else {
-                                        OmarchyButton(onClick = {
-                                            pairingDialog = true
-                                        }) { Text(stringResource(Res.string.ux_screen_setup)) }
-                                    }
                                 }
                                 else -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -682,7 +685,7 @@ private fun LiteralInputInterruptionLine(
         Column(Modifier.padding(start = 12.dp, top = 2.dp, end = 2.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Input interrupted - some keys may have reached the computer",
+                    "Remote input was interrupted",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.error,

@@ -53,6 +53,13 @@ object DesktopNativePresent {
         runCatching { native?.lumina_present_detach_from_parent(Pointer(viewHandle)) }
     }
 
+    fun isReadyForDisplay(viewHandle: Long): Boolean {
+        if (viewHandle == 0L) return false
+        return runCatching {
+            native?.lumina_present_ready_for_display(Pointer(viewHandle)) == 1
+        }.getOrDefault(false)
+    }
+
     fun setActive(viewHandle: Long) {
         runCatching {
             native?.lumina_present_set_active(if (viewHandle == 0L) null else Pointer(viewHandle))
@@ -78,5 +85,6 @@ private interface LuminaPresentLib : Library {
     fun lumina_present_destroy(view: Pointer?)
     fun lumina_present_attach_to_parent(view: Pointer?, parent: Pointer?): Int
     fun lumina_present_detach_from_parent(view: Pointer?)
+    fun lumina_present_ready_for_display(view: Pointer?): Int
     fun lumina_present_set_active(view: Pointer?)
 }

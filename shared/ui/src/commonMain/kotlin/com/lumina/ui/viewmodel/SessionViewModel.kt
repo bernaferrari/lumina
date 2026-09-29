@@ -2538,7 +2538,8 @@ class SessionViewModel(
     fun sendLiteralInput(events: List<SunshineInputEvent>) = intent {
         if (events.isEmpty() ||
             state.connectionStatus != ConnectionStatus.CONNECTED ||
-            !state.permissions.allowsInput()
+            !state.permissions.allowsInput() ||
+            (state.sunshineOnly && sunshineStreamController.state.value.phase != SunshineStreamPhase.STREAMING)
         ) {
             return@intent
         }

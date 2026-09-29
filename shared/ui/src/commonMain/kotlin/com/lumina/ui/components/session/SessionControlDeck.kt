@@ -152,8 +152,6 @@ internal fun SessionControlDeck(
         errorMessage = errorMessage,
         sunshineControllerAvailable = sunshineController != null,
         sunshineStreamLive = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
-        sunshineIdentityAvailable = sunshineIdentityAvailable,
-        sunshineError = sunshineError,
         sessionConnectionAvailable = sessionInputAvailable,
     )
     // Companion-API actions (windows, workspaces, shortcuts); needs snapshot.supported.
@@ -859,13 +857,10 @@ internal data class SessionControlCapabilities(
  * Literal input rides whichever connection is live: the Sunshine stream when it
  * is streaming, or the session's own authenticated connection otherwise
  * ([sessionConnectionAvailable] — a companion session keeps typing and clicking
- * with the video fully stopped). The Sunshine path also counts as ready when the
- * stream can still be started (controller present, paired, error-free). Video
- * presentation is deliberately absent from this predicate: turning video off
- * never removes the input capability (RVW-DD). A Sunshine-only session has no
- * session connection to fall back on, so its input requires its own stream; the
- * remote's gate still checks which route is live at the moment a key or gesture
- * is delivered.
+ * with the video fully stopped). A paired Sunshine identity is not an input
+ * route until its stream is live. A Sunshine-only session has no session
+ * connection to fall back on, so its input requires its own stream. The
+ * remote's gate still checks which route is live when a batch is delivered.
  *
  * Semantic actions need the desktop companion API (snapshot.supported) and keep
  * the former `enabled` semantics exactly.
@@ -876,17 +871,14 @@ internal fun sessionControlCapabilities(
     errorMessage: String?,
     sunshineControllerAvailable: Boolean,
     sunshineStreamLive: Boolean,
-    sunshineIdentityAvailable: Boolean,
-    sunshineError: String? = null,
     /** The session's authenticated connection can carry literal input with the stream stopped. */
     sessionConnectionAvailable: Boolean = false,
 ): SessionControlCapabilities {
     val semanticActionsEnabled = snapshot?.supported == true && !watchOnly && errorMessage == null
-    val sunshineInputPathReady = sunshineControllerAvailable &&
-        (sunshineStreamLive || (sunshineIdentityAvailable && sunshineError == null))
+    val sunshineInputPathReady = sunshineControllerAvailable && sunshineStreamLive
     val literalInputEnabled = !watchOnly &&
         errorMessage == null &&
-        (sunshineInputPathReady || sessionConnectionAvailable || semanticActionsEnabled)
+        (sunshineInputPathReady || sessionConnectionAvailable)
     return SessionControlCapabilities(
         literalInputEnabled = literalInputEnabled,
         semanticActionsEnabled = semanticActionsEnabled,

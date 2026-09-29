@@ -47,6 +47,34 @@ class CompanionLiveRemoteTest {
         }
     }
 
+    @Test fun unreachableSunshineHostShowsReachabilityErrorAndRetryInsteadOfPairing() {
+        var retries = 0
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionLiveRemote(
+                    snapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = true), enabled = false,
+                    literalInputEnabled = false,
+                    invoke = {}, controller = null,
+                    stream = SunshineStreamState(phase = SunshineStreamPhase.FAILED),
+                    videoWanted = true, paired = false, pairing = false, pairingPin = null,
+                    host = "omarchy", error = "Sunshine could not be reached.",
+                    onRetry = { retries++ }, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Trackpad, fitRequest = 0,
+                    videoOnly = true,
+                )
+            }
+        }
+        try {
+            scene.render()
+            assertTrue(scene.nodes().any { it.hasText("Sunshine could not be reached.") })
+            assertFalse(scene.nodes().any { it.hasText("Pair with Sunshine") })
+            scene.nodes().single { it.hasText("Retry connection") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            assertEquals(1, retries)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun videoOffNeverPromisesCompanionActionsASunshineOnlyHostCannotTake() {
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) {
@@ -104,7 +132,7 @@ class CompanionLiveRemoteTest {
             // ONE state line — not a stack of toasts.
             assertEquals(
                 1,
-                scene.nodes().count { it.hasText("Input interrupted - some keys may have reached the computer") },
+                scene.nodes().count { it.hasText("Remote input was interrupted") },
             )
             // Per-batch diagnostics live behind Details (exact text nodes).
             assertFalse(

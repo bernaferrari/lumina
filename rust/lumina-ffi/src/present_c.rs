@@ -46,6 +46,19 @@ pub extern "C" fn lumina_present_attach_to_parent(
 }
 
 #[no_mangle]
+pub extern "C" fn lumina_present_ready_for_display(view: *mut c_void) -> i32 {
+    #[cfg(feature = "software-decode")]
+    {
+        i32::from(lumina_decode::present::ready_for_display(view))
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = view;
+        0
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn lumina_present_detach_from_parent(view: *mut c_void) {
     #[cfg(feature = "software-decode")]
     {

@@ -239,3 +239,15 @@ int lumina_present_impl_enqueue_for(void *view_ptr, void *pixel_buffer, int64_t 
     }, NO);
     return 1;
 }
+
+int lumina_present_impl_ready_for_display(void *view_ptr) {
+    if (view_ptr == NULL) {
+        return 0;
+    }
+    LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
+    __block BOOL ready = NO;
+    LuminaRunOnMain(^{
+        ready = view.window != nil && view.displayLayer.readyForDisplay;
+    }, YES);
+    return ready ? 1 : 0;
+}

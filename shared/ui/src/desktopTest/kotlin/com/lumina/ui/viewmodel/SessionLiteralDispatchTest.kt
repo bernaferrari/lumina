@@ -67,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -79,6 +80,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -370,6 +372,31 @@ class SessionLiteralDispatchTest {
                 harness.sideEffects().none { it is SessionSideEffect.ShowToast },
                 "raw-input failures never stack snackbars — the state line replaces them",
             )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun sunshineOnlyConnectionDoesNotReportPointerFailuresBeforeVideoInputIsLive() = runTest {
+        val harness = newHarness()
+        try {
+            val hostId = "sunshine://omarchy.test"
+            harness.vm.connect(
+                hostId,
+                ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId),
+            )
+            harness.awaitFinalState { it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED }
+
+            // The Sunshine-only screen is marked connected for navigation, but
+            // it has no session MSG_INPUT route while video is still starting.
+            // Repeated canvas pointer events must not create hundreds of
+            // misleading failures before the person can control the host.
+            List(12) {
+                harness.vm.sendLiteralInput(listOf(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f)))
+            }.joinAll()
+
+            assertNull(harness.vm.container.stateFlow.value.literalInputInterruption)
+            assertEquals(0, harness.engine.sendAttempts.get())
         } finally {
             harness.close()
         }

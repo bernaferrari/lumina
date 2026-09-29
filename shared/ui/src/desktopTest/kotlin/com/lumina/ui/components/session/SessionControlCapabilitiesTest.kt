@@ -24,7 +24,6 @@ class SessionControlCapabilitiesTest {
             errorMessage = null,
             sunshineControllerAvailable = true,
             sunshineStreamLive = true,
-            sunshineIdentityAvailable = true,
         )
         assertTrue(caps.literalInputEnabled, "A live Sunshine stream must carry clicks and typing")
         assertFalse(caps.semanticActionsEnabled, "No companion API means no window/workspace actions")
@@ -39,7 +38,6 @@ class SessionControlCapabilitiesTest {
             errorMessage = null,
             sunshineControllerAvailable = false,
             sunshineStreamLive = false,
-            sunshineIdentityAvailable = false,
             sessionConnectionAvailable = true,
         )
         assertTrue(caps.literalInputEnabled)
@@ -53,7 +51,6 @@ class SessionControlCapabilitiesTest {
             errorMessage = null,
             sunshineControllerAvailable = true,
             sunshineStreamLive = true,
-            sunshineIdentityAvailable = true,
         )
         assertFalse(caps.literalInputEnabled)
         assertFalse(caps.semanticActionsEnabled)
@@ -66,31 +63,25 @@ class SessionControlCapabilitiesTest {
             errorMessage = "Couldn’t update desktop controls.",
             sunshineControllerAvailable = true,
             sunshineStreamLive = true,
-            sunshineIdentityAvailable = true,
         )
         assertFalse(caps.literalInputEnabled)
         assertFalse(caps.semanticActionsEnabled)
     }
 
-    @Test fun sunshineOnlyInputNeedsItsStreamLiveOrStartable() {
-        fun caps(identity: Boolean, error: String?, controller: Boolean = true, sessionConnection: Boolean = false) =
-            sessionControlCapabilities(
-                snapshot = snapshot(supported = false),
-                watchOnly = false,
-                errorMessage = null,
-                sunshineControllerAvailable = controller,
-                sunshineStreamLive = false,
-                sunshineIdentityAvailable = identity,
-                sunshineError = error,
-                sessionConnectionAvailable = sessionConnection,
-            )
+    @Test fun sunshineOnlyInputNeedsItsStreamLive() {
+        fun caps(controller: Boolean = true, sessionConnection: Boolean = false) = sessionControlCapabilities(
+            snapshot = snapshot(supported = false),
+            watchOnly = false,
+            errorMessage = null,
+            sunshineControllerAvailable = controller,
+            sunshineStreamLive = false,
+            sessionConnectionAvailable = sessionConnection,
+        )
 
-        // Paired and error-free: the stream can still start, so input stands ready.
-        assertTrue(caps(identity = true, error = null).literalInputEnabled)
-        // Unpaired, errored, or controller-less: nothing can carry input.
-        assertFalse(caps(identity = false, error = null).literalInputEnabled)
-        assertFalse(caps(identity = true, error = "Sunshine could not be reached.").literalInputEnabled)
-        assertFalse(caps(identity = true, error = null, controller = false).literalInputEnabled)
+        // A configured controller alone cannot carry input before its stream is live.
+        assertFalse(caps().literalInputEnabled)
+        assertFalse(caps(controller = false).literalInputEnabled)
+        assertTrue(caps(sessionConnection = true).literalInputEnabled)
     }
 
     @Test fun theSessionConnectionAloneCarriesLiteralInput() {
@@ -102,7 +93,6 @@ class SessionControlCapabilitiesTest {
             errorMessage = null,
             sunshineControllerAvailable = true,
             sunshineStreamLive = false,
-            sunshineIdentityAvailable = false,
             sessionConnectionAvailable = true,
         )
         assertTrue(caps.literalInputEnabled)

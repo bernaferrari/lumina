@@ -14,6 +14,7 @@ int lumina_present_impl_attach_to_parent(void *view, void *parent_view);
 void lumina_present_impl_detach_from_parent(void *view);
 void lumina_present_impl_set_bounds(void *view, double x, double y, double width, double height);
 int lumina_present_impl_enqueue_for(void *view, void *pixel_buffer, int64_t pts_us);
+int lumina_present_impl_ready_for_display(void *view);
 
 #ifdef __cplusplus
 }
