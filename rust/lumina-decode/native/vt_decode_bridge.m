@@ -25,6 +25,8 @@ struct VtDecodeFrameContext {
 
 struct VtDecodeSession {
     VTDecompressionSessionRef session;
+    /// H.264/HEVC descriptions are created from the stream's parameter sets.
+    CMFormatDescriptionRef stream_format;
     CMVideoCodecType codec_type;
     int32_t width;
     int32_t height;
@@ -290,6 +292,12 @@ int vt_decode_codec_available(int32_t codec) {
     if (codec_type == 0) {
         return 0;
     }
+    if (codec_type == kCMVideoCodecType_H264 || codec_type == kCMVideoCodecType_HEVC) {
+        // These codecs need SPS/PPS (and HEVC VPS) to create a real format
+        // description. A session probe with only dimensions rejects HEVC even
+        // when the machine has a working hardware decoder.
+        return VTIsHardwareDecodeSupported(codec_type);
+    }
 
     CMFormatDescriptionRef format = NULL;
     if (CMVideoFormatDescriptionCreate(
@@ -345,10 +353,15 @@ VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height) 
         return NULL;
     }
 
-    if (width > 0 && height > 0 && !recreate_session(dec, width, height)) {
-        free(dec->rgba_buffer);
-        free(dec);
-        return NULL;
+    if (width > 0 && height > 0) {
+        if (codec_type == kCMVideoCodecType_H264 || codec_type == kCMVideoCodecType_HEVC) {
+            dec->width = even_dim(width);
+            dec->height = even_dim(height);
+        } else if (!recreate_session(dec, width, height)) {
+            free(dec->rgba_buffer);
+            free(dec);
+            return NULL;
+        }
     }
 
     return dec;
@@ -361,6 +374,9 @@ void vt_decode_destroy(VtDecodeSession *session) {
     // Wait for any in-flight callback, then tear the session down; after this
     // no callback can touch shared out-state, so it is safe to free.
     retire_session(session);
+    if (session->stream_format != NULL) {
+        CFRelease(session->stream_format);
+    }
     free(session->rgba_buffer);
     if (session->retained_pixel_buffer != NULL) {
         CVBufferRelease(session->retained_pixel_buffer);
@@ -377,6 +393,18 @@ int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t
     if (w <= 0 || h <= 0) {
         return 0;
     }
+    if (session->codec_type == kCMVideoCodecType_H264 || session->codec_type == kCMVideoCodecType_HEVC) {
+        if (session->width != w || session->height != h) {
+            retire_session(session);
+            if (session->stream_format != NULL) {
+                CFRelease(session->stream_format);
+                session->stream_format = NULL;
+            }
+            session->width = w;
+            session->height = h;
+        }
+        return 1;
+    }
     if (session->width == w && session->height == h && session->session != NULL) {
         return 1;
     }
@@ -385,7 +413,8 @@ int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t
 
 /// Builds a ready `CMSampleBufferRef` (one access unit, `pts_us` at 1 MHz timescale) backed by a
 /// copy of `data`. Returns NULL on failure. Used by both the RGBA and zero-copy decode paths.
-static CMSampleBufferRef build_sample_buffer(const uint8_t *data, size_t data_len, int64_t pts_us) {
+static CMSampleBufferRef build_sample_buffer(
+    const uint8_t *data, size_t data_len, int64_t pts_us, CMFormatDescriptionRef format) {
     CMBlockBufferRef block = NULL;
     OSStatus block_status = CMBlockBufferCreateWithMemoryBlock(
         kCFAllocatorDefault,
@@ -407,6 +436,7 @@ static CMSampleBufferRef build_sample_buffer(const uint8_t *data, size_t data_le
     }
 
     CMSampleBufferRef sample = NULL;
+    size_t sample_size = data_len;
     CMTime pts = CMTimeMake(pts_us, 1000000);
     CMSampleTimingInfo timing = {
         .duration = kCMTimeInvalid,
@@ -417,18 +447,173 @@ static CMSampleBufferRef build_sample_buffer(const uint8_t *data, size_t data_le
     OSStatus sample_status = CMSampleBufferCreateReady(
         kCFAllocatorDefault,
         block,
-        NULL,
+        format,
         1,
         1,
         &timing,
-        0,
-        NULL,
+        format == NULL ? 0 : 1,
+        format == NULL ? NULL : &sample_size,
         &sample);
     CFRelease(block);
     if (sample_status != noErr || sample == NULL) {
         return NULL;
     }
     return sample;
+}
+
+static size_t find_start_code(const uint8_t *data, size_t len, size_t from, size_t *prefix_len) {
+    for (size_t i = from; i + 2 < len; i++) {
+        if (data[i] != 0 || data[i + 1] != 0) {
+            continue;
+        }
+        if (data[i + 2] == 1) {
+            *prefix_len = 3;
+            return i;
+        }
+        if (i + 3 < len && data[i + 2] == 0 && data[i + 3] == 1) {
+            *prefix_len = 4;
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
+static int configure_stream_format(VtDecodeSession *dec, CMFormatDescriptionRef format) {
+    if (dec->stream_format != NULL && CMFormatDescriptionEqual(dec->stream_format, format) && dec->session != NULL) {
+        return 1;
+    }
+    retire_session(dec);
+    if (dec->stream_format != NULL) {
+        CFRelease(dec->stream_format);
+    }
+    dec->stream_format = (CMFormatDescriptionRef)CFRetain(format);
+    CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(format);
+    if (dimensions.width <= 0 || dimensions.height <= 0) {
+        CFRelease(dec->stream_format);
+        dec->stream_format = NULL;
+        return 0;
+    }
+    VTDecompressionOutputCallbackRecord callback = {
+        .decompressionOutputCallback = vt_decode_output_callback,
+        .decompressionOutputRefCon = dec,
+    };
+    NSDictionary *decoder_spec = @{
+        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
+    };
+    NSDictionary *image_attrs = @{
+        (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+        (NSString *)kCVPixelBufferWidthKey : @(dimensions.width),
+        (NSString *)kCVPixelBufferHeightKey : @(dimensions.height),
+        (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
+    };
+    OSStatus status = VTDecompressionSessionCreate(
+        kCFAllocatorDefault,
+        format,
+        (__bridge CFDictionaryRef)decoder_spec,
+        (__bridge CFDictionaryRef)image_attrs,
+        &callback,
+        &dec->session);
+    if (status != noErr || dec->session == NULL) {
+        CFRelease(dec->stream_format);
+        dec->stream_format = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+/// Sunshine sends Annex-B NAL units. Core Media expects length-prefixed NALs
+/// and a format description built from SPS/PPS (plus VPS for HEVC).
+static CMSampleBufferRef prepare_sample(
+    VtDecodeSession *dec, const uint8_t *data, size_t data_len, int64_t pts_us) {
+    if (dec->codec_type != kCMVideoCodecType_H264 && dec->codec_type != kCMVideoCodecType_HEVC) {
+        return build_sample_buffer(data, data_len, pts_us, NULL);
+    }
+    if (data_len > 8 * 1024 * 1024) {
+        return NULL;
+    }
+    @autoreleasepool {
+        size_t prefix_len = 0;
+        size_t start = find_start_code(data, data_len, 0, &prefix_len);
+        if (start == SIZE_MAX) {
+            return NULL;
+        }
+        NSMutableData *length_prefixed = [NSMutableData dataWithCapacity:data_len + 1024];
+        const uint8_t *params[3] = {NULL, NULL, NULL};
+        size_t param_sizes[3] = {0, 0, 0};
+        size_t nal_count = 0;
+        while (start != SIZE_MAX && nal_count < 1024) {
+            size_t payload_start = start + prefix_len;
+            size_t next_prefix_len = 0;
+            size_t next = find_start_code(data, data_len, payload_start, &next_prefix_len);
+            size_t end = next == SIZE_MAX ? data_len : next;
+            if (end > payload_start) {
+                size_t nal_len = end - payload_start;
+                if (nal_len > UINT32_MAX) {
+                    return NULL;
+                }
+                const uint8_t *nal = data + payload_start;
+                uint8_t type = dec->codec_type == kCMVideoCodecType_H264 ? (nal[0] & 31) : ((nal[0] >> 1) & 63);
+                int param_index = -1;
+                if (dec->codec_type == kCMVideoCodecType_H264) {
+                    if (type == 7) param_index = 0;
+                    if (type == 8) param_index = 1;
+                } else {
+                    if (type == 32) param_index = 0;
+                    if (type == 33) param_index = 1;
+                    if (type == 34) param_index = 2;
+                }
+                if (param_index >= 0) {
+                    params[param_index] = nal;
+                    param_sizes[param_index] = nal_len;
+                }
+                uint32_t size = (uint32_t)nal_len;
+                uint8_t length[4] = {(uint8_t)(size >> 24), (uint8_t)(size >> 16),
+                                     (uint8_t)(size >> 8), (uint8_t)size};
+                [length_prefixed appendBytes:length length:sizeof length];
+                [length_prefixed appendBytes:nal length:nal_len];
+                nal_count++;
+            }
+            start = next;
+            prefix_len = next_prefix_len;
+        }
+        if (nal_count == 0 || start != SIZE_MAX) {
+            return NULL;
+        }
+        CMFormatDescriptionRef candidate = NULL;
+        OSStatus status = -1;
+        if (dec->codec_type == kCMVideoCodecType_H264 && params[0] != NULL && params[1] != NULL) {
+            status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                kCFAllocatorDefault, 2, params, param_sizes, 4, &candidate);
+        } else if (dec->codec_type == kCMVideoCodecType_HEVC && params[1] != NULL && params[2] != NULL) {
+            const uint8_t *sets[3] = {params[0], params[1], params[2]};
+            size_t sizes[3] = {param_sizes[0], param_sizes[1], param_sizes[2]};
+            size_t count = params[0] == NULL ? 2 : 3;
+            status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                kCFAllocatorDefault, count, sets + (3 - count), sizes + (3 - count), 4, NULL, &candidate);
+        }
+        int has_parameter_sets = params[0] != NULL || params[1] != NULL || params[2] != NULL;
+        if (has_parameter_sets && (status != noErr || candidate == NULL)) {
+            if (candidate != NULL) CFRelease(candidate);
+            retire_session(dec);
+            if (dec->stream_format != NULL) {
+                CFRelease(dec->stream_format);
+                dec->stream_format = NULL;
+            }
+            return NULL;
+        }
+        if (candidate != NULL) {
+            int configured = configure_stream_format(dec, candidate);
+            CFRelease(candidate);
+            if (!configured) {
+                return NULL;
+            }
+        }
+        if (dec->stream_format == NULL || dec->session == NULL) {
+            return NULL;
+        }
+        return build_sample_buffer(
+            (const uint8_t *)length_prefixed.bytes, length_prefixed.length, pts_us, dec->stream_format);
+    }
 }
 
 int vt_decode_frame(
@@ -452,12 +637,9 @@ int vt_decode_frame(
     *out_len = 0;
     session->has_frame = 0;
 
-    if (session->session == NULL) {
-        return 0;
-    }
-
-    CMSampleBufferRef sample = build_sample_buffer(data, data_len, pts_us);
-    if (sample == NULL) {
+    CMSampleBufferRef sample = prepare_sample(session, data, data_len, pts_us);
+    if (sample == NULL || session->session == NULL) {
+        if (sample != NULL) CFRelease(sample);
         return 0;
     }
 
@@ -550,12 +732,9 @@ int vt_decode_frame_zero_copy(
     session->zero_copy = 1;
     session->has_frame = 0;
 
-    if (session->session == NULL) {
-        return 0;
-    }
-
-    CMSampleBufferRef sample = build_sample_buffer(data, data_len, pts_us);
-    if (sample == NULL) {
+    CMSampleBufferRef sample = prepare_sample(session, data, data_len, pts_us);
+    if (sample == NULL || session->session == NULL) {
+        if (sample != NULL) CFRelease(sample);
         return 0;
     }
 
