@@ -1515,6 +1515,17 @@ void uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(RustCallStatus *_Nonnull out_stat
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+RustBuffer uniffi_lumina_ffi_fn_func_decode_vpx_frame(RustBuffer codec, RustBuffer payload, uint64_t timestamp_us, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+void uniffi_lumina_ffi_fn_func_release_vpx_decoder(RustCallStatus *_Nonnull out_status
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
 void uniffi_lumina_ffi_fn_func_webrtc_connect_host(RustBuffer signaling_url, RustBuffer session_id, RustBuffer session_token, RustBuffer stun_url, RustCallStatus *_Nonnull out_status
@@ -2694,6 +2705,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_start_vpn_tunnel(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
 uint16_t uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+uint16_t uniffi_lumina_ffi_checksum_func_decode_vpx_frame(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+uint16_t uniffi_lumina_ffi_checksum_func_release_vpx_decoder(void
 
 );
 #endif

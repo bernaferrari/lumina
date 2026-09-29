@@ -57,6 +57,8 @@ pub struct Reassembler {
     emitted: bool,
     need_keyframe: bool,
     loss: bool,
+    loss_latched: bool,
+    loss_events: u64,
 }
 
 impl Reassembler {
@@ -69,11 +71,32 @@ impl Reassembler {
             emitted: false,
             need_keyframe: true,
             loss: false,
+            loss_latched: false,
+            loss_events: 0,
         }
     }
 
     pub fn take_loss(&mut self) -> bool {
         std::mem::take(&mut self.loss)
+    }
+
+    /// Counts broken reference chains, not every dependent frame withheld
+    /// while waiting for a keyframe.
+    pub fn loss_events(&self) -> u64 {
+        self.loss_events
+    }
+
+    pub fn needs_keyframe(&self) -> bool {
+        self.need_keyframe
+    }
+
+    fn mark_loss(&mut self) {
+        self.need_keyframe = true;
+        if !self.loss_latched {
+            self.loss = true;
+            self.loss_latched = true;
+            self.loss_events = self.loss_events.saturating_add(1);
+        }
     }
 
     pub fn push(&mut self, packet: &[u8]) -> Option<AccessUnit> {
@@ -110,8 +133,7 @@ impl Reassembler {
                 return None;
             } // late packets must not rewind assembly
             if delta > 0 && (!self.emitted || delta > 1) {
-                self.loss = true;
-                self.need_keyframe = true;
+                self.mark_loss();
             }
         }
         if self.frame_index != Some(header.frame_index) {
@@ -156,8 +178,7 @@ impl Reassembler {
                 let is_last = index + 1 == self.block_count && shard_index + 1 == block.data_count;
                 let bytes = if is_last {
                     let Some(bytes) = shard.get(..last_payload_len) else {
-                        self.loss = true;
-                        self.need_keyframe = true;
+                        self.mark_loss();
                         self.emitted = true;
                         return None;
                     };
@@ -166,34 +187,31 @@ impl Reassembler {
                     shard.as_slice()
                 };
                 let Some(new_len) = data.len().checked_add(bytes.len()) else {
-                    self.loss = true;
-                    self.need_keyframe = true;
+                    self.mark_loss();
                     return None;
                 };
                 if new_len > MAX_FRAME {
-                    self.loss = true;
-                    self.need_keyframe = true;
+                    self.mark_loss();
                     return None;
                 }
                 data.extend_from_slice(bytes);
             }
         }
         if data.len() <= rtp::SHORT_FRAME_HEADER_LEN {
-            self.loss = true;
-            self.need_keyframe = true;
+            self.mark_loss();
             return None;
         }
         if !matches!(first[3], 1 | 2 | 4 | 5) {
-            self.loss = true;
-            self.need_keyframe = true;
+            self.mark_loss();
             return None;
         }
         if self.need_keyframe && !is_keyframe {
-            self.loss = true;
+            self.mark_loss();
             return None;
         }
         data.drain(..rtp::SHORT_FRAME_HEADER_LEN);
         self.need_keyframe = false;
+        self.loss_latched = false;
         self.emitted = true;
         Some(AccessUnit {
             codec: self.codec,
@@ -250,6 +268,37 @@ mod tests {
         assert!(r
             .push(&packet(4, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
             .is_some());
+    }
+
+    #[test]
+    fn one_broken_reference_chain_reports_one_loss_until_keyframe() {
+        let mut r = Reassembler::new(Codec::H264);
+        assert!(r
+            .push(&packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+            .is_some());
+        // Frame 2 was lost. Frames 3 and 4 depend on it and must be withheld,
+        // but they are not additional network loss events.
+        assert!(r
+            .push(&packet(3, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+            .is_none());
+        assert!(r.take_loss());
+        assert!(r
+            .push(&packet(4, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+            .is_none());
+        assert!(!r.take_loss());
+        assert!(r
+            .push(&packet(5, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+            .is_none());
+        assert!(!r.take_loss());
+        assert!(r
+            .push(&packet(6, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+            .is_some());
+        assert!(r
+            .push(&packet(8, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+            .is_none());
+        assert!(r.take_loss());
+        assert_eq!(r.loss_events(), 2);
+        assert!(r.needs_keyframe());
     }
 
     #[test]

@@ -3129,10 +3129,15 @@ public struct SunshineMediaQueueStats: Equatable, Hashable {
     public var videoExpiredFrames: UInt64
     public var videoStaleFrames: UInt64
     public var videoKeyframeRequests: UInt64
+    public var videoDatagramsReceived: UInt64
+    public var videoAuthenticationFailures: UInt64
+    public var videoReassemblyLossEvents: UInt64
+    public var videoAssembledFrames: UInt64
+    public var videoDeliveredFrames: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(audioDepth: UInt32, audioDroppedPackets: UInt64, audioExpiredPackets: UInt64, audioReorderedPackets: UInt64, audioStartupHolds: UInt64, videoDepth: UInt32, videoDroppedFrames: UInt64, videoExpiredFrames: UInt64, videoStaleFrames: UInt64, videoKeyframeRequests: UInt64) {
+    public init(audioDepth: UInt32, audioDroppedPackets: UInt64, audioExpiredPackets: UInt64, audioReorderedPackets: UInt64, audioStartupHolds: UInt64, videoDepth: UInt32, videoDroppedFrames: UInt64, videoExpiredFrames: UInt64, videoStaleFrames: UInt64, videoKeyframeRequests: UInt64, videoDatagramsReceived: UInt64, videoAuthenticationFailures: UInt64, videoReassemblyLossEvents: UInt64, videoAssembledFrames: UInt64, videoDeliveredFrames: UInt64) {
         self.audioDepth = audioDepth
         self.audioDroppedPackets = audioDroppedPackets
         self.audioExpiredPackets = audioExpiredPackets
@@ -3143,6 +3148,11 @@ public struct SunshineMediaQueueStats: Equatable, Hashable {
         self.videoExpiredFrames = videoExpiredFrames
         self.videoStaleFrames = videoStaleFrames
         self.videoKeyframeRequests = videoKeyframeRequests
+        self.videoDatagramsReceived = videoDatagramsReceived
+        self.videoAuthenticationFailures = videoAuthenticationFailures
+        self.videoReassemblyLossEvents = videoReassemblyLossEvents
+        self.videoAssembledFrames = videoAssembledFrames
+        self.videoDeliveredFrames = videoDeliveredFrames
     }
 
 
@@ -3170,7 +3180,12 @@ public struct FfiConverterTypeSunshineMediaQueueStats: FfiConverterRustBuffer {
                 videoDroppedFrames: FfiConverterUInt64.read(from: &buf),
                 videoExpiredFrames: FfiConverterUInt64.read(from: &buf),
                 videoStaleFrames: FfiConverterUInt64.read(from: &buf),
-                videoKeyframeRequests: FfiConverterUInt64.read(from: &buf)
+                videoKeyframeRequests: FfiConverterUInt64.read(from: &buf),
+                videoDatagramsReceived: FfiConverterUInt64.read(from: &buf),
+                videoAuthenticationFailures: FfiConverterUInt64.read(from: &buf),
+                videoReassemblyLossEvents: FfiConverterUInt64.read(from: &buf),
+                videoAssembledFrames: FfiConverterUInt64.read(from: &buf),
+                videoDeliveredFrames: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -3185,6 +3200,11 @@ public struct FfiConverterTypeSunshineMediaQueueStats: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.videoExpiredFrames, into: &buf)
         FfiConverterUInt64.write(value.videoStaleFrames, into: &buf)
         FfiConverterUInt64.write(value.videoKeyframeRequests, into: &buf)
+        FfiConverterUInt64.write(value.videoDatagramsReceived, into: &buf)
+        FfiConverterUInt64.write(value.videoAuthenticationFailures, into: &buf)
+        FfiConverterUInt64.write(value.videoReassemblyLossEvents, into: &buf)
+        FfiConverterUInt64.write(value.videoAssembledFrames, into: &buf)
+        FfiConverterUInt64.write(value.videoDeliveredFrames, into: &buf)
     }
 }
 
@@ -3560,6 +3580,10 @@ enum SunshineError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
      */
     case AudioUnavailable
     case EndpointUnavailable
+    /**
+     * Keep existing UniFFI discriminants stable by appending new failures.
+     */
+    case VideoStalled
 
 
 
@@ -3598,6 +3622,7 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
         case 7: return .HostBusy
         case 8: return .AudioUnavailable
         case 9: return .EndpointUnavailable
+        case 10: return .VideoStalled
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3644,6 +3669,10 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
 
         case .EndpointUnavailable:
             writeInt(&buf, Int32(9))
+
+
+        case .VideoStalled:
+            writeInt(&buf, Int32(10))
 
         }
     }
@@ -6998,6 +7027,22 @@ public func stopVpnTunnel()  {try! rustCall() {
     )
 }
 }
+public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
+        FfiConverterString.lower(codec),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(timestampUs),uniffiCallStatus
+    )
+})
+}
+public func releaseVpxDecoder()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_release_vpx_decoder(uniffiCallStatus
+    )
+}
+}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
@@ -7537,6 +7582,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 22265) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 35476) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 34447) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 50139) {

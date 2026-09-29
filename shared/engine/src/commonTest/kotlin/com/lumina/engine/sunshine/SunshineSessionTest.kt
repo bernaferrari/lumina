@@ -84,6 +84,27 @@ class SunshineSessionTest {
         session.close()
     }
 
+    @Test fun videoStallRetainsItsCauseAndRetryAction() = runBlocking {
+        val session = SunshineSession(object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
+                object : SunshineSessionConnection {
+                    override suspend fun poll(): SunshineDecodedFrame? =
+                        throw SunshineSessionFailure(SunshineSessionDiagnosticCode.VIDEO_STALLED)
+
+                    override suspend fun sendInput(event: SunshineInputEvent) = Unit
+                    override suspend fun close() = Unit
+                }
+        })
+        session.attachSurface("desktop")
+        session.start(request())
+        waitFor { session.state.value.phase == SunshineStreamPhase.FAILED }
+        assertEquals(SunshineSessionDiagnosticCode.VIDEO_STALLED, session.state.value.diagnostic?.code)
+        assertEquals(SunshineSessionRecoveryState.RETRY_AVAILABLE, session.state.value.recoveryState)
+        assertEquals(DiagnosticFailureCode.TIMEOUT, session.state.value.diagnosticReport?.recovery?.code)
+        assertEquals("Video stopped arriving. Check the computer's connection and retry.", session.state.value.error)
+        session.close()
+    }
+
     private fun request() = SunshineStreamRequest("host", "identity", "h264")
 
     private suspend fun waitFor(check: () -> Boolean) = withTimeout(5_000) {

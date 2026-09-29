@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -281,8 +282,14 @@ internal fun CompanionLiveRemote(
                     enabled = inputEnabled && !keyboard,
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
                     onInput = { sendLiteral(listOf(it)) },
-                ).padding(if (immersive || videoOnly) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
-                    .border(1.dp, colors.outlineVariant).background(colors.surfaceContainerLow)
+                ).padding(if (immersive || videoOnly) 0.dp else 12.dp).clip(RectangleShape)
+                    .then(
+                        if (!immersive && (live || videoSurface != null)) {
+                            Modifier.border(Dp.Hairline, colors.outlineVariant, RectangleShape)
+                        } else {
+                            Modifier
+                        },
+                    ).background(colors.surfaceContainerLow)
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
                         contentDescription = "Remote desktop video"
@@ -494,7 +501,7 @@ internal fun CompanionLiveRemote(
                     Row(
                         Modifier.widthIn(max = 550.dp).fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = if (videoOnly) 0.dp else 8.dp)
-                            .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp)).background(colors.surface).heightIn(min = 48.dp),
+                            .border(Dp.Hairline, colors.outlineVariant, RectangleShape).background(colors.surface).heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -633,6 +640,7 @@ internal fun CompanionLiveRemote(
             videoWanted = true,
             videoAspectRatio = if (videoOnly && !keyboard && !immersive) videoSize.width / videoSize.height else null,
             overlayPanel = immersive,
+            modifier = Modifier.padding(if (videoOnly && !immersive) 12.dp else 0.dp),
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )

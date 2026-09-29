@@ -170,6 +170,7 @@ private fun SunshineSessionDiagnosticCode.toReportCode(): DiagnosticFailureCode 
     SunshineSessionDiagnosticCode.DECODER_UNSUPPORTED -> DiagnosticFailureCode.DECODER_UNSUPPORTED
     SunshineSessionDiagnosticCode.DECODER_FAILURE -> DiagnosticFailureCode.DECODER_FAILURE
     SunshineSessionDiagnosticCode.TIMEOUT -> DiagnosticFailureCode.TIMEOUT
+    SunshineSessionDiagnosticCode.VIDEO_STALLED -> DiagnosticFailureCode.TIMEOUT
     SunshineSessionDiagnosticCode.HOST_BUSY -> DiagnosticFailureCode.HOST_BUSY
     SunshineSessionDiagnosticCode.INPUT_FAILURE -> DiagnosticFailureCode.INPUT_FAILURE
     SunshineSessionDiagnosticCode.UNSUPPORTED_CAPABILITY -> DiagnosticFailureCode.UNSUPPORTED_CAPABILITY

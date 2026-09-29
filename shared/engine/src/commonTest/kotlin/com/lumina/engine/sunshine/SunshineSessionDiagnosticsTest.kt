@@ -92,6 +92,16 @@ class SunshineSessionDiagnosticsTest {
     }
 
     @Test
+    fun iosVideoStallUsesItsTypedDomainBeforePresentationHints() {
+        assertDiagnostic(
+            FfiException("Present Sunshine: private native detail", code = "LuminaSunshine.VideoStalled"),
+            SunshineFailureContext.STREAM,
+            SunshineSessionDiagnosticCode.VIDEO_STALLED,
+            SunshineSessionRecoveryAction.RETRY,
+        )
+    }
+
+    @Test
     fun explicitFailureCodeRemainsStableWithoutPayload() {
         val diagnostic = sunshineSessionDiagnostic(
             SunshineSessionFailure(SunshineSessionDiagnosticCode.PERMISSION_REQUIRED),

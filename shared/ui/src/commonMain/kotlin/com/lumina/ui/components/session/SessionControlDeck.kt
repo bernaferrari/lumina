@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lumina.domain.model.CompanionDeckLayout
@@ -638,7 +639,9 @@ internal fun SessionControlDeck(
                                         }
                                     }
                                 }
-                                if (!immersive) HorizontalDivider(color = scheme.outlineVariant)
+                                if (!immersive) {
+                                    HorizontalDivider(thickness = Dp.Hairline, color = scheme.outlineVariant.copy(alpha = 0.6f))
+                                }
                                 if (watchOnly ||
                                     errorMessage != null
                                 ) {

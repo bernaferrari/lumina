@@ -112,6 +112,13 @@ enum class SunshineSessionDiagnosticCode(
         recoveryState = SunshineSessionRecoveryState.RETRY_AVAILABLE,
         userMessage = "The session timed out. Retry the connection.",
     ),
+    VIDEO_STALLED(
+        wireName = "video_stalled",
+        category = SunshineSessionDiagnosticCategory.TIMEOUT,
+        recoveryAction = SunshineSessionRecoveryAction.RETRY,
+        recoveryState = SunshineSessionRecoveryState.RETRY_AVAILABLE,
+        userMessage = "Video stopped arriving. Check the computer's connection and retry.",
+    ),
     HOST_BUSY(
         wireName = "host_busy",
         category = SunshineSessionDiagnosticCategory.HOST_BUSY,
@@ -167,6 +174,9 @@ fun sunshineSessionDiagnostic(
     context: SunshineFailureContext = SunshineFailureContext.CONNECTION,
 ): SunshineSessionDiagnostic {
     if (error is SunshineSessionFailure) return SunshineSessionDiagnostic(error.diagnosticCode)
+    if (error is FfiException && error.code == "LuminaSunshine.VideoStalled") {
+        return SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.VIDEO_STALLED)
+    }
     if (error is SunshineUnsupportedCapabilityException) {
         return SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.UNSUPPORTED_CAPABILITY)
     }

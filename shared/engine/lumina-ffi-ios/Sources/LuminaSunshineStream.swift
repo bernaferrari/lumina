@@ -57,7 +57,17 @@ import VideoToolbox
                 channels: audio.channels,
             )
         }
-        guard let packet = try connection.pollFrame() else { return false }
+        let packet: LuminaEncodedPacket?
+        do {
+            packet = try connection.pollFrame()
+        } catch SunshineError.VideoStalled {
+            throw NSError(
+                domain: "LuminaSunshine.VideoStalled",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Sunshine video stopped arriving"],
+            )
+        }
+        guard let packet else { return false }
         let presented = presenter.present(payload: packet.payload, width: packet.width, height: packet.height, timestampUs: packet.timestampUs)
         if !presented && Date().timeIntervalSince(lastIdr) >= 1 { try connection.requestIdr(); lastIdr = Date() }
         return NSNumber(value: presented)

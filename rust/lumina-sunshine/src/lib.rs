@@ -693,6 +693,16 @@ pub struct VideoStats {
     pub keyframe_requests: u64,
 }
 
+/// Cumulative receive-path counters for one Sunshine session. Reassembly
+/// loss events count broken reference chains rather than every withheld P-frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoTransportStats {
+    pub datagrams_received: u64,
+    pub authentication_failures: u64,
+    pub reassembly_loss_events: u64,
+    pub assembled_frames: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct QueuedVideoFrame {
     frame: EncodedFrame,
@@ -822,6 +832,9 @@ pub struct Session {
     last_idr: Instant,
     last_loss_report: Instant,
     loss_count: i32,
+    video_datagrams_received: u64,
+    video_authentication_failures: u64,
+    video_assembled_frames: u64,
     input_cipher: input_crypto::InputCipher,
     control_cipher: Option<media_crypto::ControlCipher>,
     video_cipher: Option<media_crypto::VideoDecryptor>,
@@ -985,6 +998,9 @@ impl Session {
             last_idr: Instant::now() - Duration::from_secs(1),
             last_loss_report: Instant::now(),
             loss_count: 0,
+            video_datagrams_received: 0,
+            video_authentication_failures: 0,
+            video_assembled_frames: 0,
             input_cipher: input_crypto::InputCipher::new(&launched.rikey, launched.rikey_id),
             control_cipher: (encryption_enabled & ENC_CONTROL_V2 != 0)
                 .then(|| media_crypto::ControlCipher::new(&launched.rikey)),
@@ -996,7 +1012,9 @@ impl Session {
             input_scroll_remainder: (0.0, 0.0),
         };
         out.ping();
-        let _ = out.request_idr();
+        if out.request_idr().is_ok() {
+            out.last_idr = Instant::now();
+        }
         Ok(out)
     }
 
@@ -1037,6 +1055,9 @@ impl Session {
             self.last_loss_report = Instant::now();
         }
         self.ingest_video()?;
+        if self.depacketizer.take_loss() {
+            self.loss_count = self.loss_count.saturating_add(1);
+        }
         if self.video_queue.keyframe_request_pending()
             && self.last_idr.elapsed() >= Duration::from_millis(250)
         {
@@ -1045,15 +1066,14 @@ impl Session {
             }
             self.last_idr = Instant::now();
         }
+        if self.depacketizer.needs_keyframe()
+            && self.last_idr.elapsed() >= Duration::from_millis(500)
+        {
+            let _ = self.request_idr();
+            self.last_idr = Instant::now();
+        }
         if let Some(frame) = self.video_queue.pop(self.media_clock.now_us()) {
             return Ok(Some(frame));
-        }
-        if self.depacketizer.take_loss() {
-            self.loss_count += 1;
-            if self.last_idr.elapsed() >= Duration::from_millis(250) {
-                let _ = self.request_idr();
-                self.last_idr = Instant::now();
-            }
         }
         if self.last_frame.elapsed() > STALL_TIMEOUT {
             return Err(Error::Stalled(STALL_TIMEOUT));
@@ -1077,13 +1097,18 @@ impl Session {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e.into()),
             };
+            self.video_datagrams_received = self.video_datagrams_received.saturating_add(1);
             if n > MAX_DATAGRAM {
                 return Err(Error::DatagramTooLarge);
             }
             let decrypted = match self.video_cipher.as_mut() {
                 Some(cipher) => match cipher.open(&buf[..n]) {
                     Ok(packet) => packet,
-                    Err(_) => continue,
+                    Err(_) => {
+                        self.video_authentication_failures =
+                            self.video_authentication_failures.saturating_add(1);
+                        continue;
+                    }
                 },
                 None => buf[..n].to_vec(),
             };
@@ -1095,6 +1120,7 @@ impl Session {
                 data,
             }) = self.depacketizer.push(&decrypted)
             {
+                self.video_assembled_frames = self.video_assembled_frames.saturating_add(1);
                 let local_timestamp_us = self.media_clock.now_us();
                 let Some(timing) = self.media_clock.observe_video(
                     frame_index,
@@ -1157,6 +1183,15 @@ impl Session {
 
     pub fn video_stats(&self) -> VideoStats {
         self.video_queue.stats()
+    }
+
+    pub fn video_transport_stats(&self) -> VideoTransportStats {
+        VideoTransportStats {
+            datagrams_received: self.video_datagrams_received,
+            authentication_failures: self.video_authentication_failures,
+            reassembly_loss_events: self.depacketizer.loss_events(),
+            assembled_frames: self.video_assembled_frames,
+        }
     }
 
     fn drain_audio(&mut self) -> Result<(), Error> {

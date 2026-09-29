@@ -146,6 +146,9 @@ private class DesktopSunshineSessionConnection(
     private val audioPlayer = RemoteAudioPlayer()
     private val audioBuffer = SunshineAudioJitterBuffer()
     private var closed = false
+    private val diagnosticsEnabled = System.getenv("LUMINA_SUNSHINE_DIAGNOSTICS") == "1"
+    private var lastDiagnosticAt = System.nanoTime()
+    private var decodedFrames = 0L
 
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
@@ -168,7 +171,14 @@ private class DesktopSunshineSessionConnection(
             audioPlayer.playPcm(audio.pcmS16le, audio.sampleRate, audio.channels)
         }
 
-        val (frame, nativeViewAttached) = backend.pollDecodedFrame(native)
+        val (frame, nativeViewAttached) = try {
+            backend.pollDecodedFrame(native)
+        } catch (_: uniffi.lumina_ffi.SunshineException.VideoStalled) {
+            logHealth(force = true)
+            throw SunshineSessionFailure(SunshineSessionDiagnosticCode.VIDEO_STALLED)
+        }
+        if (frame != null) decodedFrames++
+        logHealth()
         frame ?: return null
         return SunshineDecodedFrame(
             width = frame.width.toInt(),
@@ -189,6 +199,21 @@ private class DesktopSunshineSessionConnection(
             is SunshineInputEvent.Key -> native.sendKey(event.keyCode.toUInt(), event.pressed)
             is SunshineInputEvent.Text -> native.sendText(event.text)
         }
+    }
+
+    private fun logHealth(force: Boolean = false) {
+        if (!diagnosticsEnabled) return
+        val now = System.nanoTime()
+        if (!force && now - lastDiagnosticAt < 1_000_000_000L) return
+        lastDiagnosticAt = now
+        val stats = runCatching { native.mediaQueueStats() }.getOrNull() ?: return
+        System.err.println(
+            "LUMINA_SUNSHINE_HEALTH decoded=$decodedFrames " +
+                "received=${stats.videoDatagramsReceived} authFailures=${stats.videoAuthenticationFailures} " +
+                "reassemblyLosses=${stats.videoReassemblyLossEvents} assembled=${stats.videoAssembledFrames} " +
+                "delivered=${stats.videoDeliveredFrames} queueDrops=${stats.videoDroppedFrames} " +
+                "audioDrops=${stats.audioDroppedPackets}",
+        )
     }
 
     override suspend fun close() {

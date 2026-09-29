@@ -143,6 +143,8 @@ private class AndroidSunshineSessionConnection(
             } else {
                 null
             }
+        } catch (_: uniffi.lumina_ffi.SunshineException.VideoStalled) {
+            throw SunshineSessionFailure(SunshineSessionDiagnosticCode.VIDEO_STALLED)
         } catch (error: Exception) {
             Log.e("LuminaSunshine", "Sunshine frame decode/poll failed", error)
             throw error

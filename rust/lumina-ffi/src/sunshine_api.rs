@@ -50,6 +50,9 @@ pub enum SunshineError {
     AudioUnavailable,
     #[error("Sunshine endpoint is unavailable; check its address family and local receive ports")]
     EndpointUnavailable,
+    /// Keep existing UniFFI discriminants stable by appending new failures.
+    #[error("Sunshine video stopped arriving")]
+    VideoStalled,
 }
 
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 32;
@@ -97,6 +100,11 @@ pub struct SunshineMediaQueueStats {
     pub video_expired_frames: u64,
     pub video_stale_frames: u64,
     pub video_keyframe_requests: u64,
+    pub video_datagrams_received: u64,
+    pub video_authentication_failures: u64,
+    pub video_reassembly_loss_events: u64,
+    pub video_assembled_frames: u64,
+    pub video_delivered_frames: u64,
 }
 
 /// One timing-annotated encoded Sunshine video access unit. The existing
@@ -274,6 +282,7 @@ impl SunshineConnection {
         let session = guard.as_ref().ok_or(SunshineError::Stopped)?;
         let audio = session.audio_stats();
         let video = session.video_stats();
+        let transport = session.video_transport_stats();
         Ok(SunshineMediaQueueStats {
             audio_depth: audio.queue_depth,
             audio_dropped_packets: audio.dropped_packets,
@@ -285,6 +294,11 @@ impl SunshineConnection {
             video_expired_frames: video.expired_frames,
             video_stale_frames: video.stale_frames,
             video_keyframe_requests: video.keyframe_requests,
+            video_datagrams_received: transport.datagrams_received,
+            video_authentication_failures: transport.authentication_failures,
+            video_reassembly_loss_events: transport.reassembly_loss_events,
+            video_assembled_frames: transport.assembled_frames,
+            video_delivered_frames: video.delivered_frames,
         })
     }
 
@@ -368,7 +382,7 @@ impl SunshineConnection {
                     payload: frame.payload,
                 })
             })
-            .map_err(|_| SunshineError::Session)
+            .map_err(map_stream_poll_error)
     }
 
     /// Set or clear the UI-owned desktop view. The caller must clear it and
@@ -556,7 +570,7 @@ impl SunshineConnection {
                     sync_confidence: sync_confidence(frame.sync_decision.confidence),
                 })
             })
-            .map_err(|_| SunshineError::Session)
+            .map_err(map_stream_poll_error)
     }
 
     /// Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
@@ -647,6 +661,13 @@ fn codec_name(codec: &lumina_sunshine::Codec) -> &'static str {
         lumina_sunshine::Codec::Av1 => "av1",
         lumina_sunshine::Codec::H264 => "h264",
         lumina_sunshine::Codec::Hevc => "hevc",
+    }
+}
+
+fn map_stream_poll_error(error: lumina_sunshine::Error) -> SunshineError {
+    match error {
+        lumina_sunshine::Error::Stalled(_) => SunshineError::VideoStalled,
+        _ => SunshineError::Session,
     }
 }
 
@@ -775,6 +796,15 @@ mod tests {
         assert_eq!(contract.max_audio_queue_packets, 32);
         assert_eq!(contract.max_video_queue_frames, 3);
         assert!(!contract.remote_absolute_host_clock);
+    }
+
+    #[test]
+    fn no_video_frames_maps_to_a_specific_redacted_failure() {
+        let error = map_stream_poll_error(lumina_sunshine::Error::Stalled(
+            std::time::Duration::from_secs(10),
+        ));
+        assert!(matches!(error, SunshineError::VideoStalled));
+        assert!(!error.to_string().contains("10"));
     }
 
     #[test]

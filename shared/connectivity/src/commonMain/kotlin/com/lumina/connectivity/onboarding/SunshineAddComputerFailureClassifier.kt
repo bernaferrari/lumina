@@ -42,6 +42,7 @@ fun addComputerDiagnosticFromSunshine(diagnostic: SunshineSessionDiagnostic): Ad
     -> AddComputerDiagnostic(AddComputerDiagnosticCode.VIDEO_UNAVAILABLE)
 
     SunshineSessionDiagnosticCode.TIMEOUT,
+    SunshineSessionDiagnosticCode.VIDEO_STALLED,
     SunshineSessionDiagnosticCode.HOST_BUSY,
     -> AddComputerDiagnostic(AddComputerDiagnosticCode.TIMEOUT)
 

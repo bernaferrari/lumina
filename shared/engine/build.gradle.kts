@@ -75,15 +75,15 @@ kotlin {
     iosSimulatorArm64()
 
     targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
+        val frameworkSubdir = if (konanTarget == org.jetbrains.kotlin.konan.target.KonanTarget.IOS_ARM64) {
+            "Debug-iphoneos"
+        } else {
+            "Debug-iphonesimulator"
+        }
         compilations.getByName("main") {
             cinterops {
                 create("luminaFfi") {
                     defFile(project.file("src/nativeInterop/cinterop/lumina_ffi.def"))
-                    val frameworkSubdir =
-                        when (name) {
-                            "ios_arm64" -> "Debug-iphoneos"
-                            else -> "Debug-iphonesimulator"
-                        }
                     val frameworkSearch =
                         project.layout.buildDirectory
                             .dir("cocoapods/synthetic/ios/build/$frameworkSubdir")
