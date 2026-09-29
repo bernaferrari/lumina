@@ -1,130 +1,284 @@
-//! VA-API hardware video encode for Linux (Intel/AMD GPUs).
+//! Linux VAAPI H.264/HEVC encoder through FFmpeg's hardware frame API.
 //!
-//! VA-API (Video Acceleration API) is the Linux counterpart of VideoToolbox
-//! (macOS) and MediaCodec (Android): a pure user-mode API into the GPU's
-//! hardware H.264/HEVC/AV1 encoder with no kernel-driver involvement.
-//!
-//! This module is the integration seam. [`VaapiEncoder`] probes for a usable
-//! DRM render node (`/dev/dri/renderD128` …) and, when one is present, hands
-//! YUV frames to `libva` for hardware encode. The libva FFI surface is large
-//! and the Rust binding ecosystem is still immature, so the encoder ships as an
-//! **architecturally complete probe**: [`VaapiEncoder::new`] reports whether a
-//! render node exists and returns `Err` until a real `libva` session is wired
-//! in, letting [`crate::video::select_backend`] fall through to the software
-//! backends (SVT-AV1 / rav1e) transparently. Dropping in the real FFI is then a
-//! localized change inside this file — selection, fallback, and pipeline
-//! plumbing are already in place.
-//!
-//! Gate: Linux + `vaapi-encode` feature.
+//! The C bridge follows FFmpeg's official `vaapi_encode.c` example: reusable
+//! NV12 software frame, VAAPI hardware surface, then send/receive packets.
+//! One Rust owner uses the codec context on the capture thread; no GPU or
+//! libavcodec state is shared between sessions.
 
-use std::path::Path;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ptr::NonNull;
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::yuv::Yuv420Frame;
+use crate::yuv::{ColorMatrix, Nv12Frame};
 
-/// DRM render nodes exposed by Intel/AMD GPUs. Card 0's render node is
-/// `renderD128`; additional GPUs increment the suffix. We probe the common few.
 const RENDER_NODES: &[&str] = &[
     "/dev/dri/renderD128",
     "/dev/dri/renderD129",
     "/dev/dri/renderD130",
     "/dev/dri/renderD131",
 ];
+const ERROR_CAPACITY: usize = 256;
 
-/// Whether a usable VA-API device appears to be present.
-///
-/// This is a *necessary* precondition for hardware encode, not a sufficient
-/// one — a render node existing does not guarantee the `libva` runtime and a
-/// matching encode entrypoint (e.g. `VAEntrypointEncSlice` for H.264) are
-/// available. The full check needs a `vaInitialize` round-trip, which lands with
-/// the real FFI; for now the render-node probe gates the path and the result is
-/// logged for diagnostics.
-pub fn probe() -> bool {
-    let found = RENDER_NODES.iter().any(|node| Path::new(node).exists());
-    tracing::info!(
-        "VAAPI probe: /dev/dri/renderD128 {}",
-        if found { "found" } else { "not found" }
-    );
-    found
+#[repr(C)]
+struct NativeEncoder {
+    _private: [u8; 0],
 }
 
-/// Hardware encoder session backed by VA-API (Intel/AMD).
-///
-/// Constructed from [`crate::video`] once
-/// [`select_backend`](crate::video::select_backend) resolves a codec to
-/// `BackendChoice::H264Vaapi` / `H265Vaapi`. Construction probes for a render
-/// node; until the `libva` FFI is implemented [`VaapiEncoder::new`] always
-/// returns `Err`, so the caller falls back to a software backend.
+type PacketCallback = extern "C" fn(*mut c_void, *const u8, usize, c_int, i64) -> c_int;
+
+unsafe extern "C" {
+    fn lumina_vaapi_open(
+        device: *const c_char,
+        width: c_int,
+        height: c_int,
+        codec: c_int,
+        bitrate_kbps: c_int,
+        fps: c_int,
+        error: *mut c_char,
+        error_size: usize,
+    ) -> *mut NativeEncoder;
+    fn lumina_vaapi_encode(
+        context: *mut NativeEncoder,
+        y: *const u8,
+        y_stride: c_int,
+        uv: *const u8,
+        uv_stride: c_int,
+        force_keyframe: c_int,
+        pts_us: i64,
+        opaque: *mut c_void,
+        callback: PacketCallback,
+        error: *mut c_char,
+        error_size: usize,
+    ) -> c_int;
+    fn lumina_vaapi_drain(
+        context: *mut NativeEncoder,
+        opaque: *mut c_void,
+        callback: PacketCallback,
+        error: *mut c_char,
+        error_size: usize,
+    ) -> c_int;
+    fn lumina_vaapi_close(context: *mut NativeEncoder);
+}
+
+#[derive(Debug)]
+pub struct VaapiPacket {
+    pub data: Vec<u8>,
+    pub is_keyframe: bool,
+    pub timestamp_us: u64,
+}
+
+/// A render node is a necessary condition; `new` verifies the actual codec.
+pub fn probe() -> bool {
+    RENDER_NODES
+        .iter()
+        .any(|node| std::fs::File::open(node).is_ok())
+}
+
 pub struct VaapiEncoder {
+    handle: NonNull<NativeEncoder>,
     width: u32,
     height: u32,
     codec: VideoCodec,
-    #[allow(dead_code)]
     bitrate_kbps: u32,
-    #[allow(dead_code)]
     fps: u32,
+    color_matrix: ColorMatrix,
 }
 
+// The sole owner is the host capture thread. FFmpeg codec contexts may move
+// with that owner but are never accessed concurrently.
+unsafe impl Send for VaapiEncoder {}
+
 impl VaapiEncoder {
-    /// Open a hardware encode session.
-    ///
-    /// `codec` must be one VA-API can encode — H.264 or HEVC today (AV1 encode
-    /// entrypoints exist on recent Intel/AMD hardware but are not routed here
-    /// yet). Returns `Err` when no render node is present, or when the `libva`
-    /// session cannot be created — including, for now, the stub case where the
-    /// real FFI has not been wired in.
     pub fn new(
         width: u32,
         height: u32,
         codec: VideoCodec,
         bitrate_kbps: u32,
         fps: u32,
+        color_matrix: ColorMatrix,
     ) -> Result<Self> {
-        if !probe() {
-            return Err(LuminaError::Codec(
-                "VAAPI not available: no usable /dev/dri/renderD* render node".into(),
-            ));
+        let codec_id = match codec {
+            VideoCodec::H264 => 264,
+            VideoCodec::H265 => 265,
+            _ => {
+                return Err(LuminaError::Codec(format!(
+                    "VAAPI does not encode {codec:?} in this build"
+                )));
+            }
+        };
+        let width_i32 = i32::try_from(width)
+            .map_err(|_| LuminaError::Codec("VAAPI width exceeds i32".into()))?;
+        let height_i32 = i32::try_from(height)
+            .map_err(|_| LuminaError::Codec("VAAPI height exceeds i32".into()))?;
+        let bitrate_i32 = i32::try_from(bitrate_kbps)
+            .map_err(|_| LuminaError::Codec("VAAPI bitrate exceeds i32".into()))?;
+        let fps_i32 =
+            i32::try_from(fps).map_err(|_| LuminaError::Codec("VAAPI fps exceeds i32".into()))?;
+        let mut last_error = "no accessible DRM render node".to_owned();
+        for node in RENDER_NODES {
+            if std::fs::File::open(node).is_err() {
+                continue;
+            }
+            let device = CString::new(*node).expect("static render-node path");
+            let mut error = [0 as c_char; ERROR_CAPACITY];
+            let handle = unsafe {
+                lumina_vaapi_open(
+                    device.as_ptr(),
+                    width_i32,
+                    height_i32,
+                    codec_id,
+                    bitrate_i32,
+                    fps_i32,
+                    error.as_mut_ptr(),
+                    error.len(),
+                )
+            };
+            if let Some(handle) = NonNull::new(handle) {
+                tracing::info!("VAAPI {codec:?} encoder opened on {node}");
+                return Ok(Self {
+                    handle,
+                    width,
+                    height,
+                    codec,
+                    bitrate_kbps,
+                    fps,
+                    color_matrix,
+                });
+            }
+            last_error = format!("{node}: {}", error_message(&error));
         }
-
-        // TODO(vaapi): open the render node via vaGetDisplayDRM(), vaInitialize(),
-        // create a VA config + context for `codec`'s encode entrypoint
-        // (VAProfileH264High/VaProfileHEVCMain + VAEntrypointEncSlice), and
-        // allocate the surface pool. The render node exists on this host, so a
-        // real implementation would succeed here; until then fall through.
-        tracing::warn!(
-            "VAAPI render node present but libva encode session is not yet \
-             implemented ({codec:?} {width}x{height} @ {bitrate_kbps} kbps, \
-             {fps} fps); falling back to software"
-        );
-        Err(LuminaError::Codec(
-            "VAAPI encode session not yet implemented; falling back to software".into(),
-        ))
+        Err(LuminaError::Codec(format!(
+            "VAAPI {codec:?} unavailable: {last_error}"
+        )))
     }
 
-    /// Encode one YUV 4:2:0 frame → codec NAL units.
-    ///
-    /// When the `libva` FFI lands this uploads the planes to VA surfaces (or
-    /// reuses a DMA-BUF imported straight from capture) and drains the
-    /// resulting NALs.
-    pub fn encode(&mut self, frame: &Yuv420Frame) -> Result<Vec<Vec<u8>>> {
-        let _ = frame;
-        Err(LuminaError::Codec(
-            "VAAPI encode not yet implemented".into(),
-        ))
+    pub fn encode(
+        &mut self,
+        frame: &Nv12Frame,
+        force_keyframe: bool,
+        timestamp_us: u64,
+    ) -> Result<Vec<VaapiPacket>> {
+        let dimensions_changed = frame.width != self.width || frame.height != self.height;
+        if dimensions_changed {
+            // A smaller display or a resolution change can alter the actual
+            // capture dimensions independently of the requested maximum.
+            // Reopen on the new size and make its first packet an IDR.
+            *self = Self::new(
+                frame.width,
+                frame.height,
+                self.codec,
+                self.bitrate_kbps,
+                self.fps,
+                self.color_matrix,
+            )?;
+        }
+        let y_stride = i32::try_from(frame.y_stride)
+            .map_err(|_| LuminaError::Codec("VAAPI Y stride exceeds i32".into()))?;
+        let uv_stride = i32::try_from(frame.uv_stride)
+            .map_err(|_| LuminaError::Codec("VAAPI UV stride exceeds i32".into()))?;
+        let y_len = frame
+            .y_stride
+            .checked_mul(self.height as usize)
+            .ok_or_else(|| LuminaError::Codec("VAAPI Y plane size overflow".into()))?;
+        let uv_len = frame
+            .uv_stride
+            .checked_mul(self.height as usize / 2)
+            .ok_or_else(|| LuminaError::Codec("VAAPI UV plane size overflow".into()))?;
+        if frame.y_plane.len() < y_len || frame.uv_plane.len() < uv_len {
+            return Err(LuminaError::Codec("VAAPI NV12 frame is truncated".into()));
+        }
+        let pts = i64::try_from(timestamp_us)
+            .map_err(|_| LuminaError::Codec("VAAPI timestamp exceeds i64".into()))?;
+        let mut packets = Vec::new();
+        let mut error = [0 as c_char; ERROR_CAPACITY];
+        let status = unsafe {
+            lumina_vaapi_encode(
+                self.handle.as_ptr(),
+                frame.y_plane.as_ptr(),
+                y_stride,
+                frame.uv_plane.as_ptr(),
+                uv_stride,
+                i32::from(force_keyframe || dimensions_changed),
+                pts,
+                (&mut packets as *mut Vec<VaapiPacket>).cast(),
+                collect_packet,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status < 0 {
+            return Err(LuminaError::Codec(error_message(&error)));
+        }
+        Ok(packets)
     }
 
-    /// Flush any packets still buffered in the hardware pipeline.
-    pub fn drain(&mut self) -> Result<Vec<Vec<u8>>> {
-        Ok(Vec::new())
+    /// Receive any packets already completed by the encoder. This does not
+    /// send EOF; the same codec instance remains usable for later frames.
+    pub fn drain(&mut self) -> Result<Vec<VaapiPacket>> {
+        let mut packets = Vec::new();
+        let mut error = [0 as c_char; ERROR_CAPACITY];
+        let status = unsafe {
+            lumina_vaapi_drain(
+                self.handle.as_ptr(),
+                (&mut packets as *mut Vec<VaapiPacket>).cast(),
+                collect_packet,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if status < 0 {
+            return Err(LuminaError::Codec(error_message(&error)));
+        }
+        Ok(packets)
     }
 
     pub fn codec(&self) -> VideoCodec {
         self.codec
     }
 
+    pub fn color_matrix(&self) -> ColorMatrix {
+        self.color_matrix
+    }
+
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
+}
+
+impl Drop for VaapiEncoder {
+    fn drop(&mut self) {
+        unsafe { lumina_vaapi_close(self.handle.as_ptr()) }
+    }
+}
+
+extern "C" fn collect_packet(
+    opaque: *mut c_void,
+    data: *const u8,
+    size: usize,
+    keyframe: c_int,
+    pts_us: i64,
+) -> c_int {
+    if opaque.is_null() || (data.is_null() && size != 0) {
+        return -1;
+    }
+    let packets = unsafe { &mut *opaque.cast::<Vec<VaapiPacket>>() };
+    let bytes = if size == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(data, size) }.to_vec()
+    };
+    packets.push(VaapiPacket {
+        data: bytes,
+        is_keyframe: keyframe != 0,
+        timestamp_us: u64::try_from(pts_us).unwrap_or(0),
+    });
+    0
+}
+
+fn error_message(error: &[c_char; ERROR_CAPACITY]) -> String {
+    unsafe { CStr::from_ptr(error.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
 }

@@ -524,8 +524,9 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
         // Single source of truth for the preference: `select_backend`. Each arm
-        // instantiates its choice, with hardware backends falling back to the
-        // software rav1e path if the platform session cannot be created.
+        // instantiates its choice. H.264/HEVC fail with the hardware error if
+        // no encoder opens; emitting AV1 under their negotiated labels would
+        // corrupt the stream.
         match select_backend(config.codec) {
             BackendChoice::Vpx => {
                 #[cfg(feature = "vpx")]
@@ -563,17 +564,15 @@ impl VideoEncoderBackend {
                         config.codec,
                         config.target_bitrate_kbps,
                         config.max_fps,
+                        config.color_matrix,
                     ) {
                         Ok(encoder) => {
                             tracing::info!("host encoder: VA-API {:?} hardware", config.codec);
                             Ok(Self::Vaapi(Box::new(encoder)))
                         }
                         Err(error) => {
-                            tracing::warn!(
-                                "VA-API {:?} unavailable: {error}; falling back to software",
-                                config.codec
-                            );
-                            open_software_fallback(config)
+                            tracing::warn!("VA-API {:?} unavailable: {error}", config.codec);
+                            Err(error)
                         }
                     }
                 }
@@ -687,50 +686,6 @@ impl VideoEncoderBackend {
         }
     }
 
-    /// Software fallback after a hardware encoder fails at runtime. Mirrors
-    /// [`select_backend`] minus the hardware arms: SVT-AV1 (preferred) or rav1e
-    /// for AV1, libvpx for VP8/VP9, and an error for H.264/HEVC (no acceptable
-    /// software encoder exists for interactive remote desktop).
-    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
-    #[allow(unreachable_code)]
-    fn open_software_fallback(config: VideoEncoderConfig) -> Result<Self> {
-        match config.codec {
-            VideoCodec::Av1 => {
-                #[cfg(feature = "svt-av1-encode")]
-                {
-                    tracing::info!("fallback host encoder: SVT-AV1 (screen-content coding)");
-                    let encoder = crate::svt_av1::SvtAv1Encoder::new(
-                        config.encode_width,
-                        config.encode_height,
-                        config.target_bitrate_kbps,
-                        config.max_fps,
-                    )?;
-                    return Ok(Self::Av1Svt(Box::new(encoder)));
-                }
-                tracing::info!("fallback host encoder: rav1e AV1 (motion-adaptive)");
-                Ok(Self::Av1Rav1e(Box::new(VideoEncoder::new(config))))
-            }
-            VideoCodec::Vp8 | VideoCodec::Vp9 => {
-                #[cfg(feature = "vpx")]
-                {
-                    tracing::info!("fallback host encoder: libvpx {:?}", config.codec);
-                    Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?))
-                }
-                #[cfg(not(feature = "vpx"))]
-                {
-                    Err(LuminaError::Codec(format!(
-                        "{:?} host encoding has no software fallback after hardware failure",
-                        config.codec
-                    )))
-                }
-            }
-            VideoCodec::H264 | VideoCodec::H265 => Err(LuminaError::Codec(format!(
-                "{:?} host encoding unavailable: VA-API failed and no software encoder exists",
-                config.codec
-            ))),
-        }
-    }
-
     /// Hot-path encode: appends the resulting packets to `out` (cleared first)
     /// so the caller can reuse the buffer across frames. `dirty` carries the
     /// tile-diff regions from the capture loop; only the rav1e path threads them
@@ -784,14 +739,13 @@ impl VideoEncoderBackend {
             }
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
             Self::Vaapi(encoder) => {
-                let yuv =
-                    crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
+                let nv12 = crate::yuv::rgba_to_nv12_with_matrix(frame, encoder.color_matrix())?;
                 let codec = encoder.codec();
-                for data in encoder.encode(&yuv)? {
+                for packet in encoder.encode(&nv12, force_keyframe, frame.timestamp_us)? {
                     out.push(EncodedVideoFrame {
-                        data,
-                        is_keyframe: false,
-                        timestamp_us: frame.timestamp_us,
+                        data: packet.data,
+                        is_keyframe: packet.is_keyframe,
+                        timestamp_us: packet.timestamp_us,
                         width: frame.width,
                         height: frame.height,
                         codec,
@@ -860,11 +814,11 @@ impl VideoEncoderBackend {
                 let codec = encoder.codec();
                 let (width, height) = encoder.dimensions();
                 let mut frames = Vec::new();
-                for data in encoder.drain()? {
+                for packet in encoder.drain()? {
                     frames.push(EncodedVideoFrame {
-                        data,
-                        is_keyframe: false,
-                        timestamp_us: 0,
+                        data: packet.data,
+                        is_keyframe: packet.is_keyframe,
+                        timestamp_us: packet.timestamp_us,
                         width,
                         height,
                         codec,

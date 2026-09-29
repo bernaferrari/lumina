@@ -667,8 +667,8 @@ struct Args {
     speed_preset: u8,
     /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, VP8, H264, or H265.
     /// H264/H265 use platform hardware encode (VideoToolbox on macOS, Media
-    /// Foundation on Windows) and fall back to an error when no HW encoder is
-    /// available — neither has an interactive software fallback.
+    /// Foundation on Windows, VAAPI on Linux with --features linux-vaapi).
+    /// They report an error when no matching hardware encoder is available.
     #[arg(long, value_enum, default_value_t = HostCodec::Av1)]
     codec: HostCodec,
 
@@ -2317,7 +2317,12 @@ fn run_capture_encode_loop(
         previous = Some(frame);
 
         for encoded in &mut packet_buf {
-            encoded.timestamp_us = frame_timestamp_us;
+            // Hardware encoders may release an earlier frame after a bounded
+            // lookahead. Keep its original capture timestamp for latency and
+            // presentation ordering; software backends may leave it unset.
+            if encoded.timestamp_us == 0 {
+                encoded.timestamp_us = frame_timestamp_us;
+            }
         }
         let delivered = packet_buf.len();
         if delivered > 0 {

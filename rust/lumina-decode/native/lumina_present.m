@@ -64,6 +64,11 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
     _displayLayer = [[AVSampleBufferDisplayLayer alloc] init];
     _displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     _displayLayer.opaque = YES;
+#if !TARGET_OS_IPHONE
+    // Remote desktops are user content: allow system screen capture of the
+    // viewer and keep the native surface observable during acceptance tests.
+    _displayLayer.preventsCapture = NO;
+#endif
 #if TARGET_OS_IPHONE
     [self.layer addSublayer:_displayLayer];
 #else
@@ -114,6 +119,14 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
     CFRelease(format);
     if (status != noErr || sample == NULL) {
         return;
+    }
+    // Sunshine timestamps belong to the remote host, not this layer's local
+    // clock. Present the freshest decoded desktop frame immediately instead
+    // of waiting for an unrelated timebase to reach its PTS.
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, true);
+    if (attachments != NULL && CFArrayGetCount(attachments) > 0) {
+        CFMutableDictionaryRef attachment = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+        CFDictionarySetValue(attachment, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
     }
     if (@available(macOS 14.0, iOS 17.0, *)) {
         AVSampleBufferVideoRenderer *renderer = layer.sampleBufferRenderer;
