@@ -18,6 +18,8 @@ desktop:
 	./gradlew :app:desktop:run
 
 android:
+	MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release
+	./scripts/bindgen-kotlin.sh
 	./gradlew :app:android:assembleDebug
 
 relay:
@@ -37,6 +39,7 @@ docs-check:
 smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
+	bash scripts/check-source-artifacts.sh
 	./scripts/check-docs.sh
 	for test_file in app/web/test/*.test.mjs; do node "$$test_file" || exit $$?; done
 	./scripts/check-android-jni.sh

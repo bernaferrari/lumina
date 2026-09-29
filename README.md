@@ -121,6 +121,11 @@ For access beyond the local network, follow the
 | Run the complete local test gate | `make test` |
 | Reclaim Rust build disk while keeping release artifacts | `make rust-prune` |
 
+Android JNI libraries, iOS XCFrameworks, and app packages are generated build
+outputs and are not committed. `make android` builds native inputs and Kotlin
+bindings before packaging locally. CI builds both Android ABIs from source
+before assembling the app; distribute packages through release artifacts.
+
 The development relay listens on HTTP `:8080` and QUIC `:4433`. Production
 deployment requires HTTPS, TURN configuration, and operator-owned secrets.
 

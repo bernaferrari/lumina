@@ -12,6 +12,7 @@ local.properties
 # Android
 *.apk
 *.aab
+shared/engine/src/androidMain/jniLibs/
 .cxx/
 captures/
 .externalNativeBuild/

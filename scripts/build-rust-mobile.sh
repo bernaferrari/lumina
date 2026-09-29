@@ -53,7 +53,7 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
     android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
     if [[ -d "$android_home/ndk" ]]; then
       ANDROID_NDK_HOME="$(
-        find "$android_home/ndk" -mindepth 2 -maxdepth 2 -name source.properties -print 2>/dev/null |
+        find -L "$android_home/ndk" -mindepth 2 -maxdepth 2 -name source.properties -print 2>/dev/null |
           sed 's#/source.properties$##' |
           sort -V |
           tail -1

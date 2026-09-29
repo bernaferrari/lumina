@@ -22,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Reject generated mobile binaries in source control
+        run: bash scripts/check-source-artifacts.sh
+
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
           sudo apt-get update -qq
