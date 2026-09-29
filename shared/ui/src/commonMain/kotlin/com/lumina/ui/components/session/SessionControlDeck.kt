@@ -118,12 +118,13 @@ internal fun SessionControlDeck(
     onNotificationContentChange: (Boolean) -> Unit = {},
 ) {
     if (!visible) return
-    LaunchedEffect(videoOnly, fullScreen) {
+    LaunchedEffect(videoOnly, fullScreen, sunshineIdentityAvailable) {
         // A Sunshine-only session has no companion engine to poll. Probe once
-        // so an unavailable host gets a bounded error instead of an endless
-        // "Connecting video" spinner while stream startup is pending.
+        // when unpaired so its pairing controls know whether the host is up.
+        // A paired session starts its stream from the connection owner, where
+        // that attempt also supplies the bounded offline error.
         if (videoOnly) {
-            if (sunshineVideoEnabled) onProbeSunshine()
+            if (sunshineVideoEnabled && !sunshineIdentityAvailable) onProbeSunshine()
         } else {
             onRefresh()
             if (fullScreen) onProbeSunshine()

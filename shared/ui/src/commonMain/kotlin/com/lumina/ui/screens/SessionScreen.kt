@@ -71,7 +71,7 @@ import com.lumina.ui.platform.rememberImagePickerLauncher
 import com.lumina.ui.platform.rememberSessionFileDropModifier
 import com.lumina.ui.platform.rememberSessionWindowHost
 import com.lumina.ui.res.*
-import com.lumina.ui.security.ObserveAppBackground
+import com.lumina.ui.security.ObserveSessionStreamBackground
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.connectivityPathLabel
@@ -133,14 +133,7 @@ fun SessionScreen(
             }
         }
     }
-    LaunchedEffect(state.hostId, state.sunshineOnly, state.connectionStatus) {
-        // Sunshine-only sessions have no Lumina control handshake to start the
-        // stream. Start after their connected state reaches the screen.
-        if (state.sunshineOnly && state.connectionStatus == ConnectionStatus.CONNECTED && state.sunshineVideoEnabled) {
-            viewModel.startSunshineStream()
-        }
-    }
-    ObserveAppBackground(
+    ObserveSessionStreamBackground(
         onBackground = { viewModel.stopSunshineStream() },
         onForeground = { viewModel.resumeSunshineStream() },
     )

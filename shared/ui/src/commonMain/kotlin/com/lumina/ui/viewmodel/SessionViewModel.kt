@@ -2663,6 +2663,7 @@ class SessionViewModel(
                 connectionStatus = ConnectionStatus.CONNECTED,
             )
         }
+        if (state.sunshineVideoEnabled) sunshineOrchestrator.startStream(autoStart = true)
     }
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {

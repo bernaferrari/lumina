@@ -2,6 +2,7 @@ package com.lumina.ui.render
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +47,7 @@ actual fun SunshineVideoSurface(
     videoHeight: Int,
 ) {
     val state by controller.state.collectAsState()
+    val surroundColor = MaterialTheme.colorScheme.surfaceContainerLow
     val frame = state.lastFrame
     val bitmap = remember(frame) { frame?.toImageBitmap() }
     val transformed = modifier.graphicsLayer {
@@ -56,9 +58,9 @@ actual fun SunshineVideoSurface(
     }
 
     if (DesktopNativePresent.available && state.phase == SunshineStreamPhase.STREAMING && !state.nativePresentationFallback) {
-        NativeSunshineSurface(controller, transformed, bitmap, state.decodedFrames > 0)
+        NativeSunshineSurface(controller, transformed, bitmap, state.decodedFrames > 0, surroundColor)
     } else if (bitmap == null) {
-        androidx.compose.foundation.layout.Box(transformed.background(Color.Black))
+        androidx.compose.foundation.layout.Box(transformed.background(surroundColor))
     } else {
         Image(
             bitmap = bitmap,
@@ -75,6 +77,7 @@ private fun NativeSunshineSurface(
     modifier: Modifier,
     fallbackBitmap: androidx.compose.ui.graphics.ImageBitmap?,
     hasDecodedFrame: Boolean,
+    surroundColor: Color,
 ) {
     var viewHandle by remember(controller) { mutableStateOf(0L) }
     var useRasterFallback by remember(controller) { mutableStateOf(false) }
@@ -123,7 +126,7 @@ private fun NativeSunshineSurface(
     if (useRasterFallback) {
         val image = fallbackBitmap ?: lastNativeScreenshot
         if (image == null) {
-            androidx.compose.foundation.layout.Box(modifier.background(Color.Black))
+            androidx.compose.foundation.layout.Box(modifier.background(surroundColor))
         } else {
             Image(image, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
         }
@@ -132,7 +135,7 @@ private fun NativeSunshineSurface(
 
     if (viewHandle == 0L) {
         if (fallbackBitmap == null) {
-            androidx.compose.foundation.layout.Box(modifier.background(Color.Black))
+            androidx.compose.foundation.layout.Box(modifier.background(surroundColor))
         } else {
             Image(fallbackBitmap, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
         }
@@ -155,10 +158,10 @@ private fun NativeSunshineSurface(
     }
 
     SwingPanel(
-        modifier = modifier.background(Color.Black),
+        modifier = modifier.background(surroundColor),
         factory = {
             Canvas().apply {
-                background = java.awt.Color.BLACK
+                background = java.awt.Color(surroundColor.red, surroundColor.green, surroundColor.blue)
                 isFocusable = false
                 addHierarchyListener { event ->
                     if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() != 0L) {
@@ -172,7 +175,10 @@ private fun NativeSunshineSurface(
                 })
             }
         },
-        update = ::bindCanvas,
+        update = { canvas ->
+            canvas.background = java.awt.Color(surroundColor.red, surroundColor.green, surroundColor.blue)
+            bindCanvas(canvas)
+        },
     )
 }
 

@@ -261,10 +261,12 @@ else
 Description=Lumina Omarchy host companion
 After=graphical-session.target
 PartOf=graphical-session.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$EXECUTABLE --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --trust-store $TRUST_STORE_ARG --device-password-file $PASSWORD_ARG
 Restart=on-failure
+RestartSec=10s
 
 [Install]
 WantedBy=graphical-session.target

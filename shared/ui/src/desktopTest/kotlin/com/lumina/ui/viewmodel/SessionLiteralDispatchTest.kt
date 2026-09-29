@@ -417,6 +417,23 @@ class SessionLiteralDispatchTest {
         }
     }
 
+    @Test fun pairedSunshineOnlyConnectionAttemptsVideoWithoutScreenComposition() = runTest {
+        val harness = newHarness()
+        try {
+            val hostId = "sunshine://omarchy.test"
+            harness.vault.saveSunshineIdentity(hostId, "omarchy", "saved-identity")
+            harness.vm.connect(hostId, ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId))
+
+            val state = harness.awaitFinalState {
+                it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED && it.sunshineErrorMessage != null
+            }
+            assertTrue(state.sunshineIdentityAvailable)
+            assertTrue(state.sunshineErrorMessage!!.contains("Sunshine"), state.sunshineErrorMessage)
+        } finally {
+            harness.close()
+        }
+    }
+
     @Test fun aMidBatchStopRecordsAnUncertainDetailAndNeverAutoRetries() = runTest {
         val harness = newHarness()
         try {

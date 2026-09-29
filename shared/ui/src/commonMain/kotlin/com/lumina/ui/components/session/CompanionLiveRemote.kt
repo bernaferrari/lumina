@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
@@ -75,6 +76,7 @@ internal fun companionRemoteKeyboardLayout(immersive: Boolean, width: Dp, height
 private fun CompanionRemoteSurfaceLayout(
     layout: CompanionRemoteLayout,
     videoWanted: Boolean,
+    videoAspectRatio: Float? = null,
     video: @Composable () -> Unit,
     panel: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -93,7 +95,7 @@ private fun CompanionRemoteSurfaceLayout(
         val panelMeasurable = measurables.first { it.layoutId == "panel" }
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val spacing = 8.dp.roundToPx()
+        val spacing = (if (videoAspectRatio == null) 8.dp else 4.dp).roundToPx()
 
         if (layout == CompanionRemoteLayout.SPLIT) {
             val panelMaxWidth = minOf(width, 360.dp.roundToPx())
@@ -123,24 +125,35 @@ private fun CompanionRemoteSurfaceLayout(
                 constraints.copy(minWidth = 0, minHeight = 0),
             )
             val videoHeight = if (overlayPanel) height else (height - panelPlaceable.height - spacing).coerceAtLeast(0)
+            val fitted = videoAspectRatio?.let { fitCompanionVideo(width, videoHeight, it) }
+            val measuredVideoWidth = fitted?.width ?: width
+            val measuredVideoHeight = fitted?.height ?: videoHeight
             val videoPlaceable = videoMeasurable.measure(
                 constraints.copy(
-                    minWidth = width,
-                    maxWidth = width,
-                    minHeight = videoHeight,
-                    maxHeight = videoHeight,
+                    minWidth = measuredVideoWidth,
+                    maxWidth = measuredVideoWidth,
+                    minHeight = measuredVideoHeight,
+                    maxHeight = measuredVideoHeight,
                 ),
             )
+            val top = if (fitted == null) 0 else (videoHeight - measuredVideoHeight) / 2
             layout(width, height) {
-                videoPlaceable.placeRelative(0, 0)
+                videoPlaceable.placeRelative((width - measuredVideoWidth) / 2, top)
                 // An overlaid panel sits on the picture's bottom edge, not below it.
                 panelPlaceable.placeRelative(
                     0,
-                    if (overlayPanel) height - panelPlaceable.height else videoHeight + spacing,
+                    if (overlayPanel) height - panelPlaceable.height else top + measuredVideoHeight + spacing,
                 )
             }
         }
     }
+}
+
+/** Fit the picture itself so its controls sit under the frame, not under letterboxing. */
+internal fun fitCompanionVideo(width: Int, height: Int, aspectRatio: Float): IntSize {
+    val ratio = aspectRatio.takeIf { it.isFinite() && it > 0f } ?: 16f / 9f
+    val fittedWidth = minOf(width, (height * ratio).toInt()).coerceAtLeast(0)
+    return IntSize(fittedWidth, minOf(height, (fittedWidth / ratio).toInt()).coerceAtLeast(0))
 }
 
 /** One persistent video surface. Tools open above it without detaching the decoder. */
@@ -268,8 +281,8 @@ internal fun CompanionLiveRemote(
                     enabled = inputEnabled && !keyboard,
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
                     onInput = { sendLiteral(listOf(it)) },
-                ).padding(if (immersive) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
-                    .border(1.dp, colors.outlineVariant).background(androidx.compose.ui.graphics.Color(0xFF0C1118))
+                ).padding(if (immersive || videoOnly) 0.dp else 12.dp).clip(RoundedCornerShape(2.dp))
+                    .border(1.dp, colors.outlineVariant).background(colors.surfaceContainerLow)
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
                         contentDescription = "Remote desktop video"
@@ -479,7 +492,8 @@ internal fun CompanionLiveRemote(
                 }
                 if (!videoOnly || live) {
                     Row(
-                        Modifier.widthIn(max = 550.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                        Modifier.widthIn(max = 550.dp).fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = if (videoOnly) 0.dp else 8.dp)
                             .border(1.dp, colors.outlineVariant, RoundedCornerShape(3.dp)).background(colors.surface).heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
@@ -604,7 +618,7 @@ internal fun CompanionLiveRemote(
                     }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Box(Modifier.widthIn(max = 760.dp).fillMaxWidth()) { keyboardPanel() }
                     }
@@ -617,6 +631,7 @@ internal fun CompanionLiveRemote(
         CompanionRemoteSurfaceLayout(
             layout = layout,
             videoWanted = true,
+            videoAspectRatio = if (videoOnly && !keyboard && !immersive) videoSize.width / videoSize.height else null,
             overlayPanel = immersive,
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,

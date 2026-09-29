@@ -27,6 +27,7 @@ pub use timing::{
 
 const MAX_DATAGRAM: usize = 2048;
 const MAX_PACKETS_PER_POLL: usize = 32;
+const VIDEO_RECEIVE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 8;
 const MAX_AUDIO_QUEUE: usize = 32;
 pub const MAX_AUDIO_QUEUE_PACKETS: usize = MAX_AUDIO_QUEUE;
@@ -1062,6 +1063,13 @@ impl Session {
     }
 
     fn ingest_video(&mut self) -> Result<(), Error> {
+        // A decoded access unit depends on the previous one. Do not assemble
+        // more complete frames than the caller can consume in this poll: a
+        // burst of small P-frames otherwise overflows VideoQueue and makes us
+        // discard the entire reference chain we just received.
+        if !self.video_queue.frames.is_empty() {
+            return Ok(());
+        }
         let mut buf = [0u8; MAX_DATAGRAM + 1];
         for _ in 0..MAX_PACKETS_PER_POLL {
             let n = match self.video.recv(&mut buf) {
@@ -1110,6 +1118,9 @@ impl Session {
                     sync_decision: timing.decision,
                     codec,
                 });
+                if !self.video_queue.frames.is_empty() {
+                    break;
+                }
             }
         }
         Ok(())
@@ -1410,6 +1421,10 @@ fn allocate_receive_sockets(endpoint: &SunshineEndpoint) -> Result<ReceiveSocket
     // before the error leaves this function. No partially allocated receive
     // endpoint can escape into a later session.
     let video = bind_receive_socket(endpoint, "video")?;
+    // A decoded frame can occupy the receive loop for several milliseconds.
+    // The default UDP buffer on macOS is too small for Sunshine's bursts of
+    // 60 fps video shards, causing permanent reference-frame loss.
+    let _ = socket2::SockRef::from(&video).set_recv_buffer_size(VIDEO_RECEIVE_BUFFER_BYTES);
     let audio = bind_receive_socket(endpoint, "audio")?;
     Ok(ReceiveSockets { video, audio })
 }

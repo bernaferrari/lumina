@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,5 +34,11 @@ class CompanionRemoteLayoutTest {
     @Test
     fun keyboardStillSplitsShortLandscapeOutsideFullScreen() {
         assertEquals(CompanionRemoteLayout.SPLIT, companionRemoteKeyboardLayout(false, 800.dp, 320.dp))
+    }
+
+    @Test
+    fun sunshineFrameFitsTheHeightBeforePlacingItsKeyboardDock() {
+        assertEquals(IntSize(2133, 1199), fitCompanionVideo(2500, 1200, 16f / 9f))
+        assertEquals(IntSize(390, 219), fitCompanionVideo(390, 700, 16f / 9f))
     }
 }
