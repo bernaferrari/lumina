@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -59,32 +60,89 @@ internal fun RemoteKeyAccessory(
         onChord(selection.chord(code))
         selection = selection.afterKey()
     }
-    Column(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            RemoteModifier.entries.forEach { key ->
-                RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) { selection = selection.toggle(key) }
-            }
-            RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
-            RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = { selection.modifiers.isEmpty() }, resetKey = resetKey) { send(0x09) }
-            RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            listOf(
-                Triple("←", "Arrow left", 0x25),
-                Triple("↓", "Arrow down", 0x28),
-                Triple("↑", "Arrow up", 0x26),
-                Triple("→", "Arrow right", 0x27),
-                Triple("⌫", "Backspace", 0x08),
-                Triple("↵", "Enter", 0x0D),
-            ).forEach { (label, name, code) ->
-                RemoteAccessoryKey(
-                    label,
-                    name,
-                    enabled,
-                    modifier = Modifier.weight(1f),
-                    repeatable = { code != 0x0D && selection.modifiers.isEmpty() },
-                    resetKey = resetKey,
-                ) { send(code) }
+    Column(modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 416.dp) {
+                // Laptop geometry: modifiers on the bottom row, inverted-T arrows,
+                // and Backspace above Enter. Keycaps keep their own hit area.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            RemoteAccessoryKey("Esc", "Escape", enabled, modifier = Modifier.weight(1f)) { send(0x1B) }
+                            RemoteAccessoryKey("Tab", "Tab", enabled, modifier = Modifier.weight(1f), repeatable = {
+                                selection.modifiers.isEmpty()
+                            }, resetKey = resetKey) { send(0x09) }
+                            RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions, Modifier.weight(1f)) {
+                                functions =
+                                    !functions
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            RemoteModifier.entries.forEach { key ->
+                                RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers, Modifier.weight(1f)) {
+                                    selection =
+                                        selection.toggle(key)
+                                }
+                            }
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        RemoteAccessoryKey("↑", "Arrow up", enabled, modifier = Modifier.width(48.dp), repeatable = {
+                            selection.modifiers.isEmpty()
+                        }, resetKey = resetKey) { send(0x26) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(
+                                Triple("←", "Arrow left", 0x25),
+                                Triple("↓", "Arrow down", 0x28),
+                                Triple("→", "Arrow right", 0x27),
+                            ).forEach { (label, name, code) ->
+                                RemoteAccessoryKey(label, name, enabled, modifier = Modifier.width(48.dp), repeatable = {
+                                    selection.modifiers.isEmpty()
+                                }, resetKey = resetKey) { send(code) }
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        RemoteAccessoryKey("⌫", "Backspace", enabled, modifier = Modifier.width(48.dp), repeatable = {
+                            selection.modifiers.isEmpty()
+                        }, resetKey = resetKey) { send(0x08) }
+                        RemoteAccessoryKey("↵", "Enter", enabled, modifier = Modifier.width(48.dp)) { send(0x0D) }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        RemoteModifier.entries.forEach { key ->
+                            RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) {
+                                selection =
+                                    selection.toggle(key)
+                            }
+                        }
+                        RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
+                        RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = {
+                            selection.modifiers.isEmpty()
+                        }, resetKey = resetKey) { send(0x09) }
+                        RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(
+                            Triple("←", "Arrow left", 0x25),
+                            Triple("↓", "Arrow down", 0x28),
+                            Triple("↑", "Arrow up", 0x26),
+                            Triple("→", "Arrow right", 0x27),
+                            Triple("⌫", "Backspace", 0x08),
+                            Triple("↵", "Enter", 0x0D),
+                        ).forEach { (label, name, code) ->
+                            RemoteAccessoryKey(label, name, enabled, modifier = Modifier.weight(1f), repeatable = {
+                                code != 0x0D &&
+                                    selection.modifiers.isEmpty()
+                            }, resetKey = resetKey) { send(code) }
+                        }
+                    }
+                }
             }
         }
         if (functions) {
@@ -185,5 +243,5 @@ private fun RemoteAccessoryKey(
             containerColor = if (selected == true) colors.primary.copy(alpha = 0.18f) else colors.onSurface.copy(alpha = 0.05f),
             contentColor = if (selected == true) colors.primary else colors.onSurface,
         ),
-    ) { Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+    ) { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
 }

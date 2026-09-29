@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
@@ -40,6 +41,7 @@ import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
@@ -222,8 +224,13 @@ internal fun CompanionLiveRemote(
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     var keyboard by remember { mutableStateOf(false) }
-    val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
     val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: DESKTOP_COMPOSER_TARGET
+    val keyboardPanelState = remember(host, snapshot.generation, keyboardTarget) { StreamKeyboardPanelState() }
+    fun openKeyboard() {
+        keyboardPanelState.expand()
+        keyboard = true
+    }
+    val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
     val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
     var toolsMenu by remember { mutableStateOf(false) }
@@ -264,7 +271,7 @@ internal fun CompanionLiveRemote(
 
     BoxWithConstraints(
         modifier.onPreviewKeyEvent { event ->
-            if (keyboard && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+            if (keyboard && keyboardPanelState.expanded && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                 keyboard = false
                 true
             } else if (immersive && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -276,12 +283,23 @@ internal fun CompanionLiveRemote(
         }.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier),
     ) {
         val compactDock = maxWidth < 500.dp
+        val floatingKeyboard = !prefersOnScreenKeyboard && (keyboard || videoOnly)
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.sunshineHardwareInput(
-                    enabled = inputEnabled && !keyboard,
+                videoModifier.onFocusChanged {
+                    if (it.isFocused && keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
+                }.sunshineHardwareInput(
+                    enabled = inputEnabled,
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
-                    onInput = { sendLiteral(listOf(it)) },
+                    onInput = {
+                        if (keyboard &&
+                            !prefersOnScreenKeyboard &&
+                            (it is SunshineInputEvent.Text || (it is SunshineInputEvent.Key && it.pressed))
+                        ) {
+                            keyboardPanelState.minimize()
+                        }
+                        sendLiteral(listOf(it))
+                    },
                 ).padding(if (immersive || videoOnly) 0.dp else 12.dp).clip(RectangleShape)
                     .then(
                         if (!immersive && (live || videoSurface != null)) {
@@ -431,7 +449,7 @@ internal fun CompanionLiveRemote(
                 }
                 if (!controlsExpanded && !keyboard) {
                     Surface(
-                        onClick = { keyboard = true },
+                        onClick = ::openKeyboard,
                         enabled = keyboardGate.enabled,
                         shape = RoundedCornerShape(8.dp),
                         color = colors.surface.copy(alpha = .94f),
@@ -517,7 +535,7 @@ internal fun CompanionLiveRemote(
                         FineControlDockButton(
                             "Keyboard",
                             com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
-                            { keyboard = true },
+                            ::openKeyboard,
                             Modifier.weight(1f).semantics {
                                 if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                             },
@@ -599,16 +617,47 @@ internal fun CompanionLiveRemote(
                     keyboardDrafts[keyboardTarget] = record.text
                     onDismissText(keyboardTarget, record.opId)
                 },
-                targetLabel = streamKeyboardTargetLabel(focused?.title, focused?.app, host),
-                onDismiss = { keyboard = false },
+                targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, it.app, null) },
+                onDismiss = {
+                    keyboardPanelState.minimize()
+                    keyboard = false
+                },
                 onInput = { sendLiteral(listOf(it)) },
                 onChord = { sendLiteral(it) },
                 targetKey = Pair(snapshot.generation, keyboardTarget),
+                panelState = keyboardPanelState,
             )
         }
-        val layout = if (keyboard) companionRemoteKeyboardLayout(immersive, maxWidth, maxHeight) else CompanionRemoteLayout.STACKED
+        val layout = if (keyboard &&
+            !floatingKeyboard
+        ) {
+            companionRemoteKeyboardLayout(immersive, maxWidth, maxHeight)
+        } else {
+            CompanionRemoteLayout.STACKED
+        }
         val panel: @Composable () -> Unit = {
-            if (layout == CompanionRemoteLayout.SPLIT) {
+            if (floatingKeyboard) {
+                Box(Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 12.dp), contentAlignment = Alignment.BottomEnd) {
+                    if (keyboard) {
+                        keyboardPanel()
+                    } else if (live) {
+                        Surface(
+                            color = colors.surfaceContainerLow,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(Dp.Hairline, colors.outlineVariant),
+                        ) {
+                            FineControlDockButton(
+                                "Keyboard",
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
+                                ::openKeyboard,
+                                Modifier.width(124.dp),
+                                compact = false,
+                                enabled = keyboardGate.enabled,
+                            )
+                        }
+                    }
+                }
+            } else if (layout == CompanionRemoteLayout.SPLIT) {
                 Row(
                     Modifier.widthIn(min = 288.dp, max = 360.dp).fillMaxHeight(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -627,7 +676,7 @@ internal fun CompanionLiveRemote(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Box(Modifier.widthIn(max = 760.dp).fillMaxWidth()) { keyboardPanel() }
+                        Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) { keyboardPanel() }
                     }
                     if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
                         dock(Modifier.fillMaxWidth())
@@ -638,8 +687,8 @@ internal fun CompanionLiveRemote(
         CompanionRemoteSurfaceLayout(
             layout = layout,
             videoWanted = true,
-            videoAspectRatio = if (videoOnly && !keyboard && !immersive) videoSize.width / videoSize.height else null,
-            overlayPanel = immersive,
+            videoAspectRatio = if (videoOnly && (!keyboard || floatingKeyboard) && !immersive) videoSize.width / videoSize.height else null,
+            overlayPanel = immersive || floatingKeyboard,
             modifier = Modifier.padding(if (videoOnly && !immersive) 12.dp else 0.dp),
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,

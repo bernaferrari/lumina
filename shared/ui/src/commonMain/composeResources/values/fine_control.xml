@@ -2,6 +2,7 @@
     <string name="fine_text_requested">Text requested. Check the result on your computer.</string>
     <string name="fine_remote_keyboard">Remote keyboard</string>
     <string name="fine_keyboard">Keyboard</string>
+    <string name="fine_minimize_keyboard">Minimize keyboard</string>
     <string name="fine_hide_text">Hide text</string>
     <string name="fine_compose_text">Send text…</string>
     <string name="fine_text_to_send">Text to send</string>

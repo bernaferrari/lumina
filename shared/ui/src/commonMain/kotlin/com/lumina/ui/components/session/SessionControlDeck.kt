@@ -916,14 +916,13 @@ internal fun sunshineDeckSubstate(
     error: String?,
     videoStalled: Boolean = false,
 ): String? = when {
-    // Live stall (frames stopped, connection still up): said before anything
-    // static, because "Connected" would contradict the picture.
+    // A live stall needs feedback even though the transport is still connected.
     phase == SunshineStreamPhase.STREAMING && videoStalled ->
-        if (companionControls) "Desktop controls connected · Video interrupted" else "Video interrupted"
-    phase == SunshineStreamPhase.STREAMING -> "Connected"
-    companionControls && !videoEnabled -> "Desktop controls connected · Video off"
+        "Video interrupted"
+    phase == SunshineStreamPhase.STREAMING -> null
+    companionControls && !videoEnabled -> "Video off"
     companionControls && (error != null || phase == SunshineStreamPhase.FAILED) ->
-        "Desktop controls connected · Video unavailable"
+        "Video unavailable"
     !videoOnly -> null
     !videoEnabled -> "Stream stopped"
     error != null || phase == SunshineStreamPhase.FAILED -> "Connection interrupted"

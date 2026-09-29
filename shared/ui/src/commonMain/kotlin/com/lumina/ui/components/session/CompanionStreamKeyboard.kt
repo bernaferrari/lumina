@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -22,6 +23,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.ConnectionFormField
@@ -119,11 +121,7 @@ internal fun streamKeyboardStateDescription(gate: StreamKeyboardGate): String = 
     stringResource(Res.string.companion_keyboard_unavailable_state, reason)
 }
 
-/**
- * The fixed keyboard header shows the real target being typed into: the focused
- * window's title, then its app, then the computer name — "Desktop" as the last
- * resort. Long names truncate in the header; they never push the controls out.
- */
+/** Target context for delivery receipts, kept out of the compact keyboard header. */
 internal fun streamKeyboardTargetLabel(focusedTitle: String?, focusedApp: String?, host: String?): String = when {
     !focusedTitle.isNullOrBlank() -> focusedTitle
     !focusedApp.isNullOrBlank() -> focusedApp
@@ -132,6 +130,25 @@ internal fun streamKeyboardTargetLabel(focusedTitle: String?, focusedApp: String
 }
 
 internal enum class StreamKeyboardFocusAction { Request, Clear }
+
+/** Presentation only: collapsing keys never disables the focused remote surface. */
+@Stable
+internal class StreamKeyboardPanelState {
+    var expanded by mutableStateOf(true)
+        private set
+    var composing by mutableStateOf(false)
+        private set
+    fun expand() {
+        expanded = true
+    }
+    fun minimize() {
+        composing = false
+        expanded = false
+    }
+    fun toggleComposer() {
+        composing = !composing
+    }
+}
 
 internal fun streamKeyboardFocusAction(visible: Boolean, textEntryAvailable: Boolean): StreamKeyboardFocusAction =
     if (visible && textEntryAvailable) StreamKeyboardFocusAction.Request else StreamKeyboardFocusAction.Clear
@@ -182,6 +199,7 @@ internal fun CompanionStreamKeyboard(
     onDiscardText: (String) -> Unit = {},
     /** Readable target identity for the fixed header (N09) — also the destination named by "Send to the focused window". */
     targetLabel: String? = null,
+    panelState: StreamKeyboardPanelState = remember(targetKey, visible) { StreamKeyboardPanelState() },
 ) {
     val fineRemoteKeyboard = stringResource(Res.string.fine_remote_keyboard)
     val fineKeyboard = stringResource(Res.string.fine_keyboard)
@@ -193,21 +211,23 @@ internal fun CompanionStreamKeyboard(
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var composing by remember(targetKey, visible) { mutableStateOf(false) }
+    val composing = panelState.composing
     var submitError by remember(targetKey) { mutableStateOf<String?>(null) }
     var submitting by remember(targetKey) { mutableStateOf(false) }
+    var composerHasFocus by remember { mutableStateOf(false) }
     fun clearFocus() {
-        focusManager.clearFocus(force = true)
+        if (composerHasFocus) focusManager.clearFocus(force = true)
         keyboard?.hide()
     }
     LaunchedEffect(visible, composing, targetKey) {
         if (visible && composing) {
+            withFrameNanos { }
             if (focus.requestFocus()) keyboard?.show()
-        } else {
-            clearFocus()
         }
     }
-    DisposableEffect(Unit) { onDispose { clearFocus() } }
+    // Only the local composer owns local focus. Opening/minimizing shortcuts
+    // must not steal focus from the video or release a physical key mid-press.
+    DisposableEffect(composing) { onDispose { if (composing) clearFocus() } }
     if (!visible) return
     fun submit() {
         if (draft.isEmpty() || submitting) return
@@ -242,81 +262,97 @@ internal fun CompanionStreamKeyboard(
     // The total panel is bounded by the available height (N09): header and the
     // pending footer stay fixed, the body takes what remains and scrolls on
     // its own, so long content never pushes the header or actions off-screen.
-    BoxWithConstraints {
+    BoxWithConstraints(Modifier.widthIn(max = 440.dp)) {
         val panelMaxHeight = maxHeight
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(4.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },
         ) {
-            Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight)) {
+            Column(Modifier.then(if (panelState.expanded) Modifier.fillMaxWidth() else Modifier).heightIn(max = panelMaxHeight)) {
                 // The header row stays put: the panel's identity and Close never scroll away.
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(fineKeyboard, style = MaterialTheme.typography.titleSmall)
-                    targetLabel?.let { label ->
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "· $label",
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OmarchyTextButton(onClick = {
+                        panelState.expand()
+                    }, modifier = if (panelState.expanded) Modifier.weight(1f) else Modifier) {
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(fineKeyboard, style = MaterialTheme.typography.labelMedium)
                     }
-                    OmarchyTextButton(onClick = { composing = !composing }) { Text(if (composing) fineHideText else fineComposeText) }
+                    if (panelState.expanded) {
+                        OmarchyTextButton(onClick = {
+                            panelState.toggleComposer()
+                        }) { Text(if (composing) fineHideText else fineComposeText, style = MaterialTheme.typography.labelMedium) }
+                        IconButton(onClick = { panelState.minimize() }) {
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
+                                stringResource(Res.string.fine_minimize_keyboard),
+                                Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         clearFocus()
                         onDismiss()
                     }) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, stringResource(Res.string.companion_close_keyboard))
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Close,
+                            stringResource(Res.string.companion_close_keyboard),
+                            Modifier.size(18.dp),
+                        )
                     }
                 }
-                Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                ) {
-                    key(targetKey, visible, composing) {
-                        RemoteKeyAccessory(targetKey, true, onChord)
-                    }
-                    if (composing) {
-                        ConnectionFormField(
-                            value = draft,
-                            onValueChange = {
-                                if (it.encodeToByteArray().size <= 16 * 1024) {
-                                    submitError = null
-                                    onDraftChange(it)
-                                }
-                            },
-                            label = fineTextToSend,
-                            supportingText = { FormFieldHint(fineTextHint) },
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            focusRequester = focus,
-                            singleLine = false, maxLines = 3,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { submit() }),
-                        )
-                        submitError?.let { error ->
-                            Text(
-                                error,
-                                Modifier.padding(horizontal = 8.dp).fillMaxWidth(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                if (panelState.expanded) {
+                    Column(
+                        Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    ) {
+                        key(targetKey, visible, composing) {
+                            RemoteKeyAccessory(targetKey, true, onChord)
                         }
-                        OmarchyTextButton(
-                            onClick = ::submit,
-                            enabled = draft.isNotEmpty() && !submitting,
-                            modifier = Modifier.align(Alignment.End),
-                        ) {
-                            Text(fineSendText)
+                        if (composing) {
+                            ConnectionFormField(
+                                value = draft,
+                                onValueChange = {
+                                    if (it.encodeToByteArray().size <= 16 * 1024) {
+                                        submitError = null
+                                        onDraftChange(it)
+                                    }
+                                },
+                                label = fineTextToSend,
+                                supportingText = { FormFieldHint(fineTextHint) },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                fieldModifier = Modifier.onFocusChanged { composerHasFocus = it.hasFocus },
+                                focusRequester = focus,
+                                singleLine = false, maxLines = 3,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submit() }),
+                            )
+                            submitError?.let { error ->
+                                Text(
+                                    error,
+                                    Modifier.padding(horizontal = 8.dp).fillMaxWidth(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            OmarchyTextButton(
+                                onClick = ::submit,
+                                enabled = draft.isNotEmpty() && !submitting,
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text(fineSendText)
+                            }
                         }
                     }
                 }
                 // The compact receipt line stays put too: an unconfirmed
                 // submission and its actions stay reachable however long the
                 // keyboard body scrolls.
-                PendingTextRecords(pending, targetLabel, onRetryText, onSendToCurrentText, onEditText, onDiscardText)
+                // Delivery failures stay visible even when shortcuts are minimized.
+                if (panelState.expanded || pending.lastOrNull()?.state is SessionTextDeliveryState.Failed) {
+                    PendingTextRecords(pending, targetLabel, onRetryText, onSendToCurrentText, onEditText, onDiscardText)
+                }
             }
         }
     }

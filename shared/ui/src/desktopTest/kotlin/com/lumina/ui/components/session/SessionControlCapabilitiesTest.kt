@@ -115,21 +115,21 @@ class SessionControlCapabilitiesTest {
             substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
         assertEquals(
-            "Desktop controls connected · Video interrupted",
+            "Video interrupted",
             substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
-        assertEquals("Connected", substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
+        assertNull(substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
         // Companion controls with the video off or failed: they stay connected.
         assertEquals(
-            "Desktop controls connected · Video off",
+            "Video off",
             substate(videoOnly = false, companionControls = true, videoEnabled = false),
         )
         assertEquals(
-            "Desktop controls connected · Video unavailable",
+            "Video unavailable",
             substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.FAILED),
         )
         assertEquals(
-            "Desktop controls connected · Video unavailable",
+            "Video unavailable",
             substate(videoOnly = false, companionControls = true, error = "Sunshine could not be reached."),
         )
         // Companion-capable, video still connecting: the header spinner covers it.

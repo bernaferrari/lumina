@@ -1,0 +1,141 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Density
+import com.lumina.engine.sunshine.*
+import com.lumina.ui.theme.LuminaTheme
+import java.io.File
+import kotlin.test.*
+
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class CompactStreamKeyboardTest {
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun SemanticsNode.named(value: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+    private fun SemanticsNode.text(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
+    private fun ImageComposeScene.draw(name: String? = null) {
+        Snapshot.sendApplyNotifications()
+        repeat(4) { render(System.nanoTime() + it * 16_000_000L) }
+        if (name != null) {
+            File("build/outputs/fine-control/$name.png").apply {
+                parentFile.mkdirs()
+                writeBytes(render().encodeToData()!!.bytes)
+            }
+        }
+    }
+    private fun ImageComposeScene.activate(label: String) {
+        nodes().single { (it.named(label) || it.text(label)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            .config[SemanticsActions.OnClick].action!!.invoke()
+        draw()
+    }
+    private fun ImageComposeScene.remoteKey(key: Key, type: KeyEventType, char: Char = '\uFFFF') {
+        sendKeyEvent(KeyEvent(key = key, type = type, codePoint = char.code))
+        draw()
+    }
+
+    @Test fun laptopLayoutIsBoundedAndCanMinimizeWithoutLosingInputControls() {
+        val batches = mutableListOf<List<SunshineInputEvent>>()
+        val scene = ImageComposeScene(440, 180, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionStreamKeyboard(true, "", {}, {}, {}, onChord = batches::add, targetLabel = "192.168.18.205")
+            }
+        }
+        try {
+            scene.draw("compact-keyboard-expanded")
+            val panel = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
+            assertTrue(panel.width <= 440f && panel.height <= 180f)
+            assertFalse(scene.nodes().any { it.text("· 192.168.18.205") || it.text("Connected") })
+            val up = scene.nodes().single { it.named("Arrow up") }.boundsInRoot
+            val down = scene.nodes().single { it.named("Arrow down") }.boundsInRoot
+            assertTrue(up.center.y < down.center.y && kotlin.math.abs(up.center.x - down.center.x) < 1f)
+            scene.activate("Ctrl")
+            scene.activate("Arrow right")
+            assertEquals(streamKeyChord(0x27, setOf(0xA2)), batches.single())
+            scene.activate("Minimize keyboard")
+            scene.draw("compact-keyboard-minimized")
+            assertFalse(scene.nodes().any { it.named("Arrow up") })
+            val collapsed = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
+            assertTrue(collapsed.width < 200f && collapsed.height <= 52f)
+            scene.activate("Keyboard")
+            assertTrue(scene.nodes().any { it.named("Arrow up") })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun physicalTypingMinimizesFloatingPanelAndStillSendsMatchingRelease() {
+        val batches = mutableListOf<List<SunshineInputEvent>>()
+        val scene = ImageComposeScene(960, 600, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionLiveRemote(
+                    snapshot = fineControlFixture(), enabled = true, invoke = {}, controller = null,
+                    stream = SunshineStreamState(), videoWanted = false, literalInputEnabled = true,
+                    sessionInputAvailable = true, onSessionInput = batches::add,
+                    paired = true, pairing = false, pairingPin = null, host = "192.168.18.205", error = null,
+                    onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Touch, fitRequest = 0,
+                    videoSurface = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) },
+                )
+            }
+        }
+        fun focusVideo() {
+            val video = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            val point = Offset(video.left + 80f, video.top + 80f)
+            scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
+            scene.draw()
+        }
+        try {
+            scene.draw()
+            focusVideo()
+            scene.activate("Keyboard")
+            val expanded = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
+            assertTrue(expanded.width <= 440f && expanded.right > 930f && expanded.bottom > 570f)
+            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            batches.clear()
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
+            assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
+            assertFalse(scene.nodes().any { it.named("Arrow up") })
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+            scene.draw("compact-keyboard-floating-minimized")
+            scene.activate("Keyboard")
+            scene.activate("Send text…")
+            assertTrue(
+                scene.nodes().any {
+                    it.config.getOrNull(SemanticsProperties.EditableText) != null &&
+                        it.config.getOrNull(SemanticsProperties.Focused) == true
+                },
+                "Opening Send text must focus its local editor",
+            )
+            batches.clear()
+            scene.remoteKey(Key.B, KeyEventType.KeyDown, 'b')
+            scene.remoteKey(Key.B, KeyEventType.KeyUp, 'b')
+            assertTrue(batches.isEmpty(), "Local composed text must never leak into remote hardware input")
+            focusVideo()
+            assertFalse(scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText) != null })
+            batches.clear()
+            scene.remoteKey(Key.A, KeyEventType.KeyDown, 'a')
+            scene.remoteKey(Key.A, KeyEventType.KeyUp, 'a')
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
+            assertEquals(
+                listOf(SunshineInputEvent.Text("a"), SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)),
+                batches.flatten(),
+            )
+        } finally {
+            scene.close()
+        }
+    }
+}
