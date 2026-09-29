@@ -31,9 +31,11 @@ dated scenarios and limits.
 
 Sunshine control v2 and the advertised RI-key media modes are implemented with
 bounded receive parsing: control/video use AES-GCM, while Sunshine audio's
-compatibility mode uses its specified AES-CBC/PKCS#7 format. Legacy Sunshine
-input remains nested inside the authenticated control-v2 envelope when that
-mode is negotiated. Unknown or unsupported host encryption flags fail before
+compatibility mode uses its specified AES-CBC/PKCS#7 format. Control-v2 input
+uses the standard four-byte control header followed by the NV input packet
+inside one authenticated envelope. Legacy chained input encryption is used
+only when control-v2 is not negotiated. Unknown or unsupported host encryption
+flags fail before
 ANNOUNCE; audio CBC is intentionally documented as non-AEAD and is never
 treated as an authentication proof. The native session validates and bounds
 encoded audio packets in a per-session queue for continuity. The Android path

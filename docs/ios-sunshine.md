@@ -22,7 +22,9 @@ playback buffers, and iOS drains generated PCM frames through a bounded
 negotiates Sunshine's RI-key control/video/audio encryption modes, rejects
 unknown or unsupported flags before launch, and keeps the legacy input envelope
 only for sessions that do not negotiate control-v2. Control-v2 authenticates
-raw input frames inside its ordered control envelope.
+input with the four-byte control header (type and payload length) inside its
+ordered authenticated envelope. The NV input header follows it intact; the
+legacy input cipher is not applied twice.
 
 ## Building
 
