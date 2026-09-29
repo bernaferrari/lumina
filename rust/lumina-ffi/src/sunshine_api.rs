@@ -6,11 +6,12 @@ use lumina_sunshine::{
     SyncConfidence,
 };
 use parking_lot::Mutex;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 #[cfg(feature = "software-decode")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[cfg(feature = "software-decode")]
 struct SunshineVideoDecoder {
@@ -693,16 +694,32 @@ fn enqueue(connection: &SunshineConnection, event: InputEvent) -> Result<(), Sun
         })
 }
 
-fn input_worker(
-    session: Arc<Mutex<Option<Session>>>,
+trait InputSession {
+    fn send_input(&mut self, event: InputEvent) -> Result<(), lumina_sunshine::Error>;
+    fn maintain_connection(&mut self) -> Result<(), lumina_sunshine::Error>;
+}
+
+impl InputSession for Session {
+    fn send_input(&mut self, event: InputEvent) -> Result<(), lumina_sunshine::Error> {
+        Session::send_input(self, event)
+    }
+    fn maintain_connection(&mut self) -> Result<(), lumina_sunshine::Error> {
+        Session::maintain_connection(self)
+    }
+}
+
+fn input_worker<S: InputSession>(
+    session: Arc<Mutex<Option<S>>>,
     rx: Receiver<InputCommand>,
     error: Arc<Mutex<Option<String>>>,
 ) {
     let mut buttons = [false; 3];
     let mut keys = std::collections::BTreeSet::new();
-    while let Ok(command) = rx.recv() {
-        match command {
-            InputCommand::Event(event) => {
+    loop {
+        // Keep ENet and media hole-punches alive independently of decoder/UI
+        // frame polling. A disconnected command owner still exits promptly.
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(InputCommand::Event(event)) => {
                 match &event {
                     InputEvent::Button { button, pressed } if *button < 3 => {
                         buttons[*button as usize] = *pressed
@@ -723,7 +740,14 @@ fn input_worker(
                     }
                 }
             }
-            InputCommand::Stop => break,
+            Ok(InputCommand::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let mut guard = session.lock();
+        let Some(session) = guard.as_mut() else { break };
+        if let Err(err) = session.maintain_connection() {
+            *error.lock() = Some(err.to_string());
+            break;
         }
     }
     if let Some(session) = session.lock().as_mut() {
@@ -747,6 +771,85 @@ fn input_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_input_owner_maintains_connection_and_stop_releases_held_input() {
+        #[derive(Debug, PartialEq)]
+        enum Observed {
+            Input(InputEvent),
+            Maintenance,
+        }
+        struct RecordingSession(std::sync::mpsc::Sender<Observed>);
+        impl InputSession for RecordingSession {
+            fn send_input(&mut self, event: InputEvent) -> Result<(), lumina_sunshine::Error> {
+                self.0.send(Observed::Input(event)).unwrap();
+                Ok(())
+            }
+            fn maintain_connection(&mut self) -> Result<(), lumina_sunshine::Error> {
+                self.0.send(Observed::Maintenance).unwrap();
+                Ok(())
+            }
+        }
+        let (events_tx, events_rx) = std::sync::mpsc::channel();
+        let (commands_tx, commands_rx) = sync_channel(8);
+        let error = Arc::new(Mutex::new(None));
+        let worker_error = error.clone();
+        let worker = std::thread::spawn(move || {
+            input_worker(
+                Arc::new(Mutex::new(Some(RecordingSession(events_tx)))),
+                commands_rx,
+                worker_error,
+            );
+        });
+        let key = InputEvent::Key {
+            key_code: 0xA2,
+            pressed: true,
+        };
+        let button = InputEvent::Button {
+            button: 0,
+            pressed: true,
+        };
+        let mut observed = Vec::new();
+        let maintained = loop {
+            match events_rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(Observed::Maintenance) => break true,
+                Ok(event) => observed.push(event),
+                Err(_) => break false,
+            }
+        };
+        // Always stop/join the owner, even when the liveness assertion fails.
+        commands_tx.send(InputCommand::Event(key.clone())).unwrap();
+        commands_tx
+            .send(InputCommand::Event(button.clone()))
+            .unwrap();
+        commands_tx.send(InputCommand::Stop).unwrap();
+        worker.join().unwrap();
+        observed.extend(
+            events_rx
+                .try_iter()
+                .filter(|event| *event != Observed::Maintenance),
+        );
+        assert_eq!(
+            observed,
+            vec![
+                Observed::Input(key),
+                Observed::Input(button),
+                Observed::Input(InputEvent::Button {
+                    button: 0,
+                    pressed: false
+                }),
+                Observed::Input(InputEvent::Key {
+                    key_code: 0xA2,
+                    pressed: false
+                }),
+            ]
+        );
+        assert!(
+            maintained,
+            "No frame polls or input events must not stop transport maintenance"
+        );
+        assert!(error.lock().is_none());
+    }
 
     #[test]
     fn validates_dns_ip_ipv6_and_custom_sunshine_base_ports() {

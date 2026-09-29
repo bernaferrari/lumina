@@ -409,6 +409,23 @@ fn parse_sdp(body: &[u8]) -> Result<SdpInfo, Error> {
 }
 
 fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
+    // Keep the encrypted datagram within the transport budget. Private IPv4
+    // literals retain LAN-sized packets; overlays, IPv6 and unresolved names
+    // use a conservative budget instead of relying on IP fragmentation.
+    let packet_budget = match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) if ip.is_private() || ip.is_loopback() => 1392,
+        Ok(IpAddr::V6(ip)) if ip.is_loopback() => 1392,
+        _ => 1024,
+    };
+    let encryption_overhead = if c.encryption_enabled & crate::ENC_VIDEO != 0 {
+        crate::media_crypto::VIDEO_PREFIX_LEN as u32
+    } else {
+        0
+    };
+    let packet_size = c
+        .packet_size
+        .min(packet_budget)
+        .saturating_sub(encryption_overhead);
     let format = match codec {
         Codec::Hevc => 1,
         Codec::Av1 => 2,
@@ -428,7 +445,7 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
         format!("a=x-nv-video[0].clientViewportHt:{}", c.height),
         format!("a=x-nv-video[0].maxFPS:{}", c.fps),
         format!("a=x-nv-video[0].clientRefreshRateX100:{}", c.fps * 100),
-        format!("a=x-nv-video[0].packetSize:{}", c.packet_size),
+        format!("a=x-nv-video[0].packetSize:{packet_size}"),
         "a=x-nv-video[0].rateControlMode:4".into(),
         "a=x-nv-video[0].timeoutLengthMs:7000".into(),
         "a=x-nv-video[0].framesWithInvalidRefThreshold:0".into(),
@@ -671,6 +688,48 @@ mod tests {
             ..AnnounceConfig::default()
         };
         assert!(announce(&cfg, Codec::Hevc, "host").contains("useReliableUdp:13"));
+    }
+
+    #[test]
+    fn negotiated_video_datagrams_fit_lan_and_overlay_mtu_with_encryption() {
+        for (host, mtu) in [
+            ("192.168.18.205", 1500),
+            ("100.107.85.3", 1280),
+            ("fd7a:115c:a1e0::1234", 1280),
+            ("desktop.tailnet.ts.net", 1280),
+        ] {
+            for encryption_enabled in [0, crate::ENC_CONTROL_V2 | crate::ENC_VIDEO] {
+                let cfg = AnnounceConfig {
+                    encryption_enabled,
+                    ..Default::default()
+                };
+                let sdp = announce(&cfg, Codec::Hevc, host);
+                let packet_size: usize = sdp
+                    .lines()
+                    .find_map(|line| line.strip_prefix("a=x-nv-video[0].packetSize:"))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                // Sunshine adds a 16-byte RTP header plus the 32-byte GCM
+                // envelope; leave room for UDP and the larger IPv6 header.
+                let encrypted_prefix = if encryption_enabled & crate::ENC_VIDEO != 0 {
+                    32
+                } else {
+                    0
+                };
+                let wire_size = packet_size + 16 + encrypted_prefix + 48;
+                assert!(
+                    wire_size <= mtu,
+                    "{host}: negotiated {wire_size} bytes exceeds MTU {mtu}"
+                );
+                let budget = if mtu == 1500 { 1392 } else { 1024 };
+                assert_eq!(packet_size + encrypted_prefix, budget);
+                assert_eq!(packet_size % 16, 0);
+                assert!(sdp.contains(&format!(
+                    "a=x-ss-general.encryptionEnabled:{encryption_enabled}"
+                )));
+            }
+        }
     }
 
     #[test]

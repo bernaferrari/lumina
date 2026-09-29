@@ -822,6 +822,7 @@ pub struct Session {
     ping_payload: Vec<u8>,
     ping_seq: u32,
     last_ping: Instant,
+    last_control_ping: Instant,
     depacketizer: reassembly::Reassembler,
     audio_queue: AudioQueue,
     video_queue: VideoQueue,
@@ -988,6 +989,7 @@ impl Session {
             ping_payload: setup_result.ping_payload,
             ping_seq: 0,
             last_ping: Instant::now() - Duration::from_secs(1),
+            last_control_ping: Instant::now() - Duration::from_secs(1),
             depacketizer: reassembly::Reassembler::new(config.codec),
             audio_queue: AudioQueue::default(),
             video_queue: VideoQueue::default(),
@@ -1011,7 +1013,7 @@ impl Session {
             input_rel_remainder: (0.0, 0.0),
             input_scroll_remainder: (0.0, 0.0),
         };
-        out.ping();
+        out.maintain_connection()?;
         if out.request_idr().is_ok() {
             out.last_idr = Instant::now();
         }
@@ -1040,14 +1042,25 @@ impl Session {
         self.poll_frame_timed()
     }
 
-    /// Poll one bounded, timing-annotated encoded access unit. The queue is
-    /// count- and age-bounded; under pressure it invalidates the encoded chain
-    /// and requests a fresh keyframe when dependency continuity is uncertain.
-    pub fn poll_frame_timed(&mut self) -> Result<Option<EncodedFrame>, Error> {
+    /// Service transport liveness without waiting for media or decoding it.
+    /// FFI calls this from its input owner while presentation is idle or busy.
+    pub fn maintain_connection(&mut self) -> Result<(), Error> {
         self.poll_control()?;
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
             self.ping();
         }
+        if self.last_control_ping.elapsed() >= Duration::from_millis(500) {
+            self.send_control_packet(&periodic_control_ping())?;
+            self.last_control_ping = Instant::now();
+        }
+        Ok(())
+    }
+
+    /// Poll one bounded, timing-annotated encoded access unit. The queue is
+    /// count- and age-bounded; under pressure it invalidates the encoded chain
+    /// and requests a fresh keyframe when dependency continuity is uncertain.
+    pub fn poll_frame_timed(&mut self) -> Result<Option<EncodedFrame>, Error> {
+        self.maintain_connection()?;
         self.drain_audio()?;
         if self.last_loss_report.elapsed() >= Duration::from_secs(1) {
             let _ = self.send_loss_stats(self.loss_count, 1000, 0);
@@ -1388,6 +1401,12 @@ impl Session {
             }
         }
     }
+}
+
+fn periodic_control_ping() -> [u8; 12] {
+    // Control type 0x0200, eight-byte payload, embedded length four and
+    // a zero timestamp. The same header is authenticated in control v2.
+    [0x00, 0x02, 0x08, 0x00, 0x04, 0x00, 0, 0, 0, 0, 0, 0]
 }
 
 fn resolve_host_candidates(
