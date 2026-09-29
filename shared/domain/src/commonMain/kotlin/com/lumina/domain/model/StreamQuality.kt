@@ -117,11 +117,29 @@ object StreamQualityProfiles {
                 StreamQualityPreset.RETINA_5K -> Retina5K
                 StreamQualityPreset.WIDE_P3 -> LegacyWideP3
             }
-        return if (settings.wideColorEnabled && base.colorSpace != ColorSpace.DISPLAY_P3) {
+        val colored = if (settings.wideColorEnabled && base.colorSpace != ColorSpace.DISPLAY_P3) {
             base.withHighQualityColor()
         } else {
             base
         }
+        val cap = settings.resolutionCap
+        val resolution = if (cap == ResolutionCap.NATIVE) {
+            colored.resolution
+        } else {
+            Resolution(minOf(colored.resolution.width, cap.width), minOf(colored.resolution.height, cap.height))
+        }
+        val requestedFps = if (settings.frameRateLock) settings.targetFps.coerceIn(1, 240) else colored.targetFps
+        val fps = minOf(requestedFps, settings.frameRateCap.fps)
+        // A smaller picture and cadence need less bandwidth. Keeping the
+        // preset's full bitrate would defeat the slower-connection limits.
+        val pixelRateRatio =
+            (resolution.width.toDouble() * resolution.height * fps) /
+                (colored.resolution.width.toDouble() * colored.resolution.height * colored.targetFps)
+        return colored.copy(
+            resolution = resolution,
+            targetFps = fps,
+            targetBitrateKbps = (colored.targetBitrateKbps * pixelRateRatio.coerceAtMost(1.0)).toInt().coerceAtLeast(500),
+        )
     }
 
     private fun StreamQualityProfile.withHighQualityColor(): StreamQualityProfile = copy(

@@ -74,7 +74,9 @@ actual fun Modifier.sunshineHardwareInput(enabled: Boolean, targetKey: Any?, onI
         keys.releaseAll()
         onDispose { keys.releaseAll() }
     }
-    if (!enabled || !windowFocused) return this
+    // Keep the surface focusable while the window observer catches up.
+    // Preview keys only arrive after this surface receives component focus.
+    if (!enabled) return this
     return this.focusRequester(focus)
         .onFocusChanged { if (!it.isFocused) keys.releaseAll() }
         .onPointerEvent(PointerEventType.Press) { focus.requestFocus() }

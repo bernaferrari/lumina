@@ -128,35 +128,49 @@ fn control_nonce(seq: u32, direction: &[u8; 2]) -> [u8; 12] {
     nonce
 }
 
+/// Adapt Starfire's legacy type + NV packet to control v2's four-byte
+/// header. Sunshine removes that header before passing the NV packet onward.
+pub(crate) fn control_input_packet(input: &[u8]) -> Result<Vec<u8>, Error> {
+    if input.len() < 10 || input[..2] != 0x0206u16.to_le_bytes() {
+        return Err(Error::Protocol("invalid input envelope".into()));
+    }
+    let payload_len = input.len() - 2;
+    let control_len = u16::try_from(payload_len)
+        .map_err(|_| Error::Protocol("Sunshine input payload is too large".into()))?;
+    let mut packet = Vec::with_capacity(input.len() + 2);
+    packet.extend_from_slice(&input[..2]);
+    packet.extend_from_slice(&control_len.to_le_bytes());
+    packet.extend_from_slice(&input[2..]);
+    validate_control_plaintext(&packet)?;
+    Ok(packet)
+}
+
 fn validate_control_plaintext(plaintext: &[u8]) -> Result<(), Error> {
     if plaintext.len() < CONTROL_HEADER_LEN {
         return Err(Error::Protocol(
             "Sunshine control payload is truncated".into(),
         ));
     }
-    let packet_type = u16::from_le_bytes([plaintext[0], plaintext[1]]);
-    if packet_type == 0x0206 {
-        if plaintext.len() < 6 {
-            return Err(Error::Protocol(
-                "Sunshine input payload is truncated".into(),
-            ));
-        }
-        let payload_len = usize::try_from(u32::from_be_bytes(
-            plaintext[2..6].try_into().expect("bounded input header"),
-        ))
-        .map_err(|_| Error::Protocol("Sunshine input length is invalid".into()))?;
-        if payload_len < 4 || payload_len != plaintext.len() - 6 {
-            return Err(Error::Protocol(
-                "Sunshine input payload length is invalid".into(),
-            ));
-        }
-        return Ok(());
-    }
     let payload_len = usize::from(u16::from_le_bytes([plaintext[2], plaintext[3]]));
     if payload_len != plaintext.len() - CONTROL_HEADER_LEN {
         return Err(Error::Protocol(
             "Sunshine control payload length is invalid".into(),
         ));
+    }
+    let packet_type = u16::from_le_bytes([plaintext[0], plaintext[1]]);
+    if packet_type == 0x0206 {
+        if payload_len < 8 {
+            return Err(Error::Protocol(
+                "Sunshine input payload is truncated".into(),
+            ));
+        }
+        let nv_len =
+            u32::from_be_bytes(plaintext[4..8].try_into().expect("bounded input header")) as usize;
+        if nv_len != payload_len - 4 {
+            return Err(Error::Protocol(
+                "Sunshine input payload length is invalid".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -252,7 +266,7 @@ impl AudioDecryptor {
 mod tests {
     use super::*;
     use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
-    use starfire_core::input::{mouse_button, MouseButton};
+    use starfire_core::input::{key, mouse_button, mouse_move_abs, mouse_move_rel, MouseButton};
 
     type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 
@@ -299,19 +313,46 @@ mod tests {
     }
 
     #[test]
-    fn control_v2_wraps_raw_input_frames_without_legacy_envelope() {
-        let key = [0x24; 16];
-        let plaintext = mouse_button(MouseButton::Left, true);
-        let mut sender = ControlCipher::new(&key);
-        let client_packet = sender.seal(&plaintext).unwrap();
-        assert!(
-            ControlCipher::new(&key).open(&client_packet).is_err(),
-            "client envelopes use a different direction nonce"
-        );
+    fn encrypted_input_preserves_nv_header_after_sunshine_strips_control_header() {
+        // Installed Sunshine commit 14ffa6fd strips FOUR decrypted bytes
+        // before input::passthrough, including the u16 control payload length.
+        let key_bytes = [0x24; 16];
+        let cipher = SunshineGcm::new((&key_bytes).into());
+        let mut sender = ControlCipher::new(&key_bytes);
+        for raw_input in [
+            mouse_button(MouseButton::Left, true),
+            mouse_button(MouseButton::Left, false),
+            mouse_move_abs(100, 200, 1280, 720),
+            mouse_move_rel(10, -5),
+            key(0x5B, 0, true),
+            key(0x0D, 0, false),
+            crate::encode_text_input("é").unwrap(),
+        ] {
+            let plaintext = control_input_packet(&raw_input).unwrap();
+            let packet = sender.seal(&plaintext).unwrap();
+            let seq = u32::from_le_bytes(packet[4..8].try_into().unwrap());
+            let nonce = control_nonce(seq, b"CC");
+            let mut decrypted = packet[24..].to_vec();
+            let tag = Tag::<SunshineGcm>::try_from(&packet[8..24]).unwrap();
+            cipher
+                .decrypt_inout_detached((&nonce).into(), b"", decrypted.as_mut_slice().into(), &tag)
+                .unwrap();
+            assert_eq!(&decrypted[4..], &raw_input[2..]);
+            assert_eq!(
+                u16::from_le_bytes(decrypted[2..4].try_into().unwrap()) as usize,
+                decrypted.len() - 4
+            );
+        }
+    }
 
-        let host_packet = encrypted_control_packet(&key, 0, b"HC", &plaintext);
-        let mut receiver = ControlCipher::new(&key);
-        assert_eq!(receiver.open(&host_packet).unwrap(), plaintext);
+    #[test]
+    fn control_v2_rejects_legacy_or_malformed_input_framing() {
+        let raw = mouse_button(MouseButton::Left, true);
+        assert!(ControlCipher::new(&[0; 16]).seal(&raw).is_err());
+        assert!(control_input_packet(&[0; 9]).is_err());
+        let mut malformed = control_input_packet(&raw).unwrap();
+        malformed[7] ^= 1;
+        assert!(ControlCipher::new(&[0; 16]).seal(&malformed).is_err());
     }
 
     #[test]

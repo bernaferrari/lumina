@@ -29,10 +29,15 @@ internal fun Modifier.sunshineMouseInput(
                 while (true) {
                     val event = awaitPointerEvent()
                     val pointer = event.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
-                    if (!focused || event.type == PointerEventType.Exit || pointer.isConsumed) {
+                    if (event.type == PointerEventType.Exit || pointer.isConsumed) {
                         release()
                         continue
                     }
+                    // A direct press can activate an unfocused window. Do not
+                    // lose that click while focus propagation catches up; its
+                    // matching release must drain even if focus stays delayed.
+                    // Background hover/scroll still cannot steer the host.
+                    if (!focused && held.isEmpty() && event.type != PointerEventType.Press) continue
                     val position = SunshineViewportMath.mapToNormalized(pointer.position, display, video, currentTransform)
                     if (position != null) emit(SunshineGestureEvent.MoveAbsolute(position.x, position.y))
                     val pressed = setOfNotNull(

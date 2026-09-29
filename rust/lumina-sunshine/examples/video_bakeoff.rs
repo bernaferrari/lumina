@@ -28,6 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let encoded_only = std::env::var("SUNSHINE_ENCODED_ONLY").as_deref() == Ok("1");
     let zero_copy = std::env::var("SUNSHINE_ZERO_COPY").as_deref() == Ok("1");
+    let setting = |name: &str, fallback| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(std::env::var(name).map_or(Ok(fallback), |v| v.parse())?)
+    };
     let mut decoder = if encoded_only {
         None
     } else {
@@ -38,10 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &host,
         &identity,
         SessionConfig {
-            width: 1280,
-            height: 720,
-            fps: 60,
-            bitrate_kbps: 8_000,
+            width: setting("SUNSHINE_WIDTH", 1280)?,
+            height: setting("SUNSHINE_HEIGHT", 720)?,
+            fps: setting("SUNSHINE_FPS", 60)?,
+            bitrate_kbps: setting("SUNSHINE_BITRATE_KBPS", 8_000)?,
             codec,
         },
     )?;
@@ -58,8 +61,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_frame = None;
     let mut intervals_ms = Vec::new();
     let mut host_latency_ms = Vec::new();
+    let mut last_report = Instant::now();
     while Instant::now() < deadline {
-        if let Some(frame) = session.poll_frame()? {
+        let polled = session.poll_frame();
+        if last_report.elapsed() >= Duration::from_secs(1) || polled.is_err() {
+            let stats = session.video_transport_stats();
+            println!("SUNSHINE_PROBE elapsed_ms={} frames={packets} datagrams={} auth_failures={} losses={} assembled={}",
+                start.elapsed().as_millis(), stats.datagrams_received,
+                stats.authentication_failures, stats.reassembly_loss_events,
+                stats.assembled_frames);
+            last_report = Instant::now();
+        }
+        if let Some(frame) = polled? {
             packets += 1;
             bytes += frame.payload.len() as u64;
             host_latency_ms.push(frame.host_latency_tenths_ms as f64 / 10.0);

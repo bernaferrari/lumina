@@ -2,6 +2,7 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -9,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.unit.Density
 import kotlin.test.*
 
@@ -17,11 +20,18 @@ class SunshineMouseInputTest {
     private fun withScene(
         mode: SunshinePointerMode = SunshinePointerMode.Trackpad,
         transform: SunshineViewportTransform = SunshineViewportTransform(),
+        windowFocused: Boolean = true,
         test: (ImageComposeScene, MutableList<SunshineGestureEvent>) -> Unit,
     ) {
         val events = mutableListOf<SunshineGestureEvent>()
         val scene = ImageComposeScene(400, 400, Density(1f)) {
-            Box(Modifier.fillMaxSize().sunshineGestures(mode, Size(400f, 400f), Size(800f, 400f), transform, onInput = events::add))
+            CompositionLocalProvider(
+                LocalWindowInfo provides object : WindowInfo {
+                    override val isWindowFocused = windowFocused
+                },
+            ) {
+                Box(Modifier.fillMaxSize().sunshineGestures(mode, Size(400f, 400f), Size(800f, 400f), transform, onInput = events::add))
+            }
         }
         try {
             Snapshot.sendApplyNotifications()
@@ -40,6 +50,18 @@ class SunshineMouseInputTest {
     ) {
         sendPointerEvent(eventType = type, position = point, type = PointerType.Mouse, buttons = buttons, scrollDelta = scroll)
         render()
+    }
+
+    @Test
+    fun explicitClickWorksBeforeWindowFocusArrivesButBackgroundHoverDoesNot() = withScene(windowFocused = false) { scene, events ->
+        scene.mouse(PointerEventType.Move)
+        assertTrue(events.isEmpty())
+        scene.mouse(PointerEventType.Press, buttons = PointerButtons(isPrimaryPressed = true))
+        scene.mouse(PointerEventType.Release)
+        assertEquals(
+            listOf(SunshineGestureEvent.Button(0, true), SunshineGestureEvent.Button(0, false)),
+            events.filterIsInstance<SunshineGestureEvent.Button>(),
+        )
     }
 
     @Test

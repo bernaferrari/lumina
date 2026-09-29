@@ -1327,10 +1327,10 @@ impl Session {
 
     fn send_input_packet(&mut self, packet: &[u8]) -> Result<(), Error> {
         let packet = if self.control_cipher.is_some() {
-            // Control v2 authenticates the raw input frame. The legacy input
-            // envelope would double-encrypt this packet and make Sunshine
-            // interpret its length field as ciphertext metadata.
-            packet.to_vec()
+            // Control v2 authenticates a standard four-byte control header
+            // followed by the NV input packet. Legacy input encryption would
+            // double-encrypt it; a bare type + NV packet would shift the body.
+            media_crypto::control_input_packet(packet)?
         } else {
             // Legacy input uses a shared chained IV. Keep all packets on one
             // ordered channel; separate channels can reorder packets and

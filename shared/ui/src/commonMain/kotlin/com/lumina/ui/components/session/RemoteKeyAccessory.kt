@@ -168,7 +168,9 @@ private fun RemoteAccessoryKey(
     }
     OmarchyTextButton(
         onClick = {
-            if (!repeated && windowFocused) latestClick()
+            // Explicit button/accessibility activation is input intent even
+            // before the window-focus observer catches up. Focus still stops repeats.
+            if (!repeated) latestClick()
             repeated = false
         },
         interactionSource = interactions,
