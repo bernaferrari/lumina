@@ -11,6 +11,7 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.platform.saveScreenshotPng
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,9 @@ class SessionFeatureController(
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val engineProvider: () -> ProtocolEngine?,
+    private val sendWhiteboardToHost: (String) -> Unit = rustBridge::sendWhiteboard,
+    private val requestSwitchSidesOnHost: () -> Unit = rustBridge::requestSwitchSides,
+    private val setReverseScrollOnHost: (Boolean) -> Unit = rustBridge::setReverseScroll,
 ) {
     /** Permissions captured just before entering watch-only so leaving restores them. */
     private var permissionsBeforeWatchOnly: SessionPermissions? = null
@@ -151,7 +155,13 @@ class SessionFeatureController(
      */
     fun sendWhiteboard(pathsJson: String) = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.sendWhiteboard(pathsJson) }
+        try {
+            sendWhiteboardToHost(pathsJson)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Drawing could not be shared. Try again."))
+        }
     }
 
     fun takeScreenshot() = host.intent {
@@ -175,7 +185,13 @@ class SessionFeatureController(
 
     fun switchSides() = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.requestSwitchSides() }
+        try {
+            requestSwitchSidesOnHost()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t switch sides. Try again."))
+        }
     }
 
     /**
@@ -223,10 +239,17 @@ class SessionFeatureController(
 
     fun toggleReverseScroll() = host.intent {
         val enabled = !state.reverseScroll
-        reduce { state.copy(reverseScroll = enabled) }
         if (state.connectionStatus == ConnectionStatus.CONNECTED) {
-            runCatching { rustBridge.setReverseScroll(enabled) }
+            try {
+                setReverseScrollOnHost(enabled)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                postSideEffect(SessionSideEffect.ShowToast("Couldn’t change scroll direction. Try again."))
+                return@intent
+            }
         }
+        reduce { state.copy(reverseScroll = enabled) }
     }
 
     fun toggleWatchOnlyMode() = host.intent {

@@ -5,6 +5,7 @@ import com.lumina.engine.protocol.ChatMessage
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +23,8 @@ import kotlin.time.Clock
 class SessionChatController(
     private val host: ContainerHost<SessionUiState, SessionSideEffect>,
     scope: CoroutineScope,
-    private val rustBridge: RustEngineBridge,
+    rustBridge: RustEngineBridge,
+    private val sendChat: (String) -> Unit = rustBridge::sendChat,
 ) {
     /** The chat slice of [SessionUiState]. */
     data class Slice(val chatVisible: Boolean, val chatMessages: List<ChatMessage>)
@@ -43,20 +45,35 @@ class SessionChatController(
         reduce { state.copy(chatVisible = !state.chatVisible) }
     }
 
-    fun sendChatMessage(text: String) = host.intent {
+    suspend fun sendChatMessage(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        reduce {
-            state.copy(
-                chatMessages =
-                state.chatMessages +
-                    ChatMessage(
-                        text = trimmed,
-                        fromHost = false,
-                        timestampMs = Clock.System.now().toEpochMilliseconds(),
-                    ),
-            )
-        }
-        runCatching { rustBridge.sendChat(trimmed) }
+        if (trimmed.isEmpty()) return false
+        var sent = false
+        host.intent {
+            if (state.connectionStatus != ConnectionStatus.CONNECTED) {
+                postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
+                return@intent
+            }
+            try {
+                sendChat(trimmed)
+                reduce {
+                    state.copy(
+                        chatMessages =
+                        state.chatMessages +
+                            ChatMessage(
+                                text = trimmed,
+                                fromHost = false,
+                                timestampMs = Clock.System.now().toEpochMilliseconds(),
+                            ),
+                    )
+                }
+                sent = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                postSideEffect(SessionSideEffect.ShowToast("Message could not be sent. Try again."))
+            }
+        }.join()
+        return sent
     }
 }

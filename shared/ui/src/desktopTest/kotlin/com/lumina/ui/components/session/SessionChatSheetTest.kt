@@ -17,6 +17,40 @@ import kotlin.test.*
 class SessionChatSheetTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
+    @Test fun failedSendKeepsTheDraftForRetry() {
+        val scene = ImageComposeScene(390, 640, Density(1f)) {
+            LuminaTheme {
+                SessionChatSheet(true, emptyList(), onSend = { false }, onDismiss = {})
+            }
+        }
+        fun draw() {
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+        }
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        try {
+            draw()
+            val field = nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+            field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Please retry"))
+            draw()
+            val sendButton = nodes().first { node ->
+                node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    descendants(node).any {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Send") == true
+                    }
+            }
+            val point = sendButton.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Touch)
+            draw()
+
+            val draft = nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+            assertEquals("Please retry", draft.config[SemanticsProperties.EditableText].text)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun landscapeComposerStaysVisibleAndSendsThenClearsWithLongHistory() {
         for (fontScale in listOf(1f, 1.5f)) {
             val sent = mutableListOf<String>()

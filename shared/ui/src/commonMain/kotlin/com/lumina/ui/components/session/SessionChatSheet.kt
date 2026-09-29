@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.res.*
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -35,13 +37,21 @@ import org.jetbrains.compose.resources.stringResource
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onSend: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onSend: suspend (String) -> Boolean, onDismiss: () -> Unit) {
     if (!visible) return
     var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     fun send() {
-        if (draft.isNotBlank()) {
-            onSend(draft)
-            draft = ""
+        if (draft.isBlank() || sending) return
+        val submitted = draft
+        sending = true
+        scope.launch {
+            try {
+                if (onSend(submitted) && draft == submitted) draft = ""
+            } finally {
+                sending = false
+            }
         }
     }
     LuminaConnectionDialog(
@@ -61,7 +71,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                     ),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { send() }),
                 )
-                OmarchyButton(onClick = ::send, enabled = draft.isNotBlank(), modifier = Modifier.heightIn(min = 56.dp)) {
+                OmarchyButton(onClick = ::send, enabled = draft.isNotBlank() && !sending, modifier = Modifier.heightIn(min = 56.dp)) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Send,
                         contentDescription = stringResource(Res.string.session_send_cd),

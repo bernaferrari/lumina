@@ -1882,7 +1882,7 @@ class SessionViewModel(
     // ── Chat ───────────────────────────────────────────────────────────────────
     fun toggleChat() = chatController.toggleChat()
 
-    fun sendChatMessage(text: String) = chatController.sendChatMessage(text)
+    suspend fun sendChatMessage(text: String): Boolean = chatController.sendChatMessage(text)
 
     // ── Screenshot ──────────────────────────────────────────────────────────────
     fun takeScreenshot() = featureController.takeScreenshot()
