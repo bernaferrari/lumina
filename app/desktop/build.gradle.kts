@@ -123,6 +123,12 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach {
     dependsOn(stageLuminaBinaries)
     inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
 }
+// Compose's image task can otherwise remain UP-TO-DATE after stageLuminaBinaries
+// replaces a native binary, leaving an old host/FFI pair inside the .app.
+tasks.matching { it.name == "createDistributableImpl" }.configureEach {
+    dependsOn(stageLuminaBinaries)
+    inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
+}
 
 // Compose Multiplatform bundles Hot Reload. Run the real app with its native backend.
 tasks.withType<ComposeHotRun>().configureEach {

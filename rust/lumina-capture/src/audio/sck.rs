@@ -31,7 +31,7 @@ impl SCStreamOutputTrait for SckAudioHandler {
         let Some(format) = sample.format_description() else {
             return;
         };
-        let Some(audio_list) = sample.audio_buffer_list() else {
+        let Ok(audio_list) = sample.audio_buffer_list() else {
             return;
         };
 
@@ -96,7 +96,8 @@ fn try_spawn(on_pcm: PcmCallback, enabled: Arc<AtomicBool>) -> anyhow::Result<()
     let filter = SCContentFilter::create()
         .with_display(&display)
         .with_excluding_windows(&[])
-        .build();
+        .build()
+        .map_err(|error| anyhow::anyhow!("SCK audio content filter: {error}"))?;
 
     let stream_config = SCStreamConfiguration::new()
         .with_width(2)
@@ -113,8 +114,11 @@ fn try_spawn(on_pcm: PcmCallback, enabled: Arc<AtomicBool>) -> anyhow::Result<()
         state: state.clone(),
     };
 
-    let mut stream = SCStream::new(&filter, &stream_config);
-    stream.add_output_handler(handler, SCStreamOutputType::Audio);
+    let mut stream = SCStream::new(&filter, &stream_config)
+        .map_err(|error| anyhow::anyhow!("SCK audio stream: {error}"))?;
+    stream
+        .add_output_handler(handler, SCStreamOutputType::Audio)
+        .map_err(|error| anyhow::anyhow!("SCK audio output: {error}"))?;
     stream
         .start_capture()
         .map_err(|error| anyhow::anyhow!("SCK audio start_capture: {error}"))?;

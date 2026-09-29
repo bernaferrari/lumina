@@ -32,7 +32,7 @@ impl SCStreamOutputTrait for SckFrameHandler {
         if of_type != SCStreamOutputType::Screen {
             return;
         }
-        let Some(pixel_buffer) = sample.image_buffer() else {
+        let Some(pixel_buffer) = sample.pixel_buffer() else {
             return;
         };
 
@@ -113,7 +113,8 @@ impl SckBackend {
         let filter = SCContentFilter::create()
             .with_display(display)
             .with_excluding_windows(&[])
-            .build();
+            .build()
+            .map_err(|error| LuminaError::Capture(format!("SCK content filter: {error}")))?;
 
         let stream_config = Self::stream_configuration(width, height);
 
@@ -122,8 +123,11 @@ impl SckBackend {
         });
         let handler = SckFrameHandler { slot: slot.clone() };
 
-        let mut stream = SCStream::new(&filter, &stream_config);
-        stream.add_output_handler(handler, SCStreamOutputType::Screen);
+        let mut stream = SCStream::new(&filter, &stream_config)
+            .map_err(|error| LuminaError::Capture(format!("SCK stream: {error}")))?;
+        stream
+            .add_output_handler(handler, SCStreamOutputType::Screen)
+            .map_err(|error| LuminaError::Capture(format!("SCK screen output: {error}")))?;
         if let Err(nv12_error) = stream.start_capture() {
             warn!("SCK NV12 capture failed ({nv12_error}); retrying with BGRA");
             let bgra_config = SCStreamConfiguration::new()
@@ -132,8 +136,11 @@ impl SckBackend {
                 .with_pixel_format(SckPixelFormat::BGRA)
                 .with_shows_cursor(true);
             let bgra_handler = SckFrameHandler { slot: slot.clone() };
-            let mut stream = SCStream::new(&filter, &bgra_config);
-            stream.add_output_handler(bgra_handler, SCStreamOutputType::Screen);
+            let mut stream = SCStream::new(&filter, &bgra_config)
+                .map_err(|error| LuminaError::Capture(format!("SCK BGRA stream: {error}")))?;
+            stream
+                .add_output_handler(bgra_handler, SCStreamOutputType::Screen)
+                .map_err(|error| LuminaError::Capture(format!("SCK BGRA output: {error}")))?;
             stream
                 .start_capture()
                 .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;

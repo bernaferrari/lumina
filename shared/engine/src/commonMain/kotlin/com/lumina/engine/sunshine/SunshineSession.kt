@@ -31,6 +31,8 @@ data class SunshineDecodedFrame(
     /** Optional CPU-readable RGBA output for platforms without a native surface. */
     val rgba: ByteArray? = null,
     val stride: Int = width * 4,
+    /** Native desktop presentation failed over to RGBA after a view was attached. */
+    val nativePresentationFallback: Boolean = false,
 )
 interface SunshineSessionConnection {
     val encoderName: String? get() = null
@@ -164,6 +166,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                         if (frame != null && frame.decodedCount > 0) {
                             frames += frame.decodedCount
                             lastFrame = TimeSource.Monotonic.markNow()
+                            val fallback =
+                                mutableState.value.nativePresentationFallback || frame.nativePresentationFallback
                             mutableState.value = SunshineStreamState(
                                 phase = SunshineStreamPhase.STREAMING,
                                 sessionGeneration = request.generation,
@@ -181,7 +185,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                 ),
                                 lastFrame = frame.rgba?.let { rgba ->
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
-                                },
+                                } ?: mutableState.value.lastFrame,
+                                nativePresentationFallback = fallback,
                             )
                         } else {
                             delay(8)

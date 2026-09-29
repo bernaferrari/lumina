@@ -157,7 +157,9 @@ impl CapturedFrame {
             }
             self.stride = u32::try_from(guard.bytes_per_row()).unwrap_or(self.stride);
             self.format = PixelFormat::Bgra;
-            self.data = guard.as_slice().to_vec();
+            if let Some(bytes) = unsafe { guard.as_slice() } {
+                self.data = bytes.to_vec();
+            }
         }
     }
 

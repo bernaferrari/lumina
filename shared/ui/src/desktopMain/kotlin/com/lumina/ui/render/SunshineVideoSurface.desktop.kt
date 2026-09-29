@@ -3,19 +3,34 @@ package com.lumina.ui.render
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import com.lumina.engine.decode.DesktopNativePresent
 import com.lumina.engine.sunshine.SunshineScreenshot
 import com.lumina.engine.sunshine.SunshineStreamController
+import com.lumina.engine.sunshine.SunshineStreamPhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
+import java.awt.Canvas
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.awt.event.HierarchyEvent
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.jetbrains.skia.Image as SkiaImage
 
 @Composable
@@ -31,23 +46,104 @@ actual fun SunshineVideoSurface(
     val state by controller.state.collectAsState()
     val frame = state.lastFrame
     val bitmap = remember(frame) { frame?.toImageBitmap() }
+    val transformed = modifier.graphicsLayer {
+        scaleX = viewportZoom.coerceAtLeast(0.01f)
+        scaleY = viewportZoom.coerceAtLeast(0.01f)
+        translationX = viewportPanX
+        translationY = viewportPanY
+    }
 
-    if (bitmap == null) {
-        androidx.compose.foundation.layout.Box(modifier.background(Color.Black))
+    if (DesktopNativePresent.available && state.phase == SunshineStreamPhase.STREAMING && !state.nativePresentationFallback) {
+        NativeSunshineSurface(controller, transformed, bitmap)
+    } else if (bitmap == null) {
+        androidx.compose.foundation.layout.Box(transformed.background(Color.Black))
     } else {
         Image(
             bitmap = bitmap,
             contentDescription = "Sunshine remote desktop",
             contentScale = ContentScale.FillBounds,
-            modifier = modifier
-                .graphicsLayer {
-                    scaleX = viewportZoom.coerceAtLeast(0.01f)
-                    scaleY = viewportZoom.coerceAtLeast(0.01f)
-                    translationX = viewportPanX
-                    translationY = viewportPanY
-                },
+            modifier = transformed,
         )
     }
+}
+
+@Composable
+private fun NativeSunshineSurface(
+    controller: SunshineStreamController,
+    modifier: Modifier,
+    fallbackBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+) {
+    var viewHandle by remember(controller) { mutableStateOf(0L) }
+    val disposed = remember(controller) { AtomicBoolean(false) }
+    LaunchedEffect(controller) {
+        val created = AtomicLong(0L)
+        try {
+            val handle = withContext(Dispatchers.IO) {
+                DesktopNativePresent.createView().also(created::set)
+            }
+            if (!disposed.get()) {
+                viewHandle = handle
+                created.set(0L)
+            }
+        } finally {
+            created.getAndSet(0L).takeIf { it != 0L }?.let(DesktopNativePresent::destroyView)
+        }
+    }
+    DisposableEffect(controller) {
+        onDispose {
+            disposed.set(true)
+            val handle = viewHandle
+            controller.detachPresentationView(handle)
+            DesktopNativePresent.detachFromParent(handle)
+            DesktopNativePresent.destroyView(handle)
+            viewHandle = 0L
+        }
+    }
+
+    if (viewHandle == 0L) {
+        if (fallbackBitmap == null) {
+            androidx.compose.foundation.layout.Box(modifier.background(Color.Black))
+        } else {
+            Image(fallbackBitmap, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
+        }
+        return
+    }
+
+    var attachedCanvas by remember(controller) { mutableStateOf<Canvas?>(null) }
+    fun bindCanvas(canvas: Canvas) {
+        val handle = viewHandle
+        if (handle == 0L) return
+        if (attachedCanvas === canvas && canvas.isDisplayable) return
+        if (canvas.isDisplayable && DesktopNativePresent.attachToComponent(handle, canvas)) {
+            attachedCanvas = canvas
+            controller.attachPresentationView(handle)
+        } else {
+            attachedCanvas = null
+            controller.detachPresentationView(handle)
+            DesktopNativePresent.detachFromParent(handle)
+        }
+    }
+
+    SwingPanel(
+        modifier = modifier.background(Color.Black),
+        factory = {
+            Canvas().apply {
+                background = java.awt.Color.BLACK
+                isFocusable = false
+                addHierarchyListener { event ->
+                    if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() != 0L) {
+                        bindCanvas(this)
+                    }
+                }
+                addComponentListener(object : ComponentAdapter() {
+                    override fun componentResized(event: ComponentEvent) {
+                        bindCanvas(this@apply)
+                    }
+                })
+            }
+        },
+        update = ::bindCanvas,
+    )
 }
 
 private fun SunshineScreenshot.toImageBitmap() = if (width <= 0 || height <= 0 || stride < width * 4 || rgba.size < stride * height) {

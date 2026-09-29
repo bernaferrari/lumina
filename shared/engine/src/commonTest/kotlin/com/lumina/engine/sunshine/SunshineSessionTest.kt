@@ -4,6 +4,7 @@ import com.lumina.domain.model.DiagnosticCodecStatus
 import com.lumina.domain.model.DiagnosticFailureCode
 import com.lumina.domain.model.DiagnosticFrameAgeState
 import com.lumina.domain.model.DiagnosticRemedy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -189,6 +190,44 @@ class SunshineSessionTest {
         assertEquals(1, screenshot.height)
         assertEquals(8, screenshot.stride)
         assertContentEquals(pixels, screenshot.rgba)
+        session.close()
+    }
+
+    @Test fun nativeFramesKeepScreenshotAndRgbaFallbackRemainsSticky() = runBlocking {
+        val firstPixels = byteArrayOf(1, 2, 3, 4)
+        val fallbackPixels = byteArrayOf(5, 6, 7, 8)
+        val resumeFallback = CompletableDeferred<Unit>()
+        val session = SunshineSession(object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
+                object : SunshineSessionConnection {
+                    private var polls = 0
+
+                    override suspend fun poll(): SunshineDecodedFrame? = when (++polls) {
+                        1 -> SunshineDecodedFrame(1, 1, rgba = firstPixels)
+                        2 -> SunshineDecodedFrame(1, 1)
+                        3 -> {
+                            resumeFallback.await()
+                            SunshineDecodedFrame(1, 1, rgba = fallbackPixels, nativePresentationFallback = true)
+                        }
+                        4 -> SunshineDecodedFrame(1, 1, rgba = fallbackPixels)
+                        else -> {
+                            delay(1_000)
+                            null
+                        }
+                    }
+
+                    override suspend fun sendInput(event: SunshineInputEvent) = Unit
+                    override suspend fun close() = Unit
+                }
+        })
+        session.attachSurface("desktop")
+        session.start(request())
+        waitFor { session.state.value.decodedFrames == 2L }
+        assertContentEquals(firstPixels, assertNotNull(session.state.value.lastFrame).rgba)
+        resumeFallback.complete(Unit)
+        waitFor { session.state.value.decodedFrames == 4L }
+        assertTrue(session.state.value.nativePresentationFallback)
+        assertContentEquals(fallbackPixels, assertNotNull(session.state.value.lastFrame).rgba)
         session.close()
     }
 

@@ -9,7 +9,14 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 
 actual class SunshineStreamController actual constructor() {
-    private val session = SunshineSession(DesktopSunshineSessionBackend())
+    private val backend = DesktopSunshineSessionBackend()
+    private val session = SunshineSession(backend)
+
+    init {
+        // Desktop can decode before a native view exists. Without this logical
+        // surface the shared session stays in WAITING_FOR_SURFACE forever.
+        session.attachSurface(Unit)
+    }
 
     actual val state = session.state
     actual fun start(request: SunshineStreamRequest) = session.start(request)
@@ -19,9 +26,16 @@ actual class SunshineStreamController actual constructor() {
     actual suspend fun sendInputsAwaitingDelivery(events: List<SunshineInputEvent>, onlySessionGeneration: Long): SunshineInputDelivery =
         session.sendInputsAwaitingDelivery(events, onlySessionGeneration)
     actual fun close() = session.close()
+
+    /** Clear the connection's borrowed pointer before releasing the UI-owned view. */
+    fun attachPresentationView(handle: Long) = backend.attachPresentationView(handle)
+    fun detachPresentationView(handle: Long) = backend.detachPresentationView(handle)
+    internal fun captureNativeScreenshot(): SunshineScreenshot? = backend.captureScreenshot()
 }
 
-actual suspend fun SunshineStreamController.captureScreenshot(): SunshineScreenshot? = state.value.lastFrame
+actual suspend fun SunshineStreamController.captureScreenshot(): SunshineScreenshot? = withContext(Dispatchers.IO) {
+    captureNativeScreenshot() ?: state.value.lastFrame
+}
 
 actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = withContext(Dispatchers.IO) {
     NativeLibraryLoader.ensureLoaded()
@@ -50,27 +64,85 @@ actual fun sunshinePlaybackCapabilities(): Set<SunshinePlaybackCapability> = set
 
 /** JVM adapter for the shared Sunshine lifecycle and native QUIC session. */
 private class DesktopSunshineSessionBackend : SunshineSessionBackend<Unit> {
+    private val surfaceLock = Any()
+    private var active: uniffi.lumina_ffi.SunshineConnection? = null
+    private val attachedViews = LinkedHashSet<Long>()
+    private var viewHandle = 0L
+
+    fun attachPresentationView(handle: Long) {
+        require(handle != 0L)
+        synchronized(surfaceLock) {
+            if (viewHandle == handle) return
+            attachedViews.remove(handle)
+            attachedViews.add(handle)
+            viewHandle = handle
+            active?.setPresentationView(handle.toULong())
+        }
+    }
+
+    fun detachPresentationView(handle: Long) {
+        synchronized(surfaceLock) {
+            if (!attachedViews.remove(handle)) return
+            if (viewHandle == handle) {
+                val replacement = attachedViews.lastOrNull() ?: 0L
+                active?.setPresentationView(replacement.toULong())
+                viewHandle = replacement
+            }
+        }
+    }
+
+    fun pollDecodedFrame(native: uniffi.lumina_ffi.SunshineConnection): Pair<uniffi.lumina_ffi.LuminaVideoFrame?, Boolean> {
+        val before = synchronized(surfaceLock) { viewHandle.takeIf { active === native } ?: 0L }
+        // Native setPresentationView waits for an in-flight decode before a
+        // view can be destroyed. Holding the JVM lock during the whole poll
+        // would instead block the UI on network and decoder work.
+        val frame = native.pollDecodedFrame()
+        val attached = synchronized(surfaceLock) { active === native && before != 0L && viewHandle == before }
+        return frame to attached
+    }
+
+    fun captureScreenshot(): SunshineScreenshot? = synchronized(surfaceLock) {
+        active?.captureScreenshotFrame()?.let { frame ->
+            SunshineScreenshot(frame.width.toInt(), frame.height.toInt(), frame.data, frame.stride.toInt())
+        }
+    }
+
+    fun release(native: uniffi.lumina_ffi.SunshineConnection) {
+        synchronized(surfaceLock) {
+            if (active === native) {
+                native.setPresentationView(0uL)
+                active = null
+            }
+        }
+    }
+
     override suspend fun open(request: SunshineStreamRequest, surface: Unit): SunshineSessionConnection {
         ensureSunshineNative()
         return try {
-            DesktopSunshineSessionConnection(
-                native = uniffi.lumina_ffi.SunshineConnection.open(
-                    request.host,
-                    request.identityJson,
-                    request.codec,
-                    request.width.toUInt(),
-                    request.height.toUInt(),
-                    request.fps.toUInt(),
-                    request.bitrateKbps.toUInt(),
-                ),
+            val native = uniffi.lumina_ffi.SunshineConnection.open(
+                request.host,
+                request.identityJson,
+                request.codec,
+                request.width.toUInt(),
+                request.height.toUInt(),
+                request.fps.toUInt(),
+                request.bitrateKbps.toUInt(),
             )
+            synchronized(surfaceLock) {
+                active = native
+                native.setPresentationView(viewHandle.toULong())
+            }
+            DesktopSunshineSessionConnection(native, this)
         } catch (_: uniffi.lumina_ffi.SunshineException.HostBusy) {
             throw SunshineHostBusyException()
         }
     }
 }
 
-private class DesktopSunshineSessionConnection(private val native: uniffi.lumina_ffi.SunshineConnection) : SunshineSessionConnection {
+private class DesktopSunshineSessionConnection(
+    private val native: uniffi.lumina_ffi.SunshineConnection,
+    private val backend: DesktopSunshineSessionBackend,
+) : SunshineSessionConnection {
     private val audioPlayer = RemoteAudioPlayer()
     private val audioBuffer = SunshineAudioJitterBuffer()
     private var closed = false
@@ -96,13 +168,15 @@ private class DesktopSunshineSessionConnection(private val native: uniffi.lumina
             audioPlayer.playPcm(audio.pcmS16le, audio.sampleRate, audio.channels)
         }
 
-        val frame = native.pollDecodedFrame() ?: return null
+        val (frame, nativeViewAttached) = backend.pollDecodedFrame(native)
+        frame ?: return null
         return SunshineDecodedFrame(
             width = frame.width.toInt(),
             height = frame.height.toInt(),
             decodedCount = 1,
-            rgba = frame.data,
+            rgba = frame.data.takeIf { it.isNotEmpty() },
             stride = frame.stride.toInt(),
+            nativePresentationFallback = nativeViewAttached && frame.data.isNotEmpty(),
         )
     }
 
@@ -120,6 +194,7 @@ private class DesktopSunshineSessionConnection(private val native: uniffi.lumina
     override suspend fun close() {
         if (closed) return
         closed = true
+        backend.release(native)
         audioBuffer.reset()
         audioPlayer.stop()
         runCatching { native.stop() }
