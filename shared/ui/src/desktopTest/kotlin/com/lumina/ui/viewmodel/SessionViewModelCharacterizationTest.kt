@@ -236,6 +236,30 @@ class SessionViewModelCharacterizationTest {
         return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
     }
 
+    @Test
+    fun switchingFromSunshineClearsTheVideoOnlyControls() = runTest {
+        val harness = newHarness()
+        try {
+            val sunshineHost = "sunshine://fixture.invalid"
+            harness.vm.connect(
+                sunshineHost,
+                ConnectionProfile(id = "sunshine_fixture", name = "Sunshine fixture", hostId = sunshineHost),
+            )
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && it.sunshineOnly }
+
+            harness.vm.disconnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.vm.connect(vncHost, vncProfile)
+            val connected = harness.awaitFinalState {
+                it.hostId == vncHost && it.connectionStatus == ConnectionStatus.CONNECTED
+            }
+            assertEquals(false, connected.sunshineOnly, "The previous computer must not hide this session's controls")
+            assertEquals(1, harness.engine.connectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
     // ── Scenario 1: disconnect during the reconnect backoff ────────────────────
 
     @Test

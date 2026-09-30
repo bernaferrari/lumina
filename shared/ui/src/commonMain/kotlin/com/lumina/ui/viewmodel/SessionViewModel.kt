@@ -844,6 +844,7 @@ class SessionViewModel(
                 notificationContentEnabled = viewerConfig.notificationContentHosts.contains(hostId),
                 companionMode = companionSession,
                 companionDeckVisible = companionSession,
+                sunshineOnly = false,
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
                 companionDeckLayout = viewerConfig.companionDeckLayout(hostId),
                 companionSnapshot = null,
@@ -958,8 +959,8 @@ class SessionViewModel(
                     val certPath = negotiated.hostCertB64?.let {
                         requireNotNull(stageRelayHostCert(it)) { "Could not stage paired host certificate" }
                     }?.let(::resolveHostCertPath)
-                        ?: negotiated.certPath?.let(::resolveHostCertPath)
-                        ?: resolveHostCertPath(config.viewer.hostCertPath)
+                        ?: requireNotNull(negotiated.certPath) { "This computer needs a paired host certificate" }
+                            .let(::resolveHostCertPath)
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
                     // No pinned certificate: Lumina on that computer hasn't been paired with this device.

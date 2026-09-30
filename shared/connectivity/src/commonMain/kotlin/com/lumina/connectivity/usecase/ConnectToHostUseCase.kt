@@ -16,6 +16,7 @@ import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.SessionRole
 import com.lumina.domain.model.TransportType
+import com.lumina.domain.model.ViewerSettings
 import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.model.toHostRouteKind
 import com.lumina.domain.repository.ConfigRepository
@@ -129,7 +130,10 @@ class ConnectToHostUseCase(
             relayEndpoint = relayEndpoint,
             relayToken = resolved.relayToken,
             hostAddress = hostAddress,
-            certPath = config.viewer.hostCertPath,
+            // The bundled development identity is not evidence of a remote
+            // computer's identity. Pairing supplies a certificate per host;
+            // an explicitly configured certificate path remains supported.
+            certPath = config.viewer.hostCertPath.takeUnless { it == ViewerSettings().hostCertPath || it.isBlank() },
             hostCertB64 = resolved.hostCertB64,
             connectionPath = resolved.path,
             // Endpoint selection identifies a route, not an authenticated host.

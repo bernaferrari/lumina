@@ -21,6 +21,36 @@ import kotlin.test.assertNull
 
 class ConnectToHostUseCaseRelayTest {
     @Test
+    fun directComputerNeverInheritsTheBundledDevelopmentCertificate() = runBlocking {
+        val defaults = LuminaConfig()
+        for ((configuredPath, pairedCertificate, expectedPath) in listOf(
+            Triple(defaults.viewer.hostCertPath, null, null),
+            Triple(defaults.viewer.hostCertPath, "paired-host-certificate", null),
+            Triple("/private/office-host.der", null, "/private/office-host.der"),
+        )) {
+            val config = FakeConfigRepository(defaults.copy(viewer = defaults.viewer.copy(hostCertPath = configuredPath)))
+            val useCase = ConnectToHostUseCase(
+                configRepository = config,
+                negotiateCapabilities = NegotiateCapabilitiesUseCase(config),
+                endpointResolver = FakeHostEndpointResolver(
+                    ResolvedEndpoint(
+                        hostAddress = "100.107.85.3:4433",
+                        hostCertB64 = pairedCertificate,
+                        path = ConnectivityPath.DIRECT_P2P,
+                    ),
+                ),
+            )
+            val session = useCase(
+                profile = ConnectionProfile(id = "office", name = "Office", hostId = "100.107.85.3:4433"),
+                hostCaps = StreamQualityProfiles.hostCapability(),
+                clientCaps = StreamQualityProfiles.clientCapability(defaults.streaming),
+            )
+            assertEquals(expectedPath, session.certPath)
+            assertEquals(pairedCertificate, session.hostCertB64)
+        }
+    }
+
+    @Test
     fun protocolSessionsPreserveIpv6AndCustomPortsAfterResolution() = runBlocking {
         for ((scheme, transport, port) in listOf(
             Triple("vnc", TransportType.VNC, 15900),
