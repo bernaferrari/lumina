@@ -300,7 +300,7 @@ internal fun CompanionLiveRemote(
                         }
                         sendLiteral(listOf(it))
                     },
-                ).padding(if (immersive || videoOnly) 0.dp else 12.dp).clip(RectangleShape)
+                ).clip(RectangleShape)
                     .then(
                         if (!immersive && (live || videoSurface != null)) {
                             Modifier.border(Dp.Hairline, colors.outlineVariant, RectangleShape)
@@ -689,7 +689,6 @@ internal fun CompanionLiveRemote(
             videoWanted = true,
             videoAspectRatio = if (videoOnly && (!keyboard || floatingKeyboard) && !immersive) videoSize.width / videoSize.height else null,
             overlayPanel = immersive || floatingKeyboard,
-            modifier = Modifier.padding(if (videoOnly && !immersive) 12.dp else 0.dp),
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )
