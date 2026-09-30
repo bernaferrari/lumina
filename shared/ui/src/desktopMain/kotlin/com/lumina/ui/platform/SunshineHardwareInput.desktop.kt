@@ -18,10 +18,14 @@ internal class SunshineHardwareKeys(private val send: (SunshineInputEvent) -> Un
     private val textKeys = mutableSetOf<Int>()
 
     fun press(code: Int, text: String?) {
-        if (text != null) {
+        // A mapped physical ASCII key must stay a key event. Sunshine's Linux
+        // Unicode path uses Ctrl+Shift+U, which terminals such as Alacritty do
+        // not implement. Keep text commits for Unicode and unmapped IME keys.
+        val textCommit = text != null && (code == 0 || text.length != 1 || text[0] !in ' '..'~')
+        if (textCommit) {
             if (held.remove(code)) send(SunshineInputEvent.Key(code, false))
             textKeys.add(code)
-            send(SunshineInputEvent.Text(text))
+            send(SunshineInputEvent.Text(requireNotNull(text)))
         } else if (code != 0) {
             textKeys.remove(code)
             held.add(code)

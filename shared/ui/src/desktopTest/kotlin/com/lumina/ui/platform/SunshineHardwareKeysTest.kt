@@ -36,7 +36,12 @@ class SunshineHardwareKeysTest {
         keys.release(65)
         keys.press(0, "🙂")
         keys.releaseAll()
-        assertEquals(listOf("é", "é", "🙂").map<String, SunshineInputEvent> { SunshineInputEvent.Text(it) }, events)
+        assertEquals<List<SunshineInputEvent>>(
+            listOf("é", "é", "🙂").map<String, SunshineInputEvent> {
+                SunshineInputEvent.Text(it)
+            },
+            events,
+        )
     }
 
     @Test fun releasingShortcutModifierBeforeMainKeyDoesNotLeaveMainKeyHeld() {
@@ -46,7 +51,34 @@ class SunshineHardwareKeysTest {
         keys.press(65, "a")
         keys.release(65)
         keys.releaseAll()
-        assertEquals(listOf(SunshineInputEvent.Key(65, true), SunshineInputEvent.Key(65, false), SunshineInputEvent.Text("a")), events)
+        assertEquals<List<SunshineInputEvent>>(
+            listOf(SunshineInputEvent.Key(65, true), SunshineInputEvent.Key(65, true), SunshineInputEvent.Key(65, false)),
+            events,
+        )
+    }
+
+    @Test fun printablePhysicalKeysUseKeyPacketsInsteadOfLinuxUnicodeIme() {
+        val events = mutableListOf<SunshineInputEvent>()
+        val keys = SunshineHardwareKeys(events::add)
+        val physical = listOf(0x45 to "e", 0x20 to " ", 0xBD to "-", 0x41 to "A")
+        physical.forEach { (code, text) ->
+            keys.press(code, text)
+            keys.release(code)
+        }
+        assertEquals<List<SunshineInputEvent>>(
+            physical.flatMap { (code, _) ->
+                listOf(SunshineInputEvent.Key(code, true), SunshineInputEvent.Key(code, false))
+            },
+            events,
+        )
+    }
+
+    @Test fun textWithoutPhysicalKeyStillCommits() {
+        val events = mutableListOf<SunshineInputEvent>()
+        val keys = SunshineHardwareKeys(events::add)
+        keys.press(0, "a")
+        keys.release(0)
+        assertEquals<List<SunshineInputEvent>>(listOf(SunshineInputEvent.Text("a")), events)
     }
 
     @Test fun macCommandAndPunctuationUseSunshineVirtualKeyIdentities() {
