@@ -26,4 +26,17 @@ Do not invoke explicit reload while `--auto` is active. Stop the run with Ctrl+C
 
 The hot-run task verifies that `rust/target/release` contains both the host agent and FFI library, and starts from the repository root. `NativeLibraryLoader` finds that directory and sets JNA's library path; no `DYLD_LIBRARY_PATH` or credential environment variables are needed. The normal build-identity checks remain enabled, so rebuild the Rust binaries if the app reports a stale native build.
 
+## Moonlight phone comparison
+
+Run the real desktop UI with a temporary 1280×720, 60 fps, 10 Mbps Sunshine request:
+
+```sh
+LUMINA_SUNSHINE_COMPARISON=moonlight-default LUMINA_SUNSHINE_DIAGNOSTICS=1 \
+  ./gradlew :app:desktop:hotRunDesktop --auto
+```
+
+The override applies before the shared session starts, so its diagnostics describe the actual request. It preserves the saved endpoint, pairing identity and negotiated codec, logs only the workload and codec, and does not write saved settings. HDR is not requested by the current Sunshine request model. A normal launch without the variable uses the configured quality profile. Restart the hot-run task to change environment variables or load a rebuilt Rust library.
+
+This launch starts only the viewer. Sunshine must already be running on a healthy host; see the recorded Omarchy capture/GPU failure before enabling capture on that machine.
+
 Official reference: [JetBrains Compose Hot Reload setup and CLI tasks](https://github.com/JetBrains/compose-hot-reload#use-compose-hot-reload).

@@ -19,7 +19,17 @@ actual class SunshineStreamController actual constructor() {
     }
 
     actual val state = session.state
-    actual fun start(request: SunshineStreamRequest) = session.start(request)
+    actual fun start(request: SunshineStreamRequest) {
+        val comparison = System.getenv("LUMINA_SUNSHINE_COMPARISON")
+        val effective = desktopSunshineComparisonRequest(request, comparison)
+        if (!comparison.isNullOrEmpty()) {
+            println(
+                "LUMINA_SUNSHINE_COMPARISON width=${effective.width} height=${effective.height} " +
+                    "fps=${effective.fps} bitrateKbps=${effective.bitrateKbps} codec=${effective.codec}",
+            )
+        }
+        session.start(effective)
+    }
     actual fun stop() = session.stop()
     actual fun sendInput(event: SunshineInputEvent): InputAdmission = session.sendInput(event)
     actual fun sendInputs(events: List<SunshineInputEvent>): InputAdmission = session.sendInputs(events)
