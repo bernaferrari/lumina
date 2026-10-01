@@ -215,6 +215,33 @@ internal fun CompanionStreamKeyboard(
     var submitError by remember(targetKey) { mutableStateOf<String?>(null) }
     var submitting by remember(targetKey) { mutableStateOf(false) }
     var composerHasFocus by remember { mutableStateOf(false) }
+
+    /**
+     * The pending submit decision, applied INSIDE the composition (main
+     * thread): the session invokes onDecided from its Orbit intent, possibly
+     * off the main thread and possibly long after the user typed more — so
+     * the callback only records the outcome, and the draft is cleared only
+     * when it still holds exactly the text that was submitted.
+     */
+    var pendingDecision by remember(targetKey) { mutableStateOf<Pair<String, String?>?>(null) }
+    val currentDraft by rememberUpdatedState(draft)
+    val currentOnDraftChange by rememberUpdatedState(onDraftChange)
+    LaunchedEffect(pendingDecision) {
+        val (submitted, rejection) = pendingDecision ?: return@LaunchedEffect
+        submitting = false
+        if (rejection == null) {
+            // Accepted and reserved. Clear the draft ONLY when it still holds
+            // the submitted text: anything typed (or pulled back by Edit)
+            // after Send belongs to the user, not to this submission.
+            if (currentDraft == submitted) {
+                currentOnDraftChange("")
+                submitError = null
+            }
+        } else {
+            submitError = rejection
+        }
+        pendingDecision = null
+    }
     fun clearFocus() {
         if (composerHasFocus) focusManager.clearFocus(force = true)
         keyboard?.hide()
@@ -239,13 +266,9 @@ internal fun CompanionStreamKeyboard(
             // composer cannot submit a second copy of the same text.
             submitting = true
             onSubmitText(submitted) { rejection ->
-                submitting = false
-                if (rejection != null) {
-                    submitError = rejection
-                } else {
-                    submitError = null
-                    onDraftChange("")
-                }
+                // From the session's thread: record only; the composition
+                // applies it (see [pendingDecision]).
+                pendingDecision = submitted to rejection
             }
         } else {
             // No session callback (raw literal chord path): validate the same
@@ -418,15 +441,13 @@ private fun PendingTextRecords(
             }
         }
         if (failed) {
-            (latest.state as? SessionTextDeliveryState.Failed)?.reason?.let { reason ->
-                Text(
-                    reason,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                latest.state.reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 latest.text,
                 style = MaterialTheme.typography.bodySmall,

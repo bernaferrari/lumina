@@ -131,7 +131,12 @@ class CompactStreamKeyboardTest {
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
             assertEquals(
-                listOf(SunshineInputEvent.Text("a"), SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)),
+                listOf(
+                    SunshineInputEvent.Key(0x41, true),
+                    SunshineInputEvent.Key(0x41, false),
+                    SunshineInputEvent.Key(0x27, true),
+                    SunshineInputEvent.Key(0x27, false),
+                ),
                 batches.flatten(),
             )
         } finally {

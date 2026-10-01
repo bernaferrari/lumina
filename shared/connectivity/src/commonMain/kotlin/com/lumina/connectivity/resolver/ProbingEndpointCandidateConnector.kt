@@ -1,5 +1,6 @@
 package com.lumina.connectivity.resolver
 
+import com.lumina.connectivity.tailscale.isTailscaleAddress
 import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpTimeout
@@ -12,8 +13,9 @@ import org.koin.core.annotation.Singleton
  * Production [EndpointCandidateConnector]: a conservative, bounded TCP liveness probe.
  *
  * Each attempt opens an HTTP request to the candidate purely for its connection phase —
- * [HttpTimeout] caps the TCP connect at [CONNECT_TIMEOUT_MS] and the whole exchange at
- * [PROBE_TIMEOUT_MS], so a dead address can never stall candidate selection.
+ * [HttpTimeout] caps the TCP connect and the whole exchange — LAN/DNS candidates at
+ * [CONNECT_TIMEOUT_MS]/[PROBE_TIMEOUT_MS], tailnet candidates at a more patient
+ * budget — so a dead address can never stall candidate selection.
  *
  * The probe is deliberately conservative about what counts as a failure:
  *
@@ -35,13 +37,31 @@ import org.koin.core.annotation.Singleton
 @Singleton(binds = [EndpointCandidateConnector::class])
 class ProbingEndpointCandidateConnector : EndpointCandidateConnector {
 
-    private val client = HttpClient {
+    /**
+     * LAN/DNS addresses keep the fail-fast budget (a dead local address must
+     * not stall candidate selection). Tailnet destinations pay real setup
+     * cost — WireGuard handshake, sometimes a DERP relay round trip — so a
+     * LAN-tuned 1.5s connect budget would falsely demote WORKING tailnet
+     * peers; they get their own, more patient budget.
+     */
+    private val lanClient by lazy { probeClient(CONNECT_TIMEOUT_MS, PROBE_TIMEOUT_MS) }
+    private val tailnetClient by lazy { probeClient(TAILNET_CONNECT_TIMEOUT_MS, TAILNET_PROBE_TIMEOUT_MS) }
+
+    private fun probeClient(connectMs: Long, probeMs: Long): HttpClient = HttpClient {
         install(HttpTimeout) {
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            requestTimeoutMillis = PROBE_TIMEOUT_MS
-            socketTimeoutMillis = PROBE_TIMEOUT_MS
+            connectTimeoutMillis = connectMs
+            requestTimeoutMillis = probeMs
+            socketTimeoutMillis = probeMs
         }
     }
+
+    /** A tailnet destination by route OR by raw address (tailnet IPs can be cached under other routes). */
+    private fun clientFor(candidate: EndpointCandidate): HttpClient =
+        if (candidate.route == EndpointCandidateRoute.TAILNET || isTailscaleAddress(candidate.host)) {
+            tailnetClient
+        } else {
+            lanClient
+        }
 
     override suspend fun attempt(candidate: EndpointCandidate, pinnedIdentity: PinnedEndpointIdentity?): EndpointAttemptResult = try {
         probe(candidate)
@@ -53,7 +73,7 @@ class ProbingEndpointCandidateConnector : EndpointCandidateConnector {
     }
 
     /** Opens the connection; the response body is irrelevant and never read. */
-    private suspend fun probe(candidate: EndpointCandidate): HttpResponse = client.get("http://${candidate.hostAddress}/")
+    private suspend fun probe(candidate: EndpointCandidate): HttpResponse = clientFor(candidate).get("http://${candidate.hostAddress}/")
 
     private fun connected(): EndpointAttemptResult = EndpointAttemptResult.Connected(identityVerified = true)
 
@@ -87,10 +107,14 @@ class ProbingEndpointCandidateConnector : EndpointCandidateConnector {
     }
 
     private companion object {
-        /** TCP connect budget per candidate; dead addresses must fail fast. */
+        /** TCP connect budget per LAN/DNS candidate; dead addresses must fail fast. */
         const val CONNECT_TIMEOUT_MS: Long = 1_500
 
         /** Bound for the whole probe exchange once the socket is established. */
         const val PROBE_TIMEOUT_MS: Long = 3_000
+
+        /** Tailnet budgets: DERP-relayed paths legitimately take seconds to connect. */
+        const val TAILNET_CONNECT_TIMEOUT_MS: Long = 4_000
+        const val TAILNET_PROBE_TIMEOUT_MS: Long = 6_000
     }
 }

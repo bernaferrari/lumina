@@ -403,6 +403,38 @@ class SessionViewModelCharacterizationTest {
         }
     }
 
+    @Test
+    fun routeResolutionDiagnosisOutranksGenericConnectionCopy() {
+        // A resolver that knows WHY (wrong tailnet) must not be flattened into
+        // "Network timeout" or "Couldn't connect" by the kind classifier.
+        val diagnosis =
+            "This computer isn't in the Tailscale network this device is connected to — switch to the right tailnet and try again."
+        val error = com.lumina.connectivity.resolver.RouteResolutionException(
+            hostId = "omarchy",
+            failure = com.lumina.connectivity.resolver.RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
+            state = com.lumina.connectivity.registry.HostRouteState(
+                endpointAvailability = com.lumina.connectivity.registry.EndpointAvailability.NONE,
+                presenceSource = com.lumina.connectivity.registry.PresenceSource.NONE,
+                presence = com.lumina.connectivity.registry.PresenceState.UNKNOWN,
+            ),
+            detail = diagnosis,
+        )
+
+        assertEquals(diagnosis, classifyConnectionError(error))
+
+        // Without a diagnosis the existing kind mapping keeps deciding.
+        val plain = com.lumina.connectivity.resolver.RouteResolutionException(
+            hostId = "omarchy",
+            failure = com.lumina.connectivity.resolver.RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
+            state = com.lumina.connectivity.registry.HostRouteState(
+                endpointAvailability = com.lumina.connectivity.registry.EndpointAvailability.NONE,
+                presenceSource = com.lumina.connectivity.registry.PresenceSource.NONE,
+                presence = com.lumina.connectivity.registry.PresenceState.UNKNOWN,
+            ),
+        )
+        assertTrue(classifyConnectionError(plain) != diagnosis, "without a diagnosis the generic kind mapping keeps deciding")
+    }
+
     // ── Stand-ins ─────────────────────────────────────
 
     /** Scripted engine: connect() succeeds or fails per [connectError]; every flow is cold-empty. */

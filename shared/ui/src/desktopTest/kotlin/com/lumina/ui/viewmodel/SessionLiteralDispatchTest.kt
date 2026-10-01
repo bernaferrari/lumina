@@ -129,6 +129,9 @@ class SessionLiteralDispatchTest {
         /** Completed correlated `paste_text` invocations. */
         val correlatedCalls = AtomicInteger()
 
+        /** Parks every correlated paste until completed; models a slow host response. */
+        var correlatedGate: CompletableDeferred<Unit>? = null
+
         var companionSnapshot: com.lumina.engine.protocol.DesktopCompanionSnapshot? = null
         var correlatedResult: Result<com.lumina.engine.protocol.DesktopCompanionActionResult>? = null
 
@@ -160,6 +163,7 @@ class SessionLiteralDispatchTest {
             action: com.lumina.engine.protocol.DesktopCompanionAction,
         ): Result<com.lumina.engine.protocol.DesktopCompanionActionResult> {
             correlatedCalls.incrementAndGet()
+            correlatedGate?.await()
             return correlatedResult
                 ?: Result.failure(UnsupportedProtocolOperation("Desktop companion is unavailable for this transport"))
         }
@@ -348,6 +352,35 @@ class SessionLiteralDispatchTest {
             val record = state.companionTextSubmissions["desktop"]!!.single()
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals(SessionTextDeliveryState.Failed("broken pipe"), record.state)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun failedPointerMovesNeverRaiseTheInterruptionLine() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.inputError = IllegalStateException("broken pipe")
+            harness.connectAndAwait()
+
+            // A hover over the remote picture is a move-only batch: transient
+            // pointer samples carry nothing user-owned, so a dead transport
+            // must NOT raise "Input interrupted - some keys may have reached
+            // the computer" (keys, clicks, scroll and text still do).
+            repeat(5) {
+                harness.vm.sendLiteralInput(
+                    listOf(SunshineInputEvent.MoveAbsolute(0.25f * it, 0.5f), SunshineInputEvent.MoveRelative(0f, 0f)),
+                )
+            }
+
+            harness.awaitFinalState { _ -> harness.engine.sendAttempts.get() >= 5 }
+            assertEquals(null, harness.vm.container.stateFlow.value.literalInputInterruption)
+            assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast })
+
+            // The FIRST real key batch still surfaces the consolidated line.
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true)))
+            harness.awaitFinalState { it.literalInputInterruption != null }
+            assertEquals(1, harness.vm.container.stateFlow.value.literalInputInterruption!!.failures)
         } finally {
             harness.close()
         }
@@ -787,6 +820,47 @@ class SessionLiteralDispatchTest {
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals("hello", record.text)
             assertTrue(harness.engine.sent.isNotEmpty(), "the retry really dispatched")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun aSessionChangeUnderAReservedPasteSettlesItInsteadOfStickingAsSending() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture()
+            harness.engine.correlatedResult = Result.success(
+                com.lumina.engine.protocol.DesktopCompanionActionResult(
+                    operationId = "ignored",
+                    snapshot = companionFixture(),
+                ),
+            )
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+
+            // The paste parks inside the host call; the connection drops while
+            // the reserved record is in flight.
+            val gate = CompletableDeferred<Unit>()
+            harness.engine.correlatedGate = gate
+            assertEquals(null, harness.submitText("0xabc", "hello"))
+            harness.awaitFinalState {
+                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state == SessionTextDeliveryState.Sending
+            }
+            harness.vm.disconnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            gate.complete(Unit)
+
+            // Settled FAILED with the uncertainty named — never stuck Sending.
+            val state = harness.awaitFinalState {
+                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+            }
+            val record = state.companionTextSubmissions["0xabc"]!!.single()
+            assertEquals("hello", record.text, "the user's text survives")
+            assertTrue(
+                (record.state as SessionTextDeliveryState.Failed).reason.contains("may have applied"),
+                "the failure names the uncertainty",
+            )
         } finally {
             harness.close()
         }

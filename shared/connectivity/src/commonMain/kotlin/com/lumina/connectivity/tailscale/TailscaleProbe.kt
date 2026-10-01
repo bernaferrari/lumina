@@ -53,6 +53,72 @@ internal fun matchesTailscalePeer(peer: TailscalePeer, hostId: String): Boolean 
 internal fun isTailscaleDnsName(value: String): Boolean = value.trim().trimEnd('.').lowercase().endsWith(".ts.net") &&
     value.none { it.isWhitespace() || it == '/' || it == ':' }
 
+/**
+ * Actionable diagnosis when a Tailscale-routed host could not be reached:
+ * the local daemon already knows whether this device is on a tailnet at all,
+ * and whether the wanted peer belongs to the one it is on — far more useful
+ * than a bare TCP timeout ("wrong tailnet" vs "signed out" vs "peer
+ * offline"). Null = nothing better to say than the generic failure.
+ */
+internal fun tailnetUnreachableDiagnosis(status: TailscaleStatus, hostIds: List<String>): String? {
+    val wanted = hostIds.mapNotNull { bareHostForPeerMatching(it).takeIf { h -> h.isNotEmpty() } }
+    if (!status.available) {
+        return when (status.setupState) {
+            TailscaleSetupState.NOT_INSTALLED ->
+                "Tailscale isn't set up on this device — install it and join this computer's network to connect."
+
+            TailscaleSetupState.SIGN_IN_REQUIRED ->
+                "Tailscale is signed out on this device — sign in and connect to this computer's network."
+
+            TailscaleSetupState.STOPPED ->
+                "Tailscale is disconnected on this device — turn it on to reach this computer."
+
+            // UNKNOWN means the daemon's state could not be read (an iOS
+            // status stub, a desktop CLI that would not answer): no story is
+            // better than a guessed one.
+            else -> null
+        }
+    }
+    if (wanted.isEmpty()) return null
+    // No peer listing to reason with (platforms without a status API report
+    // the interface but no peers): claiming "wrong tailnet" would be a guess.
+    if (status.peers.isEmpty()) return null
+    // The wanted host may be known by name OR by its tailnet IP (typed or
+    // cached 100.x address, scheme and port included): an IP-identified peer
+    // must not be misreported as "wrong tailnet" when it is merely offline or
+    // the TCP probe was slow.
+    val peer = status.peers.firstOrNull { peer ->
+        wanted.any { id -> matchesTailscalePeer(peer, id) || peer.tailscaleIp.trim().lowercase() == id }
+    }
+    return when {
+        peer == null ->
+            "This computer isn't in the Tailscale network this device is connected to — switch to the right tailnet and try again."
+
+        !peer.online -> "This computer is offline on the tailnet — it isn't connected to Tailscale right now."
+        else -> null
+    }
+}
+
+/** Bare host of an id that may carry a scheme, port, or path — for peer matching. */
+internal fun bareHostForPeerMatching(id: String): String {
+    val host = id.trim().removePrefix("[").removeSuffix("]").substringAfter("://").substringBefore('/')
+    // Exactly one colon is a host:port pair; real IPv6 literals always have more.
+    return if (host.count { it == ':' } == 1) host.substringBefore(':') else host
+}
+
+/**
+ * [tailnetUnreachableDiagnosis] over this probe's live daemon status. Probe
+ * failures stay silent (null); cancellation is rethrown so a cancelled
+ * connect never surfaces as a connection failure.
+ */
+internal suspend fun TailscaleProbe.diagnoseUnreachableTailnet(hostIds: List<String>): String? = try {
+    tailnetUnreachableDiagnosis(status(), hostIds)
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
+
 @Singleton
 expect class TailscaleProbe() {
     suspend fun status(): TailscaleStatus

@@ -12,6 +12,10 @@ import com.lumina.connectivity.registry.RegisteredHost
 import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.isRelayDeviceId
 import com.lumina.connectivity.tailscale.TailscaleProbe
+import com.lumina.connectivity.tailscale.bareHostForPeerMatching
+import com.lumina.connectivity.tailscale.diagnoseUnreachableTailnet
+import com.lumina.connectivity.tailscale.isTailscaleAddress
+import com.lumina.connectivity.tailscale.isTailscaleDnsName
 import com.lumina.connectivity.util.PreconnectEntry
 import com.lumina.connectivity.util.formatHostPort
 import com.lumina.connectivity.util.parseHostPort
@@ -182,6 +186,13 @@ class DefaultHostEndpointResolver(
                         throw IllegalStateException("Endpoint identity verification failed for $hostId")
                     }
                     if (!tailscaleRouteRequired) {
+                        // When the failure is a tailscale-routed attempt (a
+                        // 100.x/ULA candidate, a *.ts.net name), the local
+                        // daemon usually knows WHY it could not be reached —
+                        // signed out, wrong tailnet, peer offline. That precise
+                        // copy replaces a bare "timed out" for the user. The
+                        // diagnosis runs LAZILY: a relay fallback never pays
+                        // for (or silently drops) a `tailscale status` spawn.
                         return relayFallbackOrThrow(
                             hostId = hostId,
                             relayUrl = relayUrl,
@@ -190,6 +201,11 @@ class DefaultHostEndpointResolver(
                             failure = RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
                             presenceSource = PresenceSource.NONE,
                             routeKind = HostRouteKind.UNKNOWN,
+                            detail = if (tailnetRouteAttempted(hostId, selection.attempts)) {
+                                { tailscaleProbe.diagnoseUnreachableTailnet(tailnetIdentityNames(hostId, registered)) }
+                            } else {
+                                null
+                            },
                         )
                     }
                     // A required tailnet route that failed probing is unavailable;
@@ -220,6 +236,7 @@ class DefaultHostEndpointResolver(
                 failure = RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
                 presenceSource = PresenceSource.TAILSCALE,
                 routeKind = HostRouteKind.TAILNET_UNKNOWN,
+                detail = { tailscaleProbe.diagnoseUnreachableTailnet(tailnetIdentityNames(hostId, registered)) },
             )
         }
 
@@ -396,7 +413,7 @@ class DefaultHostEndpointResolver(
         )
     }
 
-    private fun relayFallbackOrThrow(
+    private suspend fun relayFallbackOrThrow(
         hostId: String,
         relayUrl: String?,
         relayFallback: Boolean,
@@ -404,6 +421,7 @@ class DefaultHostEndpointResolver(
         failure: RouteResolutionFailure,
         presenceSource: PresenceSource,
         routeKind: HostRouteKind,
+        detail: (suspend () -> String?)? = null,
     ): ResolvedEndpoint {
         if (relayUrl != null && relayFallback) {
             return ResolvedEndpoint(
@@ -423,6 +441,9 @@ class DefaultHostEndpointResolver(
                 recovery = RecoveryState.RETRY_ROUTE,
                 routeKind = routeKind,
             ),
+            // Invoked only on the throw path: the diagnosis (a possible CLI
+            // spawn) is never paid for a connect that proceeds via relay.
+            detail = detail?.invoke(),
         )
     }
 
@@ -435,6 +456,30 @@ class DefaultHostEndpointResolver(
 private fun withoutProtocolScheme(address: String): String = address.trim().let {
     if (it.startsWith("vnc://", ignoreCase = true) || it.startsWith("rdp://", ignoreCase = true)) it.substring(6) else it
 }
+
+/**
+ * Whether the resolve attempt actually pointed at a tailnet destination: a
+ * dialed TAILNET-route candidate, any candidate on a CGNAT/ULA tailnet
+ * address (such hosts can be cached under other routes), or a *.ts.net name.
+ * Only then is a Tailscale-daemon diagnosis meaningful.
+ */
+internal fun tailnetRouteAttempted(hostId: String, attempts: List<EndpointAttempt>): Boolean = attempts.any { attempt ->
+    attempt.candidate.route == EndpointCandidateRoute.TAILNET ||
+        isTailscaleAddress(attempt.candidate.host) ||
+        isTailscaleDnsName(attempt.candidate.host)
+} ||
+    isTailscaleDnsName(bareHostForPeerMatching(hostId))
+
+/** Every name the wanted host may be known by inside a tailnet peer listing. */
+internal fun tailnetIdentityNames(hostId: String, registered: RegisteredHost?): List<String> = buildList {
+    add(hostId)
+    registered?.let {
+        add(it.displayName)
+        add(it.id)
+        // A cached tailnet address is how IP-known hosts are recognized.
+        it.address?.let(::add)
+    }
+}.distinct()
 
 private fun ConnectivityPath.toCandidateRoute(): EndpointCandidateRoute = when (this) {
     ConnectivityPath.TAILSCALE -> EndpointCandidateRoute.TAILNET

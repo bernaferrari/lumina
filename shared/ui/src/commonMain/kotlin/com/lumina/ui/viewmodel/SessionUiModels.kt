@@ -117,6 +117,12 @@ data class SessionUiState(
      * snackbar per batch; the per-batch diagnostics live behind Details.
      */
     val literalInputInterruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption? = null,
+    /**
+     * Operation ids the user explicitly removed (Discard/Edit). A settle that
+     * lands after a history wipe re-inserts its record as the only copy of
+     * the text — never when the user deliberately discarded it.
+     */
+    val dismissedTextOpIds: Set<String> = emptySet(),
     val companionLoading: Boolean = false,
     val companionPreviewLoading: Boolean = false,
     val companionPreview: com.lumina.engine.protocol.DesktopCompanionPreview? = null,

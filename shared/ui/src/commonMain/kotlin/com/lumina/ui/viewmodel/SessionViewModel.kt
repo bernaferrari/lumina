@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
+import com.lumina.connectivity.resolver.RouteResolutionException
 import com.lumina.connectivity.vnc.isMacOsVncTarget
 import com.lumina.connectivity.vnc.isVncSession
 import com.lumina.domain.model.CompanionDeckLayout
@@ -89,12 +90,14 @@ import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
 import com.lumina.ui.viewmodel.session.dismissTextSubmission
 import com.lumina.ui.viewmodel.session.failTextSubmission
+import com.lumina.ui.viewmodel.session.isTransientPointerSample
 import com.lumina.ui.viewmodel.session.literalInputReferenceSize
 import com.lumina.ui.viewmodel.session.literalTextLimitReason
 import com.lumina.ui.viewmodel.session.markTextSentUnacknowledged
 import com.lumina.ui.viewmodel.session.mergedVideoHealth
 import com.lumina.ui.viewmodel.session.recordInterruption
 import com.lumina.ui.viewmodel.session.reserveTextSubmission
+import com.lumina.ui.viewmodel.session.settleReservedTextSubmission
 import com.lumina.ui.viewmodel.session.staleDestinationReason
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
@@ -123,6 +126,12 @@ import org.orbitmvi.orbit.container
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
+
+/** A reserved text record settled because the session changed under it: keep the text, name the uncertainty. */
+private const val SESSION_CHANGED_BEFORE_SEND_REASON =
+    "The connection changed while this text was sending - check the computer and send it again if needed."
+private const val SESSION_CHANGED_DURING_SEND_REASON =
+    "The connection changed while this text was being delivered - it may have applied. Check the computer before sending it again."
 
 @Factory
 class SessionViewModel(
@@ -2328,7 +2337,14 @@ class SessionViewModel(
 
     /** Removes one submission record — Edit pulls its text back into the draft first. */
     fun dismissSessionText(target: String, opId: String) = intent {
-        reduce { state.copy(companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId)) }
+        reduce {
+            state.copy(
+                companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId),
+                // Remembered (bounded) so a settle racing this dismissal can
+                // never resurrect what the user deliberately removed.
+                dismissedTextOpIds = (state.dismissedTextOpIds + opId).toList().takeLast(32).toSet(),
+            )
+        }
     }
 
     private fun companionTextRouteAvailableIn(state: SessionUiState): Boolean = state.connectionStatus == ConnectionStatus.CONNECTED &&
@@ -2353,7 +2369,18 @@ class SessionViewModel(
         // In-flight (reserved by the caller) before the send: the correlated
         // host response settles it as Delivered (op-id echo), quiet-sent, or Failed.
         companionRequests.action {
-            if (!isCurrent()) return@action
+            if (!isCurrent()) {
+                // The session changed under the reserved record: settle it
+                // instead of leaving a non-trimmable Sending row forever.
+                settleReservedText(
+                    target,
+                    opId,
+                    text,
+                    SessionTextRoute.COMPANION,
+                    SessionTextDeliveryState.Failed(SESSION_CHANGED_BEFORE_SEND_REASON),
+                )
+                return@action
+            }
             val result = activeEngine.invokeDesktopActionCorrelated(
                 DesktopCompanionAction("paste_text", text).copy(
                     actionId = opId,
@@ -2361,7 +2388,18 @@ class SessionViewModel(
                     expectedTargetGeneration = expectedGeneration,
                 ),
             )
-            if (!isCurrent()) return@action
+            if (!isCurrent()) {
+                // The result cannot be trusted against a replaced session —
+                // and the paste may have applied on the host.
+                settleReservedText(
+                    target,
+                    opId,
+                    text,
+                    SessionTextRoute.COMPANION,
+                    SessionTextDeliveryState.Failed(SESSION_CHANGED_DURING_SEND_REASON),
+                )
+                return@action
+            }
             result
                 .onSuccess { correlated ->
                     // Op-id matching: an acknowledgment settles exactly the
@@ -2415,15 +2453,61 @@ class SessionViewModel(
             return
         }
         when (val dispatch = dispatchLiteralInput(events)) {
-            is LiteralInputDispatch.Sent -> quietTextDelivery(target, opId)
-            is LiteralInputDispatch.PartialSend -> failTextDelivery(
+            is LiteralInputDispatch.Sent -> settleReservedText(
                 target,
                 opId,
-                "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
-                    "Sending again may duplicate it.",
+                text,
+                SessionTextRoute.LITERAL,
+                SessionTextDeliveryState.SentUnacknowledged,
             )
 
-            is LiteralInputDispatch.Failed -> failTextDelivery(target, opId, dispatch.reason)
+            is LiteralInputDispatch.PartialSend -> settleReservedText(
+                target,
+                opId,
+                text,
+                SessionTextRoute.LITERAL,
+                SessionTextDeliveryState.Failed(
+                    "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
+                        "Sending again may duplicate it.",
+                ),
+            )
+
+            is LiteralInputDispatch.Failed -> settleReservedText(
+                target,
+                opId,
+                text,
+                SessionTextRoute.LITERAL,
+                SessionTextDeliveryState.Failed(dispatch.reason),
+            )
+        }
+    }
+
+    /**
+     * Settle one reserved literal record with its honest outcome. If the
+     * history was wiped mid-delivery (auto-reconnect resets it while the
+     * dispatch was suspended), the cleared draft left this record as the ONLY
+     * copy of the text: re-insert it with the outcome instead of losing it.
+     */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.settleReservedText(
+        target: String,
+        opId: String,
+        text: String,
+        route: SessionTextRoute,
+        delivery: SessionTextDeliveryState,
+    ) {
+        // One pure step against live state: transition the tracked record, or
+        // restore it after a history wipe (the cleared draft left this record
+        // as the only copy of the text), or respect an explicit user discard.
+        reduce {
+            state.copy(
+                companionTextSubmissions = settleReservedTextSubmission(
+                    state.companionTextSubmissions,
+                    state.dismissedTextOpIds,
+                    target,
+                    SessionTextSubmission(opId, text, route, delivery),
+                    delivery is SessionTextDeliveryState.SentUnacknowledged,
+                ),
+            )
         }
     }
 
@@ -2544,15 +2628,22 @@ class SessionViewModel(
         ) {
             return@intent
         }
+        // A move-only batch is a transient pointer sample (e.g. a hover over
+        // the remote picture while the connection is down): its failure loses
+        // nothing the user owns — the next move supersedes it — so it never
+        // raises the interruption line. Keys, clicks, scroll and text do.
+        val transient = events.isTransientPointerSample
         when (val dispatch = dispatchLiteralInput(events)) {
-            is LiteralInputDispatch.Failed -> recordLiteralInputInterruption(
-                "Input couldn’t reach the computer: ${dispatch.reason}",
-            )
+            is LiteralInputDispatch.Failed -> if (!transient) {
+                recordLiteralInputInterruption("Input couldn’t reach the computer: ${dispatch.reason}")
+            }
 
-            is LiteralInputDispatch.PartialSend -> recordLiteralInputInterruption(
-                "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
-                    "(${dispatch.reason}). Nothing was re-sent automatically.",
-            )
+            is LiteralInputDispatch.PartialSend -> if (!transient) {
+                recordLiteralInputInterruption(
+                    "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
+                        "(${dispatch.reason}). Nothing was re-sent automatically.",
+                )
+            }
 
             is LiteralInputDispatch.Sent -> Unit
         }
@@ -2888,21 +2979,24 @@ class SessionViewModel(
  * [ConnectionFailureKind] to the actionable messages surfaced via
  * [SessionUiState.errorMessage].
  */
-internal fun classifyConnectionError(error: Throwable): String = when (RustBridgeErrorMapping.classify(error)) {
-    ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
-    ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
-    ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
-    ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
-    ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
-    is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
-        ?.takeIf(String::isNotBlank) ?: "Video settings are incompatible. Update the host and try again."
-    // Unsupported certificates, unreachable routes and generic transport blips
-    // have no dedicated copy — they read as a plain "couldn't connect".
-    ConnectionFailureKind.Unsupported,
-    ConnectionFailureKind.Unreachable,
-    ConnectionFailureKind.Transient,
-    is ConnectionFailureKind.Unknown,
-    -> ConnectionErrorMessages.GENERIC
+internal fun classifyConnectionError(error: Throwable): String {
+    (error as? RouteResolutionException)?.detail?.let { return it }
+    return when (RustBridgeErrorMapping.classify(error)) {
+        ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
+        ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
+        ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
+        ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
+        ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
+        is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
+            ?.takeIf(String::isNotBlank) ?: "Video settings are incompatible. Update the host and try again."
+        // Unsupported certificates, unreachable routes and generic transport blips
+        // have no dedicated copy — they read as a plain "couldn't connect".
+        ConnectionFailureKind.Unsupported,
+        ConnectionFailureKind.Unreachable,
+        ConnectionFailureKind.Transient,
+        is ConnectionFailureKind.Unknown,
+        -> ConnectionErrorMessages.GENERIC
+    }
 }
 
 internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String>): String? {

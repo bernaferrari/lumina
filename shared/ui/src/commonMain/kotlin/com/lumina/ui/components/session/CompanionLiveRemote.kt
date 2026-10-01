@@ -746,7 +746,10 @@ private fun LiteralInputInterruptionLine(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    var detailsOpen by rememberSaveable(interruption.failures) { mutableStateOf(false) }
+    // Not keyed on the notice: each new failed batch UPDATES the line, and a
+    // reader must not have Details snapped shut by the update. Dismiss removes
+    // the line from composition, so the next notice starts closed.
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = colors.surface.copy(alpha = 0.96f),

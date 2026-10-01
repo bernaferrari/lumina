@@ -139,6 +139,49 @@ class TailnetCandidateResolutionTest {
         assertEquals("100.64.0.2:4433", endpoint.hostAddress)
         assertEquals(ConnectivityPath.TAILSCALE, endpoint.path)
     }
+
+    @Test
+    fun tailnetDiagnosisAppliesOnlyToTailnetRoutedAttempts() = runBlocking {
+        val tailnetCandidate = EndpointCandidate.parse(
+            "100.64.0.2:4433",
+            4433,
+            EndpointCandidateRoute.TAILNET,
+            ConnectivityPath.TAILSCALE,
+        )!!
+        val lanCandidate = EndpointCandidate.parse("192.168.1.4:4433", 4433, EndpointCandidateRoute.LAN, ConnectivityPath.DIRECT_P2P)!!
+        val lanTailnetAddress = EndpointCandidate.parse(
+            "100.107.85.3:4433",
+            4433,
+            EndpointCandidateRoute.LAN,
+            ConnectivityPath.PRECONNECT,
+        )!!
+
+        fun attempts(vararg candidates: EndpointCandidate) = candidates.map {
+            EndpointAttempt(it, EndpointAttemptResult.Failed(EndpointAttemptFailure(EndpointAttemptFailureKind.CONNECTION_TIMEOUT)))
+        }
+
+        assertTrue(tailnetRouteAttempted("omarchy", attempts(tailnetCandidate)), "a TAILNET-route candidate is a tailnet attempt")
+        assertTrue(
+            tailnetRouteAttempted("omarchy", attempts(lanTailnetAddress)),
+            "a CGNAT address cached under another route is still a tailnet attempt",
+        )
+        assertTrue(tailnetRouteAttempted("omarchy.taila4f1b9.ts.net", attempts(lanCandidate)), "a *.ts.net host is a tailnet attempt")
+        val tsNetHost = EndpointCandidate.parse(
+            "omarchy.taila4f1b9.ts.net:4433",
+            4433,
+            EndpointCandidateRoute.DNS,
+            ConnectivityPath.DIRECT_P2P,
+        )!!
+        assertTrue(
+            tailnetRouteAttempted("vnc://omarchy.taila4f1b9.ts.net:5900", attempts(lanCandidate)),
+            "a *.ts.net hostId with scheme/port is a tailnet attempt",
+        )
+        assertTrue(
+            tailnetRouteAttempted("example.com", attempts(tsNetHost)),
+            "a *.ts.net candidate host earns the diagnosis regardless of route",
+        )
+        assertTrue(!tailnetRouteAttempted("omarchy", attempts(lanCandidate)), "a plain LAN attempt earns no tailscale diagnosis")
+    }
 }
 
 private class CandidateConfig(connectivity: com.lumina.domain.model.ConnectivitySettings) : ConfigRepository {

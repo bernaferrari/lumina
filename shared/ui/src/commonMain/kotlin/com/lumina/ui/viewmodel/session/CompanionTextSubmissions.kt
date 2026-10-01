@@ -202,11 +202,49 @@ internal fun failTextSubmission(
     target: String,
     opId: String,
     reason: String,
-): Map<String, List<SessionTextSubmission>> = records + (
-    target to (records[target].orEmpty()).map {
-        if (it.opId == opId) it.copy(state = SessionTextDeliveryState.Failed(reason)) else it
+): Map<String, List<SessionTextSubmission>> {
+    val existing = records[target] ?: return records
+    // Unknown opIds never create (or vacuously empty) a target list: settling
+    // a wiped history is handled by re-insertion, not by planting an empty
+    // key that would count toward the target bound.
+    if (existing.none { it.opId == opId }) return records
+    return records + (
+        target to existing.map {
+            if (it.opId == opId) it.copy(state = SessionTextDeliveryState.Failed(reason)) else it
+        }
+        )
+}
+
+/**
+ * Settle one reserved record with its honest outcome, in ONE pure step:
+ *
+ * - still tracked → transition exactly that opId (sent-quiet or Failed);
+ * - vanished AND explicitly dismissed by the user → nothing (their decision wins);
+ * - vanished because the history was wiped mid-delivery (auto-reconnect) →
+ *   RE-INSERT the record with its outcome: the composer already cleared its
+ *   draft at reservation, so this record is the only copy of the text.
+ *
+ * A re-insertion that would exceed the strict bounds is refused (records
+ * unchanged) — bounded memory is never traded for the restore.
+ */
+internal fun settleReservedTextSubmission(
+    records: Map<String, List<SessionTextSubmission>>,
+    dismissedOpIds: Set<String>,
+    target: String,
+    submission: SessionTextSubmission,
+    quietSent: Boolean,
+): Map<String, List<SessionTextSubmission>> {
+    val existing = records[target]
+    if (existing != null && existing.any { it.opId == submission.opId }) {
+        return if (quietSent) {
+            markTextSentUnacknowledged(records, target, submission.opId)
+        } else {
+            failTextSubmission(records, target, submission.opId, (submission.state as SessionTextDeliveryState.Failed).reason)
+        }
     }
-    )
+    if (submission.opId in dismissedOpIds) return records
+    return recordTextSubmission(records, target, submission) ?: records
+}
 
 /** Remove one record — used after Edit pulls its text back into the draft, or Discard. */
 internal fun dismissTextSubmission(
@@ -300,3 +338,17 @@ internal fun LiteralInputInterruption?.recordInterruption(detail: String): Liter
     lastReason = detail,
     details = ((this?.details ?: emptyList()) + detail).takeLast(MAX_INPUT_INTERRUPTION_DETAILS),
 )
+
+/**
+ * Whether this batch is a TRANSIENT POINTER SAMPLE: position moves only, no
+ * keys, clicks, text or scroll. Losing one loses nothing the user owns — the
+ * next move supersedes it — so a failed or uncertain move-only batch never
+ * raises the "input interrupted" line. Batches that carry user intent
+ * (keys, buttons, scroll, text) always surface their delivery failure.
+ */
+internal val List<com.lumina.engine.sunshine.SunshineInputEvent>.isTransientPointerSample: Boolean
+    get() = isNotEmpty() &&
+        all {
+            it is com.lumina.engine.sunshine.SunshineInputEvent.MoveAbsolute ||
+                it is com.lumina.engine.sunshine.SunshineInputEvent.MoveRelative
+        }

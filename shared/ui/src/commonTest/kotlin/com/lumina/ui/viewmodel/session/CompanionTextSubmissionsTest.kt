@@ -157,6 +157,70 @@ class CompanionTextSubmissionsTest {
         assertTrue(textSubmissionCapacityReason(allFailed, "desktop") != null, "a target full of failed work refuses admissions")
     }
 
+    @Test fun settlingAReservedRecordTransitionsOnlyItsOwnOpId() {
+        var records = admit(emptyMap(), "desktop", pending("a").copy(state = SessionTextDeliveryState.Sending))
+        records = admit(records, "desktop", pending("b"))
+
+        val settled = settleReservedTextSubmission(
+            records,
+            dismissedOpIds = emptySet(),
+            target = "desktop",
+            submission = pending("a").copy(state = SessionTextDeliveryState.Failed("route lost")),
+            quietSent = false,
+        )
+
+        val byId = settled.getValue("desktop").associateBy { it.opId }
+        assertEquals(SessionTextDeliveryState.Failed("route lost"), byId.getValue("a").state)
+        assertEquals(SessionTextDeliveryState.SentUnacknowledged, byId.getValue("b").state)
+
+        val quiet = settleReservedTextSubmission(
+            records,
+            dismissedOpIds = emptySet(),
+            target = "desktop",
+            submission = pending("a"),
+            quietSent = true,
+        )
+        assertEquals(SessionTextDeliveryState.SentUnacknowledged, quiet.getValue("desktop").single { it.opId == "a" }.state)
+    }
+
+    @Test fun settlingAVanishedRecordRestoresTheTextAfterAWipe() {
+        // The history was wiped mid-delivery (auto-reconnect): the composer's
+        // draft is long cleared, so the settle re-inserts the only copy.
+        val restored = settleReservedTextSubmission(
+            records = emptyMap(),
+            dismissedOpIds = emptySet(),
+            target = "desktop",
+            submission = pending("gone").copy(text = "hello", state = SessionTextDeliveryState.SentUnacknowledged),
+            quietSent = true,
+        )
+
+        val record = restored.getValue("desktop").single()
+        assertEquals("hello", record.text)
+        assertEquals(SessionTextDeliveryState.SentUnacknowledged, record.state)
+    }
+
+    @Test fun settlingAVanishedRecordRespectsAnExplicitUserDiscard() {
+        val restored = settleReservedTextSubmission(
+            records = emptyMap(),
+            dismissedOpIds = setOf("gone"),
+            target = "desktop",
+            submission = pending("gone").copy(text = "hello"),
+            quietSent = true,
+        )
+
+        assertTrue("desktop" !in restored, "a user-discarded record is never resurrected")
+    }
+
+    @Test fun failingAnUnknownOperationIdNeverPlantsAnEmptyTarget() {
+        var records = admit(emptyMap(), "desktop", pending("a"))
+
+        records = failTextSubmission(records, "fresh-target", "unknown", "boom")
+        assertTrue("fresh-target" !in records, "an unknown opId does not create a target list")
+
+        records = failTextSubmission(records, "desktop", "unknown", "boom")
+        assertEquals(listOf(SessionTextDeliveryState.SentUnacknowledged), records.getValue("desktop").map { it.state })
+    }
+
     @Test fun mapLevelCapacityRejectsOnlyWhenNoTargetIsFullySettled() {
         var records = emptyMap<String, List<SessionTextSubmission>>()
         repeat(MAX_TEXT_SUBMISSION_TARGETS) { index ->
