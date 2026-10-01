@@ -4,3 +4,13 @@
 # config so a user's global release.strip preference cannot reintroduce it.
 [profile.release.package.lumina-ffi]
 strip = "none"
+
+# Local config takes precedence over user-wide profile settings. Keep this
+# workspace's dev/test builds free of DWARF and macOS debug bundles.
+[profile.dev]
+debug = false
+split-debuginfo = "off"
+
+[profile.test]
+debug = false
+split-debuginfo = "off"

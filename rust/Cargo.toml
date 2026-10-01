@@ -82,10 +82,9 @@ debug = false
 # from full DWARF + fat dep codegen + leftover incremental trees.
 [profile.dev]
 opt-level = 1
-# Line tables only — stack traces without multi-GB DWARF per crate.
-debug = "line-tables-only"
-# unpacked: keep debug in object files, avoid large per-bin .dSYM trees on macOS.
-split-debuginfo = "unpacked"
+# Omit debug symbols; local native debugging can opt in with
+# CARGO_PROFILE_DEV_DEBUG=line-tables-only.
+debug = false
 # Incremental caches trade disk for rebuild speed and can accumulate GBs across
 # the workspace's many crates and target triples. Keep them off by default so a
 # normal build does not immediately restore space reclaimed from target/.
@@ -97,8 +96,7 @@ opt-level = 1
 debug = false
 
 [profile.test]
-debug = "line-tables-only"
-split-debuginfo = "unpacked"
+debug = false
 incremental = false
 
 [profile.test.package."*"]
