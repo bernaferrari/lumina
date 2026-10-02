@@ -4,6 +4,8 @@ mod sck;
 #[cfg(all(target_os = "windows", not(target_os = "android")))]
 mod dxgi;
 
+#[cfg(any(target_os = "linux", test))]
+mod latest;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod linux;
 #[cfg(any(target_os = "linux", test))]
@@ -32,8 +34,23 @@ use lumina_core::error::Result;
 use crate::frame::CapturedFrame;
 use crate::pipeline::CaptureConfig;
 
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureTiming {
+    pub source_us: u64,
+    pub queue_us: u64,
+}
+
 pub trait CaptureBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame>;
+
+    /// Park any producer and discard pending pixels when no viewer needs them.
+    fn pause(&mut self) {}
+
+    /// Timings belonging to the last returned frame, when capture overlaps
+    /// its consumer. Synchronous backends use the caller's elapsed time.
+    fn last_frame_timing(&self) -> Option<CaptureTiming> {
+        None
+    }
 
     /// Return the current native display index when the backend can observe
     /// that output re-enumeration changed it.  Most backends are index-bound

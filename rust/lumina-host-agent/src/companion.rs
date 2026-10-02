@@ -786,6 +786,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             .and_then(as_string);
 
         let mut capabilities = vec![
+            "video_intent".to_owned(),
             "move_window_to_workspace".to_owned(),
             "conditional_window_move".to_owned(),
             "app_icons".to_owned(),

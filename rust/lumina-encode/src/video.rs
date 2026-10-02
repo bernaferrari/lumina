@@ -696,6 +696,21 @@ impl VideoEncoderBackend {
         }
     }
 
+    /// Whether the active encoder consumes per-pixel motion estimates.
+    /// Exact dirty detection remains independent of this quality-tuning hint.
+    pub fn uses_motion_tuning(&self) -> bool {
+        match self {
+            Self::Av1Rav1e(_) => true,
+            #[cfg(feature = "vpx")]
+            Self::Vpx(_) => true,
+            // VT AV1 can enter its software fallback on an individual frame.
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            Self::VideoToolbox(_) => true,
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
     /// Whether frames will be encoded by a platform hardware session.
     pub fn hardware_accelerated(&self) -> bool {
         match self {
@@ -963,6 +978,7 @@ mod tests {
         .unwrap();
         assert_eq!(encoder.runtime_name(), "openh264");
         assert!(!encoder.hardware_accelerated());
+        assert!(!encoder.uses_motion_tuning());
         let mut packets = Vec::new();
         let source = solid_rgba(64, 64, 100, 150, 200);
         assert_eq!(

@@ -131,7 +131,8 @@ impl AudioDecoder {
             .decoder
             .decode(encoded, &mut pcm, false)
             .map_err(|error| LuminaError::Codec(format!("opus decode failed: {error}")))?;
-        pcm.truncate(decoded);
+        // libopus reports samples per channel; the buffer is interleaved.
+        pcm.truncate(decoded * usize::from(self.channels.max(1)));
         Ok(pcm)
     }
 
@@ -150,4 +151,26 @@ pub fn pcm_i16_to_le_bytes(pcm: &[i16]) -> Vec<u8> {
         out.extend_from_slice(&sample.to_le_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opus_roundtrip_preserves_full_stereo_frame() {
+        let mut encoder = AudioEncoder::new(48_000, 2).unwrap();
+        let mut decoder = AudioDecoder::new(48_000, 2).unwrap();
+        let pcm: Vec<i16> = (0..960)
+            .flat_map(|i| {
+                let value =
+                    ((i as f64 * 440.0 * std::f64::consts::TAU / 48_000.0).sin() * 2000.0) as i16;
+                [value, -value]
+            })
+            .collect();
+        let encoded = encoder.encode(&pcm, 123).unwrap();
+        let decoded = decoder.decode(&encoded.data).unwrap();
+        assert_eq!(decoded.len(), pcm.len(), "Opus returns samples per channel");
+        assert!(decoded[960..].iter().any(|sample| sample.abs() > 100));
+    }
 }

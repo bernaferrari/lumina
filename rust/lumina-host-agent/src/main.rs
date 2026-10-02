@@ -1228,7 +1228,8 @@ async fn main() -> anyhow::Result<()> {
     let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
     let (audio_tx, _) = tokio::sync::broadcast::channel::<lumina_encode::EncodedAudioFrame>(64);
     if args.audio {
-        let _audio_enabled = audio_capture::spawn_audio_capture(audio_tx.clone());
+        let _audio_enabled =
+            audio_capture::spawn_audio_capture(audio_tx.clone(), packet_tx.clone());
         info!("host audio capture enabled");
     } else {
         info!("host audio capture disabled (pass --audio to enable)");
@@ -1955,6 +1956,7 @@ fn run_capture_encode_loop(
 
     loop {
         if packet_tx.receiver_count() == 0 {
+            capture.pause();
             // A broadcast channel without viewers is idle, not disconnected.
             // Keep the worker alive for a later connection, without capturing.
             retry.force_keyframe = true;
@@ -2157,7 +2159,11 @@ fn run_capture_encode_loop(
                 continue;
             }
         };
-        let capture_us = capture_started.elapsed().as_micros() as u64;
+        let capture_wait_us = capture_started.elapsed().as_micros() as u64;
+        let capture_us = capture
+            .last_frame_timing()
+            .map(|timing| timing.source_us.saturating_add(timing.queue_us))
+            .unwrap_or(capture_wait_us);
         let preparation_started = Instant::now();
         if let Some(recovered_display) = capture.active_display_index() {
             if recovered_display != active.display {
@@ -2242,7 +2248,7 @@ fn run_capture_encode_loop(
             );
         }
 
-        let motion = if flush_pending {
+        let motion = if flush_pending || !encoder.uses_motion_tuning() {
             MotionMetrics::default()
         } else {
             previous
@@ -2304,7 +2310,7 @@ fn run_capture_encode_loop(
         if profiled_frames.is_multiple_of(60) {
             info!(
                 capture_us,
-                scale_us, analysis_us, encode_us, "native pipeline timing"
+                capture_wait_us, scale_us, analysis_us, encode_us, "native pipeline timing"
             );
         }
         lumina_core::pipeline_latency::record_sample(
@@ -2321,7 +2327,12 @@ fn run_capture_encode_loop(
             },
         );
         let frame_timestamp_us = frame.timestamp_us;
-        previous = Some(frame);
+        previous =
+            if encoder.uses_motion_tuning() || encoder.pending_output() != PendingOutput::None {
+                Some(frame)
+            } else {
+                None
+            };
 
         for encoded in &mut packet_buf {
             // Hardware encoders may release an earlier frame after a bounded

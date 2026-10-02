@@ -4,6 +4,8 @@
 //! It is CPU backed today; the returned image is copied into the common frame
 //! representation. DMA-BUF and GPU fallback are deliberately disabled.
 
+use std::sync::{atomic::AtomicBool, Arc};
+
 use super::wlr_shm::{CpuScreencopy, OutputInfo, Transform};
 use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
@@ -69,7 +71,7 @@ pub(crate) struct WlrBackend {
 }
 
 impl WlrBackend {
-    pub(crate) fn new(config: &CaptureConfig) -> Result<Self> {
+    pub(crate) fn new(config: &CaptureConfig, cancelled: Arc<AtomicBool>) -> Result<Self> {
         if config.region_x.is_some()
             || config.region_y.is_some()
             || config.region_width.is_some()
@@ -79,7 +81,7 @@ impl WlrBackend {
                 "region capture is not yet supported by the Hyprland backend".into(),
             ));
         }
-        let connection = CpuScreencopy::new().map_err(map_wayshot)?;
+        let connection = CpuScreencopy::new_cancellable(Some(cancelled)).map_err(map_wayshot)?;
         let outputs = sorted_outputs(&connection);
         let output = outputs.get(config.display_index).cloned().ok_or_else(|| {
             LuminaError::Capture(format!("display {} not found", config.display_index))

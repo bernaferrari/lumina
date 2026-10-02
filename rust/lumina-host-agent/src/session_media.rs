@@ -184,6 +184,11 @@ async fn dispatch_companion(
         }
         // Media viewing does not grant input; watch-only viewers may choose it.
         media.send_replace(enabled);
+        if request.action.action_type == "video_intent" {
+            // This session's watch state verifies the media toggle. Menu
+            // assets and compositor reconciliation must not delay its ack.
+            return Some(CompanionResponse::applied(request.request_id));
+        }
         request.action.action_type = "snapshot".into();
         request.action.target = None;
     }
@@ -283,7 +288,14 @@ fn handle_lease_command(
     }
 }
 
-/// A detached control task must not outlive its owning session on send failure.
+/// A session task must not outlive its owner on completion or cancellation.
+pub(crate) struct SessionTask(pub(crate) tokio::task::JoinHandle<()>);
+impl Drop for SessionTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub(crate) struct SessionGuard {
     connection: lumina_transport::quic::QuicConnection,
     control: tokio::task::AbortHandle,
@@ -313,6 +325,57 @@ mod tests {
         CompanionAction, CompanionLeaseCommand, CompanionRequest, COMPANION_LEASE_ACQUIRE_ACTION,
         COMPANION_LEASE_RELEASE_ACTION,
     };
+
+    #[tokio::test]
+    async fn session_task_releases_audio_subscription_on_owner_drop() {
+        let (sender, mut receiver) = tokio::sync::broadcast::channel::<u8>(1);
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let task = SessionTask(tokio::spawn(async move {
+            let _ = started.send(());
+            while receiver.recv().await.is_ok() {}
+        }));
+        ready.await.unwrap();
+        assert_eq!(sender.receiver_count(), 1);
+        drop(task);
+        tokio::time::timeout(std::time::Duration::from_millis(200), async {
+            while sender.receiver_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("session audio subscriber leaked");
+    }
+
+    #[tokio::test]
+    async fn video_intent_acknowledges_without_desktop_snapshot_or_input_lease() {
+        let (media, _receiver) = watch::channel(false);
+        let mut action = request("video_intent");
+        action.action.target = Some("true".into());
+        let mut cache = CompanionReplayCache::new("media-test");
+        let mut input = InputInjector::new();
+        let response = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            dispatch_companion(
+                action,
+                &media,
+                permissions(),
+                permissions(),
+                true,
+                "media-test",
+                &companion_lease::CompanionLeaseRegistry::default(),
+                &mut cache,
+                &mut input,
+                false,
+            ),
+        )
+        .await
+        .expect("media intent blocked on desktop metadata")
+        .unwrap();
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Applied));
+        assert!(response.error.is_none());
+        assert!(response.snapshot.is_none());
+        assert!(*media.borrow());
+    }
 
     fn request(action_type: &str) -> CompanionRequest {
         CompanionRequest {

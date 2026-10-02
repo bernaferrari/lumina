@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Install the native CPU host as a separate, reversible user service."""
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+SERVICE = "lumina-native-cpu.service"
+
+
+class InstallationError(ValueError):
+    """A safe, actionable installer diagnostic containing no child output."""
+
+
+def quote(value):
+    value = str(value)
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise InstallationError("Control characters are not allowed in service arguments")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+
+
+def ctl(*args, check=True):
+    return subprocess.run(["systemctl", "--user", *args], check=check,
+                          capture_output=True, timeout=15)
+
+
+def paths():
+    root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "lumina/native-cpu"
+    unit = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user" / SERVICE
+    return root.absolute(), unit.absolute()
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def make_unit(release, state, bind, audio, credential=False):
+    args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
+            "--bind", bind, "--no-nearby", "--codec", "h264", "--fps", "60",
+            "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
+            "--identity-dir", state / "identity", "--trust-store", state / "trust.json",
+            "--cert-out", state / "cert.der", "--sharing-state", state / "sharing.json",
+            "--on-disconnect", "none", "--host-name", "Lumina Native"]
+    if audio:
+        args += ["--audio"]
+    if credential:
+        args += ["--device-password-file", state / "credential"]
+    return f'''[Unit]
+Description=Lumina native CPU screen sharing
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart={" ".join(map(quote, args))}
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=5s
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target
+'''
+
+
+def install(source, bind, audio=False, dry_run=False, credential_file=None):
+    address, port = bind.rsplit(":", 1)
+    ipaddress.ip_address(address.strip("[]"))
+    if not 1 <= int(port) <= 65535:
+        raise InstallationError("Invalid port")
+    if audio and not all(Path(p).is_file() for p in ("/usr/bin/pactl", "/usr/bin/parec")):
+        raise InstallationError("System audio requires pactl and parec")
+    binary, launcher = source / "lumina-host-agent", source / "lumina-cpu-launch"
+    for file in (binary, launcher):
+        if not file.is_file() or not os.access(file, os.X_OK):
+            raise InstallationError("Missing executable native CPU host or mandatory launcher")
+    version = subprocess.run([str(launcher), str(binary), "--version"], check=True,
+                             capture_output=True, timeout=15).stdout.decode().strip()
+    expected = subprocess.run([str(Path(__file__).with_name("release-metadata.sh")), "--version-only"],
+                              check=True, capture_output=True, timeout=15).stdout.decode().strip()
+    if version != f"lumina-host-agent {expected}":
+        raise InstallationError("Host version does not match this release")
+    root, unit = paths()
+    state = root / "state"
+    credential = None
+    if credential_file:
+        if credential_file.stat().st_mode & 0o077:
+            raise InstallationError("Credential file must be private (0600 or stricter)")
+        credential = credential_file.read_bytes()
+        if not 1 <= len(credential.strip()) <= 512:
+            raise InstallationError("Credential file is empty or too large")
+        if (state / "credential").exists() and (state / "credential").read_bytes() != credential:
+            raise InstallationError("Existing credential differs; use explicit device rotation")
+    use_credential = credential is not None or (state / "credential").exists()
+    if not ipaddress.ip_address(address.strip("[]")).is_loopback and not use_credential and not (state / "trust.json").exists():
+        raise InstallationError("Provide --credential-file for first installation, or enroll a viewer in the retained trust store")
+    digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
+    release = root / "releases" / digest
+    content = make_unit(release, state, bind, audio, use_credential).encode()
+    if dry_run:
+        print(json.dumps({"service": SERVICE, "release": str(release), "state": str(state),
+                          "bind": bind, "audio": audio, "version": expected}))
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o700)
+    (root / "releases").mkdir(exist_ok=True)
+    if not release.exists():
+        with tempfile.TemporaryDirectory(prefix="release-", dir=root) as directory:
+            staged = Path(directory) / "payload"
+            staged.mkdir()
+            for file in (binary, launcher):
+                shutil.copy2(file, staged / file.name)
+                (staged / file.name).chmod(0o755)
+            staged.rename(release)
+    # Validate the actual installed launcher, not just the supplied source.
+    subprocess.run([str(release / launcher.name), str(release / binary.name), "--version"],
+                   check=True, capture_output=True, timeout=15)
+    state.mkdir(exist_ok=True, mode=0o700)
+    state.chmod(0o700)
+    if credential is not None and not (state / "credential").exists():
+        atomic_write(state / "credential", credential)
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    previous = unit.read_bytes() if unit.exists() else None
+    was_active = ctl("is-active", "--quiet", SERVICE, check=False).returncode == 0
+    was_enabled = ctl("is-enabled", SERVICE, check=False).stdout.strip() in (b"enabled", b"enabled-runtime")
+    with tempfile.TemporaryDirectory(prefix="native-unit-", dir=unit.parent) as directory:
+        candidate = Path(directory) / SERVICE
+        candidate.write_bytes(content)
+        subprocess.run(["systemd-analyze", "--user", "verify", str(candidate)], check=True,
+                       capture_output=True, timeout=15)
+    try:
+        atomic_write(unit, content)
+        ctl("daemon-reload")
+        ctl("enable", SERVICE)
+        ctl("restart", SERVICE)
+        # A process being briefly active is insufficient. Require its current
+        # PID to publish a listening/control state and survive several polls.
+        for _ in range(30):
+            ctl("is-active", "--quiet", SERVICE)
+            pid = int(ctl("show", SERVICE, "--property=MainPID", "--value").stdout)
+            try:
+                report = json.loads((state / "sharing.json").read_text())
+                ready = report.get("pid") == pid and report.get("controlReady") is True
+                ready &= report.get("videoState") != "failed" and report.get("port") == int(port)
+            except (OSError, ValueError):
+                ready = False
+            if ready:
+                break
+            time.sleep(0.1)
+        else:
+            raise InstallationError("Native host did not publish a healthy listening state")
+        time.sleep(1)
+        ctl("is-active", "--quiet", SERVICE)
+        current_pid = int(ctl("show", SERVICE, "--property=MainPID", "--value").stdout)
+        final_report = json.loads((state / "sharing.json").read_text())
+        if current_pid != pid or final_report.get("pid") != pid or final_report.get("videoState") == "failed":
+            raise InstallationError("Native host failed during startup validation")
+        atomic_write(root / "install-metadata.json", json.dumps({
+            "schema": "lumina.native-cpu/v1", "version": expected, "release_sha256": digest,
+            "service": SERVICE, "bind": bind, "audio": audio,
+            "capture": "wlr-shm", "encoder": "openh264", "state_retained": True,
+        }, indent=2).encode() + b"\n")
+    except Exception:
+        ctl("stop", SERVICE, check=False)
+        if previous is None:
+            unit.unlink(missing_ok=True)
+        else:
+            atomic_write(unit, previous)
+        ctl("daemon-reload")
+        ctl("enable" if was_enabled else "disable", SERVICE)
+        if was_active:
+            ctl("restart", SERVICE)
+        raise
+    print(f"Installed {SERVICE}. Pairings retained. Screen acceptance requires an authenticated viewer.")
+
+
+def uninstall(dry_run=False):
+    root, unit = paths()
+    if dry_run:
+        print(f"Remove {SERVICE}; retain private identity and pairings at {root / 'state'}")
+        return
+    ctl("disable", "--now", SERVICE)
+    unit.unlink(missing_ok=True)
+    ctl("daemon-reload")
+    shutil.rmtree(root / "releases", ignore_errors=True)
+    (root / "install-metadata.json").unlink(missing_ok=True)
+    print(f"Removed {SERVICE}; identity and pairings retained at {root / 'state'}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-dir", type=Path)
+    parser.add_argument("--bind", default="0.0.0.0:4434")
+    parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--uninstall", action="store_true")
+    args = parser.parse_args()
+    try:
+        if args.uninstall:
+            if args.source_dir or args.audio or args.credential_file:
+                parser.error("--uninstall cannot be combined with installation options")
+            uninstall(args.dry_run)
+        elif args.source_dir:
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file)
+        else:
+            parser.error("--source-dir is required for installation")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # Never echo child output, which could include pairing credentials.
+        reason = str(error) if isinstance(error, InstallationError) else type(error).__name__
+        parser.exit(1, f"Native CPU installation failed: {reason}. For service failures, inspect journalctl --user -u {SERVICE}.\n")
+
+
+if __name__ == "__main__":
+    main()

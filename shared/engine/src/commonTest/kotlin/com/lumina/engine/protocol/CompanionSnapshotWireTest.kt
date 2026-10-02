@@ -9,6 +9,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CompanionSnapshotWireTest {
+    @Test fun videoIntentRequiresAppliedAcknowledgmentWithoutSnapshot() {
+        CompanionWireResponse("video", outcome = DesktopCompanionActionOutcome.APPLIED).requireAppliedVideoIntent()
+        for (outcome in listOf(null, DesktopCompanionActionOutcome.ACCEPTED, DesktopCompanionActionOutcome.FAILED)) {
+            assertFailsWith<FailedProtocolOperation> {
+                CompanionWireResponse("video", outcome = outcome).requireAppliedVideoIntent()
+            }
+        }
+        assertFailsWith<DeniedProtocolOperation> {
+            CompanionWireResponse("video", outcome = DesktopCompanionActionOutcome.REJECTED).requireAppliedVideoIntent()
+        }
+        assertFailsWith<FailedProtocolOperation> {
+            CompanionWireResponse("video", error = "failed", outcome = DesktopCompanionActionOutcome.APPLIED).requireAppliedVideoIntent()
+        }
+    }
+
     @Test fun readsHostSnakeCasePreviewAndAddress() {
         val snapshot =
             Json.decodeFromString<DesktopCompanionSnapshot>(

@@ -214,6 +214,25 @@ data class DesktopCompanionActionResult(val snapshot: DesktopCompanionSnapshot, 
 
 /** Reject host responses that would otherwise look like a successful snapshot. */
 internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionSnapshot {
+    requireSuccessfulResponse()
+    val snapshot = snapshot ?: throw FailedProtocolOperation("Desktop companion returned no snapshot")
+    if (!snapshot.supported) {
+        throw UnsupportedProtocolOperation(
+            snapshot.message ?: "Desktop companion is unsupported by the host",
+        )
+    }
+    return snapshot
+}
+
+/** Media intent is verified locally on the host; it carries no desktop snapshot. */
+internal fun CompanionWireResponse.requireAppliedVideoIntent() {
+    requireSuccessfulResponse()
+    if (outcome != DesktopCompanionActionOutcome.APPLIED) {
+        throw FailedProtocolOperation("The computer did not confirm the video change")
+    }
+}
+
+private fun CompanionWireResponse.requireSuccessfulResponse() {
     limitError?.let { limit ->
         throw DesktopCompanionLimitException(
             limit = limit.limit,
@@ -255,13 +274,6 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
             throw FailedProtocolOperation("Desktop companion action failed")
         else -> Unit
     }
-    val snapshot = snapshot ?: throw FailedProtocolOperation("Desktop companion returned no snapshot")
-    if (!snapshot.supported) {
-        throw UnsupportedProtocolOperation(
-            snapshot.message ?: "Desktop companion is unsupported by the host",
-        )
-    }
-    return snapshot
 }
 
 /** Whether a host companion error string is a permission denial ("... permission is disabled"). */

@@ -185,7 +185,7 @@ impl CompanionActionKind {
         match value {
             "snapshot" => Self::Snapshot,
             "focused_preview" => Self::FocusedPreview,
-            "video" => Self::Video,
+            "video" | "video_intent" => Self::Video,
             "workspace" => Self::Workspace,
             "focus_window" => Self::FocusWindow,
             "move_window_to_workspace" => Self::MoveWindowToWorkspace,
@@ -857,6 +857,19 @@ pub struct CompanionShortcut {
 }
 
 impl CompanionResponse {
+    /// A synchronously verified session action that needs no desktop snapshot.
+    pub fn applied(request_id: impl Into<String>) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: None,
+            error: None,
+            outcome: Some(CompanionActionOutcome::Applied),
+            operation_id: None,
+            limit_error: None,
+            stale_destination: None,
+        }
+    }
+
     pub fn correlation_id(&self) -> Result<CompanionCorrelationId, String> {
         CompanionCorrelationId::parse(&self.request_id)
     }

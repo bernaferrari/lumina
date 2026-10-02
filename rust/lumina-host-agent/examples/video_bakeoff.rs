@@ -36,6 +36,12 @@ struct Args {
     /// Retain VideoToolbox pixel buffers without a CPU RGBA conversion.
     #[arg(long)]
     zero_copy: bool,
+    /// Explicitly save one decoded PNG for visual inspection. Off by default.
+    #[arg(long, conflicts_with = "zero_copy")]
+    frame_out: Option<PathBuf>,
+    /// Apply a real viewer-requested profile through the leased control path.
+    #[arg(long, value_parser = ["720p30", "1080p60"])]
+    profile: Option<String>,
     /// Pointer workload cadence; use 16ms to exercise a 60Hz source.
     #[arg(long, default_value_t = 33)]
     input_interval_ms: u64,
@@ -141,10 +147,28 @@ async fn main() -> anyhow::Result<()> {
         println!("native_wire payload_received={}", payload.len());
         return Ok(());
     }
-    if args.exercise_pointer {
+    if args.exercise_pointer || args.profile.is_some() {
         lease(&mut control, "control_lease_acquire").await?;
     }
-    let input_task = if args.exercise_pointer {
+    if let Some(profile) = &args.profile {
+        let (max_width, max_height, max_fps, bitrate_kbps) = if profile == "720p30" {
+            (1280, 720, 30, 2000)
+        } else {
+            (1920, 1080, 60, 12000)
+        };
+        control
+            .send_message(&lumina_core::control::ControlMessage::stream_config(
+                &lumina_core::control::StreamConfigPayload {
+                    max_width,
+                    max_height,
+                    max_fps,
+                    bitrate_kbps,
+                    color_space: "srgb".to_owned(),
+                },
+            ))
+            .await?;
+    }
+    let input_task = if args.exercise_pointer || args.profile.is_some() {
         Some(tokio::spawn(async move {
             let deadline = Instant::now() + Duration::from_secs(args.seconds);
             let mut index = 0u32;
@@ -154,17 +178,19 @@ async fn main() -> anyhow::Result<()> {
                     lease(&mut control, "control_lease_renew").await?;
                     renewal = Instant::now() + Duration::from_secs(10);
                 }
-                let payload = serde_json::json!({
-                    "type": "mouse_move", "x": 128 + (index * 17) % 768, "y": 360,
-                    "ref_width": 1280, "ref_height": 720,
-                });
-                tokio::time::timeout(
-                    Duration::from_secs(2),
-                    control.send_message(&lumina_core::control::ControlMessage::input(
-                        payload.to_string(),
-                    )),
-                )
-                .await??;
+                if args.exercise_pointer {
+                    let payload = serde_json::json!({
+                        "type": "mouse_move", "x": 128 + (index * 17) % 768, "y": 360,
+                        "ref_width": 1280, "ref_height": 720,
+                    });
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        control.send_message(&lumina_core::control::ControlMessage::input(
+                            payload.to_string(),
+                        )),
+                    )
+                    .await??;
+                }
                 if args.exercise_keyboard && index == 60 {
                     for pressed in [true, false] {
                         let payload =
@@ -176,7 +202,7 @@ async fn main() -> anyhow::Result<()> {
                             .await?;
                     }
                 }
-                index += 1;
+                index += u32::from(args.exercise_pointer);
                 tokio::time::sleep(Duration::from_millis(args.input_interval_ms)).await;
             }
             lease(&mut control, "control_lease_release").await?;
@@ -237,15 +263,33 @@ async fn main() -> anyhow::Result<()> {
             );
             frame.map(|frame| (frame.width, frame.height))
         } else {
-            decoder
-                .decode(
-                    &plaintext,
-                    packet.timestamp_us,
-                    packet.width,
-                    packet.height,
-                    packet.keyframe,
-                )?
-                .map(|frame| (frame.width, frame.height))
+            let frame = decoder.decode(
+                &plaintext,
+                packet.timestamp_us,
+                packet.width,
+                packet.height,
+                packet.keyframe,
+            )?;
+            if let (Some(frame), Some(path)) = (&frame, &args.frame_out) {
+                if decoded == 0 {
+                    let mut options = std::fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        options.mode(0o600);
+                    }
+                    let file = options.open(path)?;
+                    image::ImageEncoder::write_image(
+                        image::codecs::png::PngEncoder::new(file),
+                        &frame.rgba,
+                        frame.width,
+                        frame.height,
+                        image::ExtendedColorType::Rgba8,
+                    )?;
+                }
+            }
+            frame.map(|frame| (frame.width, frame.height))
         };
         decode_ms.push(decode_started.elapsed().as_secs_f64() * 1000.0);
         if let Some(frame_dimensions) = dimensions_decoded {

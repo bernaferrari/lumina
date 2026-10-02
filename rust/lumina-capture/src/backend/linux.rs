@@ -36,8 +36,11 @@ pub(crate) fn is_wayland_session() -> bool {
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     if super::linux_session::is_hyprland_session() {
         info!("Linux capture via direct wlroots screencopy (Hyprland)");
-        return super::wlr::WlrBackend::new(config)
-            .map(|backend| Box::new(backend) as Box<dyn CaptureBackend>);
+        let config = config.clone();
+        return super::latest::LatestCapture::open(config.target_fps, move |cancelled| {
+            super::wlr::WlrBackend::new(&config, cancelled)
+        })
+        .map(|backend| Box::new(backend) as Box<dyn CaptureBackend>);
     }
     if is_wayland_session() {
         return super::wayland_portal::WaylandPortalBackend::new(config)

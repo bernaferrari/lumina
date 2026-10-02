@@ -4,6 +4,10 @@
 use std::{
     fs::File,
     os::fd::{AsFd, AsRawFd},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -116,9 +120,14 @@ pub(super) struct CpuScreencopy {
     queue: EventQueue<State>,
     state: State,
     storage: Option<Storage>,
+    cancelled: Option<Arc<AtomicBool>>,
 }
 impl CpuScreencopy {
     pub fn new() -> Result<Self> {
+        Self::new_cancellable(None)
+    }
+
+    pub fn new_cancellable(cancelled: Option<Arc<AtomicBool>>) -> Result<Self> {
         let connection = Connection::connect_to_env().map_err(error)?;
         let queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
@@ -127,6 +136,7 @@ impl CpuScreencopy {
             queue,
             state: State::default(),
             storage: None,
+            cancelled,
         };
         // First sync discovers globals; second receives the bound output properties.
         capture.refresh_outputs()?;
@@ -233,7 +243,11 @@ impl CpuScreencopy {
                 continue;
             };
             self.connection.flush().map_err(error)?;
-            wait_readable(read.connection_fd().as_raw_fd(), deadline)?;
+            wait_readable(
+                read.connection_fd().as_raw_fd(),
+                deadline,
+                self.cancelled.as_deref(),
+            )?;
             read.read().map_err(error)?;
         }
     }
@@ -267,13 +281,23 @@ impl Drop for CpuScreencopy {
     }
 }
 
-fn wait_readable(fd: i32, deadline: Instant) -> Result<()> {
+fn wait_readable(fd: i32, deadline: Instant, cancelled: Option<&AtomicBool>) -> Result<()> {
     loop {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(error("capture cancelled"));
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(error("compositor did not respond within 2 seconds"));
         }
-        let millis = remaining.as_millis().max(1).min(i32::MAX as u128) as i32;
+        let millis = remaining.as_millis().clamp(
+            1,
+            if cancelled.is_some() {
+                50
+            } else {
+                i32::MAX as u128
+            },
+        ) as i32;
         let mut descriptor = libc::pollfd {
             fd,
             events: libc::POLLIN,
@@ -479,6 +503,24 @@ delegate_noop!(State: ignore manager::ZwlrScreencopyManagerV1);
 mod tests {
     use super::*;
     #[test]
+    fn cancellation_interrupts_a_compositor_that_never_replies() {
+        use std::os::unix::net::UnixStream;
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let signal = cancelled.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            signal.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let failure =
+            wait_readable(socket.as_raw_fd(), started + WAIT_LIMIT, Some(&cancelled)).unwrap_err();
+        assert!(failure.to_string().contains("cancelled"));
+        assert!(started.elapsed() < Duration::from_millis(200));
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn padded_bgra_rows_and_y_inversion_are_converted_without_padding() {
         let layout = Layout {
             format: wl_shm::Format::Xrgb8888,
@@ -520,9 +562,11 @@ mod tests {
         use std::os::unix::net::UnixStream;
         let (socket, peer) = UnixStream::pair().unwrap();
         let start = Instant::now();
-        assert!(wait_readable(socket.as_raw_fd(), start + Duration::from_millis(25)).is_err());
+        assert!(
+            wait_readable(socket.as_raw_fd(), start + Duration::from_millis(25), None).is_err()
+        );
         assert!(start.elapsed() < Duration::from_secs(1));
         drop(peer);
-        assert!(wait_readable(socket.as_raw_fd(), Instant::now() + WAIT_LIMIT).is_err());
+        assert!(wait_readable(socket.as_raw_fd(), Instant::now() + WAIT_LIMIT, None).is_err());
     }
 }

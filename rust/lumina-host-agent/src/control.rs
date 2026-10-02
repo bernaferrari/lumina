@@ -228,13 +228,12 @@ pub async fn run_control_loop(
     // unwinds, and held input is released — queued priority + bounded
     // stall → explicit failure.
     //
-    // The task ends with the broadcast channel (audio capture stopped);
-    // if the control stream dies the demoted queue simply stops draining —
-    // bounded, and the session unwinds through its own control loop.
-    {
+    // Session ownership cancels this relay even when the control loop is
+    // aborted. Otherwise its receiver keeps speaker capture alive forever.
+    let _audio_task = {
         let audio_outbound = stream.split_audio_sender();
         let audio_media = companion_media.as_ref().map(|(media, _)| media.clone());
-        tokio::spawn(async move {
+        crate::session_media::SessionTask(tokio::spawn(async move {
             loop {
                 match audio_rx.recv().await {
                     Ok(frame) => {
@@ -254,8 +253,8 @@ pub async fn run_control_loop(
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-        });
-    }
+        }))
+    };
 
     // At most one clipboard-image payload may be writing at a time; while one
     // is in flight a newer poll result is skipped (superseded), never queued.

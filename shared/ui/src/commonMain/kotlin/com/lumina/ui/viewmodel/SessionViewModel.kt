@@ -2600,10 +2600,19 @@ class SessionViewModel(
     }
 
     fun setDesktopVideoEnabled(enabled: Boolean) = intent {
-        if (!companionSession || state.watchOnlyMode) return@intent
+        if (!companionSession) return@intent
         val activeEngine = engine ?: return@intent
         activeEngine.setDesktopVideoEnabled(enabled)
-            .onSuccess { refreshDesktopCompanion() }
+            .onSuccess {
+                // The engine verified the media acknowledgment. Preserve the
+                // desktop metadata instead of requesting it again on a toggle.
+                reduce {
+                    state.copy(
+                        companionSnapshot = state.companionSnapshot?.copy(videoEnabled = enabled),
+                        companionErrorMessage = null,
+                    )
+                }
+            }
             .onFailure { error -> reduce { state.copy(companionErrorMessage = error.message ?: "Screen sharing could not be changed.") } }
     }
 

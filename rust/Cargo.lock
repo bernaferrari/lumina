@@ -4099,6 +4099,7 @@ dependencies = [
  "evdev",
  "image",
  "ipnet",
+ "libc",
  "lumina-capture",
  "lumina-core",
  "lumina-crypto",

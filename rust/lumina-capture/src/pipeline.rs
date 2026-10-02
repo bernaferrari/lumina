@@ -55,6 +55,14 @@ impl CapturePipeline {
         self.backend.capture_frame()
     }
 
+    pub fn pause(&mut self) {
+        self.backend.pause();
+    }
+
+    pub fn last_frame_timing(&self) -> Option<backend::CaptureTiming> {
+        self.backend.last_frame_timing()
+    }
+
     /// Current backend index after any native output re-enumeration.
     pub fn active_display_index(&self) -> Option<usize> {
         self.backend.active_display_index()

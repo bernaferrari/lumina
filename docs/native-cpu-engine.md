@@ -5,9 +5,10 @@ of Sunshine. The Linux CPU host uses compositor-provided shared memory and
 source-built OpenH264. The Mac client can decode its H.264 access units through
 VideoToolbox and retain pixel buffers for direct presentation.
 
-This is an engineering milestone. Installation, pairing in the shared UI,
-native audio acceptance, physical Android acceptance, and a matched comparison
-with Sunshine remain tracked under Beads epic `remote-jxip`.
+This is an engineering milestone. The separate CPU host installer and native
+speaker audio have live acceptance evidence. Pairing and presentation in the
+shared UI, physical Android acceptance, and a matched comparison with Sunshine
+remain tracked under Beads epic `remote-jxip`.
 
 ## Build and launch on Linux
 
@@ -23,6 +24,27 @@ The script stages the host and its mandatory CPU launcher in
 inherited file descriptors, and verifies denial of every existing DRM device
 before launching the host. It retains access to ordinary devices such as
 `/dev/uinput`, audio, and shared memory. Unsupported kernels fail closed.
+
+Install the staged binaries as a separate user service with an existing
+private credential file (0600 or stricter):
+
+```bash
+./scripts/setup-native-cpu.py --source-dir build/native-cpu \
+  --credential-file "$HOME/.config/lumina-native/credential" --audio
+```
+
+`--dry-run` previews the destination without changing the service. The installer
+checks the release version and launcher, validates the systemd unit, then
+requires readiness from the actual service PID. Startup failure restores the
+previous unit and its activation state. Updates retain identity, credentials,
+and device trust. It installs `lumina-native-cpu.service`, using port 4434 and
+1080p/60 at 12 Mbps. Audio requires `/usr/bin/pactl` and `/usr/bin/parec`.
+
+The installer keeps Sunshine and the companion service independent. Listening
+readiness does not establish video readiness: an authenticated viewer must
+receive real encoded frames. The published `sharing.json` distinguishes
+initializing, ready, and failed video states. Use `--uninstall` to remove the
+native service and binaries while retaining private pairing state.
 
 Launch through `lumina-cpu-launch`; the example assumes an existing private
 credential file and uses a separate port to allow a reversible trial:
@@ -63,15 +85,35 @@ October 2, 2026, Omarchy → Mac, isolated authenticated native session:
 | 30-second H.264 pointer workload | 799 decoded frames, 26.53 fps, zero 5-second silent intervals |
 | Three-minute 720p native session, 16 ms pointer workload | 5,055 decoded frames, 28.07 fps, zero 5-second silent intervals |
 | 1080p configured at 60 fps, 30 seconds over Tailscale | 895 decoded frames, 29.77 fps; decode 2.66 ms median, zero silent intervals |
+| Bounded capture/encode overlap, 20-second pointer workload | 971 decoded frames, 48.36 fps |
+| Overlap plus removal of ignored motion analysis, 30 seconds | 1,675 decoded frames, 55.72 fps |
+| Accumulated producer cadence, 60-second animated CPU fixture | 3,564 decoded frames, 59.40 fps; decode 2.26 ms median; zero 5-second silent intervals |
+| Same animated source, 180-second native session | 10,544 decoded frames, 58.58 fps; decode 1.87 ms median, 2.38 ms p95; zero 5-second silent intervals |
+| Viewer-requested 720p/30 at 2 Mbps, 30-second animation | 896 decoded frames, 29.70 fps; 1.69 Mbps payload; zero 5-second silent intervals |
+| Actual speaker monitor → Opus → authenticated Mac decoder, 15 seconds | 753 stereo frames; synthetic tone decoded; 48 kHz, 20 ms records |
+| Installed native service, fresh audio session, 3 seconds | 141 stereo records; first audio after video-stream acceptance in 187 ms |
+| Native video pause/resume, three-second phases | No audio after pause grace; 149 stereo records after resuming |
+| Direct native media acknowledgment over Tailscale | Pause 3.86 ms; resume 4.34 ms; actual speaker-monitor process stopped during pause |
+| Current installed native host keyboard | F24 press/release independently observed on its own kernel virtual input device |
 
 The initial pointer workload sent changes every 33 ms; identical captures are
 intentionally skipped on a static desktop. These are capture and decoded
 cadence measurements, not end-to-end display/input latency or visual
 acceptance. The VP9 and H.264 decode results measure different client paths;
-they do not establish superiority over Sunshine. The synchronous 1080p
-pipeline currently delivers about 30 fps despite its 60 fps configuration:
-capture, analysis, and encoding take about 18, 7.5, and 7.8 ms respectively.
-A bounded capture/encode pipeline is still needed for sustained 60 Hz.
+they do not establish superiority over Sunshine. The original synchronous
+pipeline delivered about 30 fps: capture, analysis, and encoding took about
+18, 7.5, and 7.8 ms respectively. The current bounded producer overlaps capture
+with encoding, replaces stale pending frames, and drops capture debt after a
+stall. Its accumulated timer avoids drifting against compositor refresh.
+Motion analysis runs only for encoders that consume its result; exact dirty
+pixel detection still preserves cursor and text changes.
+
+A pointer-only 180-second run averaged 44.91 fps; visible cursor changes and
+intentional static-frame skipping make this different from an animated-source
+test. An early animated soak included the fixture becoming static before the
+measurement ended, so its silence counter cannot establish a transport stall.
+The fixture must outlive the full measurement. Report those conditions rather
+than presenting short-run cadence as universal performance.
 
 `capture_probe` measures bounded capture; `capture_encode_probe` reports CPU
 pipeline stage times; `video_bakeoff` reports real encrypted session cadence,
@@ -80,14 +122,33 @@ requires a hardware decoder and avoids the CPU RGBA conversion. The isolated
 kernel input fixture reads only the test host's virtual input device and
 verifies harmless F24 press/release.
 
+`video_bakeoff --profile 720p30` requests 720p/30 at 2 Mbps through the same
+leased control message used by real viewers; `1080p60` requests 12 Mbps. The
+explicit `--frame-out /private/path.png` option saves one decoded frame for
+visual inspection, creates it with private permissions, and refuses overwrite.
+Normal probes do not save desktop pixels. `audio_probe` validates actual Opus
+decoding, format, timestamps and cadence without recording audio; its
+`--exercise-pause` option checks audio suppression and recovery with video
+intent. The synthetic speaker fixture generates a quiet tone without recording.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,
   buffer generations, storage lifetime, and compositor output identity.
+- Scheduling: `lumina-capture/src/backend/latest.rs` owns the capture thread,
+  one pending frame, pause generations, timing, cancellation and joining.
 - Encoding: `lumina-encode/src/software_h264.rs` adapts OpenH264 behind the
   existing `VideoEncoderBackend` interface.
 - Transport: existing authenticated QUIC sessions and encrypted media packets.
 - Input: existing control leases plus corrected Linux evdev key mapping.
+- Audio: explicit Linux speaker monitor, bounded cancellable reads, stereo
+  Opus, and session-owned relays that end on disconnect. Microphone fallback
+  is disabled.
+- Media control: the `video_intent` action shares the existing VIEW permission
+  and changes only this session's media state. Its verified `applied` response
+  does not wait for desktop/menu snapshots. The shared client requires this
+  acknowledgment before updating the toggle. Legacy `video` actions retain
+  their snapshot response; hosts advertise support through `video_intent`.
 - Client: existing hardware decoder and direct presentation interfaces.
 
 The host process cannot open DRM devices under the launcher. The compositor

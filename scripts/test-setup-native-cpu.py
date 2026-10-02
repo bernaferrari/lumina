@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Installer lifecycle tests. Fake launchers do not validate GPU isolation."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("native_install", Path(__file__).with_name("setup-native-cpu.py"))
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+
+with tempfile.TemporaryDirectory(prefix="lumina-native-installer-") as directory:
+    root = Path(directory)
+    home = root / "home $literal %specifier"
+    home.mkdir()
+    source = root / "payload"
+    source.mkdir()
+    version = (Path(__file__).resolve().parent.parent / "gradle.properties").read_text().split("lumina.version=", 1)[1].splitlines()[0].removesuffix("-SNAPSHOT")
+    binary = source / "lumina-host-agent"
+    binary.write_text(f"#!/bin/sh\necho 'lumina-host-agent {version}'\n")
+    launcher = source / "lumina-cpu-launch"
+    launcher.write_text('#!/bin/sh\nexec "$@"\n')
+    binary.chmod(0o755)
+    launcher.chmod(0o755)
+    credential = root / "credential"
+    credential.write_text("fixture-only-credential")
+    credential.chmod(0o600)
+    commands = root / "commands"
+    commands.mkdir()
+    ctl = commands / "systemctl"
+    ctl.write_text('''#!/usr/bin/env python3
+import json, os, shlex, sys
+from pathlib import Path
+path=Path(os.environ["SERVICE_STATE"])
+state=json.loads(path.read_text()) if path.exists() else {"active":False,"enabled":False}
+command=sys.argv[2]
+if command=="is-active": sys.exit(0 if state["active"] else 1)
+if command=="is-enabled":
+ print("enabled" if state["enabled"] else "disabled"); sys.exit(0 if state["enabled"] else 1)
+if command=="show": print(42); sys.exit(0)
+if command=="enable": state["enabled"]=True
+if command=="disable":
+ state["enabled"]=False
+ if "--now" in sys.argv: state["active"]=False
+if command=="stop": state["active"]=False
+if command=="restart":
+ marker=Path(os.environ.get("FAIL_ONCE", "/nonexistent/unused"))
+ if os.environ.get("FAIL_ONCE") and not marker.exists(): marker.touch(); sys.exit(1)
+ state["active"]=True
+ unit=Path(os.environ["UNIT_PATH"]).read_text()
+ line=next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+ args=shlex.split(line.split("=",1)[1].replace("%%","%").replace("$$","$"))
+ report=Path(args[args.index("--sharing-state")+1])
+ report.write_text(json.dumps({"pid":42,"controlReady":True,"port":4434,"videoState":os.environ.get("VIDEO_STATE","initializing")}))
+path.write_text(json.dumps(state))
+''')
+    ctl.chmod(0o755)
+    validator = commands / "systemd-analyze"
+    validator.write_text("#!/bin/sh\nexit 0\n")
+    validator.chmod(0o755)
+    unit = home / ".config/systemd/user" / installer.SERVICE
+    env = dict(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
+               PATH=f"{commands}:{os.environ['PATH']}", SERVICE_STATE=str(root / "service.json"), UNIT_PATH=str(unit))
+    with patch.dict(os.environ, env), patch.object(installer.time, "sleep", lambda _: None):
+        installer.install(source, "0.0.0.0:4434", dry_run=True, credential_file=credential)
+        assert not unit.exists()
+        try:
+            installer.install(source, "0.0.0.0:4434")
+            raise AssertionError("anonymous LAN installation accepted")
+        except ValueError:
+            pass
+        installer.install(source, "0.0.0.0:4434", credential_file=credential)
+        previous = unit.read_bytes()
+        assert b"$$literal %%specifier" in previous
+        assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
+        assert b"Restart=on-failure" in previous
+        state = home / ".local/share/lumina/native-cpu/state"
+        assert (state / "credential").read_bytes() == credential.read_bytes()
+        assert (state / "credential").stat().st_mode & 0o777 == 0o600
+        (state / "trust.json").write_text('{"retained":true}')
+        installer.install(source, "0.0.0.0:4434")
+        assert (state / "trust.json").read_text() == '{"retained":true}'
+        for active in (True, False):
+            (root / "service.json").write_text(json.dumps({"active":active,"enabled":active}))
+            marker = root / f"failed-{active}"
+            with patch.dict(os.environ, FAIL_ONCE=str(marker)):
+                try:
+                    installer.install(source, "0.0.0.0:4434")
+                    raise AssertionError("startup failure accepted")
+                except Exception as error:
+                    assert type(error).__name__ == "CalledProcessError"
+            assert unit.read_bytes() == previous
+            assert json.loads((root / "service.json").read_text()) == {"active":active,"enabled":active}
+        with patch.dict(os.environ, VIDEO_STATE="failed"):
+            try:
+                installer.install(source, "0.0.0.0:4434")
+                raise AssertionError("failed capture health accepted")
+            except ValueError:
+                pass
+        assert unit.read_bytes() == previous
+        credential.chmod(0o644)
+        try:
+            installer.install(source, "0.0.0.0:4434", credential_file=credential)
+            raise AssertionError("public credential accepted")
+        except ValueError:
+            pass
+        binary.write_text("#!/bin/sh\necho 'lumina-host-agent 999.0.0'\n")
+        try:
+            installer.install(source, "0.0.0.0:4434")
+            raise AssertionError("wrong version accepted")
+        except ValueError:
+            pass
+        assert unit.read_bytes() == previous
+        installer.uninstall()
+        assert not unit.exists()
+        assert (state / "trust.json").exists() and (state / "credential").exists()
+        assert not (state.parent / "releases").exists()
+    for value in ("path\nExecStart=bad", "path\r", "a\x00b"):
+        try:
+            installer.quote(value)
+            raise AssertionError("control character accepted")
+        except ValueError:
+            pass
+print("Native CPU installer checks passed: private retained trust, literal paths, version/auth gates, health failure and active/inactive rollback, uninstall retention")

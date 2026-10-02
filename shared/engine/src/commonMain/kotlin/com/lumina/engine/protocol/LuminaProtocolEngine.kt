@@ -288,9 +288,28 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun invokeDesktopActionCorrelated(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> =
         invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action)
 
-    override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching {
-        invokeDesktopAction(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
-    }
+    override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching<Unit> {
+        if (latestDesktopSnapshot?.capabilities?.contains("video_intent") == false) {
+            invokeDesktopAction(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
+        } else {
+            if (transport != TransportType.QUIC) {
+                throw UnsupportedProtocolOperation("Native video intent requires direct QUIC")
+            }
+            requireConnected("Video")
+            val action = DesktopCompanionAction(
+                type = "video_intent",
+                target = enabled.toString(),
+                notificationContent = notificationContentSubscribed.takeIf { it },
+            )
+            val response = companionJson.decodeFromString<CompanionWireResponse>(
+                withContext(Dispatchers.IO) {
+                    bridge.desktopCompanionRequest(companionJson.encodeToString(action))
+                },
+            )
+            response.requireAppliedVideoIntent()
+            latestDesktopSnapshot = latestDesktopSnapshot?.copy(videoEnabled = enabled)
+        }
+    }.onFailure { error -> if (error is CancellationException) throw error }
 
     private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> = runCatching {
         if (transport != TransportType.QUIC) {

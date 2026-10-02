@@ -1,61 +1,114 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_os = "linux"))]
+use std::time::Instant;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(target_os = "windows")]
+use cpal::traits::HostTrait;
+#[cfg(not(target_os = "linux"))]
+use cpal::traits::{DeviceTrait, StreamTrait};
+#[cfg(not(target_os = "linux"))]
 use cpal::SampleFormat;
+#[cfg(not(target_os = "linux"))]
 use lumina_capture::audio::pcm::{resample_to_stereo_48k, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
-use lumina_encode::{AudioEncoder, EncodedAudioFrame};
+#[cfg(not(target_os = "linux"))]
+use lumina_encode::AudioEncoder;
+use lumina_encode::EncodedAudioFrame;
 use tokio::sync::broadcast;
-use tracing::{info, warn};
+#[cfg(not(target_os = "linux"))]
+use tracing::info;
+use tracing::warn;
+#[cfg(target_os = "linux")]
+mod linux_monitor;
 
-pub fn spawn_audio_capture(sender: broadcast::Sender<EncodedAudioFrame>) -> Arc<AtomicBool> {
+pub fn spawn_audio_capture(
+    sender: broadcast::Sender<EncodedAudioFrame>,
+    _video: broadcast::Sender<lumina_encode::EncodedVideoFrame>,
+) -> Arc<AtomicBool> {
     let enabled = Arc::new(AtomicBool::new(true));
 
-    #[cfg(all(target_os = "macos", feature = "macos-hw"))]
+    #[cfg(target_os = "linux")]
     {
-        let sender_clone = sender.clone();
         let enabled_flag = enabled.clone();
-        let mut encoder = match AudioEncoder::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS) {
-            Ok(encoder) => encoder,
-            Err(error) => {
-                warn!("audio encoder init failed: {error}");
+        thread::spawn(move || {
+            let mut last_error = None;
+            while enabled_flag.load(Ordering::Acquire) {
+                if sender.receiver_count() == 0 || _video.receiver_count() == 0 {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                match linux_monitor::run(&sender, &enabled_flag, &_video) {
+                    Ok(()) => last_error = None,
+                    Err(error) => {
+                        if !enabled_flag.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let message = error.to_string();
+                        if last_error.as_ref() != Some(&message) {
+                            warn!("system speaker audio unavailable: {message}; retrying");
+                            last_error = Some(message);
+                        }
+                        for _ in 0..10 {
+                            if !enabled_flag.load(Ordering::Acquire) {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(all(target_os = "macos", feature = "macos-hw"))]
+        {
+            let sender_clone = sender.clone();
+            let enabled_flag = enabled.clone();
+            let mut encoder = match AudioEncoder::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS) {
+                Ok(encoder) => encoder,
+                Err(error) => {
+                    warn!("audio encoder init failed: {error}");
+                    return enabled;
+                }
+            };
+            let mut pcm_buffer: Vec<i16> = Vec::new();
+            let mut started = Instant::now();
+            let frame_samples = usize::from(TARGET_CHANNELS.max(1)) * 960;
+            if lumina_capture::audio::sck::spawn_system_audio_capture(
+                Box::new(move |chunk| {
+                    pcm_buffer.extend_from_slice(chunk);
+                    flush_pcm(
+                        &mut pcm_buffer,
+                        frame_samples,
+                        TARGET_SAMPLE_RATE,
+                        TARGET_CHANNELS,
+                        &mut encoder,
+                        &sender_clone,
+                        &mut started,
+                    );
+                }),
+                enabled_flag.clone(),
+            ) {
                 return enabled;
             }
-        };
-        let mut pcm_buffer: Vec<i16> = Vec::new();
-        let mut started = Instant::now();
-        let frame_samples = usize::from(TARGET_CHANNELS.max(1)) * 960;
-        if lumina_capture::audio::sck::spawn_system_audio_capture(
-            Box::new(move |chunk| {
-                pcm_buffer.extend_from_slice(chunk);
-                flush_pcm(
-                    &mut pcm_buffer,
-                    frame_samples,
-                    TARGET_SAMPLE_RATE,
-                    TARGET_CHANNELS,
-                    &mut encoder,
-                    &sender_clone,
-                    &mut started,
-                );
-            }),
-            enabled_flag.clone(),
-        ) {
-            return enabled;
+            warn!("system audio capture unavailable; microphone fallback disabled");
         }
-        info!("falling back to cpal audio capture");
+
+        let enabled_flag = enabled.clone();
+        thread::spawn(move || {
+            if let Err(error) = run_capture_loop(sender, enabled_flag) {
+                warn!("audio capture ended: {error}");
+            }
+        });
     }
 
-    let enabled_flag = enabled.clone();
-    thread::spawn(move || {
-        if let Err(error) = run_capture_loop(sender, enabled_flag) {
-            warn!("audio capture ended: {error}");
-        }
-    });
     enabled
 }
 
+#[cfg(not(target_os = "linux"))]
 fn run_capture_loop(
     sender: broadcast::Sender<EncodedAudioFrame>,
     enabled: Arc<AtomicBool>,
@@ -140,6 +193,7 @@ fn run_capture_loop(
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
 fn flush_pcm(
     pcm_buffer: &mut Vec<i16>,
     frame_samples: usize,
@@ -161,51 +215,20 @@ fn flush_pcm(
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn select_capture_device(host: &cpal::Host) -> Option<cpal::Device> {
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    {
-        if let Some(device) = select_loopback_device(host) {
-            return Some(device);
-        }
-    }
-    host.default_input_device()
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-fn select_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
     #[cfg(target_os = "windows")]
     {
-        if let Some(device) = host.default_output_device() {
-            return Some(device);
-        }
+        return host.default_output_device();
     }
-
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "windows"))]
     {
-        let devices: Vec<_> = host.devices().ok()?.collect();
-        for device in &devices {
-            let name = device
-                .description()
-                .map(|description| description.to_string())
-                .unwrap_or_default()
-                .to_lowercase();
-            if name.contains("monitor") || name.contains("loopback") || name.contains(".monitor") {
-                return Some(device.clone());
-            }
-        }
-        for device in &devices {
-            if device.default_output_config().is_ok() {
-                return Some(device.clone());
-            }
-        }
-        if let Some(device) = host.default_output_device() {
-            return Some(device);
-        }
+        let _ = host;
+        None
     }
-
-    None
 }
 
+#[cfg(not(target_os = "linux"))]
 fn preferred_stream_config(device: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -216,6 +239,7 @@ fn preferred_stream_config(device: &cpal::Device) -> Option<cpal::SupportedStrea
     device.default_input_config().ok()
 }
 
+#[cfg(not(target_os = "linux"))]
 fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
     let channel_count = usize::from(channels.max(1));
     for frame in data.chunks(channel_count) {
@@ -228,10 +252,7 @@ fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
 
 #[cfg(test)]
 mod tests {
-    use lumina_capture::audio::pcm::resample_to_stereo_48k;
-
-    use super::*;
-
+    use lumina_capture::audio::pcm::{resample_to_stereo_48k, TARGET_SAMPLE_RATE};
     #[test]
     fn resample_to_stereo_48k_duplicates_mono() {
         let mono = vec![100i16, -100, 200];
