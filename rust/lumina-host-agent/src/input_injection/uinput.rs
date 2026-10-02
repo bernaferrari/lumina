@@ -424,10 +424,9 @@ impl WaylandClipboard {
                 return if status.success() {
                     Ok(())
                 } else {
-                    Err(io::Error::new(
-                        ErrorKind::Other,
-                        format!("primary wl-copy exited with {status}"),
-                    ))
+                    Err(io::Error::other(format!(
+                        "primary wl-copy exited with {status}"
+                    )))
                 };
             }
             if Instant::now() >= deadline {
@@ -457,10 +456,9 @@ fn wait_for_child(child: &mut Child) -> io::Result<()> {
             return if status.success() {
                 Ok(())
             } else {
-                Err(io::Error::new(
-                    ErrorKind::Other,
-                    format!("text input helper exited with {status}"),
-                ))
+                Err(io::Error::other(format!(
+                    "text input helper exited with {status}"
+                )))
             };
         }
         if Instant::now() >= deadline {

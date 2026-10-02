@@ -68,6 +68,7 @@ pub(crate) struct WlrBackend {
     output: OutputInfo,
     output_identity: LinuxOutputIdentity,
     active_index: usize,
+    show_cursor: bool,
 }
 
 impl WlrBackend {
@@ -97,6 +98,7 @@ impl WlrBackend {
             output,
             output_identity,
             active_index: config.display_index,
+            show_cursor: config.show_cursor,
         })
     }
 
@@ -141,7 +143,10 @@ impl WlrBackend {
 
 impl CaptureBackend for WlrBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        let image = match self.connection.screenshot_single_output(&self.output, true) {
+        let image = match self
+            .connection
+            .screenshot_single_output(&self.output, self.show_cursor)
+        {
             Ok(image) => image,
             Err(first_error) => {
                 let first_error = first_error.to_string();
@@ -151,7 +156,7 @@ impl CaptureBackend for WlrBackend {
                     ))
                 })?;
                 self.connection
-                    .screenshot_single_output(&self.output, true)
+                    .screenshot_single_output(&self.output, self.show_cursor)
                     .map_err(|retry_error| {
                         LuminaError::Capture(format!(
                             "wlroots capture failed: {first_error}; retry after output recovery failed: {retry_error}"

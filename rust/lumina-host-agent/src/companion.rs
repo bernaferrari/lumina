@@ -159,8 +159,8 @@ impl EventSubscription {
 
         while let Some(newline) = self.partial.iter().position(|byte| *byte == b'\n') {
             let line = self.partial.drain(..=newline).collect::<Vec<_>>();
-            let line = line.strip_suffix(&[b'\n']).unwrap_or(&line);
-            let line = line.strip_suffix(&[b'\r']).unwrap_or(line);
+            let line = line.strip_suffix(b"\n").unwrap_or(&line);
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
             if line.len() > MAX_EVENT_LINE_BYTES {
                 result.overflowed = true;
                 continue;

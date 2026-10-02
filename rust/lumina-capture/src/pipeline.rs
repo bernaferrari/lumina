@@ -7,6 +7,9 @@ use crate::frame::CapturedFrame;
 pub struct CaptureConfig {
     pub display_index: usize,
     pub target_fps: u32,
+    /// Include the cursor on backends that support embedding it. Disable for
+    /// viewers using a local pointer so its position never waits for video.
+    pub show_cursor: bool,
     pub region_x: Option<u32>,
     pub region_y: Option<u32>,
     pub region_width: Option<u32>,
@@ -18,6 +21,7 @@ impl Default for CaptureConfig {
         Self {
             display_index: 0,
             target_fps: 60,
+            show_cursor: true,
             region_x: None,
             region_y: None,
             region_width: None,

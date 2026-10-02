@@ -8,9 +8,11 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.RemotePointerMode
@@ -86,15 +88,97 @@ class SessionVideoCanvasGestureTest {
         render(time * 1_000_000)
     }
 
-    private fun ImageComposeScene.mouse(type: PointerEventType, point: Offset, time: Long, pressed: Boolean = false) {
+    private fun ImageComposeScene.mouse(
+        type: PointerEventType,
+        point: Offset,
+        time: Long,
+        pressed: Boolean = false,
+        secondary: Boolean = false,
+    ) {
         sendPointerEvent(
             eventType = type,
             position = point,
             type = PointerType.Mouse,
-            buttons = PointerButtons(isPrimaryPressed = pressed),
+            buttons = PointerButtons(isPrimaryPressed = pressed, isSecondaryPressed = secondary),
             timeMillis = time,
         )
         render(time * 1_000_000)
+    }
+
+    @Test
+    fun physicalMouseButtonsReachVideoBeforeTheAncestorConsumesMain() {
+        val events = mutableListOf<Event>()
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                    }
+                },
+            ) {
+                Box(
+                    Modifier.fillMaxSize().sessionVideoCanvasGestures(
+                        frameWidth = 800,
+                        frameHeight = 400,
+                        remoteInputEnabled = true,
+                        collaborationPointerEnabled = false,
+                        pointerMode = RemotePointerMode.TRACKPAD,
+                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                        onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
+                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                    ),
+                )
+            }
+        }
+        try {
+            scene.render()
+            scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+            scene.mouse(PointerEventType.Release, Offset(200f, 225f), 120)
+            assertEquals(
+                listOf<Event>(Event.AbsoluteDragStart(.25f, .25f), Event.AbsoluteMove(.5f, .625f), Event.AbsoluteDragEnd),
+                events,
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun physicalMousePressIsImmediateAndCoalescedReleaseKeepsTheDestination() {
+        RemotePointerMode.entries.forEach { mode ->
+            withScene(mode) { scene, events ->
+                scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+                assertEquals(listOf<Event>(Event.AbsoluteDragStart(.25f, .25f)), events)
+                // Desktop event pumps can coalesce a fast drag into down/up.
+                scene.mouse(PointerEventType.Release, Offset(200f, 225f), 120)
+                assertEquals(
+                    listOf<Event>(Event.AbsoluteDragStart(.25f, .25f), Event.AbsoluteMove(.5f, .625f), Event.AbsoluteDragEnd),
+                    events,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun desktopButtonStateKeepsCoalescedDragHeldUntilItsFinalMove() {
+        withScene(RemotePointerMode.TRACKPAD) { scene, events ->
+            scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+            // Native desktop pumps may label an intermediate change Release
+            // while the primary button is still down. Button state is authoritative.
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Release,
+                pointers = listOf(ComposeScenePointer(PointerId(0), Offset(100f, 150f), false, PointerType.Mouse)),
+                buttons = PointerButtons(isPrimaryPressed = true),
+                timeMillis = 110,
+            )
+            scene.render(110_000_000)
+            assertEquals(listOf<Event>(Event.AbsoluteDragStart(.25f, .25f)), events)
+            scene.mouse(PointerEventType.Move, Offset(200f, 225f), 120)
+            assertEquals(
+                listOf<Event>(Event.AbsoluteDragStart(.25f, .25f), Event.AbsoluteMove(.5f, .625f), Event.AbsoluteDragEnd),
+                events,
+            )
+        }
     }
 
     @Test
@@ -105,7 +189,7 @@ class SessionVideoCanvasGestureTest {
                 events.clear()
                 scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
                 scene.mouse(PointerEventType.Release, Offset(100f, 150f), 150)
-                assertEquals(listOf<Event>(Event.AbsoluteTap(.25f, .25f)), events)
+                assertEquals(listOf<Event>(Event.AbsoluteDragStart(.25f, .25f), Event.AbsoluteDragEnd), events)
             }
         }
     }
@@ -119,11 +203,44 @@ class SessionVideoCanvasGestureTest {
                 scene.mouse(PointerEventType.Move, Offset(200f, 225f), 140, pressed = true)
                 scene.mouse(PointerEventType.Release, Offset(200f, 225f), 160)
                 assertEquals(
-                    listOf<Event>(Event.AbsoluteDragStart(.375f, .5f), Event.AbsoluteMove(.5f, .625f), Event.AbsoluteDragEnd),
+                    listOf<Event>(
+                        Event.AbsoluteDragStart(.25f, .25f),
+                        Event.AbsoluteMove(.375f, .5f),
+                        Event.AbsoluteMove(.5f, .625f),
+                        Event.AbsoluteDragEnd,
+                    ),
                     events,
                 )
             }
         }
+    }
+
+    @Test
+    fun physicalMouseHoldDoesNotBecomeATouchLongPress() = withScene(RemotePointerMode.TRACKPAD) { scene, events ->
+        scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+        scene.mouse(PointerEventType.Release, Offset(100f, 150f), 900)
+        assertEquals(listOf<Event>(Event.AbsoluteDragStart(.25f, .25f), Event.AbsoluteDragEnd), events)
+    }
+
+    @Test
+    fun physicalSecondaryButtonOpensTheContextMenuWithoutALeftClick() = withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
+        scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, secondary = true)
+        scene.mouse(PointerEventType.Release, Offset(100f, 150f), 150)
+        assertEquals(listOf<Event>(Event.RightClick(.25f, .25f)), events)
+    }
+
+    @Test
+    fun removingTheMouseSurfaceReleasesItsHeldButtonAndCollaborator() = withScene(
+        mode = RemotePointerMode.TRACKPAD,
+        collaborationPointerEnabled = true,
+    ) { scene, events ->
+        scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+        scene.mouse(PointerEventType.Move, Offset(200f, 225f), 120, pressed = true)
+        scene.setContent { Box(Modifier.fillMaxSize()) }
+        Snapshot.sendApplyNotifications()
+        scene.render(200_000_000)
+        assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
+        assertEquals(Event.Collaborator(0f, 0f, false), events.last())
     }
 
     @Test

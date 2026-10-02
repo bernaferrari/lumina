@@ -40,6 +40,20 @@ previous unit and its activation state. Updates retain identity, credentials,
 and device trust. It installs `lumina-native-cpu.service`, using port 4434 and
 1080p/60 at 12 Mbps. Audio requires `/usr/bin/pactl` and `/usr/bin/parec`.
 
+For a desktop viewer, add `--cursor-mode local` to the installer or foreground
+host command. Hyprland screencopy then omits the cursor from the video; the
+viewer retains its immediate OS pointer and sends absolute positions. This
+removes the delayed duplicate cursor without changing the physical Linux
+mouse's acceleration or sensitivity. ScreenCaptureKit honors the same setting.
+The default `embedded` mode retains existing capture behavior where the backend
+can include a cursor, which is useful for touch and watch-only viewers.
+
+This setting applies to the host's shared video, not to one viewer. Local mode
+does not yet send host cursor shapes or positions separately: the local arrow
+does not change into Linux's text/resize cursor, and another person's movement
+on the host is not shown. Changes to windows and hover states still incur video
+latency. Use `embedded` when those host-pointer details are needed.
+
 The installer keeps Sunshine and the companion service independent. Listening
 readiness does not establish video readiness: an authenticated viewer must
 receive real encoded frames. The published `sharing.json` distinguishes

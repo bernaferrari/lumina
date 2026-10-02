@@ -66,6 +66,7 @@ import com.lumina.ui.viewmodel.session.CompanionActionFeedback
 import com.lumina.ui.viewmodel.session.CompanionRequestGate
 import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import com.lumina.ui.viewmodel.session.LiteralInputDispatch
+import com.lumina.ui.viewmodel.session.LiteralInputReferenceSize
 import com.lumina.ui.viewmodel.session.SessionChatController
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionDisplayController
@@ -2695,12 +2696,19 @@ class SessionViewModel(
         ) {
             return@intent
         }
+        deliverLiteralInput(events)
+    }
+
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverLiteralInput(
+        events: List<SunshineInputEvent>,
+        referenceSize: LiteralInputReferenceSize? = null,
+    ) {
         // A move-only batch is a transient pointer sample (e.g. a hover over
         // the remote picture while the connection is down): its failure loses
         // nothing the user owns — the next move supersedes it — so it never
         // raises the interruption line. Keys, clicks, scroll and text do.
         val transient = events.isTransientPointerSample
-        when (val dispatch = dispatchLiteralInput(events)) {
+        when (val dispatch = dispatchLiteralInput(events, referenceSize)) {
             is LiteralInputDispatch.Failed -> if (!transient) {
                 recordLiteralInputInterruption("Input couldn’t reach the computer: ${dispatch.reason}")
             }
@@ -2737,9 +2745,13 @@ class SessionViewModel(
      * acquired — and the outcome is explicit: null is never used, so a
      * route-loss race reports failure instead of quiet success.
      */
-    private suspend fun dispatchLiteralInput(events: List<SunshineInputEvent>): LiteralInputDispatch {
+    private suspend fun dispatchLiteralInput(
+        events: List<SunshineInputEvent>,
+        referenceSize: LiteralInputReferenceSize? = null,
+    ): LiteralInputDispatch {
         val current = container.stateFlow.value
-        val reference = literalInputReferenceSize(current.companionSnapshot, current.displays, current.selectedDisplayIndex)
+        val reference =
+            referenceSize ?: literalInputReferenceSize(current.companionSnapshot, current.displays, current.selectedDisplayIndex)
         return literalInputDispatcher.dispatch(events, reference)
     }
 
@@ -2825,16 +2837,30 @@ class SessionViewModel(
         if (state.sunshineVideoEnabled) sunshineOrchestrator.startStream(autoStart = true)
     }
 
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.sendVideoPointerBatch(
+        x: Float,
+        y: Float,
+        edges: List<SunshineInputEvent> = emptyList(),
+    ) {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || !state.permissions.allowsInput()) return
+        val frame = frameSink.value ?: return
+        if (frame.width <= 0 || frame.height <= 0 || !x.isFinite() || !y.isFinite()) return
+        deliverLiteralInput(
+            listOf(SunshineInputEvent.MoveAbsolute(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))) + edges,
+            LiteralInputReferenceSize(frame.width, frame.height),
+        )
+    }
+
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY, state.permissions)
+        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)))
     }
 
     fun sendTrackpadTap() = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY, state.permissions)
+        sendVideoPointerBatch(
+            state.trackpadCursorX,
+            state.trackpadCursorY,
+            listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)),
+        )
     }
 
     fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = intent {
@@ -2917,31 +2943,26 @@ class SessionViewModel(
     }
 
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY, state.permissions)
+        sendVideoPointerBatch(normalizedX, normalizedY)
     }
 
     fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY, state.permissions)
+        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(0, true)))
     }
 
     fun sendAbsoluteDragEnd() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendAbsoluteDragEnd(engine, state.permissions)
+        val reference = frameSink.value?.let { LiteralInputReferenceSize(it.width, it.height) }
+        deliverLiteralInput(listOf(SunshineInputEvent.Button(0, false)), reference)
     }
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY, state.permissions)
+        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)))
     }
 
     fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendScroll(engine, deltaX, deltaY, state.permissions)
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || deltaX == 0 && deltaY == 0) return@intent
+        deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX.toFloat(), deltaY.toFloat())))
     }
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)

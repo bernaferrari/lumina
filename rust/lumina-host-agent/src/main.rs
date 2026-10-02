@@ -585,6 +585,16 @@ enum Source {
     Camera,
 }
 
+/// Cursor presentation is independent of the screen encoder.
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum CursorMode {
+    /// Include the host cursor where the capture backend supports it.
+    Embedded,
+    /// Omit the cursor from video; the viewer uses its immediate local pointer.
+    /// Host cursor shapes and other viewers' pointer positions are not shown.
+    Local,
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "lumina-host-agent",
@@ -653,6 +663,11 @@ struct Args {
     /// Stream source: screen (default) or camera.
     #[arg(long, value_enum, default_value_t = Source::Screen)]
     source: Source,
+
+    /// Cursor presentation. Local avoids a delayed video cursor on desktop
+    /// viewers; embedded also shows the host pointer to touch/watch-only viewers.
+    #[arg(long, value_enum, default_value_t = CursorMode::Embedded)]
+    cursor_mode: CursorMode,
 
     /// Camera device index when `--source camera` (0 = default camera).
     #[arg(long, default_value = "0")]
@@ -1246,6 +1261,7 @@ async fn main() -> anyhow::Result<()> {
         let capture_speed = args.speed_preset;
         let capture_codec = VideoCodec::from(args.codec);
         let capture_source = args.source;
+        let capture_cursor_mode = args.cursor_mode;
         let capture_camera_index = args.camera_index;
         moq_publish::spawn_if_enabled(
             args.moq_relay.as_deref(),
@@ -1271,6 +1287,7 @@ async fn main() -> anyhow::Result<()> {
                         capture_codec,
                         capture_source,
                         capture_camera_index,
+                        capture_cursor_mode,
                         capture_state.clone(),
                         capture_idle_signal,
                     )
@@ -1822,11 +1839,13 @@ fn try_open_capture_pipeline(
     fps: u32,
     source: Source,
     camera_index: usize,
+    cursor_mode: CursorMode,
 ) -> Result<CapturePipeline, String> {
     let pipeline = match source {
         Source::Screen => CapturePipeline::new(CaptureConfig {
             display_index,
             target_fps: fps,
+            show_cursor: cursor_mode == CursorMode::Embedded,
             ..Default::default()
         }),
         Source::Camera => CameraBackend::new(&CameraConfig {
@@ -1849,11 +1868,12 @@ fn open_capture_pipeline(
     fps: u32,
     source: Source,
     camera_index: usize,
+    cursor_mode: CursorMode,
     sharing_state: &SharingState,
 ) -> CapturePipeline {
     let mut failures = 0u32;
     loop {
-        match try_open_capture_pipeline(active_display, fps, source, camera_index) {
+        match try_open_capture_pipeline(active_display, fps, source, camera_index, cursor_mode) {
             Ok(pipeline) => return pipeline,
             Err(error) => {
                 let label = match source {
@@ -1882,6 +1902,7 @@ fn run_capture_encode_loop(
     video_codec: VideoCodec,
     source: Source,
     camera_index: usize,
+    cursor_mode: CursorMode,
     sharing_state: SharingState,
     desktop_idle_signal: Arc<AtomicU64>,
 ) -> Result<(), String> {
@@ -1900,6 +1921,7 @@ fn run_capture_encode_loop(
         active.fps,
         source,
         camera_index,
+        cursor_mode,
         &sharing_state,
     );
     let mut encoder = match open_encoder(
@@ -1970,20 +1992,26 @@ fn run_capture_encode_loop(
                 let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
                     stream_config.snapshot();
                 let requested_display = display_index.load(Ordering::SeqCst);
-                let probe = try_open_capture_pipeline(requested_display, fps, source, camera_index)
-                    .and_then(|pipeline| {
-                        open_encoder(
-                            video_codec,
-                            fps,
-                            bitrate_kbps,
-                            max_width,
-                            max_height,
-                            color_matrix,
-                            speed_preset,
-                        )
-                        .map(|encoder| (pipeline, encoder))
-                        .map_err(|error| error.to_string())
-                    });
+                let probe = try_open_capture_pipeline(
+                    requested_display,
+                    fps,
+                    source,
+                    camera_index,
+                    cursor_mode,
+                )
+                .and_then(|pipeline| {
+                    open_encoder(
+                        video_codec,
+                        fps,
+                        bitrate_kbps,
+                        max_width,
+                        max_height,
+                        color_matrix,
+                        speed_preset,
+                    )
+                    .map(|encoder| (pipeline, encoder))
+                    .map_err(|error| error.to_string())
+                });
                 match probe {
                     Ok((pipeline, new_encoder)) => {
                         capture = pipeline;
@@ -2045,7 +2073,8 @@ fn run_capture_encode_loop(
             // request retries on the paced cadence above. (frame_interval
             // only moves on a successful commit: it must pace the pipeline
             // that is actually running.)
-            match try_open_capture_pipeline(target_display, fps, source, camera_index) {
+            match try_open_capture_pipeline(target_display, fps, source, camera_index, cursor_mode)
+            {
                 Ok(pipeline) => {
                     match open_encoder(
                         video_codec,
@@ -3162,6 +3191,15 @@ mod tests {
         supervisor_b.abort();
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_cursor_is_explicit_and_unknown_modes_are_rejected() {
+        let defaults = Args::try_parse_from(["lumina-host-agent"]).unwrap();
+        assert_eq!(defaults.cursor_mode, CursorMode::Embedded);
+        let local = Args::try_parse_from(["lumina-host-agent", "--cursor-mode", "local"]).unwrap();
+        assert_eq!(local.cursor_mode, CursorMode::Local);
+        assert!(Args::try_parse_from(["lumina-host-agent", "--cursor-mode", "metadata"]).is_err());
     }
 
     #[test]

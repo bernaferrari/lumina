@@ -589,7 +589,16 @@ internal fun Modifier.sessionVideoCanvasGestures(
     val currentOnRightClick by rememberUpdatedState(onRightClick)
     val currentOnMouseScroll by rememberUpdatedState(onMouseScroll)
 
-    sessionVideoMouseHover(frameWidth, frameHeight, remoteInputEnabled, currentOnAbsoluteMove).pointerInput(
+    sessionVideoMouseInput(
+        frameWidth,
+        frameHeight,
+        remoteInputEnabled,
+        currentOnAbsoluteMove,
+        currentOnAbsoluteDragStart,
+        currentOnAbsoluteDragEnd,
+        currentOnRightClick,
+        onPointerMove = { x, y, active -> if (collaborationPointerEnabled) currentOnPointerMove(x, y, active) },
+    ).pointerInput(
         frameWidth,
         frameHeight,
         remoteInputEnabled,
@@ -609,7 +618,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
                 collaborationPointerEnabled -> SessionCanvasGestureMode.COLLABORATION
                 else -> return@pointerInput
             }
-        var mode = touchMode
+        val mode = touchMode
 
         var absoluteDragActive = false
         var collaborationPointerActive = false
@@ -687,9 +696,8 @@ internal fun Modifier.sessionVideoCanvasGestures(
                     requireUnconsumed = false,
                     pass = PointerEventPass.Initial,
                 )
-                // Touch preferences never change a physical mouse into a
-                // relative trackpad: its click/drag follows its hovered point.
-                mode = if (remoteInputEnabled && down.type == PointerType.Mouse) SessionCanvasGestureMode.ABSOLUTE else touchMode
+                // The physical mouse modifier owns its buttons and motion.
+                if (remoteInputEnabled && down.type == PointerType.Mouse) return@awaitEachGesture
                 down.consume()
 
                 var lastPosition = down.position
@@ -762,6 +770,9 @@ internal fun Modifier.sessionVideoCanvasGestures(
                         }
 
                         if (!change.pressed) {
+                            if (state == SessionCanvasGestureState.Dragging && change.position != lastPosition) {
+                                updateDrag(change.position, change.position - lastPosition)
+                            }
                             event.changes.forEach { it.consume() }
                             break
                         }

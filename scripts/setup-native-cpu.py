@@ -49,9 +49,9 @@ def atomic_write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False):
+def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False, cursor_mode="embedded"):
     args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
-            "--bind", bind, "--no-nearby", "--codec", "h264", "--fps", "60",
+            "--cursor-mode", cursor_mode, "--bind", bind, "--no-nearby", "--codec", "h264", "--fps", "60",
             "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
             "--identity-dir", state / "identity", "--trust-store", state / "trust.json",
             "--cert-out", state / "cert.der", "--sharing-state", state / "sharing.json",
@@ -82,7 +82,9 @@ WantedBy=graphical-session.target
 '''
 
 
-def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False):
+def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded"):
+    if cursor_mode not in ("embedded", "local"):
+        raise InstallationError("Cursor mode must be embedded or local")
     address, port = bind.rsplit(":", 1)
     ipaddress.ip_address(address.strip("[]"))
     if not 1 <= int(port) <= 65535:
@@ -115,10 +117,10 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         raise InstallationError("Provide --credential-file for first installation, or enroll a viewer in the retained trust store")
     digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
     release = root / "releases" / digest
-    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch).encode()
+    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch, cursor_mode).encode()
     if dry_run:
         print(json.dumps({"service": SERVICE, "release": str(release), "state": str(state),
-                          "bind": bind, "audio": audio, "app_launch": allow_app_launch, "version": expected}))
+                          "bind": bind, "audio": audio, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}))
         return
     root.mkdir(parents=True, exist_ok=True)
     root.chmod(0o700)
@@ -176,7 +178,7 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
             raise InstallationError("Native host failed during startup validation")
         atomic_write(root / "install-metadata.json", json.dumps({
             "schema": "lumina.native-cpu/v1", "version": expected, "release_sha256": digest,
-            "service": SERVICE, "bind": bind, "audio": audio,
+            "service": SERVICE, "bind": bind, "audio": audio, "cursor_mode": cursor_mode,
             "capture": "wlr-shm", "encoder": "openh264", "state_retained": True,
         }, indent=2).encode() + b"\n")
     except Exception:
@@ -211,6 +213,8 @@ def main():
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--bind", default="0.0.0.0:4434")
     parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--cursor-mode", choices=("embedded", "local"), default="embedded",
+                        help="Use local for immediate desktop pointing; embedded also shows the host pointer to touch/watch-only viewers")
     parser.add_argument("--allow-app-launch", action="store_true",
                         help="Allow trusted devices with an app_launch grant to open installed apps")
     parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
@@ -219,11 +223,11 @@ def main():
     args = parser.parse_args()
     try:
         if args.uninstall:
-            if args.source_dir or args.audio or args.allow_app_launch or args.credential_file:
+            if args.source_dir or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
-            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch)
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode)
         else:
             parser.error("--source-dir is required for installation")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

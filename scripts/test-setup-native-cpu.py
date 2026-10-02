@@ -77,6 +77,18 @@ path.write_text(json.dumps(state))
         assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
         assert b"Restart=on-failure" in previous
         assert b"--allow-app-launch" not in previous
+        assert b'"--cursor-mode" "embedded"' in previous
+        installer.install(source, "0.0.0.0:4434", cursor_mode="local")
+        assert b'"--cursor-mode" "local"' in unit.read_bytes()
+        metadata = json.loads((home / ".local/share/lumina/native-cpu/install-metadata.json").read_text())
+        assert metadata["cursor_mode"] == "local"
+        local_unit = unit.read_bytes()
+        try:
+            installer.install(source, "0.0.0.0:4434", cursor_mode="unsupported")
+            raise AssertionError("unsupported cursor mode accepted")
+        except ValueError:
+            pass
+        assert unit.read_bytes() == local_unit
         installer.install(source, "0.0.0.0:4434", allow_app_launch=True)
         assert b"--allow-app-launch" in unit.read_bytes()
         assert b"--allow-system-actions" not in unit.read_bytes()

@@ -67,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -139,7 +140,8 @@ class SessionLiteralDispatchTest {
         override val isConnected: Boolean = true
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
-        override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
+        val frames = MutableStateFlow<VideoFrame?>(null)
+        override fun observeVideoFrames(): Flow<VideoFrame> = frames.filterNotNull()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
             sendAttempts.incrementAndGet()
@@ -352,6 +354,37 @@ class SessionLiteralDispatchTest {
             val record = state.companionTextSubmissions["desktop"]!!.single()
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals(SessionTextDeliveryState.Failed("broken pipe"), record.state)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun physicalPointerFailureStopsTheBatchAndReportsTheControlDenial() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            harness.engine.frames.value = VideoFrame(800, 400, 1L, byteArrayOf(), 3200)
+            harness.awaitFinalState { harness.vm.frameFlow.value != null }
+            harness.engine.inputError = IllegalStateException("Another viewer currently controls this computer")
+
+            harness.vm.sendAbsoluteDragStart(.25f, .5f).join()
+            val notice = harness.vm.container.stateFlow.value.literalInputInterruption
+            assertNotNull(notice)
+            assertTrue(notice.lastReason.contains("Another viewer"))
+            assertEquals(1, harness.engine.sendAttempts.get(), "A rejected move must not be followed by button-down")
+            assertTrue(harness.engine.sent.isEmpty())
+
+            harness.engine.inputError = null
+            harness.vm.sendAbsoluteDragStart(.25f, .5f).join()
+            harness.vm.sendAbsoluteDragEnd().join()
+            assertEquals(
+                listOf<InputEvent>(
+                    InputEvent.MouseMove(200, 200, 800, 400),
+                    InputEvent.MouseButton(0, true),
+                    InputEvent.MouseButton(0, false),
+                ),
+                harness.engine.sent,
+            )
         } finally {
             harness.close()
         }

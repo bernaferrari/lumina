@@ -48,6 +48,7 @@ class SessionVideoMouseHoverTest {
                                 collaborationPointerEnabled = false,
                                 pointerMode = mode,
                                 onAbsoluteMove = { x, y -> moves += Offset(x, y) },
+                                onAbsoluteDragStart = { x, y -> moves += Offset(x, y) },
                             ),
                         )
                         if (toolsOpen) {
@@ -88,6 +89,19 @@ class SessionVideoMouseHoverTest {
     @Test fun letterboxAndTouchHoverDoNotMoveRemotePointer() = withScene { scene, moves ->
         scene.move(Offset(200f, 20f))
         scene.move(Offset(100f, 150f), PointerType.Touch)
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test fun clickingLocalToolsDoesNotPressTheRemoteMouse() = withScene(toolsOpen = true) { scene, moves ->
+        scene.sendPointerEvent(
+            PointerEventType.Press,
+            Offset(300f, 250f),
+            type = PointerType.Mouse,
+            buttons = PointerButtons(isPrimaryPressed = true),
+        )
+        scene.render()
+        scene.sendPointerEvent(PointerEventType.Release, Offset(300f, 250f), type = PointerType.Mouse, buttons = PointerButtons())
+        scene.render()
         assertTrue(moves.isEmpty())
     }
 

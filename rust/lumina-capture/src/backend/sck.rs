@@ -92,12 +92,12 @@ impl SckBackend {
         }
     }
 
-    fn stream_configuration(width: u32, height: u32) -> SCStreamConfiguration {
+    fn stream_configuration(width: u32, height: u32, show_cursor: bool) -> SCStreamConfiguration {
         SCStreamConfiguration::new()
             .with_width(width)
             .with_height(height)
             .with_pixel_format(SckPixelFormat::YCbCr_420v)
-            .with_shows_cursor(true)
+            .with_shows_cursor(show_cursor)
     }
 
     fn try_sck(config: &CaptureConfig) -> Result<Self> {
@@ -116,7 +116,7 @@ impl SckBackend {
             .build()
             .map_err(|error| LuminaError::Capture(format!("SCK content filter: {error}")))?;
 
-        let stream_config = Self::stream_configuration(width, height);
+        let stream_config = Self::stream_configuration(width, height, config.show_cursor);
 
         let slot = Arc::new(FrameSlot {
             latest: Mutex::new(None),
@@ -134,7 +134,7 @@ impl SckBackend {
                 .with_width(width)
                 .with_height(height)
                 .with_pixel_format(SckPixelFormat::BGRA)
-                .with_shows_cursor(true);
+                .with_shows_cursor(config.show_cursor);
             let bgra_handler = SckFrameHandler { slot: slot.clone() };
             let mut stream = SCStream::new(&filter, &bgra_config)
                 .map_err(|error| LuminaError::Capture(format!("SCK BGRA stream: {error}")))?;
