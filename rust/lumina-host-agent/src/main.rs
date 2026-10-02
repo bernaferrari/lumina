@@ -61,9 +61,6 @@ use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 use trust_store::{DeviceTrustStore, TrustedCredential};
 
-/// Skip encode when fewer than this percent of pixels changed (static IDE/desktop UIs).
-const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
-
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// Cadence of the independent per-session trust supervisor and of the
 /// admission refresh: a revocation must take effect within roughly one
@@ -384,8 +381,8 @@ fn static_capture_action(
 /// Stamps the shared idle-healthy signal ([`AtomicU64`] of UNIX millis) at
 /// the moment the capture/encode loop takes a DELIBERATE skip branch:
 /// capture succeeded, the desktop is unchanged, and the encode is skipped
-/// on purpose. Called on BOTH deliberate-skip branches (static tile-skip and
-/// motion-threshold skip) and never on encode, flush, capture-failure, or
+/// on purpose. Called on the exact static-skip branch, never on encode,
+/// flush, capture-failure, or
 /// encode-failure paths — the control loop relays a fresh stamp to viewers
 /// as [`lumina_core::control::MSG_DESKTOP_IDLE`] so their video-health
 /// policy can say "idle but healthy" instead of "interrupted".
@@ -1223,7 +1220,7 @@ async fn main() -> anyhow::Result<()> {
     let display_index = Arc::new(AtomicUsize::new(args.display));
     // Unix-millis stamp of the capture loop's most recent DELIBERATE skip:
     // capture succeeded, the desktop was unchanged, and the encode was
-    // skipped on purpose (static tile-skip or motion-threshold skip). The
+    // skipped on purpose (exact static tile-skip). The
     // control loop relays this to subscribed viewers as the idle-but-healthy
     // production statement (MSG_DESKTOP_IDLE) so their video-health policy
     // can tell "unchanged desktop" apart from "frames stopped". 0 = never.
@@ -1954,6 +1951,7 @@ fn run_capture_encode_loop(
     // retry loops below.
     let mut last_reconfig_attempt = Instant::now();
     let mut last_recovery_probe = Instant::now();
+    let mut profiled_frames = 0u64;
 
     loop {
         if packet_tx.receiver_count() == 0 {
@@ -2131,6 +2129,7 @@ fn run_capture_encode_loop(
             }
         }
 
+        let capture_started = Instant::now();
         let mut raw_frame = match capture.capture_frame() {
             Ok(frame) => {
                 if frame_failures > 0 {
@@ -2158,6 +2157,8 @@ fn run_capture_encode_loop(
                 continue;
             }
         };
+        let capture_us = capture_started.elapsed().as_micros() as u64;
+        let preparation_started = Instant::now();
         if let Some(recovered_display) = capture.active_display_index() {
             if recovered_display != active.display {
                 info!(
@@ -2189,6 +2190,9 @@ fn run_capture_encode_loop(
         if crate::curtain::is_curtain_enabled() {
             frame = black_frame(&frame);
         }
+
+        let scale_us = preparation_started.elapsed().as_micros() as u64;
+        let analysis_started = Instant::now();
 
         // --- Tile-based frame differencing (static-desktop skip) -------------
         // The FrameDiffer compares the frame into 32×32 tiles by exact byte
@@ -2224,7 +2228,6 @@ fn run_capture_encode_loop(
             continue;
         }
         let flush_pending = static_action == StaticCaptureAction::FlushPending;
-        let can_skip_static = video_codec != VideoCodec::Av1;
         let full_frame = dirty.len() == 1
             && dirty[0].x == 0
             && dirty[0].y == 0
@@ -2247,21 +2250,12 @@ fn run_capture_encode_loop(
                 .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
                 .unwrap_or_default()
         };
-        if !flush_pending
-            && can_skip_static
-            && !retry.force_keyframe
-            && !retry.owed
-            && motion.change_percentage < CHANGE_SKIP_THRESHOLD
-        {
-            // Deliberate skip below the motion threshold: capture succeeded
-            // and the desktop is effectively unchanged — same production
-            // statement as the static tile-skip above.
-            note_deliberate_capture_skip(&desktop_idle_signal, now_millis());
-            next_frame += frame_interval;
-            thread::sleep(next_frame.saturating_duration_since(Instant::now()));
-            continue;
-        }
+        // Motion estimates tune quality; they must never discard visible
+        // changes. The exact tile comparison above already skips unchanged
+        // captures. Sampling can miss a cursor, caret or single text edit,
+        // and FrameDiffer has adopted this frame before encoding it.
 
+        let analysis_us = analysis_started.elapsed().as_micros() as u64;
         // --- Encode into a pooled output buffer ------------------------------
         // The buffer is borrowed from `packet_pool`, filled, drained onto the
         // broadcast channel, then returned — its capacity is reused across
@@ -2306,9 +2300,18 @@ fn run_capture_encode_loop(
         // retry clear.
         retry.note_encode_success();
         let encode_us = encode_started.elapsed().as_micros() as u64;
+        profiled_frames += 1;
+        if profiled_frames.is_multiple_of(60) {
+            info!(
+                capture_us,
+                scale_us, analysis_us, encode_us, "native pipeline timing"
+            );
+        }
         lumina_core::pipeline_latency::record_sample(
             lumina_core::pipeline_latency::PipelineSample {
-                capture_us: 0,
+                capture_us: capture_us
+                    .saturating_add(scale_us)
+                    .saturating_add(analysis_us),
                 encode_us,
                 send_queue_us: 0,
                 transport_us: 0,
@@ -2685,11 +2688,70 @@ mod tests {
     }
 
     #[test]
+    fn small_text_change_is_encoded_even_when_motion_sampling_misses_it() {
+        let first = CapturedFrame {
+            width: 1920,
+            height: 1080,
+            stride: 1920 * 4,
+            timestamp_us: 1,
+            data: vec![255; 1920 * 1080 * 4],
+            format: lumina_capture::PixelFormat::Rgba,
+            #[cfg(all(feature = "macos-hw", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        let mut changed = first.clone();
+        changed.timestamp_us = 2;
+        // A small glyph/caret occupies much less than the old 0.3% gate.
+        for y in 100..112 {
+            for x in 100..108 {
+                changed.data[(y * 1920 + x) * 4..][..3].fill(0);
+            }
+        }
+        let motion = MotionMetrics::from_diff(&compute_motion_diff(&first, &changed));
+        assert!(motion.change_percentage < 0.3);
+        let mut differ = FrameDiffer::new();
+        let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::Vp9,
+            encode_width: 1920,
+            encode_height: 1080,
+            max_fps: 30,
+            target_bitrate_kbps: 2000,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut packets = Vec::new();
+        let dirty = differ.diff(&first).unwrap();
+        encoder
+            .encode_into(
+                &first,
+                true,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets,
+            )
+            .unwrap();
+        assert!(!packets.is_empty());
+        let dirty = differ.diff(&changed).unwrap();
+        assert_eq!(
+            static_capture_action(false, dirty.is_empty(), encoder.pending_output(), false),
+            StaticCaptureAction::Encode
+        );
+        encoder
+            .encode_into(&changed, false, &motion, &dirty, &mut packets)
+            .unwrap();
+        assert!(
+            !packets.is_empty(),
+            "small edit must produce a reference update"
+        );
+        // The next identical capture can skip only after the edit was encoded.
+        assert!(differ.diff(&changed).unwrap().is_empty());
+    }
+
+    #[test]
     fn deliberate_static_skips_note_the_idle_healthy_signal() {
         // Decision-level replay of the capture/encode loop: a baseline and
         // a CHANGED frame encode (no idle statement), then identical
-        // captures take the deliberate-skip branches (static tile-skip and
-        // the motion-threshold skip) and each stamps the shared signal the
+        // captures take the exact static-skip branch and stamp the shared signal the
         // control loop relays as MSG_DESKTOP_IDLE.
         let first = rgba_frame(0x33);
         let changed = rgba_frame(0x99);
@@ -2717,7 +2779,7 @@ mod tests {
             );
         }
 
-        // Identical captures: the static tile-skip branch stamps the signal…
+        // Identical captures: the exact tile-skip branch stamps the signal.
         let dirty = differ.diff(&changed).expect("grid build");
         let action = static_capture_action(
             retry.force_keyframe,
@@ -2726,19 +2788,6 @@ mod tests {
             retry.owed,
         );
         assert_eq!(action, StaticCaptureAction::Skip);
-        note_deliberate_capture_skip(&idle_signal, now_ms);
-        assert_eq!(idle_signal.load(Ordering::Relaxed), now_ms);
-
-        // …and the motion-threshold skip refreshes it on its own branch.
-        now_ms += 16;
-        let motion = MotionMetrics::from_diff(&compute_motion_diff(&changed, &changed));
-        let motion_skip = !retry.force_keyframe
-            && !retry.owed
-            && motion.change_percentage < CHANGE_SKIP_THRESHOLD;
-        assert!(
-            motion_skip,
-            "an unchanged frame is below the motion threshold"
-        );
         note_deliberate_capture_skip(&idle_signal, now_ms);
         assert_eq!(idle_signal.load(Ordering::Relaxed), now_ms);
 

@@ -405,7 +405,7 @@ mod tests {
     fn rgba_solid(width: u32, height: u32, r: u8, g: u8, b: u8) -> CapturedFrame {
         let stride = width * 4;
         let mut data = vec![0u8; (stride * height) as usize];
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px[0] = r;
             px[1] = g;
             px[2] = b;

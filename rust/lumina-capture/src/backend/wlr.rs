@@ -1,10 +1,10 @@
-//! Direct wlroots/Hyprland capture through libwayshot.
+//! Direct CPU shared-memory wlroots/Hyprland capture.
 //!
 //! This path deliberately avoids the xcap portal implementation on Hyprland.
 //! It is CPU backed today; the returned image is copied into the common frame
-//! representation and can be replaced with a DMA-BUF path later.
+//! representation. DMA-BUF and GPU fallback are deliberately disabled.
 
-use libwayshot_xcap::{output::OutputInfo, reexport::Transform, WayshotConnection};
+use super::wlr_shm::{CpuScreencopy, OutputInfo, Transform};
 use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
 
@@ -15,7 +15,7 @@ use crate::backend::CaptureBackend;
 use crate::frame::{CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 
-fn sorted_outputs(connection: &WayshotConnection) -> Vec<OutputInfo> {
+fn sorted_outputs(connection: &CpuScreencopy) -> Vec<OutputInfo> {
     let mut outputs = connection.get_all_outputs().to_vec();
     outputs.sort_by(|left, right| {
         left.name
@@ -39,7 +39,7 @@ fn candidates(outputs: &[OutputInfo]) -> Vec<OutputCandidate> {
 }
 
 pub(crate) fn list_displays() -> Result<Vec<DisplayInfo>> {
-    let connection = WayshotConnection::new().map_err(map_wayshot)?;
+    let connection = CpuScreencopy::new().map_err(map_wayshot)?;
     Ok(sorted_outputs(&connection)
         .into_iter()
         .enumerate()
@@ -62,7 +62,7 @@ pub(crate) fn list_displays() -> Result<Vec<DisplayInfo>> {
 }
 
 pub(crate) struct WlrBackend {
-    connection: WayshotConnection,
+    connection: CpuScreencopy,
     output: OutputInfo,
     output_identity: LinuxOutputIdentity,
     active_index: usize,
@@ -79,7 +79,7 @@ impl WlrBackend {
                 "region capture is not yet supported by the Hyprland backend".into(),
             ));
         }
-        let connection = WayshotConnection::new().map_err(map_wayshot)?;
+        let connection = CpuScreencopy::new().map_err(map_wayshot)?;
         let outputs = sorted_outputs(&connection);
         let output = outputs.get(config.display_index).cloned().ok_or_else(|| {
             LuminaError::Capture(format!("display {} not found", config.display_index))

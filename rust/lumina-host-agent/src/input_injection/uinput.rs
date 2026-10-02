@@ -534,9 +534,62 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
         91 => KeyCode::KEY_LEFTMETA,
         92 => KeyCode::KEY_RIGHTMETA,
         93 => KeyCode::KEY_MENU,
-        112..=123 => KeyCode::new((vk - 112 + 59) as u16),
-        65..=90 => KeyCode::new((vk - 65 + KeyCode::KEY_A.0 as u32) as u16),
-        48..=57 => KeyCode::new((vk - 48 + KeyCode::KEY_0.0 as u32) as u16),
+        112..=135 => [
+            KeyCode::KEY_F1,
+            KeyCode::KEY_F2,
+            KeyCode::KEY_F3,
+            KeyCode::KEY_F4,
+            KeyCode::KEY_F5,
+            KeyCode::KEY_F6,
+            KeyCode::KEY_F7,
+            KeyCode::KEY_F8,
+            KeyCode::KEY_F9,
+            KeyCode::KEY_F10,
+            KeyCode::KEY_F11,
+            KeyCode::KEY_F12,
+            KeyCode::KEY_F13,
+            KeyCode::KEY_F14,
+            KeyCode::KEY_F15,
+            KeyCode::KEY_F16,
+            KeyCode::KEY_F17,
+            KeyCode::KEY_F18,
+            KeyCode::KEY_F19,
+            KeyCode::KEY_F20,
+            KeyCode::KEY_F21,
+            KeyCode::KEY_F22,
+            KeyCode::KEY_F23,
+            KeyCode::KEY_F24,
+        ][(vk - 112) as usize],
+        65..=90 => [
+            KeyCode::KEY_A,
+            KeyCode::KEY_B,
+            KeyCode::KEY_C,
+            KeyCode::KEY_D,
+            KeyCode::KEY_E,
+            KeyCode::KEY_F,
+            KeyCode::KEY_G,
+            KeyCode::KEY_H,
+            KeyCode::KEY_I,
+            KeyCode::KEY_J,
+            KeyCode::KEY_K,
+            KeyCode::KEY_L,
+            KeyCode::KEY_M,
+            KeyCode::KEY_N,
+            KeyCode::KEY_O,
+            KeyCode::KEY_P,
+            KeyCode::KEY_Q,
+            KeyCode::KEY_R,
+            KeyCode::KEY_S,
+            KeyCode::KEY_T,
+            KeyCode::KEY_U,
+            KeyCode::KEY_V,
+            KeyCode::KEY_W,
+            KeyCode::KEY_X,
+            KeyCode::KEY_Y,
+            KeyCode::KEY_Z,
+        ][(vk - 65) as usize],
+        48 => KeyCode::KEY_0,
+        49..=57 => KeyCode::new((vk - 49 + KeyCode::KEY_1.0 as u32) as u16),
         186 => KeyCode::KEY_SEMICOLON,
         187 => KeyCode::KEY_EQUAL,
         188 => KeyCode::KEY_COMMA,
@@ -555,6 +608,22 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alphabet_digits_and_extended_function_keys_use_evdev_positions() {
+        // evdev codes follow keyboard positions, not alphabetic/VK order.
+        for (vk, evdev) in [
+            (66, 48),
+            (90, 44),
+            (48, 11),
+            (49, 2),
+            (57, 10),
+            (122, 87),
+            (123, 88),
+            (135, 194),
+        ] {
+            assert_eq!(map_windows_vk(vk).map(|key| key.0), Some(evdev));
+        }
+    }
     #[test]
     fn maps_common_windows_keys() {
         assert_eq!(map_windows_vk(65), Some(KeyCode::KEY_A));

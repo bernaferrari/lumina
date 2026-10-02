@@ -51,4 +51,4 @@ cpal = "0.18"
 evdev = "0.13.2"
 
 [dev-dependencies]
-lumina-decode = { path = "../lumina-decode", default-features = false, features = ["dav1d", "videotoolbox"] }
+lumina-decode = { path = "../lumina-decode", default-features = false, features = ["dav1d", "vpx", "videotoolbox"] }

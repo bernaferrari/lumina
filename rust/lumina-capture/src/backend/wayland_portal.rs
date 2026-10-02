@@ -281,9 +281,7 @@ impl PortalSession {
         let client = PortalClient::connect()?;
         let path = client.create_session()?;
         let session = Self { client, path };
-        if let Err(error) = session.client.select_sources(&session.path) {
-            return Err(error);
-        }
+        session.client.select_sources(&session.path)?;
         Ok(session)
     }
 
@@ -316,7 +314,7 @@ enum PipewireCommand {
 
 struct PipewireRecorder {
     control: channel::Sender<PipewireCommand>,
-    session: PortalSession,
+    _session: PortalSession,
 }
 
 impl PipewireRecorder {
@@ -329,7 +327,13 @@ impl PipewireRecorder {
                 tracing::debug!("portal PipeWire recorder stopped: {error}");
             }
         });
-        Ok((Self { control, session }, receiver))
+        Ok((
+            Self {
+                control,
+                _session: session,
+            },
+            receiver,
+        ))
     }
 
     fn set_active(&self, active: bool) {
@@ -416,7 +420,7 @@ fn run_pipewire(
                             .saturating_mul(height as usize)
                             .saturating_mul(4),
                     );
-                    for src in data.chunks_exact(3) {
+                    for src in data.as_chunks::<3>().0 {
                         rgba.extend_from_slice(&[src[0], src[1], src[2], 255]);
                     }
                     rgba
@@ -424,7 +428,7 @@ fn run_pipewire(
                 VideoFormat::RGBA | VideoFormat::RGBx | VideoFormat::BGRx => {
                     let mut rgba = data.to_vec();
                     if matches!(user_data.format.format(), VideoFormat::BGRx) {
-                        for pixel in rgba.chunks_exact_mut(4) {
+                        for pixel in rgba.as_chunks_mut::<4>().0 {
                             pixel.swap(0, 2);
                         }
                     }

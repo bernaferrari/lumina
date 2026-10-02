@@ -16,6 +16,8 @@ pub(crate) mod output_identity;
 mod wayland_portal;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) mod wlr;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod wlr_shm;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod scrap;

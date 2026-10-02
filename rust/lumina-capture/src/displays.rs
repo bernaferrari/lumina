@@ -1,5 +1,7 @@
 use lumina_core::control::DisplayInfo;
-use lumina_core::error::{LuminaError, Result};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use lumina_core::error::LuminaError;
+use lumina_core::error::Result;
 
 #[cfg(target_os = "macos")]
 mod macos_name {

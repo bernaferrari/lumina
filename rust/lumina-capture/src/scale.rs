@@ -1,4 +1,4 @@
-use image::imageops::FilterType;
+use fast_image_resize::{images::Image, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::{ImageBuffer, Rgba};
 use lumina_core::error::{LuminaError, Result};
 
@@ -38,13 +38,30 @@ fn downscale_rgba_frame(
     target_w: u32,
     target_h: u32,
 ) -> Result<CapturedFrame> {
-    let resized = image::imageops::resize(&rgba, target_w, target_h, FilterType::Triangle);
+    // Bilinear convolution preserves the existing triangle-filter quality.
+    // SIMD is selected by the library from supported CPU extensions; no GPU
+    // device or graphics context is involved.
+    let source = Image::from_vec_u8(
+        rgba.width(),
+        rgba.height(),
+        rgba.into_raw(),
+        PixelType::U8x4,
+    )
+    .map_err(|error| LuminaError::Capture(format!("resize source: {error}")))?;
+    let mut resized = Image::new(target_w, target_h, PixelType::U8x4);
+    Resizer::new()
+        .resize(
+            &source,
+            &mut resized,
+            &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear)),
+        )
+        .map_err(|error| LuminaError::Capture(format!("CPU resize: {error}")))?;
     Ok(CapturedFrame {
         width: target_w,
         height: target_h,
         stride: target_w * 4,
         timestamp_us,
-        data: resized.into_raw(),
+        data: resized.into_vec(),
         format: PixelFormat::Rgba,
         #[cfg(all(feature = "sck", target_os = "macos"))]
         pixel_buffer: None,
@@ -97,6 +114,16 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
         return nv12_to_rgba_buffer(frame);
     }
 
+    let row = frame
+        .width
+        .checked_mul(4)
+        .ok_or_else(|| LuminaError::Capture("capture row overflow".into()))?;
+    let required = u64::from(frame.stride) * u64::from(frame.height);
+    if frame.stride < row || required > frame.data.len() as u64 {
+        return Err(LuminaError::Capture(
+            "packed capture frame truncated".into(),
+        ));
+    }
     // Nv12 is handled above; BGRA swaps R/B and forces opaque alpha.
     let bgr = matches!(frame.format, PixelFormat::Bgra);
     let mut buffer = ImageBuffer::new(frame.width, frame.height);
@@ -140,4 +167,55 @@ fn even_dimension(value: u32) -> u32 {
 fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
     let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
     usize::try_from(byte_offset).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(format: PixelFormat, stride: u32) -> CapturedFrame {
+        let mut data = vec![99; stride as usize * 4];
+        for row in data.chunks_exact_mut(stride as usize) {
+            for pixel in row[..8 * 4].as_chunks_mut::<4>().0 {
+                *pixel = [30, 20, 10, 255];
+            }
+        }
+        CapturedFrame {
+            width: 8,
+            height: 4,
+            stride,
+            timestamp_us: 123,
+            data,
+            format,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        }
+    }
+    #[test]
+    fn cpu_resize_preserves_color_aspect_timestamp_and_ignores_padding() {
+        for (format, expected) in [
+            (PixelFormat::Rgba, [30, 20, 10, 255]),
+            (PixelFormat::Bgra, [10, 20, 30, 255]),
+        ] {
+            let resized = downscale_for_encode(frame(format, 40), 4, 4).unwrap();
+            assert_eq!(
+                (resized.width, resized.height, resized.timestamp_us),
+                (4, 2, 123)
+            );
+            assert!(resized
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == expected));
+        }
+    }
+    #[test]
+    fn packed_resize_rejects_truncated_data_and_short_stride() {
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.data.pop();
+        assert!(downscale_for_encode(invalid, 4, 2).is_err());
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.stride = 31;
+        assert!(downscale_for_encode(invalid, 4, 2).is_err());
+    }
 }

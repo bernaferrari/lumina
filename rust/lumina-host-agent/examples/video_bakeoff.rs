@@ -27,6 +27,12 @@ struct Args {
     /// Codec configured on the temporary native host.
     #[arg(long, default_value = "av1")]
     codec: String,
+    /// Move the remote pointer through the encrypted input path (no clicks).
+    #[arg(long)]
+    exercise_pointer: bool,
+    /// Send harmless F24 press/release through the native keyboard path.
+    #[arg(long, requires = "exercise_pointer")]
+    exercise_keyboard: bool,
 }
 
 fn percentile(values: &mut [f64], quantile: f64) -> f64 {
@@ -37,6 +43,45 @@ fn percentile(values: &mut [f64], quantile: f64) -> f64 {
     values[((values.len() - 1) as f64 * quantile).round() as usize]
 }
 
+async fn lease(
+    control: &mut lumina_transport::quic::ControlStream,
+    action: &str,
+) -> anyhow::Result<()> {
+    let request: lumina_core::companion::CompanionRequest =
+        serde_json::from_value(serde_json::json!({
+            "request_id": action,
+            "action": {"type": action, "target": "{\"ttl_millis\":30000}"}
+        }))?;
+    control
+        .send_message(&lumina_core::control::ControlMessage::companion_request(
+            &request,
+        ))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let message = control.recv_message().await?;
+            if message.kind == lumina_core::control::MSG_COMPANION_RESPONSE {
+                let response: lumina_core::companion::CompanionResponse =
+                    serde_json::from_slice(&message.payload)?;
+                if response.request_id == action {
+                    anyhow::ensure!(
+                        response.error.is_none(),
+                        "input lease failed: {:?}",
+                        response.error
+                    );
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+            anyhow::ensure!(
+                !String::from_utf8_lossy(&message.payload).starts_with("input_failed"),
+                "host reported input failure"
+            );
+        }
+    })
+    .await??;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     rustls::crypto::ring::default_provider()
@@ -45,9 +90,11 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let codec = match args.codec.as_str() {
         "av1" => lumina_core::capabilities::VideoCodec::Av1,
+        "vp9" => lumina_core::capabilities::VideoCodec::Vp9,
+        "vp8" => lumina_core::capabilities::VideoCodec::Vp8,
         "h264" => lumina_core::capabilities::VideoCodec::H264,
         "hevc" => lumina_core::capabilities::VideoCodec::H265,
-        _ => anyhow::bail!("codec must be av1, h264, or hevc"),
+        _ => anyhow::bail!("codec must be av1, vp9, vp8, h264, or hevc"),
     };
     anyhow::ensure!(
         (1..=300).contains(&args.seconds),
@@ -84,6 +131,50 @@ async fn main() -> anyhow::Result<()> {
         println!("native_wire payload_received={}", payload.len());
         return Ok(());
     }
+    if args.exercise_pointer {
+        lease(&mut control, "control_lease_acquire").await?;
+    }
+    let input_task = if args.exercise_pointer {
+        Some(tokio::spawn(async move {
+            let deadline = Instant::now() + Duration::from_secs(args.seconds);
+            let mut index = 0u32;
+            let mut renewal = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                if Instant::now() >= renewal {
+                    lease(&mut control, "control_lease_renew").await?;
+                    renewal = Instant::now() + Duration::from_secs(10);
+                }
+                let payload = serde_json::json!({
+                    "type": "mouse_move", "x": 128 + (index * 17) % 768, "y": 360,
+                    "ref_width": 1280, "ref_height": 720,
+                });
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    control.send_message(&lumina_core::control::ControlMessage::input(
+                        payload.to_string(),
+                    )),
+                )
+                .await??;
+                if args.exercise_keyboard && index == 60 {
+                    for pressed in [true, false] {
+                        let payload =
+                            serde_json::json!({"type":"key", "code":135, "pressed":pressed});
+                        control
+                            .send_message(&lumina_core::control::ControlMessage::input(
+                                payload.to_string(),
+                            ))
+                            .await?;
+                    }
+                }
+                index += 1;
+                tokio::time::sleep(Duration::from_millis(33)).await;
+            }
+            lease(&mut control, "control_lease_release").await?;
+            Ok::<_, anyhow::Error>((index, control))
+        }))
+    } else {
+        None
+    };
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
     let mut decoder = lumina_decode::VideoDecoder::try_new(codec)?;
@@ -93,6 +184,7 @@ async fn main() -> anyhow::Result<()> {
     let mut first_decoded_ms = None;
     let mut last_frame = None;
     let mut intervals_ms = Vec::new();
+    let mut decode_ms = Vec::new();
     let mut dimensions = (0u32, 0u32);
     let mut silent_intervals = 0u64;
     let deadline = start + Duration::from_secs(args.seconds);
@@ -120,13 +212,16 @@ async fn main() -> anyhow::Result<()> {
         packets += 1;
         bytes += packet.payload.len() as u64;
         let plaintext = decryptor.decrypt_packet(&packet.payload)?;
-        if let Some(frame) = decoder.decode(
+        let decode_started = Instant::now();
+        let frame = decoder.decode(
             &plaintext,
             packet.timestamp_us,
             packet.width,
             packet.height,
             packet.keyframe,
-        )? {
+        )?;
+        decode_ms.push(decode_started.elapsed().as_secs_f64() * 1000.0);
+        if let Some(frame) = frame {
             let now = Instant::now();
             if let Some(previous) = last_frame {
                 intervals_ms.push(now.duration_since(previous).as_secs_f64() * 1000.0);
@@ -137,12 +232,18 @@ async fn main() -> anyhow::Result<()> {
             decoded += 1;
         }
     }
+    if let Some(task) = input_task {
+        let (sent, _control) = tokio::time::timeout(Duration::from_secs(6), task).await???;
+        println!("native encrypted_pointer_moves_sent={sent}");
+    }
     let elapsed = start.elapsed().as_secs_f64();
     anyhow::ensure!(decoded > 0, "no frames decoded");
     let p50 = percentile(&mut intervals_ms, 0.50);
     let p95 = percentile(&mut intervals_ms, 0.95);
+    let decode_p50 = percentile(&mut decode_ms, 0.50);
+    let decode_p95 = percentile(&mut decode_ms, 0.95);
     println!(
-        "native codec={codec:?} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} silent_5s_intervals={silent_intervals}",
+        "native codec={codec:?} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} decode_p50_ms={decode_p50:.2} decode_p95_ms={decode_p95:.2} silent_5s_intervals={silent_intervals}",
         decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
         first_decoded_ms.unwrap_or_default(), p50, p95,
         (bytes as f64 * 8.0) / elapsed / 1_000_000.0, connection.rtt_ms(),
