@@ -23,11 +23,6 @@ pub fn send_input(serialized: String) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::input(&serialized))
 }
 
-#[uniffi::export]
-pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
-    dispatch_control_message(ControlMessage::curtain(enabled))
-}
-
 /// Request a remote power action on the host. `action` is `"reboot"`,
 /// `"shutdown"`, `"lock"`, or `"logoff"`. The host runs the matching system
 /// command only when it was started with `--allow-power-actions`; otherwise the

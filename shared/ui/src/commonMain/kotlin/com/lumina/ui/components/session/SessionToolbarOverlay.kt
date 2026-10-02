@@ -292,9 +292,6 @@ internal fun SessionFloatingToolbar(
     ) {
         LuminaSessionFloatingToolbar(
             onDisconnect = { viewModel.disconnect() },
-            onToggleCurtain = { viewModel.toggleCurtainMode() },
-            curtainSupported =
-            state.isVncSession && state.vncSftpAvailable,
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
             displayCount = state.displays.size,
@@ -335,7 +332,6 @@ internal fun SessionFloatingToolbar(
             collaborationSupported = state.collaborationSupported,
             collaborationEnabled = state.collaborationEnabled,
             audioEnabled = state.audioEnabled,
-            curtainEnabled = state.curtainMode,
             watchOnlyMode = state.watchOnlyMode,
             viewportBarVisible = state.viewportPresetBarVisible,
             keyboardVisible = state.keyboardSheetVisible,

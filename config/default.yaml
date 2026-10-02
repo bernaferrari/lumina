@@ -56,7 +56,6 @@ security:
   auditLogging: true
 
 features:
-  curtainMode: true
   hotCorners: true
   onDisconnect: true
   multiDisplay: true

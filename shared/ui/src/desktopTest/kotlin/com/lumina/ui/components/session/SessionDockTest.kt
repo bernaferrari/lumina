@@ -37,7 +37,6 @@ class SessionDockTest {
         LuminaTheme(darkTheme = true) {
             LuminaSessionFloatingToolbar(
                 onDisconnect = { events += "Disconnect" },
-                onToggleCurtain = { events += "Privacy curtain" },
                 onCycleDisplay = {}, onToggleViewport = {},
                 onClipboard = { events += "Paste" }, onRemoteFinder = {},
                 onFileTransfer = { events += "Send file" },
@@ -45,7 +44,7 @@ class SessionDockTest {
                 onToggleCollab = {}, onToggleAudio = {}, onToggleWatchOnly = { events += "View only" },
                 onTogglePointerMode = {}, pointerMode = RemotePointerMode.TRACKPAD,
                 collaborationSupported = true, collaborationEnabled = false,
-                audioEnabled = false, curtainEnabled = false, watchOnlyMode = false, viewportBarVisible = false,
+                audioEnabled = false, watchOnlyMode = false, viewportBarVisible = false,
                 keyboardSupported = true, onToggleKeyboard = {},
                 onChat = { events += "Chat" }, onScreenshot = { events += "Screenshot" },
             )
@@ -57,14 +56,14 @@ class SessionDockTest {
         val scene = scene(events)
         try {
             scene.settle()
-            for (label in listOf("Disconnect", "View only", "Privacy curtain", "Chat", "Screenshot", "Send file")) {
+            for (label in listOf("Disconnect", "View only", "Chat", "Screenshot", "Send file")) {
                 scene.action("More").config[SemanticsActions.OnClick].action!!.invoke()
                 scene.settle()
                 scene.action(label).config[SemanticsActions.OnClick].action!!.invoke()
                 scene.settle()
                 assertEquals(label, events.last())
             }
-            assertEquals(6, events.size)
+            assertEquals(5, events.size)
         } finally {
             scene.close()
         }

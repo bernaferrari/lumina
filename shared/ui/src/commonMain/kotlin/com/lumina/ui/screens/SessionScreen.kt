@@ -389,7 +389,6 @@ fun SessionScreen(
                     onAction = { action ->
                         when (action) {
                             HotCornerAction.TOGGLE_TOOLBAR -> viewModel.toggleToolbar()
-                            HotCornerAction.TOGGLE_CURTAIN -> viewModel.toggleCurtainMode()
                             HotCornerAction.TOGGLE_WATCH_ONLY -> viewModel.toggleWatchOnlyMode()
                             HotCornerAction.DISCONNECT -> viewModel.disconnect()
                         }

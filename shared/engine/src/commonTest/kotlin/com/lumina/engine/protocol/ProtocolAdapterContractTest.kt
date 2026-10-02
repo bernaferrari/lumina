@@ -96,7 +96,6 @@ class ProtocolAdapterContractTest {
         assertTrue(ProtocolAdapterContract.native().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
         assertFalse(ProtocolAdapterContract.webrtc().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
         listOf(ProtocolAdapterContract.native(), ProtocolAdapterContract.webrtc()).forEach { contract ->
-            assertFalse(contract.supports(ProtocolAdapterOperation.CURTAIN))
             assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_REQUEST))
             assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_RESPONSE))
         }
@@ -140,12 +139,12 @@ class ProtocolAdapterContractTest {
     fun typed_denied_and_unavailable_failures_keep_diagnostics_typed() {
         val denied = safeProtocolAdapterDiagnostic(
             adapter = ProtocolAdapterKind.NATIVE,
-            operation = ProtocolAdapterOperation.CURTAIN,
-            error = DeniedProtocolOperation("host rejected curtain"),
+            operation = ProtocolAdapterOperation.CLIPBOARD_TEXT,
+            error = DeniedProtocolOperation("host rejected clipboard"),
         )
         val unavailable = safeProtocolAdapterDiagnostic(
             adapter = ProtocolAdapterKind.NATIVE,
-            operation = ProtocolAdapterOperation.CURTAIN,
+            operation = ProtocolAdapterOperation.CLIPBOARD_TEXT,
             error = UnavailableProtocolOperation("not connected"),
         )
 

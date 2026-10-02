@@ -127,8 +127,6 @@ internal object UniffiBridgeCore {
 
     fun sendTextInput(text: String) = ffiJvmCall { uniffi.lumina_ffi.sendTextInput(text) }
 
-    fun sendCurtain(enabled: Boolean) = ffiJvmCall { uniffi.lumina_ffi.sendCurtain(enabled) }
-
     fun sendPowerAction(action: String) = ffiJvmCall { uniffi.lumina_ffi.sendPowerAction(action) }
 
     fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) = ffiJvmCall {
@@ -259,8 +257,6 @@ internal object UniffiBridgeCore {
     fun stopHost() = ffiJvmCall { uniffi.lumina_ffi.stopHost() }
 
     fun hostIsViewerConnected(): Boolean = uniffi.lumina_ffi.hostIsViewerConnected()
-
-    fun hostCurtainEnabled(): Boolean = uniffi.lumina_ffi.hostCurtainEnabled()
 
     fun hostStreamConfig(): HostStreamRuntimeConfig {
         val config = uniffi.lumina_ffi.hostStreamConfig()
@@ -774,8 +770,6 @@ internal class NativeViewerSessionAdapter private constructor(private val native
     fun sendInput(serialized: String) = native.sendInput(serialized)
 
     fun sendTextInput(text: String) = native.sendTextInput(text)
-
-    fun sendCurtain(enabled: Boolean) = native.sendCurtain(enabled)
 
     fun sendPowerAction(action: String) = native.sendPowerAction(action)
 

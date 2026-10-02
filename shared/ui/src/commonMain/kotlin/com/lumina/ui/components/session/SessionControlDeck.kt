@@ -840,7 +840,8 @@ internal fun SessionControlDeck(
                                 }
                             }
                             actionStatus?.takeIf { status ->
-                                status.isNotBlank() &&
+                                toolPage == null &&
+                                    status.isNotBlank() &&
                                     !status.startsWith("Focused ") &&
                                     !status.startsWith("Switched to ") &&
                                     !status.startsWith("Workspace ")
@@ -873,6 +874,22 @@ internal fun SessionControlDeck(
                                             }
                                             OmarchyTextButton(onClick = { toolPage = "deck" }, modifier = Modifier.weight(1f)) {
                                                 Text("Computer controls", color = if (toolPage == "deck") accent else fg)
+                                            }
+                                        }
+                                        if (errorMessage != null) {
+                                            Column(
+                                                Modifier.fillMaxWidth().background(scheme.errorContainer)
+                                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                                            ) {
+                                                Text(
+                                                    errorMessage,
+                                                    color = scheme.onErrorContainer,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                                OmarchyTextButton(onClick = onRefresh, enabled = !loading) {
+                                                    Text("Refresh controls", color = scheme.onErrorContainer)
+                                                }
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)

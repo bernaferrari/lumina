@@ -94,7 +94,6 @@ class VncProtocolEngine(
     private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
     private var lastRemoteClipImageSize = 0
     private var clipImagePolls = 0
-    private var curtainDisplaySleep = false
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
@@ -131,7 +130,6 @@ class VncProtocolEngine(
         sshSidecarOnly = session.sshTunnel?.sidecarOnly == true
         useMacClipboardScripts = session.vncAuthMode == VncAuthMode.MACOS_LOGIN ||
             (session.vncAuthMode == VncAuthMode.AUTO && !sshSidecarOnly)
-        curtainDisplaySleep = session.curtainDisplaySleep
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
         fileChannelCredential = password
@@ -325,32 +323,6 @@ class VncProtocolEngine(
                         "or an SSH tunnel with SFTP",
                 )
             }
-        }
-    }
-
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
-        requireConnected("Curtain")
-        if (sshTunnel == null) {
-            throw UnsupportedProtocolOperation("VNC privacy curtain requires an SSH tunnel")
-        }
-        val tunnel = sshTunnel!!
-        if (!PlatformRust.vncSftpIsOpen()) {
-            openSftp(tunnel)
-        }
-        val result =
-            PlatformRust.vncSshExec(
-                VncSshCurtain.script(enabled = enabled, displaySleep = curtainDisplaySleep),
-            )
-        if (result.exitCode != 0) {
-            throw FailedProtocolOperation(
-                result.output.ifBlank {
-                    if (enabled) {
-                        "Failed to enable privacy curtain on remote Mac"
-                    } else {
-                        VncSshCurtain.RESTORE_NOTE
-                    }
-                },
-            )
         }
     }
 

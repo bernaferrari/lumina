@@ -177,9 +177,6 @@ import Security
         try LuminaFfi.sendTextInput(text: text)
     }
 
-    @objc public func sendCurtainWithEnabled(_ enabled: Bool) throws {
-        try LuminaFfi.sendCurtain(enabled: enabled)
-    }
 
     @objc public func sendStreamConfigWithMaxWidth(
         _ maxWidth: UInt32,
@@ -397,9 +394,6 @@ import Security
         )
     }
 
-    @objc public func hostCurtainEnabled() -> Bool {
-        LuminaFfi.hostCurtainEnabled()
-    }
 
     @objc public func hostStreamConfigDictionary() -> NSDictionary {
         let config = LuminaFfi.hostStreamConfig()

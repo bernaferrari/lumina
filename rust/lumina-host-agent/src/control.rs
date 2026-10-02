@@ -15,11 +15,11 @@ use lumina_capture::list_displays;
 use lumina_core::companion::CompanionActionKind;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
-    MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
-    MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR,
-    MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
-    MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START,
-    MSG_VPN_STOP, MSG_WHITEBOARD,
+    MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
+    MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER,
+    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP,
+    MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
@@ -520,7 +520,7 @@ pub(crate) fn take_input_failure_message(
 pub(crate) fn control_message_requires_lease(kind: u8) -> bool {
     matches!(
         kind,
-        MSG_CURTAIN | MSG_SET_SCROLL_DIR | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG
+        MSG_SET_SCROLL_DIR | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG
     )
 }
 
@@ -785,16 +785,6 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid input payload: {error}"),
         },
-        // A privacy curtain must hide the physical display while keeping the
-        // viewer visible. This host cannot do that; never blank encoded frames.
-        MSG_CURTAIN if permissions.input => {
-            stream
-                .send_message(&ControlMessage::chat(
-                    "Privacy curtain is not supported by this host",
-                    true,
-                ))
-                .await?;
-        }
         MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
             Ok(reversed) => {
                 input.set_reverse_scroll(reversed);

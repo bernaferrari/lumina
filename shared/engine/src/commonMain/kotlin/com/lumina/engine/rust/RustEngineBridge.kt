@@ -57,8 +57,6 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun hostIsViewerConnected(): Boolean
 
-    fun hostCurtainEnabled(): Boolean
-
     fun hostStreamConfig(): com.lumina.engine.host.HostStreamRuntimeConfig
 
     fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray)
@@ -69,8 +67,6 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     /** Direct-QUIC desktop companion request. Returns the wire response JSON. */
     fun desktopCompanionRequest(actionJson: String): String
-
-    fun sendCurtain(enabled: Boolean)
 
     fun sendPowerAction(action: String)
 

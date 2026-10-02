@@ -228,10 +228,6 @@ impl NativeViewerSession {
         self.send_input(payload)
     }
 
-    pub fn send_curtain(&self, enabled: bool) -> Result<(), LuminaFfiError> {
-        dispatch_control_message_for(&self.lease, ControlMessage::curtain(enabled))
-    }
-
     pub fn send_power_action(&self, action: String) -> Result<(), LuminaFfiError> {
         dispatch_control_message_for(&self.lease, ControlMessage::power_action(&action))
     }

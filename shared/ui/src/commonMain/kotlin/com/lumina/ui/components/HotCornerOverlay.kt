@@ -16,14 +16,12 @@ import com.lumina.domain.model.HotCornerAction
 
 private enum class ScreenCorner {
     TOP_START,
-    TOP_END,
     BOTTOM_START,
     BOTTOM_END,
 }
 
 private fun ScreenCorner.toAction(): HotCornerAction = when (this) {
     ScreenCorner.TOP_START -> HotCornerAction.TOGGLE_TOOLBAR
-    ScreenCorner.TOP_END -> HotCornerAction.TOGGLE_CURTAIN
     ScreenCorner.BOTTOM_START -> HotCornerAction.TOGGLE_WATCH_ONLY
     ScreenCorner.BOTTOM_END -> HotCornerAction.DISCONNECT
 }
@@ -50,7 +48,6 @@ fun HotCornerOverlay(
                             val corner =
                                 when {
                                     offset.x <= cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_START
-                                    offset.x >= size.width - cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_END
                                     offset.x <= cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_START
                                     offset.x >= size.width - cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_END
                                     else -> null

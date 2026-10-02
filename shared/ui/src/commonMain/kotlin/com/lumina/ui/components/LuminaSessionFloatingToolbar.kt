@@ -64,7 +64,6 @@ enum class SessionToolbarPlacement { Dock, Header }
 @Composable
 fun LuminaSessionFloatingToolbar(
     onDisconnect: () -> Unit,
-    onToggleCurtain: () -> Unit,
     onCycleDisplay: () -> Unit,
     onToggleViewport: () -> Unit,
     displayCount: Int = 1,
@@ -89,8 +88,6 @@ fun LuminaSessionFloatingToolbar(
     collaborationEnabled: Boolean,
     audioSupported: Boolean = false,
     audioEnabled: Boolean,
-    curtainSupported: Boolean = true,
-    curtainEnabled: Boolean,
     watchOnlyMode: Boolean,
     viewportBarVisible: Boolean,
     keyboardVisible: Boolean = false,
@@ -197,17 +194,6 @@ fun LuminaSessionFloatingToolbar(
                 add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
             }
             add(SessionOverflowAction("Screen size", icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
-            if (curtainSupported) {
-                add(
-                    SessionOverflowAction(
-                        "Privacy curtain",
-                        icons.Curtain,
-                        curtainEnabled,
-                        onToggleCurtain,
-                        group = SessionToolGroup.Screen,
-                    ),
-                )
-            }
             add(
                 SessionOverflowAction(
                     "Screenshot",

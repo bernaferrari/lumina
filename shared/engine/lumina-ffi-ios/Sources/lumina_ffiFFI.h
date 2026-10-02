@@ -517,11 +517,6 @@ void uniffi_lumina_ffi_fn_method_nativeviewersession_send_clipboard_payload(uint
 void uniffi_lumina_ffi_fn_method_nativeviewersession_send_collab_cursor(uint64_t ptr, RustBuffer participant_id, RustBuffer name, float x, float y, int8_t active, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_SEND_CURTAIN
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_SEND_CURTAIN
-void uniffi_lumina_ffi_fn_method_nativeviewersession_send_curtain(uint64_t ptr, int8_t enabled, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_SEND_INPUT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_SEND_INPUT
 void uniffi_lumina_ffi_fn_method_nativeviewersession_send_input(uint64_t ptr, RustBuffer serialized, RustCallStatus *_Nonnull out_status
@@ -785,11 +780,6 @@ void uniffi_lumina_ffi_fn_func_send_clipboard_payload(RustBuffer text, RustBuffe
 void uniffi_lumina_ffi_fn_func_send_collab_cursor(RustBuffer participant_id, RustBuffer name, float x, float y, int8_t active, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CURTAIN
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CURTAIN
-void uniffi_lumina_ffi_fn_func_send_curtain(int8_t enabled, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_INPUT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_INPUT
 void uniffi_lumina_ffi_fn_func_send_input(RustBuffer serialized, RustCallStatus *_Nonnull out_status
@@ -933,12 +923,6 @@ RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer_to(RustBuff
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
 void uniffi_lumina_ffi_fn_func_vnc_stop_file_progress_pump(RustBuffer session_id, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
-int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull out_status
-
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
@@ -1892,12 +1876,6 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_collab_cursor(void
 
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CURTAIN
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CURTAIN
-uint16_t uniffi_lumina_ffi_checksum_func_send_curtain(void
-
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_INPUT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_INPUT
 uint16_t uniffi_lumina_ffi_checksum_func_send_input(void
@@ -2063,12 +2041,6 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_STOP_FILE_PROGRESS_PUMP
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_stop_file_progress_pump(void
-
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
-uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
 
 );
 #endif
@@ -2867,12 +2839,6 @@ uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_send_clipboard_pa
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_SEND_COLLAB_CURSOR
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_SEND_COLLAB_CURSOR
 uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_send_collab_cursor(void
-
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_SEND_CURTAIN
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_SEND_CURTAIN
-uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_send_curtain(void
 
 );
 #endif

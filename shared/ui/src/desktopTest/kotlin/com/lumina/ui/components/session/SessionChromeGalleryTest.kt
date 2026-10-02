@@ -57,11 +57,11 @@ class SessionChromeGalleryTest {
                         val desktop = width >= 840
                         val tools: @Composable (SessionToolbarPlacement, Modifier) -> Unit = { placement, modifier ->
                             LuminaSessionFloatingToolbar(
-                                onDisconnect = {}, onToggleCurtain = {}, onCycleDisplay = {}, onToggleViewport = {},
+                                onDisconnect = {}, onCycleDisplay = {}, onToggleViewport = {},
                                 onClipboard = {}, onRemoteFinder = {}, onFileTransfer = {}, onToggleCollab = {}, onToggleAudio = {},
                                 onToggleWatchOnly = {}, onTogglePointerMode = {}, pointerMode = RemotePointerMode.TRACKPAD,
                                 collaborationSupported = true, collaborationEnabled = false, audioSupported = true, audioEnabled = true,
-                                curtainEnabled = false, watchOnlyMode = false, viewportBarVisible = false, onToggleKeyboard = {},
+                                watchOnlyMode = false, viewportBarVisible = false, onToggleKeyboard = {},
                                 recordingSupported = true, onToggleRecording = {},
                                 fileTransferLabel = "Send file", clipboardLabel = "Paste",
                                 placement = placement, modifier = modifier,

@@ -749,8 +749,6 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
 
     func sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Bool) throws
 
-    func sendCurtain(enabled: Bool) throws
-
     /**
      * Send serialized semantic input through this handle's control stream.
      * The legacy free function remains available, but cannot accidentally be
@@ -1032,15 +1030,6 @@ open func sendCollabCursor(participantId: String, name: String, x: Float, y: Flo
         FfiConverterFloat.lower(x),
         FfiConverterFloat.lower(y),
         FfiConverterBool.lower(active),uniffiCallStatus
-    )
-}
-}
-
-open func sendCurtain(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_nativeviewersession_send_curtain(
-            self.uniffiCloneHandle(),
-        FfiConverterBool.lower(enabled),uniffiCallStatus
     )
 }
 }
@@ -5851,13 +5840,6 @@ public func sendCollabCursor(participantId: String, name: String, x: Float, y: F
     )
 }
 }
-public func sendCurtain(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_curtain(
-        FfiConverterBool.lower(enabled),uniffiCallStatus
-    )
-}
-}
 public func sendInput(serialized: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_send_input(
@@ -6121,13 +6103,6 @@ public func vncStopFileProgressPump(sessionId: String)  {try! rustCall() {
         FfiConverterString.lower(sessionId),uniffiCallStatus
     )
 }
-}
-public func hostCurtainEnabled() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_host_curtain_enabled(uniffiCallStatus
-    )
-})
 }
 public func hostIsViewerConnected() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -7192,9 +7167,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_send_collab_cursor() != 24907) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_curtain() != 39459) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_func_send_input() != 37234) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7277,9 +7249,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_stop_file_progress_pump() != 2291) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_host_curtain_enabled() != 25100) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_host_is_viewer_connected() != 65289) {
@@ -7679,9 +7648,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_collab_cursor() != 25223) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_curtain() != 15020) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_input() != 4570) {

@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use lumina_capture::list_displays;
 use lumina_core::control::{
-    ControlMessage, MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
+    ControlMessage, MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
+    MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
+    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
 };
 use lumina_core::file_browser::list_directory;
 use lumina_core::file_browser::resolve_upload_directory;
@@ -202,14 +202,6 @@ async fn handle_message(
                 }
             }
         }
-        MSG_CURTAIN if permissions.input => {
-            connection
-                .send_control(
-                    &ControlMessage::chat("Privacy curtain is not supported by this host", true)
-                        .encode(),
-                )
-                .await?;
-        }
         MSG_LIST_DIR if permissions.files => {
             if let Ok(request) = message.parse_list_dir() {
                 let listing = list_directory(&request.path);
@@ -274,15 +266,13 @@ fn is_lease_mutation(kind: u8) -> bool {
 mod tests {
     use super::is_lease_mutation;
     use lumina_core::control::{
-        MSG_CLIPBOARD, MSG_CURTAIN, MSG_INPUT, MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR,
-        MSG_STREAM_CONFIG,
+        MSG_CLIPBOARD, MSG_INPUT, MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
     };
 
     #[test]
     fn relay_mutations_share_the_control_lease_boundary() {
         assert!(is_lease_mutation(MSG_INPUT));
         assert!(is_lease_mutation(MSG_SET_SCROLL_DIR));
-        assert!(is_lease_mutation(MSG_CURTAIN));
         assert!(is_lease_mutation(MSG_SELECT_DISPLAY));
         assert!(is_lease_mutation(MSG_STREAM_CONFIG));
         assert!(!is_lease_mutation(MSG_CLIPBOARD));

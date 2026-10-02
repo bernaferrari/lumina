@@ -76,6 +76,14 @@ path.write_text(json.dumps(state))
         assert b"$$literal %%specifier" in previous
         assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
         assert b"Restart=on-failure" in previous
+        assert b"--allow-app-launch" not in previous
+        installer.install(source, "0.0.0.0:4434", allow_app_launch=True)
+        assert b"--allow-app-launch" in unit.read_bytes()
+        assert b"--allow-system-actions" not in unit.read_bytes()
+        assert b"--allow-theme-actions" not in unit.read_bytes()
+        assert b"--allow-power-actions" not in unit.read_bytes()
+        installer.install(source, "0.0.0.0:4434")
+        assert unit.read_bytes() == previous
         state = home / ".local/share/lumina/native-cpu/state"
         assert (state / "credential").read_bytes() == credential.read_bytes()
         assert (state / "credential").stat().st_mode & 0o777 == 0o600

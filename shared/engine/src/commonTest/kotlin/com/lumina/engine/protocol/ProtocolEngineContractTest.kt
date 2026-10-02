@@ -36,7 +36,6 @@ class ProtocolEngineContractTest {
             engine.fetchDesktopCompanion(),
             engine.invokeDesktopAction(DesktopCompanionAction("snapshot")),
             engine.setDesktopVideoEnabled(true),
-            engine.sendCurtain(true),
             engine.setReverseScroll(true),
             engine.sendPowerAction(PowerAction.LOCK),
             engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
@@ -101,8 +100,6 @@ class ProtocolEngineContractTest {
             assertUnavailable(vnc.downloadRemoteFile("remote.txt"))
             assertUnavailable(rdp.downloadRemoteFile("remote.txt"))
 
-            assertUnavailable(vnc.sendCurtain(true))
-            assertUnsupported(rdp.sendCurtain(true))
             assertUnsupported(vnc.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
             assertUnsupported(rdp.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
             assertUnsupported(vnc.sendPermissionRequest("input", "testing"))
@@ -127,7 +124,6 @@ class ProtocolEngineContractTest {
         val engines = nativeEngines ?: return@runBlocking
 
         engines.forEach { engine ->
-            assertUnsupported(engine.sendCurtain(true))
             assertUnsupported(engine.sendPermissionRequest("input", "testing"))
             assertUnsupported(engine.sendPermissionResponse("input", false, PermissionScope.ONCE))
         }

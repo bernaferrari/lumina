@@ -8,9 +8,9 @@ use std::thread;
 
 use lumina_core::control::{
     AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
-    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK,
-    MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
-    MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
@@ -148,7 +148,6 @@ struct HostEngineState {
     session: Option<HostSession>,
     encryptor: Option<Mutex<Encryptor>>,
     running: AtomicBool,
-    curtain_enabled: AtomicBool,
     stream_max_width: AtomicU32,
     stream_max_height: AtomicU32,
     stream_bitrate_kbps: AtomicU32,
@@ -175,7 +174,6 @@ impl Default for HostEngineState {
             session: None,
             encryptor: None,
             running: AtomicBool::new(false),
-            curtain_enabled: AtomicBool::new(false),
             stream_max_width: AtomicU32::new(1920),
             stream_max_height: AtomicU32::new(1080),
             stream_bitrate_kbps: AtomicU32::new(12_000),
@@ -240,14 +238,6 @@ pub(crate) fn host_forward_input(json: String) {
     // callback.
     ensure_host_input_drain_thread();
     HOST_INPUT_QUEUE.push(json);
-}
-
-pub(crate) fn host_apply_curtain(enabled: bool) {
-    HOST.lock().curtain_enabled.store(enabled, Ordering::SeqCst);
-    tracing::info!(
-        "host privacy curtain {}",
-        if enabled { "enabled" } else { "disabled" }
-    );
 }
 
 /// Toggle the host's reverse-control flag and report the new state. When
@@ -416,10 +406,6 @@ async fn run_host_control_loop_inner(
                         .await?;
                 }
                 Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
-            },
-            MSG_CURTAIN => match message.parse_curtain() {
-                Ok(enabled) => host_apply_curtain(enabled),
-                Err(error) => tracing::warn!("invalid curtain on mobile host: {error}"),
             },
             MSG_FILE_START => match message.parse_file_start() {
                 Ok(start) => {
@@ -652,11 +638,6 @@ pub fn stop_host() -> Result<(), LuminaFfiError> {
 #[uniffi::export]
 pub fn host_is_viewer_connected() -> bool {
     HOST.lock().session.is_some()
-}
-
-#[uniffi::export]
-pub fn host_curtain_enabled() -> bool {
-    HOST.lock().curtain_enabled.load(Ordering::SeqCst)
 }
 
 #[uniffi::export]

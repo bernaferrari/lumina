@@ -24,7 +24,7 @@ Boundary seams:
 |------|----------------|
 | `SessionViewModel` | Orbit intents, connection lifecycle, UI state |
 | `SessionConnectCoordinator` | Profile resolve, negotiate, reconnect policy |
-| `SessionMediaServices` | Audio playback/capture, recording, curtain/collab sends |
+| `SessionMediaServices` | Audio playback/capture, recording, collaboration sends |
 | `SessionInputActions` | Keyboard/mouse/text dispatch to `ProtocolEngine` |
 | `SessionInputMath` | Pure viewport/pointer math (unit-tested) |
 | `SessionRemoteIo` | Finder listing, file transfer, clipboard send |

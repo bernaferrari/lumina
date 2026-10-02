@@ -561,7 +561,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
     val currentOnRightClick by rememberUpdatedState(onRightClick)
     val currentOnMouseScroll by rememberUpdatedState(onMouseScroll)
 
-    pointerInput(
+    sessionVideoMouseHover(frameWidth, frameHeight, remoteInputEnabled, currentOnAbsoluteMove).pointerInput(
         frameWidth,
         frameHeight,
         remoteInputEnabled,

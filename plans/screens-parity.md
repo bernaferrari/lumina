@@ -23,7 +23,6 @@ Epic: `remote-m9q` (closed)
 | RDP mouse scroll + multi-monitor | Done |
 | Wake-on-LAN | Done |
 | Bonjour `_rfb._tcp` discovery | Done |
-| VNC curtain via SSH | Done |
 | VNC cursor overlay | Done |
 | VNC Extended Clipboard images | Done (SSH fallback retained) |
 | RDP printer/smartcard stubs | Done (graceful NOT_SUPPORTED) |
@@ -34,7 +33,6 @@ Epic: `remote-m9q` (closed)
 |---------|--------|
 | Relay (Screens Connect) | Done |
 | Multi-display | Done (native + RDP displaycontrol + VNC ExtendedDesktopSize) |
-| Curtain mode | Done (native + VNC SSH) |
 | Clipboard | Done (text + image all paths) |
 | File transfer | Done (native, VNC SFTP, RDP share, web) |
 | Audio | Done |

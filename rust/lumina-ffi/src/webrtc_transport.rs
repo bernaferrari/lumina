@@ -623,9 +623,9 @@ async fn run_webrtc_host_control_loop(
     transport: TransportLease,
 ) {
     use lumina_core::control::{
-        MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
-        MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
-        MSG_STREAM_CONFIG, MSG_SWITCH_SIDES,
+        MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
+        MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+        MSG_SWITCH_SIDES,
     };
     use lumina_core::file_transfer::{
         finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
@@ -727,11 +727,6 @@ async fn run_webrtc_host_control_loop(
                         config.max_fps,
                         &config.color_space,
                     );
-                }
-            }
-            MSG_CURTAIN => {
-                if let Ok(enabled) = message.parse_curtain() {
-                    crate::host::host_apply_curtain(enabled);
                 }
             }
             MSG_FILE_START => {

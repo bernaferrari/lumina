@@ -29,7 +29,6 @@ data class SessionUiState(
     val selectedDisplayIndex: Int = 0,
     val displayPickerVisible: Boolean = false,
     val toolbarVisible: Boolean = true,
-    val curtainMode: Boolean = false,
     val collaborationSupported: Boolean = false,
     val collaborationEnabled: Boolean = false,
     val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),

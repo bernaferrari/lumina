@@ -264,6 +264,64 @@ class FineControlLayoutTest {
         }
     }
 
+    @Test fun failedCommandExplainsItsReasonInsideToolsAndRefreshDoesNotRerunIt() {
+        val failure = "This device is not allowed to open apps. Allow Apps permission on the computer."
+        var error by mutableStateOf<String?>(null)
+        var status by mutableStateOf<String?>(null)
+        var refreshes = 0
+        val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val snapshot = fineControlFixture().copy(
+            menu = listOf(DesktopCompanionMenuItem("chatgpt", label = "ChatGPT", action = action)),
+        )
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                SessionControlDeck(
+                    true, snapshot, false, error, false,
+                    onRefresh = {
+                        refreshes++
+                        error = null
+                    }, onDismiss = {}, onDisconnect = {},
+                    onInvokeAction = {
+                        actions += it
+                        error = failure
+                        status = "Action failed"
+                    },
+                    actionStatus = status, fullScreen = true, sunshineVideoEnabled = true, videoSurface = {},
+                )
+            }
+        }
+        fun settle() = repeat(3) {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+        }
+        fun click(node: SemanticsNode) {
+            val center = node.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            settle()
+        }
+        try {
+            settle()
+            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            click(scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(scene.nodes().single { it.named("Run ChatGPT") })
+            assertEquals(listOf(action), actions)
+            val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            val reason = descendants(panel).single { it.text(failure) }
+            assertTrue(panel.boundsInRoot.contains(reason.boundsInRoot.center), "The actual action error must be visible inside Tools")
+            assertFalse(scene.nodes().any { it.text("Action failed") }, "The generic feedback must not sit behind the modal")
+            val beforeRefresh = refreshes
+            click(scene.nodes().single { it.text("Refresh controls") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            assertEquals(beforeRefresh + 1, refreshes)
+            assertEquals(listOf(action), actions, "Refreshing metadata must never rerun a command")
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun overflowEscapeClosesLocallyAndPointerSelectionBelongsToTheRow() {
         val input = mutableListOf<SunshineInputEvent>()
         val actions = mutableListOf<DesktopCompanionAction>()

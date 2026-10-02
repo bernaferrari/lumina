@@ -273,9 +273,6 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
-        unsupportedProtocolOperation("Curtain mode is not available over RDP")
-
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
         requireConnected("Remote directory listing")
         when {

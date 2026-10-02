@@ -120,8 +120,6 @@ interface ProtocolEngine {
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
 
-    suspend fun sendCurtain(enabled: Boolean): Result<Unit> = unsupportedProtocolOperation("Curtain mode is unavailable for this transport")
-
     suspend fun setReverseScroll(enabled: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Host scroll direction is unavailable for this transport")
 

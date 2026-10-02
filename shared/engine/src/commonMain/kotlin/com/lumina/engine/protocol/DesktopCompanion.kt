@@ -261,7 +261,11 @@ private fun CompanionWireResponse.requireSuccessfulResponse() {
         // "... permission is disabled" wire shape. Surface the viewer-facing
         // reason instead of the host's internal jargon, so a denied
         // companion action reads as a consent boundary, not a failure.
-        throw if (hostDisabledOnComputer(it)) {
+        throw if (it == "companion app-launch permission is disabled on this computer") {
+            DeniedProtocolOperation("Opening apps is disabled on this computer. Enable app launching in its sharing setup.")
+        } else if (it == "companion app-launch permission is not granted to this device") {
+            DeniedProtocolOperation("This device is not allowed to open apps. Extend its app access on the computer.")
+        } else if (hostDisabledOnComputer(it)) {
             DeniedProtocolOperation("This computer does not allow this. Enable it in the host's sharing setup.")
         } else if (notGrantedToThisDevice(it)) {
             DeniedProtocolOperation("This device was not granted this. Re-pair or extend its grants on the computer.")

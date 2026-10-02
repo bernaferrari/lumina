@@ -49,7 +49,7 @@ def atomic_write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def make_unit(release, state, bind, audio, credential=False):
+def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False):
     args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
             "--bind", bind, "--no-nearby", "--codec", "h264", "--fps", "60",
             "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
@@ -58,6 +58,8 @@ def make_unit(release, state, bind, audio, credential=False):
             "--on-disconnect", "none", "--host-name", "Lumina Native"]
     if audio:
         args += ["--audio"]
+    if allow_app_launch:
+        args += ["--allow-app-launch"]
     if credential:
         args += ["--device-password-file", state / "credential"]
     return f'''[Unit]
@@ -80,7 +82,7 @@ WantedBy=graphical-session.target
 '''
 
 
-def install(source, bind, audio=False, dry_run=False, credential_file=None):
+def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False):
     address, port = bind.rsplit(":", 1)
     ipaddress.ip_address(address.strip("[]"))
     if not 1 <= int(port) <= 65535:
@@ -113,10 +115,10 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None):
         raise InstallationError("Provide --credential-file for first installation, or enroll a viewer in the retained trust store")
     digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
     release = root / "releases" / digest
-    content = make_unit(release, state, bind, audio, use_credential).encode()
+    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch).encode()
     if dry_run:
         print(json.dumps({"service": SERVICE, "release": str(release), "state": str(state),
-                          "bind": bind, "audio": audio, "version": expected}))
+                          "bind": bind, "audio": audio, "app_launch": allow_app_launch, "version": expected}))
         return
     root.mkdir(parents=True, exist_ok=True)
     root.chmod(0o700)
@@ -209,17 +211,19 @@ def main():
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--bind", default="0.0.0.0:4434")
     parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--allow-app-launch", action="store_true",
+                        help="Allow trusted devices with an app_launch grant to open installed apps")
     parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
     try:
         if args.uninstall:
-            if args.source_dir or args.audio or args.credential_file:
+            if args.source_dir or args.audio or args.allow_app_launch or args.credential_file:
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
-            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file)
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch)
         else:
             parser.error("--source-dir is required for installation")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

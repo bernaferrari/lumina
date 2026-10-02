@@ -83,8 +83,6 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
         _state.update { it.copy(viewerConnected = bridge.hostIsViewerConnected()) }
     }
 
-    fun isCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()
-
     fun streamConfig(): HostStreamRuntimeConfig = bridge.hostStreamConfig()
 }
 

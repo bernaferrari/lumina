@@ -187,10 +187,11 @@ pixels as a transport failure.
   Only dimensions and timestamps cross the UniFFI frame callback. A shared
   Compose Canvas and Box render video and controls; tools use a common Dialog.
   Android/iOS keep their session-owned native presentation surfaces.
-- Privacy curtain: unsupported on the native host. The removed stub blanked
-  remote encoded frames without hiding the physical display and persisted
-  across disconnect. The host rejects the request; native clients do not offer
-  the action. VNC SSH privacy control remains a separate implemented operation.
+
+
+App launching is opt-in with `--allow-app-launch` when installing the CPU host.
+An existing device must separately hold the `app_launch` grant; this flag never
+rewrites retained device grants.
 
 The host process cannot open DRM devices under the launcher. The compositor
 still renders the desktop through its normal display stack; this restriction
@@ -201,7 +202,9 @@ never fail.
 
 The Compose desktop app displayed the live Omarchy motion fixture through the
 native pixel-copy path over Tailscale. A pointer click incremented the fixture
-counter. Both tool tabs appeared above moving video and accepted pointer
+counter. Tools → Apps → ChatGPT opened the actual installed Linux application
+after explicitly enabling host app launching and granting it to the existing
+connection; no administration, theme or system grants were enabled. Both tool tabs appeared above moving video and accepted pointer
 navigation; desktop controls occupy a small lower-right overlay rather than
 reserving a footer or focused-window carousel. Headless shared UI tests cover
 menu dispatch, local search, resize bounds and keyboard isolation. Live desktop

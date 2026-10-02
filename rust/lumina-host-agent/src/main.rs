@@ -784,7 +784,7 @@ struct Args {
     #[arg(long, default_value_t = false)]
     allow_system: bool,
 
-    /// Disable all remote keyboard, pointer, curtain, and scroll-control input.
+    /// Disable all remote keyboard, pointer, and scroll-control input.
     #[arg(long, default_value_t = false)]
     watch_only: bool,
 

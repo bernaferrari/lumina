@@ -29,7 +29,6 @@ enum class ProtocolAdapterOperation(val wireName: String) {
     AUDIO_RECEIVE("audio_receive"),
     MONITOR_LIST("monitor_list"),
     MONITOR_SELECT("monitor_select"),
-    CURTAIN("curtain"),
     POWER_ACTION("power_action"),
     STREAM_CONFIGURATION("stream_configuration"),
     PERMISSION_REQUEST("permission_request"),

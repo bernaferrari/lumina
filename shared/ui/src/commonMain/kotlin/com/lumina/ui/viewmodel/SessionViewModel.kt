@@ -1401,7 +1401,6 @@ class SessionViewModel(
                             },
                             partialRecording = protocolBridgeSession,
                             recordingEnabled = false,
-                            curtainMode = false,
                         )
                     }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -1766,7 +1765,6 @@ class SessionViewModel(
                 state.copy(
                     connectionStatus = ConnectionStatus.DISCONNECTED,
                     viewportPresetBarVisible = false,
-                    curtainMode = false,
                     clipboardSyncActive = false,
                     clipboardPreview = null,
                     audioEnabled = false,
@@ -1861,8 +1859,6 @@ class SessionViewModel(
     fun toggleToolbar() = intent {
         reduce { state.copy(toolbarVisible = !state.toolbarVisible) }
     }
-
-    fun toggleCurtainMode() = featureController.toggleCurtainMode()
 
     fun performPowerAction(action: PowerAction) = featureController.performPowerAction(action)
 

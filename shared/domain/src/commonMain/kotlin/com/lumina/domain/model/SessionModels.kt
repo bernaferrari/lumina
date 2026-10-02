@@ -102,8 +102,6 @@ data class NegotiatedSession(
     val rdpUsername: String? = null,
     val rdpPassword: String? = null,
     val rdpDomain: String? = null,
-    /** When true, VNC SSH curtain uses display sleep instead of screen lock. */
-    val curtainDisplaySleep: Boolean = false,
     /** Shared E2EE credential (relay device password / access code) proven
      * during the Lumina handshake; null => ECDHE-only session. */
     val e2eeCredential: String? = null,

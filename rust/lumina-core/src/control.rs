@@ -22,7 +22,7 @@ pub const MSG_AUDIO_FRAME: u8 = 10;
 pub const MSG_VIEWER_VIDEO: u8 = 11;
 pub const MSG_STREAM_CONFIG: u8 = 12;
 pub const MSG_INPUT: u8 = 13;
-pub const MSG_CURTAIN: u8 = 14;
+// Message kind 14 is retired; do not reuse it.
 pub const MSG_LIST_DIR: u8 = 15;
 pub const MSG_DIR_LIST: u8 = 16;
 pub const MSG_FILE_DOWNLOAD_REQUEST: u8 = 17;
@@ -362,11 +362,6 @@ pub struct AudioFramePayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CurtainPayload {
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScrollDirectionPayload {
     /// When true the host flips (negates) vertical scroll delta on injection.
     pub reversed: bool,
@@ -652,14 +647,6 @@ impl ControlMessage {
         }
     }
 
-    pub fn curtain(enabled: bool) -> Self {
-        let payload = serde_json::to_vec(&CurtainPayload { enabled }).unwrap_or_default();
-        Self {
-            kind: MSG_CURTAIN,
-            payload,
-        }
-    }
-
     pub fn set_scroll_dir(reversed: bool) -> Self {
         let payload = serde_json::to_vec(&ScrollDirectionPayload { reversed }).unwrap_or_default();
         Self {
@@ -834,11 +821,6 @@ impl ControlMessage {
         validate_json_shape(&self.payload)?;
         String::from_utf8(self.payload.clone())
             .map_err(|error| LuminaError::Transport(error.to_string()))
-    }
-
-    pub fn parse_curtain(&self) -> Result<bool> {
-        let payload: CurtainPayload = parse_json(&self.payload)?;
-        Ok(payload.enabled)
     }
 
     pub fn parse_scroll_dir(&self) -> Result<bool> {

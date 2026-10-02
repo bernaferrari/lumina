@@ -282,12 +282,6 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         bridge.companionRequestWithActionJson(actionJson, errorPtr)
     }
 
-    actual fun sendCurtain(enabled: Boolean) {
-        IosFfiInterop.runBool("sendCurtain") { errorPtr ->
-            bridge.sendCurtainWithEnabled(enabled, errorPtr)
-        }
-    }
-
     actual fun sendPowerAction(action: String) {
         IosFfiInterop.runBool("sendPowerAction") { errorPtr ->
             bridge.sendPowerActionWithAction(action, errorPtr)
@@ -401,8 +395,6 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun hostIsViewerConnected(): Boolean = bridge.hostIsViewerConnected()
-
-    actual fun hostCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()
 
     actual fun hostStreamConfig(): HostStreamRuntimeConfig {
         val config = bridge.hostStreamConfigDictionary() as Map<*, *>

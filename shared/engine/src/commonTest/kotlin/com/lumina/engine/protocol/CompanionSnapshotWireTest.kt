@@ -306,7 +306,11 @@ class CompanionSnapshotWireTest {
             )
             val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
             assertEquals(
-                "This computer does not allow this. Enable it in the host's sharing setup.",
+                if (error.startsWith("companion app-launch")) {
+                    "Opening apps is disabled on this computer. Enable app launching in its sharing setup."
+                } else {
+                    "This computer does not allow this. Enable it in the host's sharing setup."
+                },
                 denial.message,
             )
         }
@@ -322,7 +326,11 @@ class CompanionSnapshotWireTest {
             )
             val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
             assertEquals(
-                "This device was not granted this. Re-pair or extend its grants on the computer.",
+                if (error.startsWith("companion app-launch")) {
+                    "This device is not allowed to open apps. Extend its app access on the computer."
+                } else {
+                    "This device was not granted this. Re-pair or extend its grants on the computer."
+                },
                 denial.message,
             )
         }

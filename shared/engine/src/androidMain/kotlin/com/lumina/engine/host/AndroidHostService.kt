@@ -324,12 +324,7 @@ class AndroidHostService :
             }
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
-                val packets =
-                    if (hostManager.isCurtainEnabled()) {
-                        encoder?.encodeBlackFrame().orEmpty()
-                    } else {
-                        encoder?.encodeImage(image).orEmpty()
-                    }
+                val packets = encoder?.encodeImage(image).orEmpty()
                 packets.forEach { packet ->
                     hostManager.sendEncodedFrame(
                         width = packet.width.toInt(),

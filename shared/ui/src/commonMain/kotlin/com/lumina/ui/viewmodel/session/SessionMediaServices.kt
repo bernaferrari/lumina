@@ -100,8 +100,6 @@ class SessionMediaServices {
             exportedPath = stop?.exportedPath,
         )
 
-    suspend fun sendCurtain(engine: ProtocolEngine?, enabled: Boolean): Result<Unit>? = engine?.sendCurtain(enabled)
-
     suspend fun sendPowerAction(engine: ProtocolEngine?, action: PowerAction): Result<Unit>? = engine?.sendPowerAction(action)
 
     suspend fun sendCollabCursor(engine: ProtocolEngine?, x: Float, y: Float, active: Boolean) {

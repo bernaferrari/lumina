@@ -105,11 +105,6 @@ class AndroidHardwareVideoEncoder(
         )
     }
 
-    fun encodeBlackFrame(): List<LuminaEncodedPacket> {
-        fillBlackYuv420(yuvBuffer)
-        return encodeYuv(yuvBuffer)
-    }
-
     fun encodeRgba(rgba: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int): List<LuminaEncodedPacket> {
         if (codec == null) return emptyList()
         imageRgbaToYuv420(rgba, rowStride, pixelStride, yuvBuffer)
@@ -155,16 +150,6 @@ class AndroidHardwareVideoEncoder(
             mediaCodec.releaseOutputBuffer(outputIndex, false)
         }
         return packets
-    }
-
-    private fun fillBlackYuv420(out: ByteArray) {
-        val ySize = width * height
-        for (index in 0 until ySize) {
-            out[index] = 16.toByte()
-        }
-        for (index in ySize until out.size) {
-            out[index] = 128.toByte()
-        }
     }
 
     private fun imageRgbaToYuv420(rgba: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int, out: ByteArray) {

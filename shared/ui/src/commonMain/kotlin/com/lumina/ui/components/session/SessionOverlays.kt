@@ -47,18 +47,15 @@ import kotlin.math.roundToInt
  * Session overlay panels + dialogs, extracted from
  * [com.lumina.ui.screens.SessionScreen]: the top status cluster (header,
  * controls hint, mode chips, permission controls, dev metrics), the auth/cert
- * dialogs, and the watch-only / privacy mode chips.
+ * dialogs, and the watch-only mode chip.
  */
 
-/** "Watch only" / "Privacy on" status chips. */
+/** "Watch only" status chip. */
 @Composable
-internal fun SessionModeChips(watchOnlyMode: Boolean, curtainMode: Boolean, modifier: Modifier = Modifier) {
+internal fun SessionModeChips(watchOnlyMode: Boolean, modifier: Modifier = Modifier) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (watchOnlyMode) {
             LuminaPathChip(label = stringResource(Res.string.session_watch_only), highlighted = true)
-        }
-        if (curtainMode) {
-            LuminaPathChip(label = stringResource(Res.string.session_privacy_on), highlighted = true)
         }
     }
 }
@@ -257,12 +254,11 @@ internal fun SessionTopOverlay(
             onToggleFullscreen = if (windowHost.supportsFullscreen) windowHost::toggleFullscreen else null,
         )
 
-        if ((state.watchOnlyMode || state.curtainMode) &&
+        if (state.watchOnlyMode &&
             state.connectionStatus == ConnectionStatus.CONNECTED
         ) {
             SessionModeChips(
                 watchOnlyMode = state.watchOnlyMode,
-                curtainMode = state.curtainMode,
             )
         }
     }

@@ -42,7 +42,6 @@ internal object OmarchyHomeIcons {
     val Folder = svg("OmarchyFolder", "M3 6h6l2 2h10v11H3z")
     val Camera = svg("OmarchyCamera", "M4 8h4l2-3h4l2 3h4v11H4z M12 11a3 3 0 1 0 0 6 3 3 0 0 0 0-6")
     val Chat = svg("OmarchyChat", "M4 5h16v11H9l-5 4z")
-    val Curtain = svg("OmarchyCurtain", "M3 4h18 M5 4v16 M19 4v16 M5 4c3 5 4 9 4 16 M19 4c-3 5-4 9-4 16")
     val Pointer = svg("OmarchyPointer", "M5 3l14 7-6 2-2 6z")
     val Phone = svg("OmarchyPhone", "M7 2h10v20H7z M10 18h4")
     val Swap = svg("OmarchySwap", "M7 7h13 M16 3l4 4-4 4 M17 17H4 M8 13l-4 4 4 4")

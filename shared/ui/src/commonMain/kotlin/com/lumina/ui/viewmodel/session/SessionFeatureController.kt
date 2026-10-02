@@ -22,7 +22,7 @@ import org.orbitmvi.orbit.OrbitContainerHost
 import kotlin.random.Random
 
 /**
- * Feature toggles + side-effecting actions (curtain, collaboration, audio,
+ * Feature toggles + side-effecting actions (collaboration, audio,
  * recording, switch-sides, reverse scroll, watch-only, annotation, screenshot,
  * whiteboard), extracted from [com.lumina.ui.viewmodel.SessionViewModel].
  * The VM remains the single Orbit source of truth for [SessionUiState]; this
@@ -52,7 +52,6 @@ class SessionFeatureController(
 
     /** The feature-toggle slice of [SessionUiState]. */
     data class Slice(
-        val curtainMode: Boolean,
         val collaborationEnabled: Boolean,
         val audioEnabled: Boolean,
         val recordingEnabled: Boolean,
@@ -70,7 +69,6 @@ class SessionFeatureController(
             .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
-        curtainMode = curtainMode,
         collaborationEnabled = collaborationEnabled,
         audioEnabled = audioEnabled,
         recordingEnabled = recordingEnabled,
@@ -79,30 +77,6 @@ class SessionFeatureController(
         annotationMode = annotationMode,
         screenshotBusy = screenshotBusy,
     )
-
-    fun toggleCurtainMode() = host.intent {
-        val enabled = !state.curtainMode
-        interactionLogger.action("screen.session", "curtain.toggle", mapOf("enabled" to enabled.toString()))
-        sessionMedia
-            .sendCurtain(engineProvider(), enabled)
-            ?.onSuccess {
-                reduce { state.copy(curtainMode = enabled) }
-                val message =
-                    if (enabled) {
-                        "Privacy screen on — locals can't see your desktop"
-                    } else {
-                        "Privacy screen off"
-                    }
-                postSideEffect(SessionSideEffect.ShowToast(message))
-            }?.onFailure { error ->
-                postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn't toggle privacy screen"),
-                )
-            }
-            ?: run {
-                reduce { state.copy(curtainMode = enabled) }
-            }
-    }
 
     fun toggleCollaboration() = host.intent {
         if (!state.collaborationSupported) {

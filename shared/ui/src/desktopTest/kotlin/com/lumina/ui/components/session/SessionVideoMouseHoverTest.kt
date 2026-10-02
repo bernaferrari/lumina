@@ -1,0 +1,103 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.RemotePointerMode
+import com.lumina.ui.theme.LuminaTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class)
+class SessionVideoMouseHoverTest {
+    private fun withScene(
+        mode: RemotePointerMode = RemotePointerMode.TRACKPAD,
+        enabled: Boolean = true,
+        focused: Boolean = true,
+        toolsOpen: Boolean = false,
+        test: (ImageComposeScene, MutableList<Offset>) -> Unit,
+    ) {
+        val moves = mutableListOf<Offset>()
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            CompositionLocalProvider(
+                LocalWindowInfo provides object : WindowInfo {
+                    override val isWindowFocused = focused
+                },
+            ) {
+                LuminaTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier.fillMaxSize().sessionVideoCanvasGestures(
+                                frameWidth = 800,
+                                frameHeight = 400,
+                                remoteInputEnabled = enabled,
+                                collaborationPointerEnabled = false,
+                                pointerMode = mode,
+                                onAbsoluteMove = { x, y -> moves += Offset(x, y) },
+                            ),
+                        )
+                        if (toolsOpen) {
+                            FineControlToolPanel(400.dp, 400.dp, {}) {
+                                Box(Modifier.height(200.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            repeat(3) {
+                Snapshot.sendApplyNotifications()
+                scene.render()
+            }
+            test(scene, moves)
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun ImageComposeScene.move(point: Offset, type: PointerType = PointerType.Mouse) {
+        sendPointerEvent(PointerEventType.Move, point, type = type, buttons = PointerButtons())
+        render()
+    }
+
+    @Test fun mouseMovesWithoutPressingInBothTouchPreferences() {
+        RemotePointerMode.entries.forEach { mode ->
+            withScene(mode) { scene, moves ->
+                scene.move(Offset(100f, 150f))
+                scene.move(Offset(300f, 250f))
+                assertEquals(listOf(Offset(.25f, .25f), Offset(.75f, .75f)), moves)
+            }
+        }
+    }
+
+    @Test fun letterboxAndTouchHoverDoNotMoveRemotePointer() = withScene { scene, moves ->
+        scene.move(Offset(200f, 20f))
+        scene.move(Offset(100f, 150f), PointerType.Touch)
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test fun unavailableBackgroundAndModalControlsDoNotSteerTheHost() {
+        for ((enabled, focused, toolsOpen) in listOf(Triple(false, true, false), Triple(true, false, false), Triple(true, true, true))) {
+            withScene(enabled = enabled, focused = focused, toolsOpen = toolsOpen) { scene, moves ->
+                scene.move(Offset(100f, 150f))
+                scene.move(Offset(300f, 250f))
+                assertTrue(moves.isEmpty(), "Remote hover must stop for disabled input, a background window, or modal tools")
+            }
+        }
+    }
+}

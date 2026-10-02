@@ -23,7 +23,7 @@ fun isVncHostAddress(address: String?): Boolean {
 fun isVncSession(profile: ConnectionProfile, hostAddress: String?): Boolean =
     isVncTransport(profile) || isVncHostAddress(hostAddress) || isVncHostId(profile.hostId)
 
-/** True when the saved profile targets macOS screen sharing (ARD / SSH curtain / touch bar). */
+/** True when the saved profile targets macOS screen sharing (ARD / touch bar). */
 fun isMacOsVncTarget(profile: ConnectionProfile): Boolean = profile.vncAuthMode == com.lumina.domain.model.VncAuthMode.MACOS_LOGIN ||
     profile.vncAuthMode == com.lumina.domain.model.VncAuthMode.AUTO ||
     profile.sshTunnel != null

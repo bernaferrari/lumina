@@ -127,8 +127,6 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun hostIsViewerConnected(): Boolean = UniffiBridgeCore.hostIsViewerConnected()
 
-    actual fun hostCurtainEnabled(): Boolean = UniffiBridgeCore.hostCurtainEnabled()
-
     actual fun hostStreamConfig(): HostStreamRuntimeConfig = UniffiBridgeCore.hostStreamConfig()
 
     actual fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
@@ -153,10 +151,6 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun desktopCompanionRequest(actionJson: String): String =
         viewerSession?.desktopCompanionRequest(actionJson) ?: UniffiBridgeCore.companionRequest(actionJson)
-
-    actual fun sendCurtain(enabled: Boolean) {
-        viewerSession?.sendCurtain(enabled) ?: UniffiBridgeCore.sendCurtain(enabled)
-    }
 
     actual fun sendPowerAction(action: String) {
         viewerSession?.sendPowerAction(action) ?: UniffiBridgeCore.sendPowerAction(action)
