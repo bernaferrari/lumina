@@ -95,6 +95,8 @@ October 2, 2026, Omarchy → Mac, isolated authenticated native session:
 | Native video pause/resume, three-second phases | No audio after pause grace; 149 stereo records after resuming |
 | Direct native media acknowledgment over Tailscale | Pause 3.86 ms; resume 4.34 ms; actual speaker-monitor process stopped during pause |
 | Current installed native host keyboard | F24 press/release independently observed on its own kernel virtual input device |
+| Production Kotlin → UniFFI → native host, 40-second acceptance | 720p frame received; stereo audio enabled, paused and resumed; keyboard press/release independently confirmed before and after the original 30-second control expiry |
+| Two actual Kotlin clients, one control owner | Competing viewer can read snapshots; input is denied with recovery guidance; disconnect transfers control without reconnecting the second viewer |
 
 The initial pointer workload sent changes every 33 ms; identical captures are
 intentionally skipped on a static desktop. These are capture and decoded
@@ -131,6 +133,27 @@ decoding, format, timestamps and cadence without recording audio; its
 `--exercise-pause` option checks audio suppression and recovery with video
 intent. The synthetic speaker fixture generates a quiet tone without recording.
 
+The opt-in `NativeHostAcceptanceTest` uses the production Kotlin engine and
+native session handles. Configure an isolated host with input permission and
+speaker audio, and a private external directory containing its verified
+`cert.der` and `credential`. It sends Escape, moves the pointer, and sends
+harmless F24 press/release; run it against the test desktop only:
+
+```bash
+LUMINA_NATIVE_PROFILE=debug \
+LUMINA_ACCEPTANCE_HOST=host:4434 \
+LUMINA_ACCEPTANCE_IDENTITY_DIR=/private/native-test-identity \
+./gradlew :shared:engine:desktopTest --tests '*NativeHostAcceptanceTest'
+```
+
+Without these explicit environment variables the live tests are skipped.
+The Kotlin test verifies media delivery and control responses; the keyboard
+claim above additionally uses an independent observer of the test host's
+virtual Linux input device. Neither test proves actual Compose presentation
+or physical client audio playback. A static desktop intentionally emits few
+video frames; subscribe before connection instead of treating unchanged
+pixels as a transport failure.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,
@@ -141,6 +164,15 @@ intent. The synthetic speaker fixture generates a quiet tone without recording.
   existing `VideoEncoderBackend` interface.
 - Transport: existing authenticated QUIC sessions and encrypted media packets.
 - Input: existing control leases plus corrected Linux evdev key mapping.
+  The shared app now acquires control lazily before raw input, input-scoped
+  companion actions, or protected configuration changes. Its connection owns
+  renewal independently of input traffic, including held keys. An applied
+  acknowledgment is required; competing viewers retain read access. Concurrent
+  requests share acquisition and failed acquisition has bounded retry backoff.
+  The connection closes this owner before retiring its native handle, and the
+  host releases ownership when that authenticated connection ends. The app's
+  agreed profile is sent only after acquiring control; startup no longer sends
+  an unleased configuration that the host silently rejects.
 - Audio: explicit Linux speaker monitor, bounded cancellable reads, stereo
   Opus, and session-owned relays that end on disconnect. Microphone fallback
   is disabled.

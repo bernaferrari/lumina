@@ -225,10 +225,12 @@ internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionS
 }
 
 /** Media intent is verified locally on the host; it carries no desktop snapshot. */
-internal fun CompanionWireResponse.requireAppliedVideoIntent() {
+internal fun CompanionWireResponse.requireAppliedVideoIntent() = requireAppliedSessionChange("video change")
+
+internal fun CompanionWireResponse.requireAppliedSessionChange(change: String) {
     requireSuccessfulResponse()
     if (outcome != DesktopCompanionActionOutcome.APPLIED) {
-        throw FailedProtocolOperation("The computer did not confirm the video change")
+        throw FailedProtocolOperation("The computer did not confirm the $change")
     }
 }
 
@@ -262,7 +264,9 @@ private fun CompanionWireResponse.requireSuccessfulResponse() {
         throw if (hostDisabledOnComputer(it)) {
             DeniedProtocolOperation("This computer does not allow this. Enable it in the host's sharing setup.")
         } else if (notGrantedToThisDevice(it)) {
-            DeniedProtocolOperation("This phone was not granted this. Re-pair or extend its grants on the computer.")
+            DeniedProtocolOperation("This device was not granted this. Re-pair or extend its grants on the computer.")
+        } else if (it == "companion control lease is held by another viewer") {
+            DeniedProtocolOperation("Another viewer is controlling this computer. Wait for them to disconnect, then try again.")
         } else {
             FailedProtocolOperation(it)
         }

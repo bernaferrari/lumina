@@ -322,7 +322,7 @@ class CompanionSnapshotWireTest {
             )
             val denial = assertFailsWith<DeniedProtocolOperation> { response.requireSupportedSnapshot() }
             assertEquals(
-                "This phone was not granted this. Re-pair or extend its grants on the computer.",
+                "This device was not granted this. Re-pair or extend its grants on the computer.",
                 denial.message,
             )
         }
@@ -333,5 +333,19 @@ class CompanionSnapshotWireTest {
         )
         val failure = assertFailsWith<FailedProtocolOperation> { other.requireSupportedSnapshot() }
         assertEquals("companion worker failed", failure.message)
+    }
+
+    @Test fun leaseOwnershipRequiresAppliedAcknowledgmentAndExplainsBusyControl() {
+        val applied = Json.decodeFromString<CompanionWireResponse>("""{"request_id":"control","outcome":"applied"}""")
+        applied.requireAppliedSessionChange("control request")
+        for (outcome in listOf("accepted", "running")) {
+            val pending = Json.decodeFromString<CompanionWireResponse>("""{"request_id":"control","outcome":"$outcome"}""")
+            assertFailsWith<FailedProtocolOperation> { pending.requireAppliedSessionChange("control request") }
+        }
+        val busy = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"control","outcome":"rejected","error":"companion control lease is held by another viewer"}""",
+        )
+        val denied = assertFailsWith<DeniedProtocolOperation> { busy.requireAppliedSessionChange("control request") }
+        assertEquals("Another viewer is controlling this computer. Wait for them to disconnect, then try again.", denied.message)
     }
 }

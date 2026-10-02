@@ -42,6 +42,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
+    private var controlLease: NativeControlLease? = null
 
     /**
      * True between a successful [bridge.connect] and the matching teardown in [disconnect].
@@ -83,8 +84,35 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
-        val generation = connectionGeneration.begin()
         isConnected = false
+        val generation = connectionGeneration.begin()
+        controlLease?.close()
+        controlLease = NativeControlLease(
+            isCurrent = { isConnected && connectionGeneration.isCurrent(generation) },
+            request = { action ->
+                val response = companionJson.decodeFromString<CompanionWireResponse>(
+                    withContext(Dispatchers.IO) {
+                        if (!connectionGeneration.isCurrent(generation)) {
+                            throw UnavailableProtocolOperation("The session connection is unavailable.")
+                        }
+                        bridge.desktopCompanionRequest(companionJson.encodeToString(action))
+                    },
+                )
+                response.requireAppliedSessionChange("control request")
+            },
+            onFirstControl = {
+                if (!companionMode) {
+                    val caps = session.agreed
+                    bridge.sendStreamConfig(
+                        caps.maxResolution.width,
+                        caps.maxResolution.height,
+                        caps.targetBitrateKbps,
+                        caps.maxFps,
+                        caps.colorSpace.name,
+                    )
+                }
+            },
+        )
         latestDesktopSnapshot = null
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
@@ -227,6 +255,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // Retire the token before touching the native bridge. Native callbacks
         // may race with teardown, and must not publish into the next session.
         connectionGeneration.retire()
+        controlLease?.close()
+        controlLease = null
         // Observable state is cleared FIRST so racing callbacks observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
@@ -264,8 +294,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        requireConnected("Input")
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = controlOperation("Input") {
         bridge.sendInput(bridge.serializeInput(event))
     }
 
@@ -316,6 +345,11 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
         }
         requireConnected("Desktop companion")
+        if (action.kind.permission == DesktopCompanionPermission.INPUT ||
+            action.kind.permission == DesktopCompanionPermission.INPUT_AND_CLIPBOARD
+        ) {
+            requireControl()
+        }
         // The notification-content opt-in rides every request, and only
         // when subscribed: the field stays absent otherwise so legacy hosts
         // and unsubscribed sessions see the exact old wire shape.
@@ -334,18 +368,15 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         if (error is CancellationException) throw error
     }
 
-    override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
-        requireConnected("Text input")
+    override suspend fun sendTextInput(text: String): Result<Unit> = controlOperation("Text input") {
         bridge.sendTextInput(text)
     }
 
-    override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
-        requireConnected("Paste input")
+    override suspend fun sendPasteText(text: String): Result<Unit> = controlOperation("Paste input") {
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
-        requireConnected("Curtain")
+    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = controlOperation("Curtain") {
         bridge.sendCurtain(enabled)
     }
 
@@ -355,8 +386,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        runCatching {
-            requireConnected("Stream configuration")
+        controlOperation("Stream configuration") {
             bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
         }
 
@@ -403,8 +433,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
-        requireConnected("Display selection")
+    override suspend fun selectDisplay(index: Int): Result<Unit> = controlOperation("Display selection") {
         bridge.selectDisplay(index)
         _displays.value = bridge.getDisplays()
     }
@@ -423,6 +452,22 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         requireConnected("Audio")
         bridge.sendAudio(frame.samples)
     }
+
+    private suspend fun requireControl() {
+        // MoQT currently uses its separate legacy control path.
+        if (transport == TransportType.QUIC) {
+            val owner = controlLease ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
+            owner.ensure()
+            requireConnected("Control")
+            if (controlLease !== owner) throw UnavailableProtocolOperation("The session connection is unavailable.")
+        }
+    }
+
+    private suspend fun controlOperation(operation: String, send: () -> Unit): Result<Unit> = runCatching {
+        requireConnected(operation)
+        requireControl()
+        send()
+    }.onFailure { error -> if (error is CancellationException) throw error }
 }
 
 /**

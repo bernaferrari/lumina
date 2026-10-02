@@ -915,20 +915,9 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                 .map_err(|_| LuminaFfiError::ConnectionFailed)?,
         )
     };
-    let stream_config = StreamConfigPayload {
-        max_width: negotiated_caps.max_width,
-        max_height: negotiated_caps.max_height,
-        bitrate_kbps: negotiated_caps.bitrate_kbps,
-        max_fps: negotiated_caps.max_fps,
-        color_space: negotiated_caps.color_space,
-    };
-    runtime
-        .block_on(connection_step(deadline, &mut cancelled, async {
-            control_stream
-                .send_message(&ControlMessage::stream_config(&stream_config))
-                .await
-        }))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // Stream configuration is a shared host mutation. The app sends its agreed
+    // profile only after explicitly acquiring this session's control lease;
+    // a viewer must not silently change the host during read-only connection.
 
     let display_message = runtime.block_on(connection_step(deadline, &mut cancelled, async {
         tokio::time::timeout(
