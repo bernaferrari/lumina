@@ -3121,6 +3121,10 @@ public func FfiConverterTypeSunshineAudioFrame_lower(_ value: SunshineAudioFrame
 public struct SunshineMediaQueueStats: Equatable, Hashable {
     public var audioDepth: UInt32
     public var audioDroppedPackets: UInt64
+    public var audioOpusPackets: UInt64
+    public var audioFecPackets: UInt64
+    public var audioRecoveredPackets: UInt64
+    public var audioMalformedPackets: UInt64
     public var audioExpiredPackets: UInt64
     public var audioReorderedPackets: UInt64
     public var audioStartupHolds: UInt64
@@ -3137,9 +3141,13 @@ public struct SunshineMediaQueueStats: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(audioDepth: UInt32, audioDroppedPackets: UInt64, audioExpiredPackets: UInt64, audioReorderedPackets: UInt64, audioStartupHolds: UInt64, videoDepth: UInt32, videoDroppedFrames: UInt64, videoExpiredFrames: UInt64, videoStaleFrames: UInt64, videoKeyframeRequests: UInt64, videoDatagramsReceived: UInt64, videoAuthenticationFailures: UInt64, videoReassemblyLossEvents: UInt64, videoAssembledFrames: UInt64, videoDeliveredFrames: UInt64) {
+    public init(audioDepth: UInt32, audioDroppedPackets: UInt64, audioOpusPackets: UInt64, audioFecPackets: UInt64, audioRecoveredPackets: UInt64, audioMalformedPackets: UInt64, audioExpiredPackets: UInt64, audioReorderedPackets: UInt64, audioStartupHolds: UInt64, videoDepth: UInt32, videoDroppedFrames: UInt64, videoExpiredFrames: UInt64, videoStaleFrames: UInt64, videoKeyframeRequests: UInt64, videoDatagramsReceived: UInt64, videoAuthenticationFailures: UInt64, videoReassemblyLossEvents: UInt64, videoAssembledFrames: UInt64, videoDeliveredFrames: UInt64) {
         self.audioDepth = audioDepth
         self.audioDroppedPackets = audioDroppedPackets
+        self.audioOpusPackets = audioOpusPackets
+        self.audioFecPackets = audioFecPackets
+        self.audioRecoveredPackets = audioRecoveredPackets
+        self.audioMalformedPackets = audioMalformedPackets
         self.audioExpiredPackets = audioExpiredPackets
         self.audioReorderedPackets = audioReorderedPackets
         self.audioStartupHolds = audioStartupHolds
@@ -3173,6 +3181,10 @@ public struct FfiConverterTypeSunshineMediaQueueStats: FfiConverterRustBuffer {
             try SunshineMediaQueueStats(
                 audioDepth: FfiConverterUInt32.read(from: &buf),
                 audioDroppedPackets: FfiConverterUInt64.read(from: &buf),
+                audioOpusPackets: FfiConverterUInt64.read(from: &buf),
+                audioFecPackets: FfiConverterUInt64.read(from: &buf),
+                audioRecoveredPackets: FfiConverterUInt64.read(from: &buf),
+                audioMalformedPackets: FfiConverterUInt64.read(from: &buf),
                 audioExpiredPackets: FfiConverterUInt64.read(from: &buf),
                 audioReorderedPackets: FfiConverterUInt64.read(from: &buf),
                 audioStartupHolds: FfiConverterUInt64.read(from: &buf),
@@ -3192,6 +3204,10 @@ public struct FfiConverterTypeSunshineMediaQueueStats: FfiConverterRustBuffer {
     public static func write(_ value: SunshineMediaQueueStats, into buf: inout [UInt8]) {
         FfiConverterUInt32.write(value.audioDepth, into: &buf)
         FfiConverterUInt64.write(value.audioDroppedPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioOpusPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioFecPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioRecoveredPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioMalformedPackets, into: &buf)
         FfiConverterUInt64.write(value.audioExpiredPackets, into: &buf)
         FfiConverterUInt64.write(value.audioReorderedPackets, into: &buf)
         FfiConverterUInt64.write(value.audioStartupHolds, into: &buf)
