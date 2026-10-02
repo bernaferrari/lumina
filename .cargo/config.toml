@@ -8,8 +8,15 @@ strip = "none"
 # Local config takes precedence over user-wide profile settings. Keep this
 # workspace's dev/test builds free of DWARF and macOS debug bundles.
 [profile.dev]
+opt-level = 1
 debug = false
 split-debuginfo = "off"
+
+# A user-wide unoptimized profile makes per-byte FFI transfers too slow for
+# live video. Keep dev media paths usable without restoring debug symbols.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
 
 [profile.test]
 debug = false

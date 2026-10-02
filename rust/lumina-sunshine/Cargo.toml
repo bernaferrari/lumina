@@ -10,6 +10,8 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 ring = { workspace = true }
 x509-parser = "0.18"
+# IronRDP's picky dependency pins this exact preview. Its latest stable
+# crypto stack must be released together before AES-GCM can advance.
 aes-gcm = "=0.11.0-rc.4"
 aes = "0.9"
 cbc = "0.2"

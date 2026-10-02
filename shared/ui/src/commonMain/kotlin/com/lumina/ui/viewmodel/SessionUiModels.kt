@@ -140,6 +140,11 @@ data class SessionUiState(
     val sunshineSelectedCodec: VideoCodec? = null,
     /** Video is enabled for each newly opened session; the Deck can opt out explicitly. */
     val sunshineVideoEnabled: Boolean = true,
+    /** Native QUIC uses the same deck without Sunshine pairing or stream state. */
+    val nativeVideoSession: Boolean = false,
+    val nativeVideoEnabled: Boolean = true,
+    val nativeVideoChanging: Boolean = false,
+    val nativeVideoError: String? = null,
 )
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)

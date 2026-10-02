@@ -89,7 +89,7 @@ class CompanionActionFeedbackTest {
             ).message,
         )
         assertEquals(
-            "Focused Terminal",
+            "Switched to Terminal",
             companionActionFeedback(
                 DesktopCompanionAction("focus_window", "0xabc"),
                 snapshot(focused = false),

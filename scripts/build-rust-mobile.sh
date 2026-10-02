@@ -31,7 +31,9 @@ ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-d
 IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
-VPX_VERSION="${VPX_VERSION:-1.14.1}"
+VPX_VERSION="${VPX_VERSION:-1.16.0}"
+OPUS_VERSION="${OPUS_VERSION:-1.6.1}"
+export VPX_VERSION OPUS_VERSION
 JNI_OUT="../shared/engine/src/androidMain/jniLibs"
 IOS_DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-$(sed -n 's/^lumina\.ios\.deploymentTarget=//p' "$ROOT/gradle.properties" | head -1)}"
 if [[ ! "$IOS_DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+$ ]]; then
@@ -39,22 +41,8 @@ if [[ ! "$IOS_DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+$ ]]; then
   exit 2
 fi
 
-if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
-  if [[ -n "${NDK_HOME:-}" ]]; then
-    ANDROID_NDK_HOME="$NDK_HOME"
-  else
-    android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-    if [[ -d "$android_home/ndk" ]]; then
-      ANDROID_NDK_HOME="$(
-        find -L "$android_home/ndk" -mindepth 2 -maxdepth 2 -name source.properties -print 2>/dev/null |
-          sed 's#/source.properties$##' |
-          sort -V |
-          tail -1
-      )"
-      ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\r'/}"
-      ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\n'/}"
-    fi
-  fi
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  . "$ROOT/scripts/android-ndk-env.sh"
 fi
 
 export CMAKE_ARGS="${CMAKE_ARGS:--DCMAKE_POLICY_VERSION_MINIMUM=3.5}"
@@ -84,12 +72,12 @@ for abi in arm64-v8a x86_64; do
   # configuration cannot silently produce an Android library with unresolved
   # Opus symbols.
   find "target/$rust_triple/$TARGET/build" -maxdepth 1 \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) -exec rm -rf {} + 2>/dev/null || true
-  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$abi"
+  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$OPUS_VERSION/$abi"
   export OPUS_STATIC=1
   export OPUS_NO_PKG=1
   export VPX_VERSION
-  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$abi/lib"
-  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$abi/include"
+  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$abi/lib"
+  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$abi/include"
   export VPX_STATIC=1
   export PKG_CONFIG_ALLOW_CROSS=1
   cargo ndk -t "$abi" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
@@ -135,10 +123,10 @@ for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
   find "target/$arch/${TARGET}/build" -maxdepth 1 \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) -exec rm -rf {} + 2>/dev/null || true
   export VPX_VERSION
   export VPX_STATIC=1
-  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$arch/lib"
-  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$arch/include"
+  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$arch/lib"
+  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$arch/include"
   export PKG_CONFIG_ALLOW_CROSS=1
-  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$arch"
+  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$OPUS_VERSION/$arch"
   export OPUS_STATIC=1
   export OPUS_NO_PKG=1
   if [[ "$arch" == *sim* ]]; then

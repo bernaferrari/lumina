@@ -435,8 +435,35 @@ fn record_pipeline_sample(
         transport_us,
         decode_us,
         present_us,
-        capture_to_present_us: now_us.saturating_sub(capture_timestamp_us),
+        capture_to_present_us: now_us
+            .saturating_add(decode_us)
+            .saturating_add(present_us)
+            .saturating_sub(capture_timestamp_us),
     });
+    // Opt-in acceptance diagnostics report timings only, never frame pixels
+    // or input. Keep the normal frame path free of repeated environment reads.
+    static DIAGNOSTICS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("LUMINA_VIDEO_DIAGNOSTICS").is_ok_and(|value| value == "1")
+    });
+    static LAST_REPORT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if *DIAGNOSTICS {
+        let last = LAST_REPORT_US.load(std::sync::atomic::Ordering::Relaxed);
+        if now_us.saturating_sub(last) >= 2_000_000
+            && LAST_REPORT_US
+                .compare_exchange(
+                    last,
+                    now_us,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+        {
+            eprintln!(
+                "video_pipeline {}",
+                lumina_core::pipeline_latency::snapshot_json("viewer-acceptance")
+            );
+        }
+    }
 }
 
 #[cfg(feature = "software-decode")]

@@ -25,8 +25,16 @@ int main(void) {
         assert(view != NULL);
         TestAwtSurface *surface = [[TestAwtSurface alloc] init];
         assert(lumina_present_impl_attach_to_awt_surface(view, (__bridge void *)surface, 320, 180) == 1);
-        assert([surface.layer isKindOfClass:[AVSampleBufferDisplayLayer class]]);
+        assert(surface.layer.sublayers.count == 1);
+        CALayer *videoLayer = surface.layer.sublayers.firstObject;
+        assert([videoLayer isKindOfClass:[AVSampleBufferDisplayLayer class]]);
         assert(surface.layer.frame.size.width == 320 && surface.layer.frame.size.height == 180);
+        // JAWT resizes the hosted layer after installation. Video must track
+        // its real bounds, including a changed aspect ratio.
+        surface.layer.frame = CGRectMake(0, 0, 480, 200);
+        [surface.layer setNeedsLayout];
+        [surface.layer layoutIfNeeded];
+        assert(CGRectEqualToRect(videoLayer.frame, surface.layer.bounds));
         assert(lumina_present_impl_attach_to_awt_surface(view, NULL, 320, 180) == 0);
         assert(lumina_present_impl_attach_to_awt_surface(view, (__bridge void *)surface, 0, 180) == 0);
         CVPixelBufferRef buffer = NULL;

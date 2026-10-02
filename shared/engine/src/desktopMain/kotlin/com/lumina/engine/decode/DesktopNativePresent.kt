@@ -20,6 +20,8 @@ object DesktopNativePresent {
                 NativeLibrary.getInstance("lumina_ffi").getFunction("lumina_present_create")
                 NativeLibrary.getInstance("lumina_ffi").getFunction("lumina_present_attach_to_awt_surface")
                 lib
+            }.onFailure { failure ->
+                System.err.println("Native video presentation unavailable: ${failure.javaClass.simpleName}")
             }.getOrNull()
         } else {
             null

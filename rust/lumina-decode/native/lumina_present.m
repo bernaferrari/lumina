@@ -32,6 +32,21 @@
 }
 @end
 
+// JAWT may change its hosted layer's bounds after installation. Keep the
+// video fitted to those actual bounds rather than a stale Canvas size.
+@interface LuminaAwtRootLayer : CALayer
+@end
+
+@implementation LuminaAwtRootLayer
+- (void)layoutSublayers {
+    [super layoutSublayers];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CALayer *child in self.sublayers) { child.frame = self.bounds; }
+    [CATransaction commit];
+}
+@end
+
 // The packaged JVM runs AppKit's event loop inside a nested CFRunLoop. GCD
 // dispatch_sync to the main queue does not drain there and deadlocks the AWT
 // event thread. NSObject's main-thread selector uses the active run loop.
@@ -56,6 +71,7 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
     BOOL _invalidated;
 }
 @property (nonatomic, strong) AVSampleBufferDisplayLayer *displayLayer;
+@property (nonatomic, strong) LuminaAwtRootLayer *awtRootLayer;
 @property (nonatomic) BOOL awtAttached;
 - (void)enqueuePixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
 - (BOOL)offerPixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
@@ -269,7 +285,11 @@ int lumina_present_impl_attach_to_awt_surface(void *view_ptr, void *surface_ptr,
         view.displayLayer.frame = view.bounds;
         // JAWT hosts a layer, not an unattached NSView's backing layer.
         // The latter can be hidden by AppKit because its view has no window.
-        surface.layer = view.displayLayer;
+        if (view.awtRootLayer == nil) { view.awtRootLayer = [[LuminaAwtRootLayer alloc] init]; }
+        view.awtRootLayer.frame = view.bounds;
+        [view.awtRootLayer addSublayer:view.displayLayer];
+        [view.awtRootLayer setNeedsLayout];
+        surface.layer = view.awtRootLayer;
         view.awtAttached = YES;
     }, NO);
     return 1;

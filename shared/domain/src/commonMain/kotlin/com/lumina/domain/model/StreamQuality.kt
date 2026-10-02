@@ -166,7 +166,8 @@ object StreamQualityProfiles {
         maxFps = 120,
         maxResolution = Resolution.UHD_5K,
         targetBitrateKbps = 45_000,
-        colorSpace = ColorSpace.DISPLAY_P3,
+        // Host discovery does not establish wide-color capture or encoder metadata.
+        colorSpace = ColorSpace.SRGB,
         collaboration = true,
         bidirectionalAudio = true,
         fileTransfer = true,

@@ -370,7 +370,7 @@ fn with_rdp_mut<T>(
 
 fn next_rdp_generation() -> u64 {
     RDP_NEXT_GENERATION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
             Some(generation.wrapping_add(1).max(1))
         })
         .expect("generation update always returns a value")

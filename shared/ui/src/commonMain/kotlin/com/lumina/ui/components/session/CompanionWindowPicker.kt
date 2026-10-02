@@ -47,7 +47,6 @@ internal fun CompanionWindowPicker(
     },
     selection: SessionSelectionCoordinator = rememberSessionSelection(),
 ) {
-    val fineWaiting = stringResource(Res.string.fine_waiting)
     val fineWindowGone = stringResource(Res.string.fine_window_gone)
     val fineControlsUnavailable = stringResource(Res.string.fine_controls_unavailable)
     val fineUnconfirmed = stringResource(Res.string.fine_unconfirmed)
@@ -87,7 +86,6 @@ internal fun CompanionWindowPicker(
     LaunchedEffect(snapshot, enabled) { selection.observe(snapshot, enabled) }
     LaunchedEffect(selection.accepted) { if (selection.consumeAcceptance() != null) latestFocused() }
     val feedback = when {
-        selection.requested != null -> fineWaiting
         selection.failure != null -> when (selection.failure) {
             SessionSelectionFailure.WindowGone -> fineWindowGone
             SessionSelectionFailure.Unavailable -> fineControlsUnavailable
@@ -150,8 +148,19 @@ internal fun CompanionWindowPicker(
                 }
             },
         )
-        feedback?.let {
-            Text(it, Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        // Reserve one quiet status line. Host acknowledgements must not move
+        // the search field or the windows underneath a pointer.
+        Box(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 12.dp)) {
+            feedback?.let {
+                Text(
+                    it,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
             if (groups.isEmpty()) {

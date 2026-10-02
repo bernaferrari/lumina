@@ -305,10 +305,7 @@ mod control_framing_tests {
             parsed.max_fps,
             &parsed.color_space,
         );
-        // Floors clamp the hostile-low values; the color space sticks.
-        assert_eq!(
-            runtime.snapshot(),
-            (320, 240, 1000, 1, ColorMatrix::DisplayP3)
-        );
+        // Floors clamp hostile-low values; unsupported wide color retains SDR.
+        assert_eq!(runtime.snapshot(), (320, 240, 1000, 1, ColorMatrix::Bt709));
     }
 }

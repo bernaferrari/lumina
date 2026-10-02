@@ -20,7 +20,7 @@ fn main() {
     let height = 180u32;
     let stride = width * 4;
     let mut rgba = vec![0u8; (stride * height) as usize];
-    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         pixel[0] = (i % 256) as u8;
         pixel[1] = 80;
         pixel[2] = 160;

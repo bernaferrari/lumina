@@ -87,7 +87,7 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
             }
         } else if payload.len() >= 2 && payload.len() % 2 == 0 {
             let mut pcm = Vec::with_capacity(payload.len() / 2);
-            for chunk in payload.chunks_exact(2) {
+            for chunk in payload.as_chunks::<2>().0 {
                 pcm.push(i16::from_le_bytes([chunk[0], chunk[1]]));
             }
             let _ = pcm_tx.try_send(pcm);

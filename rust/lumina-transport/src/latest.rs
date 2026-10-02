@@ -117,6 +117,79 @@ pub fn coalesce_latest_broadcast<T: Clone>(
 /// Small FIFO window for encoded access units; larger queues add avoidable delay.
 pub const ENCODED_QUEUE_CAPACITY: usize = 4;
 
+/// A decoder FIFO that never backpressures the network reader. On overflow,
+/// discard the queued reference chain and resume at a new keyframe. Dropping
+/// only the oldest interframe would corrupt every dependent frame after it.
+pub struct EncodedQueue<T> {
+    state: Mutex<EncodedQueueState<T>>,
+    notify: Condvar,
+}
+
+struct EncodedQueueState<T> {
+    frames: std::collections::VecDeque<T>,
+    needs_keyframe: bool,
+    closed: bool,
+}
+
+impl<T> Default for EncodedQueue<T> {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(EncodedQueueState {
+                frames: std::collections::VecDeque::with_capacity(ENCODED_QUEUE_CAPACITY),
+                needs_keyframe: true,
+                closed: false,
+            }),
+            notify: Condvar::new(),
+        }
+    }
+}
+
+impl<T> EncodedQueue<T> {
+    pub fn push(&self, frame: T, keyframe: bool) -> bool {
+        let mut state = self.state.lock();
+        if state.closed {
+            return false;
+        }
+        if state.frames.len() == ENCODED_QUEUE_CAPACITY {
+            state.frames.clear();
+            state.needs_keyframe = true;
+        }
+        if !accept_encoded_frame(&mut state.needs_keyframe, keyframe) {
+            return false;
+        }
+        state.frames.push_back(frame);
+        drop(state);
+        self.notify.notify_one();
+        true
+    }
+
+    /// Authentication or framing failed: references after that gap are unusable.
+    pub fn invalidate(&self) {
+        let mut state = self.state.lock();
+        state.frames.clear();
+        state.needs_keyframe = true;
+    }
+
+    pub fn close(&self) {
+        self.state.lock().closed = true;
+        self.notify.notify_all();
+    }
+
+    /// Return a frame and the remaining bounded queue depth for telemetry.
+    pub fn wait_take(&self) -> Option<(T, usize)> {
+        let mut state = self.state.lock();
+        loop {
+            if let Some(frame) = state.frames.pop_front() {
+                return Some((frame, state.frames.len()));
+            }
+            if state.closed {
+                return None;
+            }
+            self.notify.wait(&mut state);
+        }
+    }
+}
+
 /// Decide whether an encoded access unit may enter a decoder chain.
 ///
 /// Once a receiver has lagged or rejected a packet, dependent interframes are
@@ -132,9 +205,54 @@ pub fn accept_encoded_frame(needs_keyframe: &mut bool, keyframe: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_encoded_frame, LatestSlot};
+    use super::{accept_encoded_frame, EncodedQueue, LatestSlot, ENCODED_QUEUE_CAPACITY};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn decoder_overflow_discards_the_entire_chain_until_a_fresh_keyframe() {
+        let queue = EncodedQueue::default();
+        assert!(!queue.push(0, false));
+        assert!(queue.push(1, true));
+        for i in 2..=ENCODED_QUEUE_CAPACITY {
+            assert!(queue.push(i, false));
+        }
+        assert!(!queue.push(5, false));
+        assert!(!queue.push(6, false));
+        assert!(queue.push(7, true));
+        assert!(queue.push(8, false));
+        queue.close();
+        assert_eq!(queue.wait_take(), Some((7, 1)));
+        assert_eq!(queue.wait_take(), Some((8, 0)));
+        assert_eq!(queue.wait_take(), None);
+        assert!(!queue.push(9, true));
+    }
+
+    #[test]
+    fn keyframe_at_overflow_resumes_immediately_and_authentication_gap_resets() {
+        let queue = EncodedQueue::default();
+        for i in 0..ENCODED_QUEUE_CAPACITY {
+            assert!(queue.push(i, i == 0));
+        }
+        assert!(queue.push(10, true));
+        assert_eq!(queue.wait_take(), Some((10, 0)));
+        assert!(queue.push(11, false));
+        queue.invalidate();
+        assert!(!queue.push(12, false));
+        queue.close();
+        assert_eq!(queue.wait_take(), None);
+    }
+
+    #[test]
+    fn closing_decoder_queue_wakes_a_waiting_decoder() {
+        let queue = Arc::new(EncodedQueue::<u8>::default());
+        let consumer = Arc::clone(&queue);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || tx.send(consumer.wait_take()).unwrap());
+        queue.close();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), None);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn close_wakes_waiter_and_preserves_last_value() {

@@ -272,7 +272,7 @@ class SessionLiteralDispatchTest {
         val vm =
             SessionViewModel(
                 sessionConnect = coordinator,
-                sessionMedia = SessionMediaServices(vmScope),
+                sessionMedia = SessionMediaServices(),
                 sessionInput = SessionInputActions(),
                 sessionRemoteIo = SessionRemoteIo(),
                 connectivity = RecordingConnectivityManager(),

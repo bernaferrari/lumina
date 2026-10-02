@@ -7,6 +7,8 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 #[path = "companion_menu_apps.rs"]
@@ -23,23 +25,64 @@ const MAX_PROVIDER_ACTION_CHARS: usize = 1024;
 const MAX_PROVIDER_ICON_CHARS: usize = 256;
 
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
-    // Menu snapshots are polled with window state; don't repeatedly launch guard
-    // processes or rescan desktop files at that frequency.
-    type CachedMenu = Option<(std::time::Instant, Vec<CompanionMenuItem>)>;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<CachedMenu>> = std::sync::OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| std::sync::Mutex::new(None))
-        .lock()
-        .unwrap();
-    if let Some((at, rows)) = cache.as_ref() {
-        if at.elapsed() < std::time::Duration::from_secs(5) {
-            return rows.clone();
-        }
+    // Display metadata is independent of authoritative focus/workspace state.
+    // Guard processes and icon rasterization may take seconds. Never run them
+    // under the snapshot/revision lock. Invocation still revalidates the host
+    // catalog synchronously, so a cached visible entry grants no authority.
+    static CACHE: OnceLock<Arc<Mutex<MenuCache>>> = OnceLock::new();
+    cached_menu(
+        CACHE.get_or_init(|| Arc::new(Mutex::new(MenuCache::default()))),
+        || {
+            load_catalog()
+                .map(|data| catalog(&data))
+                .unwrap_or_default()
+        },
+    )
+}
+
+#[derive(Default)]
+struct MenuCache {
+    rows: Vec<CompanionMenuItem>,
+    refreshed: Option<Instant>,
+    refreshing: bool,
+}
+
+struct MenuRefresh(Arc<Mutex<MenuCache>>);
+
+impl Drop for MenuRefresh {
+    fn drop(&mut self) {
+        let mut cache = self.0.lock().unwrap();
+        cache.refreshing = false;
+        // Back off even after a failed refresh or panic.
+        cache.refreshed = Some(Instant::now());
     }
-    let rows = load_catalog()
-        .map(|data| catalog(&data))
-        .unwrap_or_default();
-    *cache = Some((std::time::Instant::now(), rows.clone()));
+}
+
+fn cached_menu(
+    cache: &Arc<Mutex<MenuCache>>,
+    load: impl FnOnce() -> Vec<CompanionMenuItem> + Send + 'static,
+) -> Vec<CompanionMenuItem> {
+    let (rows, refresh) = {
+        let mut state = cache.lock().unwrap();
+        let refresh = !state.refreshing
+            && state
+                .refreshed
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(5));
+        if refresh {
+            state.refreshing = true;
+        }
+        (state.rows.clone(), refresh)
+    };
+    if refresh {
+        let guard = MenuRefresh(Arc::clone(cache));
+        let _ = std::thread::Builder::new()
+            .name("companion-menu".into())
+            .spawn(move || {
+                let rows = load();
+                guard.0.lock().unwrap().rows = rows;
+                // guard also clears the in-flight flag on unwind or spawn failure.
+            });
+    }
     rows
 }
 
@@ -671,6 +714,52 @@ fn valid_theme_slug(theme: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_menu_refresh_returns_cached_rows_without_blocking_or_duplicating_workers() {
+        let stale = catalog(&parse_jsonc(r#"{"old":{"label":"Old","action":"safe"}}"#).unwrap());
+        let fresh = catalog(&parse_jsonc(r#"{"new":{"label":"New","action":"safe"}}"#).unwrap());
+        let cache = Arc::new(Mutex::new(MenuCache {
+            rows: stale,
+            refreshed: Some(Instant::now() - Duration::from_secs(6)),
+            refreshing: false,
+        }));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let first = cached_menu(&cache, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            fresh
+        });
+        assert_eq!(first[0].label, "Old");
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        for _ in 0..8 {
+            let during = cached_menu(&cache, || panic!("only one refresh may run"));
+            assert_eq!(during[0].label, "Old");
+        }
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while cache.lock().unwrap().refreshing {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            cached_menu(&cache, || panic!("fresh menu must be reused"))[0].label,
+            "New"
+        );
+    }
+
+    #[test]
+    fn failed_worker_releases_refresh_and_retains_previous_display_metadata() {
+        let cache = Arc::new(Mutex::new(MenuCache::default()));
+        let _ = cached_menu(&cache, || panic!("simulated provider panic"));
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while cache.lock().unwrap().refreshing {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(cache.lock().unwrap().refreshed.is_some());
+        assert!(cached_menu(&cache, || panic!("failed provider must back off")).is_empty());
+    }
     #[test]
     fn complete_root_menu_preserves_source_order_and_actions() {
         let source = parse_jsonc(r#"{"apps":{"label":"Apps"},"apps.a":{"label":"Terminal","action":"gtk-launch foot"},"learn":{"label":"Learn"},"learn.keys":{"label":"Keybindings","action":"omarchy-menu-keybindings"},"system":{"label":"System"},"system.lock":{"label":"Lock","action":"omarchy-system-lock"}}"#).unwrap();

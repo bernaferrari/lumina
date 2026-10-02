@@ -28,6 +28,42 @@ import kotlin.test.assertTrue
 /** Opt-in real app engine acceptance. Credentials stay in a private external directory. */
 class NativeHostAcceptanceTest {
     @Test
+    fun nativeSnapshotsDoNotBlockOnMenuChecks() = runBlocking {
+        val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
+        val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
+        assumeTrue("Requires an explicitly configured isolated native host", address != null && identityDirectory != null)
+        val identity = Path.of(requireNotNull(identityDirectory))
+        NativeLibraryLoader.ensureLoaded()
+        val caps = Capability(videoCodec = VideoCodec.H264)
+        val engine = LuminaProtocolEngine(RustEngineBridge())
+        try {
+            engine.connectDesktopCompanion(
+                NegotiatedSession(
+                    sessionId = "native-snapshot-${UUID.randomUUID()}",
+                    role = SessionRole.VIEWER,
+                    hostCapabilities = caps,
+                    clientCapabilities = caps,
+                    agreed = caps,
+                    hostAddress = requireNotNull(address),
+                    certPath = identity.resolve("cert.der").toString(),
+                    e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
+                ),
+            ).getOrThrow()
+            repeat(3) { attempt ->
+                if (attempt > 0) delay(5100)
+                val started = System.nanoTime()
+                val snapshot = engine.fetchDesktopCompanion().getOrThrow()
+                val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                println("native_snapshot attempt=$attempt latency_ms=$elapsedMs menu_items=${snapshot.menu.size}")
+                assertTrue(snapshot.supported)
+                assertTrue(elapsedMs < 750, "Menu metadata must not delay authoritative window state: ${elapsedMs}ms")
+            }
+        } finally {
+            engine.disconnect().getOrThrow()
+        }
+    }
+
+    @Test
     fun competingViewerCanReadAndControlTransfersAfterOwnerDisconnects() = runBlocking {
         val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
         val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")

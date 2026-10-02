@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml"><img src="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-1.96-000000?logo=rust" alt="Rust 1.96"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-1.99-000000?logo=rust" alt="Rust 1.99"></a>
   <a href="https://kotlinlang.org/docs/multiplatform.html"><img src="https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin Multiplatform"></a>
   <a href="#project-status"><img src="https://img.shields.io/badge/status-engineering%20beta-F4B400" alt="Engineering beta"></a>
 </p>
@@ -75,7 +75,7 @@ The first Linux host target is **Omarchy / Hyprland**. See the
 ### Prerequisites
 
 - JDK 17
-- Rust 1.96, pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
+- Rust 1.99, pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
 - The checked-in Gradle wrapper—no system Gradle installation is needed
 - Platform SDKs only for the targets you build: Android SDK/NDK or Xcode
 - Docker only if you run the relay

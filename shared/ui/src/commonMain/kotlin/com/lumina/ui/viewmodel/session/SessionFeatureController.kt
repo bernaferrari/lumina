@@ -123,11 +123,21 @@ class SessionFeatureController(
     }
 
     fun toggleAudio() = host.intent {
-        if (!state.audioSupported) return@intent
+        if (!state.audioSupported || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val activeEngine = engineProvider() ?: return@intent
         val enabled = !state.audioEnabled
         interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
-        sessionMedia.setAudioEnabled(enabled, engineProvider())
-        reduce { state.copy(audioEnabled = enabled) }
+        try {
+            sessionMedia.setAudioEnabled(enabled, activeEngine)
+            if (engineProvider() === activeEngine) reduce { state.copy(audioEnabled = enabled) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (engineProvider() === activeEngine) {
+                reduce { state.copy(audioEnabled = sessionMedia.audioPlaybackEnabled) }
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Computer audio is unavailable. Try again."))
+            }
+        }
     }
 
     fun toggleRecording() = host.intent {
@@ -172,22 +182,34 @@ class SessionFeatureController(
         }
     }
 
-    fun takeScreenshot() = host.intent {
+    fun takeScreenshot(copyToClipboard: Boolean = false) = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
         reduce { state.copy(screenshotBusy = true) }
         val saved =
             runCatching {
                 val frame = rustBridge.captureScreenshot()
-                saveScreenshotPng(
-                    width = frame.width,
-                    height = frame.height,
-                    rgba = frame.data,
-                    stride = frame.stride,
-                )
+                if (copyToClipboard) {
+                    if (com.lumina.ui.platform.copyScreenshotPng(frame.width, frame.height, frame.data, frame.stride)) "copied" else null
+                } else {
+                    saveScreenshotPng(
+                        width = frame.width,
+                        height = frame.height,
+                        rgba = frame.data,
+                        stride = frame.stride,
+                    )
+                }
             }.getOrNull()
         reduce { state.copy(screenshotBusy = false) }
         postSideEffect(
-            SessionSideEffect.ShowToast(saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"),
+            SessionSideEffect.ShowToast(
+                if (saved ==
+                    "copied"
+                ) {
+                    "Screenshot copied"
+                } else {
+                    saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"
+                },
+            ),
         )
     }
 

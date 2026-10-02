@@ -34,11 +34,9 @@ r2d2_sqlite = "0.35"
 # SSO / OpenID Connect: relay acts as an OIDC Relying Party (env-gated, off by
 # default). openidconnect drives discovery/authorize/exchange/verify; reqwest is
 # the async HTTP client passed to it (redirects disabled for SSRF safety).
-# openidconnect 4 (via oauth2 5) only implements its async HTTP-client trait
-# against reqwest 0.12, so the OIDC client is pinned to that major while the
-# rest of the relay stays on reqwest 0.13.
-openidconnect = { version = "4.0", default-features = false, features = ["reqwest", "rustls-tls"] }
-reqwest-oidc = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Our OIDC transport adapter uses the relay's current reqwest release without
+# retaining the older reqwest major used by openidconnect's optional adapter.
+openidconnect = { version = "4.0", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]

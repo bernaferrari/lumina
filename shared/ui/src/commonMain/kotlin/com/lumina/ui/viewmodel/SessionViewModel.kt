@@ -5,6 +5,7 @@ import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.resolver.RouteResolutionException
 import com.lumina.connectivity.vnc.isMacOsVncTarget
 import com.lumina.connectivity.vnc.isVncSession
+import com.lumina.domain.model.Capability
 import com.lumina.domain.model.CompanionDeckLayout
 import com.lumina.domain.model.CompanionFavorite
 import com.lumina.domain.model.ConnectionProfile
@@ -56,6 +57,7 @@ import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.components.session.streamTextSubmission
 import com.lumina.ui.platform.isSessionRecordingExportSupported
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.AutoReconnectDecision
 import com.lumina.ui.viewmodel.session.COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON
@@ -510,7 +512,7 @@ class SessionViewModel(
                 val state = container.stateFlow.value
                 maybeVoidNativeObservationsForGenerationChange(state, engine)
                 val connected = state.connectionStatus == ConnectionStatus.CONNECTED
-                val nativeVideoWanted = connected && !companionSession && engine != null
+                val nativeVideoWanted = connected && !companionSession && state.nativeVideoEnabled && engine != null
                 val sunshineVideoWanted =
                     state.sunshineVideoEnabled &&
                         sunshineStreamController.state.value.phase in sunshineVideoLivePhases
@@ -688,7 +690,13 @@ class SessionViewModel(
             },
             onRemoteAudio = { frame ->
                 sessionMedia.maybeRecordAudioFrame(frame)
-                sessionMedia.playRemoteAudio(frame)
+                sessionMedia.playRemoteAudio(frame)?.let { error ->
+                    intent {
+                        reduce { state.copy(audioEnabled = false) }
+                        engine?.stopAudio()
+                        postSideEffect(SessionSideEffect.ShowToast(error))
+                    }
+                }
             },
             onChat = { message ->
                 intent {
@@ -826,13 +834,19 @@ class SessionViewModel(
         )
 
         val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
+        ++nativeMediaSequence
+        val nativeVideoOnConnect = if (state.connectionStatus == ConnectionStatus.RECONNECTING) state.nativeVideoEnabled else true
         lastProfile = resolvedProfile
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
         val config = configRepository.getConfig()
         val viewerConfig = config.viewer
         val savedPresetId = viewerConfig.lastViewportPresetId
-        val pointerMode = RemotePointerMode.fromId(viewerConfig.lastPointerMode)
+        val pointerMode = if (viewerConfig.lastPointerMode.isBlank() && !prefersOnScreenKeyboard) {
+            RemotePointerMode.ABSOLUTE
+        } else {
+            RemotePointerMode.fromId(viewerConfig.lastPointerMode)
+        }
         val displayName =
             when {
                 viewerConfig.lastConnectedHostId == hostId &&
@@ -883,6 +897,10 @@ class SessionViewModel(
                 sunshineErrorMessage = null,
                 sunshineSelectedCodec = null,
                 sunshineVideoEnabled = sunshineVideoOnConnect,
+                nativeVideoSession = false,
+                nativeVideoEnabled = nativeVideoOnConnect,
+                nativeVideoChanging = false,
+                nativeVideoError = null,
             )
         }
         sunshineOrchestrator.resetAutoStartAttempt()
@@ -1300,13 +1318,15 @@ class SessionViewModel(
                     isRdpSession = rdpSession,
                     vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
                     rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
+                    nativeVideoSession = !companionSession && negotiated.agreed.transport == TransportType.QUIC,
+                    companionDeckVisible = companionSession || (!companionSession && negotiated.agreed.transport == TransportType.QUIC),
                 )
             }
-            val colorSpace = qualityProfile.colorSpace.name
+            val colorSpace = negotiated.agreed.colorSpace.name
             val adaptiveActive =
                 setupAdaptiveQuality(
                     protocolEngine = protocolEngine,
-                    colorSpace = colorSpace,
+                    ceiling = negotiated.agreed,
                     adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
                 )
             reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
@@ -1321,6 +1341,9 @@ class SessionViewModel(
             connectResult
                 .onSuccess {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (state.nativeVideoSession && !state.nativeVideoEnabled) {
+                        protocolEngine.setDesktopVideoEnabled(false).getOrThrow()
+                    }
                     interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
                     interactionLogger.state(
                         "screen.session",
@@ -1410,10 +1433,10 @@ class SessionViewModel(
                             val level = controller.level.value
                             scope.launch {
                                 protocolEngine.sendStreamConfig(
-                                    maxWidth = level.width,
-                                    maxHeight = level.height,
-                                    bitrateKbps = level.bitrateKbps,
-                                    maxFps = level.maxFps,
+                                    maxWidth = minOf(level.width, negotiated.agreed.maxResolution.width),
+                                    maxHeight = minOf(level.height, negotiated.agreed.maxResolution.height),
+                                    bitrateKbps = minOf(level.bitrateKbps, negotiated.agreed.targetBitrateKbps),
+                                    maxFps = minOf(level.maxFps, negotiated.agreed.maxFps),
                                     colorSpace = colorSpace,
                                 )
                             }
@@ -1472,7 +1495,7 @@ class SessionViewModel(
      * publishes the level for the UI. Bridge sessions, or sessions with adaptive quality
      * disabled, get no controller and keep the default level.
      */
-    private fun setupAdaptiveQuality(protocolEngine: ProtocolEngine, colorSpace: String, adaptiveEnabled: Boolean): Boolean {
+    private fun setupAdaptiveQuality(protocolEngine: ProtocolEngine, ceiling: Capability, adaptiveEnabled: Boolean): Boolean {
         adaptiveQualityLevelJob?.cancel()
         adaptiveQuality = null
         if (!adaptiveEnabled) return false
@@ -1482,11 +1505,11 @@ class SessionViewModel(
                 onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
                     scope.launch {
                         protocolEngine.sendStreamConfig(
-                            maxWidth = maxWidth,
-                            maxHeight = maxHeight,
-                            bitrateKbps = bitrateKbps,
-                            maxFps = maxFps,
-                            colorSpace = colorSpace,
+                            maxWidth = minOf(maxWidth, ceiling.maxResolution.width),
+                            maxHeight = minOf(maxHeight, ceiling.maxResolution.height),
+                            bitrateKbps = minOf(bitrateKbps, ceiling.targetBitrateKbps),
+                            maxFps = minOf(maxFps, ceiling.maxFps),
+                            colorSpace = ceiling.colorSpace.name,
                         )
                     }
                 },
@@ -1686,7 +1709,13 @@ class SessionViewModel(
         resetVideoStallWatch(armNow = false)
         reduce {
             state.copy(
-                connectionStatus = ConnectionStatus.DISCONNECTED,
+                connectionStatus = if (state.connectionStatus ==
+                    ConnectionStatus.DISCONNECTED
+                ) {
+                    ConnectionStatus.DISCONNECTED
+                } else {
+                    ConnectionStatus.RECONNECTING
+                },
                 errorMessage = null,
             )
         }
@@ -1907,7 +1936,7 @@ class SessionViewModel(
     suspend fun sendChatMessage(text: String): Boolean = chatController.sendChatMessage(text)
 
     // ── Screenshot ──────────────────────────────────────────────────────────────
-    fun takeScreenshot() = featureController.takeScreenshot()
+    fun takeScreenshot(copyToClipboard: Boolean = false) = featureController.takeScreenshot(copyToClipboard)
 
     /** Saves the current decoded Sunshine surface without capturing app chrome. */
     fun takeSunshineScreenshot(copyToClipboard: Boolean = false) = sunshineOrchestrator.takeSunshineScreenshot(copyToClipboard)
@@ -2599,21 +2628,42 @@ class SessionViewModel(
         }
     }
 
+    private var nativeMediaSequence = 0L
+
     fun setDesktopVideoEnabled(enabled: Boolean) = intent {
-        if (!companionSession) return@intent
+        if (!state.nativeVideoSession || state.connectionStatus != ConnectionStatus.CONNECTED || state.nativeVideoChanging) return@intent
         val activeEngine = engine ?: return@intent
+        val sequence = ++nativeMediaSequence
+        fun isCurrent() = engine === activeEngine && sequence == nativeMediaSequence && state.connectionStatus == ConnectionStatus.CONNECTED
+        reduce { state.copy(nativeVideoChanging = true, nativeVideoError = null) }
         activeEngine.setDesktopVideoEnabled(enabled)
             .onSuccess {
+                if (!isCurrent()) return@onSuccess
+                if (enabled) {
+                    nativePathStartedAtMs = videoStallNowMs()
+                    lastNativeFrameAtMs = 0L
+                    lastCaptureIdleHealthyAtMs = 0L
+                }
                 // The engine verified the media acknowledgment. Preserve the
                 // desktop metadata instead of requesting it again on a toggle.
                 reduce {
                     state.copy(
                         companionSnapshot = state.companionSnapshot?.copy(videoEnabled = enabled),
                         companionErrorMessage = null,
+                        nativeVideoEnabled = enabled,
+                        nativeVideoChanging = false,
+                        nativeVideoError = null,
                     )
                 }
             }
-            .onFailure { error -> reduce { state.copy(companionErrorMessage = error.message ?: "Screen sharing could not be changed.") } }
+            .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (isCurrent()) {
+                    reduce {
+                        state.copy(nativeVideoChanging = false, nativeVideoError = error.message ?: "Screen sharing could not be changed.")
+                    }
+                }
+            }
     }
 
     /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */

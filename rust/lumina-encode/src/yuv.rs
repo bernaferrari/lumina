@@ -16,6 +16,17 @@ impl ColorMatrix {
             Self::Bt709
         }
     }
+
+    /// Capture primaries and encoder color metadata are not established for P3.
+    /// Reject it before converting pixels or opening a hardware encoder.
+    pub fn require_supported(self) -> Result<()> {
+        if self == Self::DisplayP3 {
+            return Err(LuminaError::Codec(
+                "Display P3 capture and encoding are not supported".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -65,6 +76,7 @@ pub fn rgba_to_nv12_with_matrix_into(
     matrix: ColorMatrix,
     out: &mut Nv12Frame,
 ) -> Result<()> {
+    matrix.require_supported()?;
     if matches!(frame.format, PixelFormat::Nv12) {
         return captured_nv12_to_frame_into(frame, out);
     }
@@ -119,6 +131,7 @@ pub fn rgba_to_yuv420_into(
     out: &mut Yuv420Frame,
 ) -> Result<()> {
     // Fast path for hardware-captured NV12 (no CPU color conversion needed).
+    matrix.require_supported()?;
     if matches!(frame.format, PixelFormat::Nv12) {
         return nv12_to_yuv420_into(frame, out);
     }
@@ -221,42 +234,25 @@ fn rgb_to_y(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
 }
 
 #[inline]
-fn rgb_to_u(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
-    let u = match matrix {
-        ColorMatrix::Bt709 => (128i32
-            + ((-6_596 * i32::from(r) - 22_189 * i32::from(g) + 28_785 * i32::from(b) + 32_768)
-                >> 16))
-            .clamp(16, 240) as u32,
-        ColorMatrix::DisplayP3 => 128u32
-            .saturating_sub((39_266u32 * u32::from(r) + 76_940u32 * u32::from(g)) >> 16)
-            .saturating_add((112_438u32 * u32::from(b)) >> 16),
-    };
-    u8::try_from(u.min(240)).unwrap_or(240)
+fn rgb_to_u(r: u8, g: u8, b: u8, _matrix: ColorMatrix) -> u8 {
+    (128i32
+        + ((-6_596 * i32::from(r) - 22_189 * i32::from(g) + 28_785 * i32::from(b) + 32_768) >> 16))
+        .clamp(16, 240) as u8
 }
 
 #[inline]
-fn rgb_to_v(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
-    let v = match matrix {
-        ColorMatrix::Bt709 => (128i32
-            + ((28_785 * i32::from(r) - 26_145 * i32::from(g) - 2_640 * i32::from(b) + 32_768)
-                >> 16))
-            .clamp(16, 240) as u32,
-        ColorMatrix::DisplayP3 => 128u32
-            .saturating_add((112_438u32 * u32::from(r)) >> 16)
-            .saturating_sub((96_400u32 * u32::from(g) + 16_038u32 * u32::from(b)) >> 16),
-    };
-    u8::try_from(v.min(240)).unwrap_or(240)
+fn rgb_to_v(r: u8, g: u8, b: u8, _matrix: ColorMatrix) -> u8 {
+    (128i32
+        + ((28_785 * i32::from(r) - 26_145 * i32::from(g) - 2_640 * i32::from(b) + 32_768) >> 16))
+        .clamp(16, 240) as u8
 }
 
 /// BT.709 limited-range coefficients, scaled by 65536 * 219/255.
 /// Reference: ITU-R BT.709-6 section 3 (0.2126, 0.7152, 0.0722).
 /// https://www.itu.int/rec/R-REC-BT.709-6-201506-I
-/// The legacy wide-color branch is separate; CPU H264 accepts only BT.709.
-fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
-    match matrix {
-        ColorMatrix::Bt709 => (11_966, 40_254, 4_064),
-        ColorMatrix::DisplayP3 => (68_492, 133_974, 21_026),
-    }
+/// Public conversion entry points reject unsupported primaries first.
+fn matrix_coefficients(_matrix: ColorMatrix) -> (u32, u32, u32) {
+    (11_966, 40_254, 4_064)
 }
 
 /// Split a hardware NV12 capture into its luma/interleaved-chroma planes,
@@ -407,6 +403,16 @@ mod tests {
             },
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
+        }
+    }
+
+    #[test]
+    fn unsupported_wide_color_is_rejected_for_rgba_and_native_nv12() {
+        for format in [PixelFormat::Rgba, PixelFormat::Nv12] {
+            let mut frame = paint_frame(2, 2, &[(128, 128, 128)], false);
+            frame.format = format;
+            assert!(rgba_to_yuv420_with_matrix(&frame, ColorMatrix::DisplayP3).is_err());
+            assert!(rgba_to_nv12_with_matrix(&frame, ColorMatrix::DisplayP3).is_err());
         }
     }
 

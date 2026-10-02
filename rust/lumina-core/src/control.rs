@@ -87,6 +87,8 @@ pub const MSG_COMPANION_RESPONSE: u8 = 51;
 /// frames and never derived from connection activity or generic metrics.
 /// No payload.
 pub const MSG_DESKTOP_IDLE: u8 = 52;
+/// Viewer → host: recover a discarded decoder reference chain. No payload.
+pub const MSG_REQUEST_KEYFRAME: u8 = 53;
 
 /// The only session-intent protocol version currently understood on the wire.
 pub const SESSION_PROTOCOL_VERSION: i32 = 1;

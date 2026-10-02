@@ -42,6 +42,7 @@ import com.lumina.ui.components.LuminaRemoteFinderSheet
 import com.lumina.ui.components.LuminaRemoteKeyboardSheet
 import com.lumina.ui.components.LuminaTouchBarSheet
 import com.lumina.ui.components.WhiteboardOverlay
+import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionAuthDialogs
 import com.lumina.ui.components.session.SessionBottomBar
 import com.lumina.ui.components.session.SessionChatSheet
@@ -315,7 +316,7 @@ fun SessionScreen(
     // MaterialTheme scheme when there is no host theme to match, never a fixed palette.
     val resolvedHostTheme = resolveHostTheme(state.companionSnapshot?.theme, config.app.matchHostTheme)
     val sessionColorScheme = resolveSessionAppearance(state.companionSnapshot?.theme, config.app.matchHostTheme, MaterialTheme.colorScheme)
-    if (state.companionMode) {
+    if (state.companionMode || state.nativeVideoSession) {
         CompanionSystemBars(
             background = sessionColorScheme.background,
             darkIcons = sessionColorScheme.background.luminance() > 0.5f,
@@ -323,6 +324,33 @@ fun SessionScreen(
     }
 
     val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    val sharedDeck = state.companionMode || state.nativeVideoSession
+    val nativePictureSize by remember(viewModel) {
+        viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val nativeDeckVideo = if (state.nativeVideoSession) {
+        NativeDeckVideo(
+            enabled = state.nativeVideoEnabled,
+            changing = state.nativeVideoChanging,
+            live = nativePictureSize != null && connected,
+            connected = connected,
+            error = state.nativeVideoError,
+            width = nativePictureSize?.first ?: 1280,
+            height = nativePictureSize?.second ?: 720,
+            touchMode = state.pointerMode == com.lumina.domain.model.RemotePointerMode.ABSOLUTE,
+            audioSupported = state.audioSupported,
+            audioEnabled = state.audioEnabled,
+            onEnabledChange = viewModel::setDesktopVideoEnabled,
+            onTouchModeChange = { touch ->
+                if (touch != (state.pointerMode == com.lumina.domain.model.RemotePointerMode.ABSOLUTE)) viewModel.togglePointerMode()
+            },
+            onFit = viewModel::resetViewportTransform,
+            onToggleAudio = viewModel::toggleAudio,
+            surface = { SessionVideoRegion(state, viewModel, Modifier.fillMaxSize()) },
+        )
+    } else {
+        null
+    }
     // The session's authenticated connection can carry literal input (MSG_INPUT on the
     // control stream) whenever it is connected and input is permitted — with or
     // without any video stream. This is the video-free companion input route.
@@ -354,7 +382,7 @@ fun SessionScreen(
         LuminaAmbientBackground {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = if (state.companionMode) sessionColorScheme.background else MaterialTheme.colorScheme.background,
+                containerColor = if (sharedDeck) sessionColorScheme.background else MaterialTheme.colorScheme.background,
             ) { padding ->
                 HotCornerOverlay(
                     enabled = config.features.hotCorners,
@@ -378,7 +406,7 @@ fun SessionScreen(
                             top = headerHeight,
                             bottom = controlsHeight,
                         )
-                        if (!state.companionMode) {
+                        if (!sharedDeck) {
                             if (state.connectionStatus == ConnectionStatus.CONNECTED) {
                                 SessionVideoRegion(
                                     state = state,
@@ -397,10 +425,11 @@ fun SessionScreen(
                         }
 
                         SessionControlDeck(
-                            visible = state.companionDeckVisible,
+                            visible = state.companionDeckVisible || state.nativeVideoSession,
                             videoStalled = videoStalled,
                             videoOnly = state.sunshineOnly,
-                            fullScreen = state.companionMode,
+                            fullScreen = sharedDeck,
+                            nativeVideo = nativeDeckVideo,
                             hostName = sessionTitle,
                             favorites = state.companionFavorites,
                             deckLayout = state.companionDeckLayout,
@@ -416,7 +445,7 @@ fun SessionScreen(
                             onRefresh = { viewModel.refreshDesktopCompanion() },
                             onReconnect = { viewModel.retryConnect() },
                             onDisconnect = { viewModel.disconnect() },
-                            onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
+                            onDismiss = { if (sharedDeck) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                             onInvokeAction = { viewModel.invokeDesktopAction(it) },
                             onPreview = { viewModel.requestCompanionPreview() },
                             preview = state.companionPreview,
@@ -424,6 +453,7 @@ fun SessionScreen(
                             previewError = state.companionPreviewError,
                             sunshineController = viewModel.sunshineStreamController,
                             sunshineState = sunshineState,
+                            sunshineVideoEnabled = state.sunshineVideoEnabled,
                             sunshineIdentityAvailable = state.sunshineIdentityAvailable,
                             sunshinePairing = state.sunshinePairing,
                             sunshinePairingPin = state.sunshinePairingPin,
@@ -446,7 +476,9 @@ fun SessionScreen(
                             onCancelSunshinePairing = { viewModel.cancelSunshinePairing() },
                             onStartSunshine = { viewModel.startSunshineStream() },
                             onStopSunshine = { viewModel.stopSunshineStream() },
-                            onScreenshot = { copy -> viewModel.takeSunshineScreenshot(copy) },
+                            onScreenshot = { copy ->
+                                if (state.nativeVideoSession) viewModel.takeScreenshot(copy) else viewModel.takeSunshineScreenshot(copy)
+                            },
                             screenshotBusy = state.screenshotBusy,
                             onSendImage = pickImage,
                             fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
@@ -471,7 +503,7 @@ fun SessionScreen(
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
                             modifier =
-                            if (state.companionMode) {
+                            if (sharedDeck) {
                                 Modifier
                                     .align(Alignment.Center)
                                     .fillMaxWidth()
@@ -486,10 +518,10 @@ fun SessionScreen(
                         WhiteboardOverlay(
                             active = state.annotationMode,
                             onSendPaths = { json -> viewModel.sendWhiteboard(json) },
-                            modifier = if (state.companionMode) Modifier.fillMaxSize() else desktopViewport,
+                            modifier = if (sharedDeck) Modifier.fillMaxSize() else desktopViewport,
                         )
 
-                        if (!state.companionMode) {
+                        if (!sharedDeck) {
                             SessionTopOverlay(
                                 state = state,
                                 config = config,
@@ -531,7 +563,7 @@ fun SessionScreen(
                                 .padding(top = 56.dp),
                         )
 
-                        if (!state.companionMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
+                        if (!sharedDeck && state.connectionStatus == ConnectionStatus.CONNECTED) {
                             SessionBottomBar(
                                 state = state,
                                 viewModel = viewModel,

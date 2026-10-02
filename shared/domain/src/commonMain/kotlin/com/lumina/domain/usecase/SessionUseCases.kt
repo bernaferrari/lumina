@@ -22,13 +22,15 @@ class NegotiateCapabilitiesUseCase(private val configRepository: ConfigRepositor
             } else {
                 minOf(hostCaps.maxFps, clientCaps.maxFps, profile.targetFps, lockedFps)
             }
-        val negotiatedColor =
-            when {
-                hostCaps.colorSpace == clientCaps.colorSpace -> hostCaps.colorSpace
-                hostCaps.colorSpace == profile.colorSpace -> hostCaps.colorSpace
-                clientCaps.colorSpace == profile.colorSpace -> clientCaps.colorSpace
-                else -> com.lumina.domain.model.ColorSpace.SRGB
-            }
+        val negotiatedColor = if (
+            profile.colorSpace == com.lumina.domain.model.ColorSpace.DISPLAY_P3 &&
+            hostCaps.colorSpace == com.lumina.domain.model.ColorSpace.DISPLAY_P3 &&
+            clientCaps.colorSpace == com.lumina.domain.model.ColorSpace.DISPLAY_P3
+        ) {
+            com.lumina.domain.model.ColorSpace.DISPLAY_P3
+        } else {
+            com.lumina.domain.model.ColorSpace.SRGB
+        }
         return Capability(
             transport =
             TransportNegotiation.pickTransport(
@@ -69,8 +71,7 @@ class NegotiateCapabilitiesUseCase(private val configRepository: ConfigRepositor
         )
     }
 
-    private fun minResolution(a: Resolution, b: Resolution): Resolution =
-        if (a.width.toLong() * a.height <= b.width.toLong() * b.height) a else b
+    private fun minResolution(a: Resolution, b: Resolution): Resolution = Resolution(minOf(a.width, b.width), minOf(a.height, b.height))
 
     /**
      * True intersection: the result is ALWAYS in `hostSupported ∩ clientSupported`.

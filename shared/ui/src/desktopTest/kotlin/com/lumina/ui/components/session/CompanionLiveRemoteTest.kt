@@ -142,7 +142,8 @@ class CompanionLiveRemoteTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             // AnimatedVisibility needs a few frames to compose the details.
             Snapshot.sendApplyNotifications()
-            repeat(4) { scene.render(System.nanoTime() + it * 16_000_000L) }
+            // Keep the scene's clock monotonic from its initial zero frame.
+            repeat(4) { scene.render((it + 1) * 16_666_667L) }
             assertTrue(scene.nodes().any { it.hasText("3 interrupted input batches") })
             assertTrue(
                 scene.nodes().any {
@@ -156,7 +157,7 @@ class CompanionLiveRemoteTest {
             scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss input interruption notice") == true
             }.config[SemanticsActions.OnClick].action!!.invoke()
-            scene.render()
+            scene.render(5 * 16_666_667L)
             assertEquals(1, dismissed)
         } finally {
             scene.close()

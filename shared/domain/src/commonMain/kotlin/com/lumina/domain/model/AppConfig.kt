@@ -58,8 +58,8 @@ data class ViewerSettings(
     val hostCertPath: String = "config/host-cert.der",
     /** Last selected phone/tablet viewport preset id for session viewer. */
     val lastViewportPresetId: String = ViewportPreset.Full.id,
-    /** Touch → mouse mapping: [RemotePointerMode.id]. */
-    val lastPointerMode: String = RemotePointerMode.TRACKPAD.id,
+    /** Pointer mapping: [RemotePointerMode.id], or empty for this device's default. */
+    val lastPointerMode: String = "",
     /** Most recently opened remote host (used for auto-connect). */
     val lastConnectedHostId: String? = null,
     val lastConnectedHostName: String? = null,

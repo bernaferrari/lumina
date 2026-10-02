@@ -3,9 +3,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VPX_VERSION="${VPX_VERSION:-1.14.1}"
+VPX_VERSION="${VPX_VERSION:-1.16.0}"
 SRC_DIR="$ROOT/rust/vendor/libvpx-${VPX_VERSION}"
-INSTALL_ROOT="$ROOT/rust/vendor/libvpx"
+INSTALL_ROOT="$ROOT/rust/vendor/libvpx/$VPX_VERSION"
 ARCHIVE="$ROOT/rust/vendor/libvpx-${VPX_VERSION}.tar.gz"
 URL="https://github.com/webmproject/libvpx/archive/refs/tags/v${VPX_VERSION}.tar.gz"
 MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
@@ -39,15 +39,8 @@ build_for_android_abi() {
       ;;
   esac
 
-  local android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-  local ndk="${ANDROID_NDK_HOME:-${NDK_HOME:-}}"
-  if [[ -z "$ndk" && -d "$android_home/ndk" ]]; then
-    ndk="$(find "$android_home/ndk" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -1)"
-  fi
-  if [[ -z "$ndk" || ! -d "$ndk" ]]; then
-    echo "error: ANDROID_NDK_HOME not found" >&2
-    return 1
-  fi
+  . "$ROOT/scripts/android-ndk-env.sh"
+  local ndk="$ANDROID_NDK_HOME"
 
   local prefix="$INSTALL_ROOT/$abi"
   if [[ -f "$prefix/lib/libvpx.a" ]]; then

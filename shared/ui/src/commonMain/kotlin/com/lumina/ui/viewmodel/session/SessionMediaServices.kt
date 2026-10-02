@@ -1,6 +1,5 @@
 package com.lumina.ui.viewmodel.session
 
-import com.lumina.engine.audio.LocalAudioCapture
 import com.lumina.engine.audio.RemoteAudioPlayer
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.PowerAction
@@ -8,29 +7,16 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.SessionRecorder
 import com.lumina.ui.platform.exportSessionRecording
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import org.koin.core.annotation.Factory
-import org.koin.core.annotation.Named
 
 /**
  * Audio + session recording side effects, extracted from SessionViewModel
  * so the VM only orchestrates Orbit intents/state.
  */
 @Factory
-class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
-    private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
-    private val parentContext = parentScope.coroutineContext
+class SessionMediaServices {
     private val remoteAudioPlayer = RemoteAudioPlayer()
-    private val localAudioCapture = LocalAudioCapture()
     private val sessionRecorder = SessionRecorder()
-
-    private var micConsumerJob: Job? = null
 
     var audioPlaybackEnabled: Boolean = false
         private set
@@ -38,9 +24,13 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
     var sessionRecordingActive: Boolean = false
         private set
 
-    fun playRemoteAudio(frame: AudioFrame) {
-        if (!audioPlaybackEnabled) return
+    fun playRemoteAudio(frame: AudioFrame): String? {
+        if (!audioPlaybackEnabled) return null
         remoteAudioPlayer.playPcm(frame.samples, frame.sampleRate, frame.channels)
+        val error = remoteAudioPlayer.diagnostics().error ?: return null
+        audioPlaybackEnabled = false
+        remoteAudioPlayer.stop()
+        return error
     }
 
     fun maybeRecordVideoFrame(frame: VideoFrame) {
@@ -51,23 +41,31 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
         if (sessionRecordingActive) sessionRecorder.recordAudioFrame(frame)
     }
 
+    /** Remote speaker playback never enables the viewer's microphone. */
     suspend fun setAudioEnabled(enabled: Boolean, engine: ProtocolEngine?) {
-        audioPlaybackEnabled = enabled
+        val activeEngine = checkNotNull(engine) { "The computer is disconnected. Reconnect to play audio." }
         if (enabled) {
-            remoteAudioPlayer.start(48_000, 2)
-            engine?.startAudio()
-            startMicCapture(engine)
+            activeEngine.startAudio().getOrThrow()
+            try {
+                remoteAudioPlayer.start(48_000, 2)
+                audioPlaybackEnabled = true
+            } catch (error: Exception) {
+                audioPlaybackEnabled = false
+                remoteAudioPlayer.stop()
+                activeEngine.stopAudio()
+                throw error
+            }
         } else {
+            // Stop local sound immediately, even if the connection has failed.
+            audioPlaybackEnabled = false
             remoteAudioPlayer.stop()
-            stopMicCapture()
-            engine?.stopAudio()
+            activeEngine.stopAudio().getOrThrow()
         }
     }
 
     suspend fun stopAll(engine: ProtocolEngine?) {
         audioPlaybackEnabled = false
         remoteAudioPlayer.stop()
-        stopMicCapture()
         engine?.stopAudio()
         if (sessionRecordingActive) {
             sessionRecordingActive = false
@@ -76,9 +74,8 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
     }
 
     fun close() {
+        audioPlaybackEnabled = false
         remoteAudioPlayer.stop()
-        stopMicCapture()
-        lifecycleJob.cancel()
     }
 
     fun startRecording(hostId: String) {
@@ -115,37 +112,5 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
             y = y,
             active = active,
         )
-    }
-
-    private fun stopMicCapture() {
-        localAudioCapture.stop()
-        micConsumerJob?.cancel()
-        micConsumerJob = null
-    }
-
-    private fun startMicCapture(engine: ProtocolEngine?) {
-        stopMicCapture()
-        // The capture callback fires per PCM buffer on an audio thread; bridge
-        // frames into a bounded lossy channel drained by one long-lived
-        // Default-dispatcher coroutine instead of launching per frame on Main.
-        val pcmChannel = Channel<ByteArray>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-        micConsumerJob =
-            CoroutineScope(parentContext + lifecycleJob + Dispatchers.Default).launch {
-                for (pcm in pcmChannel) {
-                    engine?.sendAudioFrame(
-                        AudioFrame(
-                            samples = pcm,
-                            sampleRate = 48_000,
-                            channels = 1,
-                            timestampUs = 0L,
-                        ),
-                    )
-                }
-            }.also { job ->
-                job.invokeOnCompletion { pcmChannel.close() }
-            }
-        localAudioCapture.start(48_000, 1) { pcm ->
-            pcmChannel.trySend(pcm)
-        }
     }
 }

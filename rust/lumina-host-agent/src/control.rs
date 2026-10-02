@@ -18,9 +18,9 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
     MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR,
-    MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER,
-    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP,
-    MSG_WHITEBOARD,
+    MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
+    MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START,
+    MSG_VPN_STOP, MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
@@ -597,6 +597,9 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid display selection: {error}"),
         },
+        MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
+            stream_config.request_keyframe();
+        }
         MSG_STREAM_CONFIG => match message.parse_stream_config() {
             Ok(config) => {
                 stream_config.apply(

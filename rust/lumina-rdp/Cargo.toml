@@ -21,7 +21,9 @@ ironrdp-svc = "0.8"
 ironrdp-core = "0.2"
 ironrdp-pdu = "0.9"
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
-sspi = { version = "0.21", features = ["network_client"] }
+# IronRDP 0.17 requires SSPI 0.21 / picky rc.25. SSPI 0.23 requires
+# incompatible picky rc.26; keep the latest compatible SSPI release.
+sspi = { version = "0.21.3", features = ["network_client"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio-rustls = "0.26"
 rustls = { workspace = true }

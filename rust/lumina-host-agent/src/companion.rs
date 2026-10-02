@@ -700,7 +700,7 @@ fn initial_desktop_generation() -> u64 {
 fn advance_desktop_generation() -> u64 {
     let generation = DESKTOP_GENERATION
         .get_or_init(|| AtomicU64::new(initial_desktop_generation()))
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             Some(current.saturating_add(1).max(1))
         })
         .unwrap_or_else(|current| current.saturating_add(1).max(1));
@@ -711,7 +711,7 @@ fn advance_desktop_generation() -> u64 {
 #[cfg(target_os = "linux")]
 fn next_desktop_revision() -> u64 {
     DESKTOP_REVISION
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             Some(current.saturating_add(1))
         })
         .unwrap_or(u64::MAX)
@@ -2090,7 +2090,7 @@ fn shortcut_id(bind: &Value) -> String {
         for byte in value
             .as_bytes()
             .iter()
-            .chain([b'='].iter())
+            .chain(b"=".iter())
             .chain(encoded.as_bytes())
         {
             hash ^= u64::from(*byte);

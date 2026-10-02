@@ -1,5 +1,8 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -7,8 +10,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -20,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lumina.ui.platform.reducedMotionRequested
 
 /**
  * Modal tools share the session's available bounds, rather than the dialog's
@@ -35,6 +40,14 @@ internal fun FineControlToolPanel(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val reduceMotion = reducedMotionRequested()
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val progress by animateFloatAsState(
+        targetValue = if (entered || reduceMotion) 1f else 0f,
+        animationSpec = tween(if (reduceMotion) 0 else 180, easing = FastOutSlowInEasing),
+        label = "Session panel entry",
+    )
     val wide = viewportWidth >= 900.dp && viewportHeight >= 480.dp
     val margin = if (wide) 24.dp else 12.dp
     val availableWidth = (viewportWidth - margin * 2).coerceAtLeast(0.dp)
@@ -50,7 +63,10 @@ internal fun FineControlToolPanel(
         ),
     ) {
         Surface(
-            modifier = modifier.imePadding().width(panelWidth).heightIn(max = availableHeight).onPreviewKeyEvent { event ->
+            modifier = modifier.imePadding().width(panelWidth).heightIn(max = availableHeight).graphicsLayer {
+                alpha = progress
+                translationY = 16.dp.toPx() * (1f - progress)
+            }.onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     onDismiss()
                     true

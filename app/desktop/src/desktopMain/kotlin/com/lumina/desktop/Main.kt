@@ -20,9 +20,7 @@ import java.time.Instant
 private data class DesktopLink(val uri: String? = null, val revision: Int = 0)
 
 fun main(args: Array<String>) {
-    // Native video must stay beneath the shared keyboard, errors, and tools.
-    System.setProperty("compose.interop.blending", "true")
-    System.setProperty("compose.layers.type", "WINDOW")
+    configureDesktopRendering()
     installDesktopCrashLog()
     val links = MutableStateFlow(DesktopLink(args.firstOrNull { it.startsWith("lumina://", ignoreCase = true) }))
     if (Desktop.isDesktopSupported()) {
@@ -53,6 +51,13 @@ fun main(args: Array<String>) {
             deepLinkRevision = link.revision,
         )
     }
+}
+
+internal fun configureDesktopRendering() {
+    // Blend native video with Compose controls. Component layers avoid the preview
+    // window-layer geometry bug when dialogs and menus measure their content.
+    System.setProperty("compose.interop.blending", "true")
+    System.setProperty("compose.layers.type", "COMPONENT")
 }
 
 private fun installDesktopCrashLog() {

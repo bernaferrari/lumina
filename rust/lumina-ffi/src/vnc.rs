@@ -415,7 +415,7 @@ fn with_vnc_mut<T>(
 
 fn next_vnc_generation() -> u64 {
     VNC_NEXT_GENERATION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
             Some(generation.wrapping_add(1).max(1))
         })
         .expect("generation update always returns a value")

@@ -2,7 +2,9 @@ package com.lumina.domain.usecase
 
 import com.lumina.domain.model.AppSettings
 import com.lumina.domain.model.Capability
+import com.lumina.domain.model.ColorSpace
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.Resolution
 import com.lumina.domain.model.StreamingSettings
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.TransportType
@@ -28,6 +30,35 @@ class NegotiateCapabilitiesUseCaseTest {
             assertEquals(TransportType.QUIC, agreed.transport)
             assertEquals(VideoCodec.AV1, agreed.videoCodec)
         }
+    }
+
+    @Test
+    fun wideColorRequiresBothPeersAndTheRequestedProfile() = runBlocking {
+        for (hostColor in ColorSpace.entries) {
+            for (viewerColor in ColorSpace.entries) {
+                for (requestedWideColor in listOf(false, true)) {
+                    val agreed = NegotiateCapabilitiesUseCase(config(wideColorEnabled = requestedWideColor))(
+                        Capability(colorSpace = hostColor),
+                        Capability(colorSpace = viewerColor),
+                    )
+                    val expected = if (requestedWideColor && hostColor == ColorSpace.DISPLAY_P3 && viewerColor == ColorSpace.DISPLAY_P3) {
+                        ColorSpace.DISPLAY_P3
+                    } else {
+                        ColorSpace.SRGB
+                    }
+                    assertEquals(expected, agreed.colorSpace, "$hostColor / $viewerColor / wide=$requestedWideColor")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun mixedAspectRatiosRespectBothDimensionLimits() = runBlocking {
+        val agreed = NegotiateCapabilitiesUseCase(config())(
+            Capability(maxResolution = Resolution(1080, 1920)),
+            Capability(maxResolution = Resolution(1920, 1080)),
+        )
+        assertEquals(Resolution(1080, 1080), agreed.maxResolution)
     }
 
     @Test
@@ -111,10 +142,11 @@ class NegotiateCapabilitiesUseCaseTest {
     private fun config(
         transportPreference: TransportPreference = TransportPreference.AUTO,
         preferredCodec: VideoCodec = VideoCodec.AV1,
+        wideColorEnabled: Boolean = false,
     ): ConfigRepository = FakeConfigRepository(
         LuminaConfig(
             app = AppSettings(transportPreference = transportPreference),
-            streaming = StreamingSettings(preferredCodec = preferredCodec),
+            streaming = StreamingSettings(preferredCodec = preferredCodec, wideColorEnabled = wideColorEnabled),
         ),
     )
 

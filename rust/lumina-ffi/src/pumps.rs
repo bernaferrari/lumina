@@ -399,33 +399,92 @@ pub(crate) fn start_frame_pump_for(
     }
 
     #[cfg(feature = "software-decode")]
-    thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Runtime::new() else {
-            tracing::error!("failed to create viewer runtime for software decode pump");
-            return;
-        };
-        let mut stream = stream;
-        let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
-            tracing::error!("failed to create software {:?} decoder", negotiated_codec);
-            return;
-        };
-        let mut pump_state = crate::viewer_pump::DecodePumpState::for_session(transport.session());
-
-        runtime.block_on(async move {
-            loop {
+    {
+        let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
+        let receive_queue = Arc::clone(&queue);
+        let receive_transport = transport.clone();
+        thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Runtime::new() else {
+                receive_queue.close();
+                tracing::error!("failed to create viewer runtime for video receive pump");
+                return;
+            };
+            let mut stream = stream;
+            runtime.block_on(async {
+                let mut last_recovery_request = None;
+                loop {
+                    if !crate::engine::transport_is_current(&receive_transport) {
+                        break;
+                    }
+                    let mut packet = match stream.recv_packet().await {
+                        Ok(packet) => packet,
+                        Err(_) => break,
+                    };
+                    if !crate::engine::transport_is_current(&receive_transport) {
+                        break;
+                    }
+                    let authenticated = if let Some(decryptor) = decryptor.as_deref() {
+                        crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor)
+                    } else {
+                        !packet.encrypted
+                    };
+                    if !authenticated {
+                        receive_queue.invalidate();
+                    }
+                    let keyframe = packet.keyframe;
+                    if !(authenticated && receive_queue.push(packet, keyframe))
+                        && last_recovery_request.is_none_or(|last: std::time::Instant| {
+                            last.elapsed() >= Duration::from_millis(500)
+                        })
+                    {
+                        last_recovery_request = Some(std::time::Instant::now());
+                        // Recovery must not block the network reader or call
+                        // Runtime::block_on from inside its async context.
+                        let session = receive_transport.session();
+                        let sender = ENGINE
+                            .lock()
+                            .with_session(&session, |state| state.control_stream.clone())
+                            .flatten();
+                        if let Some(sender) = sender {
+                            tokio::spawn(async move {
+                                let _ = tokio::time::timeout(Duration::from_millis(400), async {
+                                    let mut sender = sender.lock().await;
+                                    if session.is_active() {
+                                        sender
+                                            .send_message(&lumina_core::control::ControlMessage {
+                                                kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+                                                payload: Vec::new(),
+                                            })
+                                            .await
+                                    } else {
+                                        Ok(())
+                                    }
+                                })
+                                .await;
+                            });
+                        }
+                    }
+                }
+            });
+            receive_queue.close();
+        });
+        thread::spawn(move || {
+            let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+                tracing::error!("failed to create software {:?} decoder", negotiated_codec);
+                return;
+            };
+            let mut pump_state =
+                crate::viewer_pump::DecodePumpState::for_session(transport.session());
+            while let Some((mut packet, depth)) = queue.wait_take() {
                 if !crate::engine::transport_is_current(&transport) {
                     break;
                 }
-                let mut packet = match stream.recv_packet().await {
-                    Ok(packet) => packet,
-                    Err(_) => break,
-                };
-                if !crate::engine::transport_is_current(&transport) {
-                    break;
-                }
+                pump_state
+                    .sampler
+                    .record_queue_depth(depth, lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
                 crate::viewer_pump::process_video_packet(
                     &mut packet,
-                    decryptor.as_deref(),
+                    None,
                     &mut decoder,
                     &callback,
                     metrics_callback.as_ref(),
@@ -434,7 +493,7 @@ pub(crate) fn start_frame_pump_for(
                 );
             }
         });
-    });
+    }
     Ok(())
 }
 

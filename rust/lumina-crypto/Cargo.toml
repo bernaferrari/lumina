@@ -14,4 +14,7 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.23"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+# SSPI in the latest stable IronRDP pins curve25519-dalek 5.0.0-rc.1.
+# x25519-dalek 3 requires incompatible curve25519-dalek 5.0.0 exactly.
+# Keep the latest compatible X25519 release until IronRDP updates its stack.
+x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }

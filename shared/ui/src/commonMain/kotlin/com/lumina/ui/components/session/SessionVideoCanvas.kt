@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.domain.model.ViewportPreset
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.components.LuminaLoadingIndicator
@@ -125,11 +126,10 @@ internal fun RemoteDesktopCanvas(
     val frameSize = remember { derivedStateOf { frameState.value?.let { it.width to it.height } } }
     val hasFrame = remember { derivedStateOf { frameState.value != null } }
     val softwareFrameReady = remember { derivedStateOf { frameState.value?.data?.isNotEmpty() == true } }
-    // Android GPU path: the surface renders frames itself, so composition only
-    // needs to know THAT surface frames are flowing. Projecting the per-frame
-    // data test down to a Boolean keeps empty-data frames from invalidating
-    // anything beyond the draw phase.
-    val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value?.data?.isEmpty() == true } }
+    // Attach the native surface as soon as dimensions are known. Waiting for an
+    // empty-data frame deadlocks bootstrap on desktop: the decoder only emits
+    // surface metadata after a presentation surface has been attached.
+    val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value != null } }
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
     val transformModifier =
@@ -774,7 +774,9 @@ private enum class SessionCanvasGestureState {
 internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewModel, modifier: Modifier = Modifier) {
     val remoteInputEnabled =
         state.connectionStatus == ConnectionStatus.CONNECTED &&
-            !state.watchOnlyMode
+            !state.watchOnlyMode &&
+            state.permissions.allowsInput() &&
+            (!state.nativeVideoSession || state.nativeVideoEnabled)
     RemoteDesktopCanvas(
         frameFlow = viewModel.frameFlow,
         viewportPreset = state.viewportPreset,

@@ -10,6 +10,18 @@ import kotlin.test.assertFails
 
 class DatabaseDriverFactoryTest {
     @Test
+    fun firstLaunchCreatesItsApplicationDirectoryBeforeOpeningTheDatabase() {
+        val home = Files.createTempDirectory("lumina-database-first-launch")
+        val config = home.resolve(".lumina/config.json").toFile()
+        try {
+            createDesktopDatabaseDriverAt(config).close()
+            assertEquals(true, home.resolve(".lumina/lumina.db").toFile().isFile)
+        } finally {
+            home.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun existingDatabaseCanBeOpenedAgain() {
         val path = Files.createTempFile("lumina-database-restart", ".db")
         path.deleteIfExists()

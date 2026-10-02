@@ -150,6 +150,41 @@ struct SsoSessions {
     tokens: std::collections::HashMap<String, RelayTokenEntry>,
 }
 
+/// OIDC's transport seam keeps the relay on the current reqwest release.
+/// The provider's client always disables redirects and bounds request time.
+#[derive(Clone)]
+struct OidcHttpClient(reqwest::Client);
+
+impl<'a> openidconnect::AsyncHttpClient<'a> for OidcHttpClient {
+    type Error = openidconnect::HttpClientError<reqwest::Error>;
+    type Future = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<openidconnect::HttpResponse, Self::Error>>
+                + Send
+                + 'a,
+        >,
+    >;
+
+    fn call(&'a self, request: openidconnect::HttpRequest) -> Self::Future {
+        Box::pin(async move {
+            let response = self
+                .0
+                .execute(request.try_into().map_err(Box::new)?)
+                .await
+                .map_err(Box::new)?;
+            let mut builder = openidconnect::http::Response::builder()
+                .status(response.status())
+                .version(response.version());
+            for (name, value) in response.headers() {
+                builder = builder.header(name, value);
+            }
+            builder
+                .body(response.bytes().await.map_err(Box::new)?.to_vec())
+                .map_err(openidconnect::HttpClientError::Http)
+        })
+    }
+}
+
 /// Lazily-discovering OIDC Relying Party.
 ///
 /// All mutable state (discovery cache, pending authorizations, minted relay
@@ -158,7 +193,7 @@ struct SsoSessions {
 #[derive(Clone)]
 pub struct OidcProvider {
     config: OidcConfig,
-    http: reqwest_oidc::Client,
+    http: OidcHttpClient,
     cache: Arc<RwLock<Option<CachedDiscovery>>>,
     sessions: Arc<RwLock<SsoSessions>>,
 }
@@ -169,14 +204,14 @@ impl OidcProvider {
         // endpoint) comes from trusted operator configuration, so following
         // redirects would only widen the SSRF surface if an IdP URL is ever
         // misconfigured or hijacked.
-        let http = reqwest_oidc::Client::builder()
-            .redirect(reqwest_oidc::redirect::Policy::none())
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .build()
             .expect("OIDC HTTP client must build");
         Self {
             config,
-            http,
+            http: OidcHttpClient(http),
             cache: Arc::new(RwLock::new(None)),
             sessions: Arc::new(RwLock::new(SsoSessions::default())),
         }
@@ -228,7 +263,7 @@ impl OidcProvider {
             RedirectUrl::new(self.config.redirect_url.clone())
                 .map_err(|e| format!("invalid OIDC redirect URL: {e}"))?,
         );
-        let (_auth_url, state, _nonce) = client
+        let (auth_url, state, nonce) = client
             .authorize_url(
                 CoreAuthenticationFlow::AuthorizationCode,
                 CsrfToken::new_random,
@@ -238,11 +273,7 @@ impl OidcProvider {
             .add_scope(Scope::new("profile".to_string()))
             .add_scope(Scope::new("groups".to_string()))
             .url();
-        // Bind the `state` we sent to the `nonce` we will require in the ID
-        // token. `nonce_fn` ran during `authorize_url`, but the nonce we need to
-        // check is the one encoded in the returned state token's sibling — so we
-        // generate our own nonce here and pair it with the returned state.
-        let nonce = Nonce::new_random();
+        // Require the same nonce that the provider received in the URL.
         self.sessions.write().pending.insert(
             state.secret().to_string(),
             PendingAuth {
@@ -251,7 +282,7 @@ impl OidcProvider {
             },
         );
         self.sweep();
-        Ok(_auth_url.to_string())
+        Ok(auth_url.to_string())
     }
 
     /// Redeem an IdP callback: validate `state`, exchange `code`, verify the ID
@@ -479,6 +510,79 @@ pub fn groups_allow_access(viewer_groups: &[String], allowed: &[String]) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn oidc_transport_preserves_post_and_does_not_follow_redirects() {
+        use openidconnect::AsyncHttpClient;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(
+            "/token",
+            axum::routing::post(|headers: axum::http::HeaderMap, body: String| async move {
+                assert_eq!(headers["content-type"], "application/x-www-form-urlencoded");
+                assert_eq!(body, "code=fixture&grant_type=authorization_code");
+                (
+                    axum::http::StatusCode::TEMPORARY_REDIRECT,
+                    [
+                        ("location", "/must-not-follow"),
+                        ("x-oidc-fixture", "preserved"),
+                    ],
+                    "fixture-response",
+                )
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "client".into(),
+            client_secret: "test-secret".into(),
+            redirect_url: "https://relay.example.com/callback".into(),
+        });
+        let request = openidconnect::http::Request::builder()
+            .uri(format!("http://{address}/token"))
+            .method("POST")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(b"code=fixture&grant_type=authorization_code".to_vec())
+            .unwrap();
+        let response = provider.http.call(request).await.unwrap();
+        server.abort();
+        assert_eq!(
+            response.status(),
+            openidconnect::http::StatusCode::TEMPORARY_REDIRECT
+        );
+        assert_eq!(response.headers()["x-oidc-fixture"], "preserved");
+        assert_eq!(response.body(), b"fixture-response");
+    }
+
+    #[tokio::test]
+    async fn authorization_stores_the_nonce_sent_to_the_provider() {
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "client".into(),
+            client_secret: "test-secret".into(),
+            redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
+        });
+        *provider.cache.write() = Some(CachedDiscovery {
+            metadata: serde_json::from_value(json!({
+                "issuer": "https://idp.example.com",
+                "authorization_endpoint": "https://idp.example.com/authorize",
+                "token_endpoint": "https://idp.example.com/token",
+                "jwks_uri": "https://idp.example.com/jwks",
+                "response_types_supported": ["code"],
+                "subject_types_supported": ["public"],
+                "id_token_signing_alg_values_supported": ["RS256"]
+            }))
+            .unwrap(),
+            fetched_at: Instant::now(),
+        });
+        let url = reqwest::Url::parse(&provider.authorize_url().await.unwrap()).unwrap();
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        let sessions = provider.sessions.read();
+        let pending = sessions.pending.get(query.get("state").unwrap()).unwrap();
+        assert_eq!(&pending.nonce, query.get("nonce").unwrap());
+    }
 
     #[test]
     fn required_groups_parse() {

@@ -181,12 +181,12 @@ async fn start_datagram_impairment(
                     sequence += 1;
                     // Preserve the first handshake flight, then deterministically
                     // impair both directions so the test is repeatable in CI.
-                    if sequence > 8 && drop_every > 0 && sequence % drop_every == 0 {
+                    if sequence > 8 && drop_every > 0 && sequence.is_multiple_of(drop_every) {
                         task_counters.dropped.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
                     let packet = buffer[..length].to_vec();
-                    if sequence > 8 && delay_every > 0 && sequence % delay_every == 0 {
+                    if sequence > 8 && delay_every > 0 && sequence.is_multiple_of(delay_every) {
                         task_counters.delayed.fetch_add(1, Ordering::Relaxed);
                         let delayed_socket = Arc::clone(&task_socket);
                         tokio::spawn(async move {

@@ -75,8 +75,17 @@ class FineControlLayoutTest {
             assertTrue(actions.isEmpty(), "Typing a local search must never emit host input")
             val row = scene.nodes().single { it.named("Open Host logs, Ghostty") }
             assertTrue(row.boundsInRoot.height >= 48f)
+            val rowBefore = row.boundsInRoot
             row.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("picker-pending")
+            assertEquals(
+                rowBefore,
+                scene.nodes().single {
+                    it.named("Open Host logs, Ghostty")
+                }.boundsInRoot,
+                "Pending focus must not shift the window under the pointer",
+            )
+            assertFalse(scene.nodes().any { it.text("Waiting for computer…") })
             assertEquals("d", actions.single().target)
             assertEquals(1L, actions.single().generation)
             assertEquals(0, confirmed)
@@ -90,7 +99,7 @@ class FineControlLayoutTest {
         }
     }
 
-    @Test fun desktopCompositionFramesTheScreenBesideACompactSidebar() {
+    @Test fun desktopWindowsOverlayRetainsTheFullSizeScreen() {
         var mounts = 0
         var disposals = 0
         val scene = ImageComposeScene(1280, 720, Density(1f)) {
@@ -110,21 +119,21 @@ class FineControlLayoutTest {
         }
         try {
             scene.draw("desktop-reference-comparison")
+            val beforeWindows = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
             // The sidebar is opt-in now (RVW-S): open it the way a person does.
             scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("desktop-sidebar-open")
             val screen = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
-            // The video is framed beside the open sidebar: it starts at or after the
-            // last picker row's right edge (robust to sidebar width tweaks).
+            // Windows overlays the picture without changing native surface size.
             val pickerRows = scene.nodes().filter {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)
                     ?.any { d -> d.startsWith("Open ") } == true
             }
             assertTrue(pickerRows.isNotEmpty(), "sidebar shows window rows")
-            val sidebarRight = pickerRows.maxOf { it.boundsInRoot.right }
-            assertTrue(screen.left >= sidebarRight - 8f && screen.right <= 1280f)
-            assertTrue(screen.width > 700f && screen.height > 480f, "video bounds $screen sidebarRight=$sidebarRight")
+            assertEquals(beforeWindows, screen, "Opening Windows must not resize or relocate the video")
+            assertEquals(1280f, screen.width)
+            assertTrue(screen.height > 600f, "Video uses the space previously occupied by the dock")
             scene.nodes().single { it.named("Full screen") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("desktop-full-screen")
             scene.draw("desktop-full-screen-settled")
@@ -226,6 +235,10 @@ class FineControlLayoutTest {
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-menu")
+            assertFalse(
+                scene.nodes().any { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null },
+                "Modal tools must own the overlay; the dock must not intercept panel clicks",
+            )
             scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-apps-panel")

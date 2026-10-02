@@ -82,12 +82,12 @@ private fun confirmedFocusFeedback(
         val previousAddress = before?.windows?.firstOrNull { it.focused }?.address ?: return null
         val focused = after.windows.firstOrNull { it.focused } ?: return null
         if (focused.address == previousAddress) return null
-        return CompanionActionFeedback("Focused ${focused.displayLabel()}")
+        return CompanionActionFeedback("Switched to ${focused.displayLabel()}")
     }
 
     val target = action.target ?: return null
     val focused = after.windows.firstOrNull { it.address == target && it.focused } ?: return null
-    return CompanionActionFeedback("Focused ${focused.displayLabel()}")
+    return CompanionActionFeedback("Switched to ${focused.displayLabel()}")
 }
 
 private fun confirmedWindowStateFeedback(

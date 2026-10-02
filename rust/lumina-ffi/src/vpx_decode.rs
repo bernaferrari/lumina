@@ -33,11 +33,7 @@ pub fn decode_vpx_frame(
         };
         *guard = Some(MobileVpxDecoder(decoder));
     }
-    let decoder = match guard.as_mut() {
-        // Guaranteed `Some`: the codec (re)initialization above always stores one.
-        Some(slot) => &mut slot.0,
-        None => return None,
-    };
+    let decoder = &mut guard.as_mut()?.0;
 
     let decoded = decoder.decode_packet(&payload, timestamp_us).ok()??;
     let stride = decoded.width.checked_mul(4)?;

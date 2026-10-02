@@ -1,11 +1,14 @@
 package com.lumina.ui.platform
 
+import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -42,9 +45,13 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
         onDispose { viewModel.flushRemoteModifiers() }
     }
     val imeCommittedKeys = remember { mutableSetOf<Int>() }
+    val focusRequester = remember { FocusRequester() }
     val windowHost = rememberSessionWindowHost()
     if (!enabled) return this
     return this
+        .focusRequester(focusRequester)
+        .focusable()
+        .onPointerEvent(PointerEventType.Press) { focusRequester.requestFocus() }
         .onPreviewKeyEvent { event ->
             // Local shortcuts, as in VMware and Remote Desktop, never reach the remote computer.
             if (event.isCtrlPressed && event.isAltPressed && !event.isShiftPressed) {

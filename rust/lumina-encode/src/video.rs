@@ -530,6 +530,7 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
 
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
+        config.color_matrix.require_supported()?;
         // Single source of truth for the preference: `select_backend`. Each arm
         // instantiates its choice. H.264/HEVC fail with an encoder error if
         // no encoder opens; emitting AV1 under their negotiated labels would

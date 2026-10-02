@@ -1,5 +1,11 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +33,9 @@ import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.NativeVideoOverlay
+import com.lumina.ui.platform.prefersOnScreenKeyboard
+import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -106,6 +115,7 @@ internal fun SessionControlDeck(
     sessionColorScheme: androidx.compose.material3.ColorScheme = MaterialTheme.colorScheme,
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
+    nativeVideo: NativeDeckVideo? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
     videoOnly: Boolean = false,
     /** Experimental config-file flags (RVW-H/RVW-I): virtual-output actions and the lock-screen password box. */
@@ -119,7 +129,10 @@ internal fun SessionControlDeck(
     onNotificationContentChange: (Boolean) -> Unit = {},
 ) {
     if (!visible) return
-    LaunchedEffect(videoOnly, fullScreen, sunshineIdentityAvailable) {
+    val videoEnabled = nativeVideo?.enabled ?: sunshineVideoEnabled
+    val changeVideo = nativeVideo?.onEnabledChange ?: onSunshineVideoEnabledChange
+    val remoteSnapshot = snapshot ?: DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = videoEnabled)
+    LaunchedEffect(videoOnly, fullScreen, sunshineIdentityAvailable, nativeVideo != null) {
         // A Sunshine-only session has no companion engine to poll. Probe once
         // when unpaired so its pairing controls know whether the host is up.
         // A paired session starts its stream from the connection owner, where
@@ -128,14 +141,19 @@ internal fun SessionControlDeck(
             if (sunshineVideoEnabled && !sunshineIdentityAvailable) onProbeSunshine()
         } else {
             onRefresh()
-            if (fullScreen) onProbeSunshine()
+            if (fullScreen && nativeVideo == null) onProbeSunshine()
             while (true) {
                 delay(2_000)
                 onRefresh()
             }
         }
     }
-    var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
+    var pointerMode by rememberSaveable {
+        mutableStateOf(if (prefersOnScreenKeyboard) SunshinePointerMode.Trackpad else SunshinePointerMode.Touch)
+    }
+    val selectedPointerMode = nativeVideo?.let {
+        if (it.touchMode) SunshinePointerMode.Touch else SunshinePointerMode.Trackpad
+    } ?: pointerMode
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
     var sidebarShown by rememberSaveable { mutableStateOf(false) }
@@ -190,6 +208,11 @@ internal fun SessionControlDeck(
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
         screenshotBusy -> "A screenshot is already being captured."
+        nativeVideo != null -> when {
+            !nativeVideo.enabled -> "Video is turned off."
+            !nativeVideo.live -> "Live video is not streaming."
+            else -> null
+        }
         sunshineController == null -> "Live video is unavailable."
         !sunshineVideoEnabled -> "Video is turned off."
         sunshineState.phase != com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live video is not streaming."
@@ -245,7 +268,7 @@ internal fun SessionControlDeck(
                     androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
                         val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                         val compactHeader = compactSessionHeader(maxWidth)
-                        val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
+                        val showSidebar = wideWindows && sidebarShown && !immersive && toolPage == null && snapshot?.supported == true
                         // Deck shortcuts are read before the video's keyboard capture, so they never
                         // reach the remote. This box sits inside the layout so the Windows shortcut can
                         // share the same adaptive routing as the Windows button (RVW-F).
@@ -399,15 +422,21 @@ internal fun SessionControlDeck(
                                             }
                                             // A Sunshine-only session is CONNECTED before its video exists;
                                             // the header must not claim more than the stream knows.
-                                            sunshineDeckSubstate(
-                                                videoOnly = videoOnly,
-                                                companionControls = snapshot?.supported == true,
-                                                videoEnabled = sunshineVideoEnabled,
-                                                identityAvailable = sunshineIdentityAvailable,
-                                                phase = sunshineState.phase,
-                                                error = sunshineError,
-                                                videoStalled = videoStalled,
-                                            )?.let { substate ->
+                                            (
+                                                if (nativeVideo != null) {
+                                                    nativeVideo.status
+                                                } else {
+                                                    sunshineDeckSubstate(
+                                                        videoOnly = videoOnly,
+                                                        companionControls = snapshot?.supported == true,
+                                                        videoEnabled = sunshineVideoEnabled,
+                                                        identityAvailable = sunshineIdentityAvailable,
+                                                        phase = sunshineState.phase,
+                                                        error = sunshineError,
+                                                        videoStalled = videoStalled,
+                                                    )
+                                                }
+                                                )?.let { substate ->
                                                 Text(
                                                     substate,
                                                     style = MaterialTheme.typography.labelMedium,
@@ -431,7 +460,8 @@ internal fun SessionControlDeck(
                                         }
                                         val connecting = (loading && snapshot == null) ||
                                             (
-                                                sunshineVideoEnabled &&
+                                                nativeVideo == null &&
+                                                    sunshineVideoEnabled &&
                                                     sunshineIdentityAvailable &&
                                                     sunshineError == null &&
                                                     sunshineState.phase in
@@ -513,17 +543,36 @@ internal fun SessionControlDeck(
                                                     DropdownMenuItem(
                                                         text = { Text("Fit desktop") },
                                                         onClick = {
-                                                            fitRequest++
+                                                            if (nativeVideo != null) nativeVideo.onFit() else fitRequest++
                                                             connectionMenu = false
                                                         },
                                                     )
                                                     DropdownMenuItem(
-                                                        text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
+                                                        text = { Text(if (videoEnabled) "Turn video off" else "Turn video on") },
+                                                        enabled = nativeVideo == null || (nativeVideo.connected && !nativeVideo.changing),
                                                         onClick = {
                                                             connectionMenu = false
-                                                            onSunshineVideoEnabledChange(!sunshineVideoEnabled)
+                                                            changeVideo(!videoEnabled)
                                                         },
                                                     )
+                                                    if (nativeVideo?.audioSupported == true) {
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text(
+                                                                    if (nativeVideo.audioEnabled) {
+                                                                        "Mute computer audio"
+                                                                    } else {
+                                                                        "Play computer audio"
+                                                                    },
+                                                                )
+                                                            },
+                                                            enabled = nativeVideo.connected && videoEnabled,
+                                                            onClick = {
+                                                                connectionMenu = false
+                                                                nativeVideo.onToggleAudio()
+                                                            },
+                                                        )
+                                                    }
                                                     if (snapshot?.supported == true && enabled && virtualDisplayLab) {
                                                         // A host screen sized like this device: sharp text, nothing scaled down.
                                                         if (snapshot.virtualDisplay == null) {
@@ -586,7 +635,7 @@ internal fun SessionControlDeck(
                                                             DropdownMenuItem(
                                                                 text = { Text("${mode.name} mode") },
                                                                 trailingIcon = {
-                                                                    if (pointerMode ==
+                                                                    if (selectedPointerMode ==
                                                                         mode
                                                                     ) {
                                                                         Icon(
@@ -597,6 +646,9 @@ internal fun SessionControlDeck(
                                                                 },
                                                                 onClick = {
                                                                     pointerMode = mode
+                                                                    nativeVideo?.onTouchModeChange?.invoke(
+                                                                        mode == SunshinePointerMode.Touch,
+                                                                    )
                                                                     connectionMenu = false
                                                                 },
                                                             )
@@ -654,21 +706,6 @@ internal fun SessionControlDeck(
                                         if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
                                     }
                                 }
-                                actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
-                                    Text(
-                                        status,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                                            .semantics { liveRegion = LiveRegionMode.Polite },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (status.startsWith("Failed", ignoreCase = true)) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
                                 // A wall of "Unknown" helps no one: the diagnostic grid is for developer mode.
                                 // Everyday states (not paired, video off) are explained in the picture itself.
                                 diagnosticReport?.takeIf { diagnosticsAdvanced }?.let { report ->
@@ -681,28 +718,16 @@ internal fun SessionControlDeck(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     )
                                 }
-                                if (snapshot?.supported == true || (videoOnly && snapshot != null)) {
+                                if (snapshot?.supported == true || (videoOnly && snapshot != null) || nativeVideo != null) {
                                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                                        if (showSidebar) {
-                                            key("window-sidebar") {
-                                                CompanionWindowPicker(
-                                                    snapshot,
-                                                    enabled,
-                                                    onInvokeAction,
-                                                    compact = true,
-                                                    state = windowPickerState,
-                                                    selection = selection,
-                                                    onClose = { sidebarShown = false },
-                                                    onArrange = { toolPage = "arrange" },
-                                                    modifier = Modifier.width(260.dp).fillMaxHeight(),
-                                                )
-                                            }
-                                        }
-                                        if (showSidebar) VerticalDivider(color = scheme.outlineVariant)
                                         key("live-remote") {
                                             CompanionLiveRemote(
-                                                snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
-                                                sunshineVideoEnabled,
+                                                remoteSnapshot, enabled, onInvokeAction,
+                                                sunshineController.takeIf {
+                                                    nativeVideo == null
+                                                },
+                                                sunshineState,
+                                                videoEnabled,
                                                 literalInputEnabled,
                                                 sessionInputAvailable,
                                                 onSessionInput,
@@ -720,7 +745,8 @@ internal fun SessionControlDeck(
                                                 host = sunshineHost,
                                                 error = sunshineError,
                                                 videoSurface = videoSurface,
-                                                onEnableVideo = { onSunshineVideoEnabledChange(true) },
+                                                nativeVideo = nativeVideo,
+                                                onEnableVideo = { changeVideo(true) },
                                                 onRetry = {
                                                     if (videoOnly || sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine()
                                                 },
@@ -730,14 +756,16 @@ internal fun SessionControlDeck(
                                                 // stream; the native video path has no lighter
                                                 // restart than a full reconnect, and the card
                                                 // labels it as one.
-                                                onRetryVideo = if (fullScreen || videoOnly) {
+                                                onRetryVideo = if (nativeVideo != null) {
+                                                    onReconnect
+                                                } else if (fullScreen || videoOnly) {
                                                     {
                                                         if (videoOnly || sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine()
                                                     }
                                                 } else {
                                                     onReconnect
                                                 },
-                                                retryVideoReconnectsSession = !(fullScreen || videoOnly),
+                                                retryVideoReconnectsSession = nativeVideo != null || !(fullScreen || videoOnly),
                                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                                 mode = pointerMode, fitRequest = fitRequest,
                                                 unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
@@ -753,6 +781,7 @@ internal fun SessionControlDeck(
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,
+                                                modalToolsOpen = toolPage != null,
                                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                             )
                                         }
@@ -774,23 +803,96 @@ internal fun SessionControlDeck(
                                     }
                                 }
                             }
-                            // Tools cover the remote but keep its native video surface mounted.
-                            if (toolPage == "menu" && snapshot != null) {
-                                FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                                    pages.SaveableStateProvider("menu") {
-                                        CompanionMenu(
-                                            snapshot.menu,
+                            // Panels float above a persistent full-size video surface.
+                            // Opening Windows never changes capture size or pointer mapping.
+                            val panelMotion = if (reducedMotionRequested()) 0 else 180
+                            NativeVideoOverlay(Alignment.TopStart, focusable = showSidebar) {
+                                AnimatedVisibility(
+                                    visible = showSidebar,
+                                    enter = slideInHorizontally(tween(panelMotion)) { -it / 8 } + fadeIn(tween(panelMotion)),
+                                    exit = slideOutHorizontally(tween(if (panelMotion == 0) 0 else 120)) { -it / 8 } +
+                                        fadeOut(tween(if (panelMotion == 0) 0 else 120)),
+                                ) {
+                                    snapshot?.let { current ->
+                                        CompanionWindowPicker(
+                                            current,
                                             enabled,
-                                            fg,
-                                            accent,
                                             onInvokeAction,
-                                            favorites,
-                                            onToggleFavorite,
-                                            operation = snapshot.operation,
-                                            onDismiss = {
-                                                toolPage = null
-                                            },
+                                            compact = true,
+                                            state = windowPickerState,
+                                            selection = selection,
+                                            onClose = { sidebarShown = false },
+                                            onArrange = { toolPage = "arrange" },
+                                            modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 12.dp)
+                                                .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp)),
                                         )
+                                    }
+                                }
+                            }
+                            actionStatus?.takeIf { status ->
+                                status.isNotBlank() &&
+                                    !status.startsWith("Focused ") &&
+                                    !status.startsWith("Switched to ") &&
+                                    !status.startsWith("Workspace ")
+                            }?.let { status ->
+                                NativeVideoOverlay(Alignment.TopCenter) {
+                                    Text(
+                                        status,
+                                        modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp)
+                                            .background(scheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .semantics { liveRegion = LiveRegionMode.Polite },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (status.contains("failed", ignoreCase = true)) scheme.error else scheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            // Tools cover the remote but keep its native video surface mounted.
+                            if (toolPage in setOf("menu", "deck") && snapshot != null) {
+                                FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
+                                    Column(Modifier.fillMaxWidth().height((toolHeight - 48.dp).coerceIn(240.dp, 600.dp))) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OmarchyTextButton(onClick = { toolPage = "menu" }, modifier = Modifier.weight(1f)) {
+                                                Text("Apps & commands", color = if (toolPage == "menu") accent else fg)
+                                            }
+                                            OmarchyTextButton(onClick = { toolPage = "deck" }, modifier = Modifier.weight(1f)) {
+                                                Text("Computer controls", color = if (toolPage == "deck") accent else fg)
+                                            }
+                                        }
+                                        HorizontalDivider(color = scheme.outlineVariant)
+                                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                                            if (toolPage == "menu") {
+                                                pages.SaveableStateProvider("menu") {
+                                                    CompanionMenu(
+                                                        snapshot.menu, enabled, fg, accent, onInvokeAction,
+                                                        favorites, onToggleFavorite, operation = snapshot.operation,
+                                                        onDismiss = { toolPage = null },
+                                                    )
+                                                }
+                                            } else {
+                                                Column(
+                                                    Modifier.fillMaxSize().verticalScroll(
+                                                        rememberScrollState(),
+                                                    ).padding(horizontal = 16.dp),
+                                                ) {
+                                                    pages.SaveableStateProvider("deck") {
+                                                        CompanionActionDeck(
+                                                            snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
+                                                            layout = deckLayout, onLayoutChange = onDeckLayoutChange,
+                                                            compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
+                                                            unavailableReason = companionControlsUnavailableReason(
+                                                                snapshot,
+                                                                watchOnly,
+                                                                errorMessage,
+                                                            ),
+                                                            onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -818,25 +920,6 @@ internal fun SessionControlDeck(
                                             OmarchyTextButton(onClick = { toolPage = "overview" }) { Text("Back") }
                                         }
                                         CompanionWindowOverview(snapshot, enabled, onInvokeAction)
-                                    }
-                                }
-                            }
-                            if (toolPage == "deck" && snapshot != null) {
-                                FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                                    Column(
-                                        Modifier.fillMaxWidth().heightIn(
-                                            max = toolHeight * .8f,
-                                        ).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                                    ) {
-                                        pages.SaveableStateProvider("deck") {
-                                            CompanionActionDeck(
-                                                snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
-                                                layout = deckLayout, onLayoutChange = onDeckLayoutChange,
-                                                compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
-                                                unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
-                                                onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
-                                            )
-                                        }
                                     }
                                 }
                             }

@@ -2,10 +2,10 @@ package com.lumina.ui.components.session
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,10 +43,10 @@ import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.*
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
+import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
@@ -210,9 +210,11 @@ internal fun CompanionLiveRemote(
     modifier: Modifier = Modifier,
     hideWindowStrip: Boolean = false,
     interactionsBlocked: Boolean = false,
+    modalToolsOpen: Boolean = false,
     immersive: Boolean = false,
     onExitImmersive: () -> Unit = {},
     videoSurface: (@Composable () -> Unit)? = null,
+    nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
     onTools: () -> Unit = {},
     onMenu: () -> Unit = {},
@@ -238,13 +240,12 @@ internal fun CompanionLiveRemote(
     val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
     val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
-    var toolsMenu by remember { mutableStateOf(false) }
     LaunchedEffect(immersive) {
         controlsExpanded = !immersive
         keyboard = false
     }
     val colors = MaterialTheme.colorScheme
-    val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
+    val live = nativeVideo?.live ?: (controller != null && stream.phase == SunshineStreamPhase.STREAMING)
     // Enablement only, never routing: the gate turns the literal-input UI on
     // and off; every dispatched batch is routed by the session, once per batch
     // (RVW-A/DD: delivery needs the live Sunshine stream or the session's own
@@ -261,13 +262,17 @@ internal fun CompanionLiveRemote(
     val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
     val inputEnabled = keyboardGate.enabled
     val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
-    val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
+    val videoSize = Size(
+        (nativeVideo?.width ?: stream.width).takeIf { it > 0 }?.toFloat() ?: 1280f,
+        (nativeVideo?.height ?: stream.height).takeIf { it > 0 }?.toFloat() ?: 720f,
+    )
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
     LaunchedEffect(viewport, videoSize) {
         transform =
             transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan))
     }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
+    LaunchedEffect(modalToolsOpen) { if (modalToolsOpen) keyboard = false }
     LaunchedEffect(keyboardGate.enabled, videoWanted) {
         if (!keyboardGate.enabled) {
             keyboard = false
@@ -288,6 +293,7 @@ internal fun CompanionLiveRemote(
         }.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier),
     ) {
         val compactDock = maxWidth < 500.dp
+        val motionDuration = if (reducedMotionRequested()) 0 else 180
         val floatingKeyboard = !prefersOnScreenKeyboard && (keyboard || videoOnly)
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
@@ -299,7 +305,9 @@ internal fun CompanionLiveRemote(
                 }.onFocusChanged {
                     if (it.isFocused && keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
                 }.sunshineHardwareInput(
-                    enabled = inputEnabled,
+                    // The native presenter owns input while showing video;
+                    // the deck retains hardware typing when video is paused.
+                    enabled = inputEnabled && (nativeVideo == null || !nativeVideo.enabled),
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
                     onInput = {
                         if (keyboard &&
@@ -312,7 +320,7 @@ internal fun CompanionLiveRemote(
                     },
                 ).clip(RectangleShape)
                     .then(
-                        if (!immersive && (live || videoSurface != null)) {
+                        if (nativeVideo == null && !immersive && (live || videoSurface != null)) {
                             Modifier.border(Dp.Hairline, colors.outlineVariant, RectangleShape)
                         } else {
                             Modifier
@@ -330,7 +338,7 @@ internal fun CompanionLiveRemote(
                         }
                     }
                     .then(
-                        if (inputEnabled) {
+                        if (inputEnabled && nativeVideo == null) {
                             Modifier.sunshineGestures(mode, viewport, videoSize, transform, {
                                 transform = it
                             }, { gesture ->
@@ -365,7 +373,34 @@ internal fun CompanionLiveRemote(
                     }
                 }
                 videoSurface?.invoke()
-                if (videoSurface == null && (!live || videoStalled)) {
+                nativeVideo?.surface?.invoke()
+                if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
+                    Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        ) {
+                            Text(
+                                when {
+                                    !nativeVideo.connected -> "Connection interrupted"
+                                    !nativeVideo.enabled -> "Video is turned off"
+                                    else -> "Video interrupted"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            if (nativeVideo.connected && !nativeVideo.enabled) {
+                                Text("Keyboard and desktop controls remain available.", textAlign = TextAlign.Center)
+                                OmarchyButton(onClick = onEnableVideo, enabled = !nativeVideo.changing) {
+                                    Text(if (nativeVideo.changing) "Updating video…" else "Turn video on")
+                                }
+                            } else {
+                                OmarchyButton(onClick = onRetryVideo ?: onRetry) { Text("Reconnect") }
+                            }
+                        }
+                    }
+                }
+                if (nativeVideo == null && videoSurface == null && (!live || videoStalled)) {
                     Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
                         Column(
                             Modifier.fillMaxSize().padding(24.dp),
@@ -457,7 +492,7 @@ internal fun CompanionLiveRemote(
                         }
                     }
                 }
-                if (!controlsExpanded && !keyboard) {
+                if (!controlsExpanded && !keyboard && !modalToolsOpen) {
                     Surface(
                         onClick = ::openKeyboard,
                         enabled = keyboardGate.enabled,
@@ -515,11 +550,16 @@ internal fun CompanionLiveRemote(
             }
         }
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
-            Column(dockModifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                dockModifier.widthIn(max = 550.dp).background(colors.surface.copy(alpha = .96f)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 AnimatedVisibility(
                     visible = controlsExpanded && !keyboard && !hideWindowStrip,
-                    enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
-                    exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
+                    enter = slideInVertically(tween(motionDuration)) { it / 4 } + fadeIn(tween(motionDuration)),
+                    exit =
+                    slideOutVertically(tween(if (motionDuration == 0) 0 else 120)) { it / 4 } +
+                        fadeOut(tween(if (motionDuration == 0) 0 else 120)),
                 ) {
                     Column(Modifier.widthIn(max = 550.dp).fillMaxWidth()) {
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
@@ -553,33 +593,13 @@ internal fun CompanionLiveRemote(
                             enabled = keyboardGate.enabled,
                         )
                         if (!videoOnly) {
-                            Box(Modifier.weight(1f)) {
-                                FineControlDockButton(
-                                    "Tools",
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
-                                    { toolsMenu = true },
-                                    Modifier.fillMaxWidth(),
-                                    compact = compactDock,
-                                )
-                                OmarchyDropdownMenu(toolsMenu, { toolsMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Apps & commands") },
-                                        leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Apps, null) },
-                                        onClick = {
-                                            toolsMenu = false
-                                            onMenu()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Computer controls") },
-                                        leadingIcon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null) },
-                                        onClick = {
-                                            toolsMenu = false
-                                            onTools()
-                                        },
-                                    )
-                                }
-                            }
+                            FineControlDockButton(
+                                "Tools",
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
+                                onTools,
+                                Modifier.weight(1f),
+                                compact = compactDock,
+                            )
                         }
                         // Closing the overlaid controls returns to the same full-screen view (RVW-T).
                         if (immersive) {
@@ -636,15 +656,10 @@ internal fun CompanionLiveRemote(
                 panelState = keyboardPanelState,
             )
         }
-        val layout = if (keyboard &&
-            !floatingKeyboard
-        ) {
-            companionRemoteKeyboardLayout(immersive, maxWidth, maxHeight)
-        } else {
-            CompanionRemoteLayout.STACKED
-        }
         val panel: @Composable () -> Unit = {
-            if (floatingKeyboard) {
+            if (modalToolsOpen) {
+                // Modal tools own the only interactive overlay until dismissed.
+            } else if (floatingKeyboard) {
                 Box(Modifier.fillMaxWidth()) {
                     NativeVideoOverlay(Alignment.BottomEnd, focusable = keyboardPanelState.composing) {
                         Box(Modifier.widthIn(max = 440.dp).padding(end = 12.dp, bottom = 12.dp), contentAlignment = Alignment.BottomEnd) {
@@ -669,38 +684,24 @@ internal fun CompanionLiveRemote(
                         }
                     }
                 }
-            } else if (layout == CompanionRemoteLayout.SPLIT) {
-                Row(
-                    Modifier.widthIn(min = 288.dp, max = 360.dp).fillMaxHeight(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    VerticalDivider(color = colors.onSurface.copy(alpha = 0.10f))
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        keyboardPanel()
-                        if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
-                            dock(Modifier.fillMaxWidth().weight(1f))
-                        }
-                    }
-                }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) { keyboardPanel() }
-                    }
-                    if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
-                        dock(Modifier.fillMaxWidth())
+                NativeVideoOverlay(Alignment.BottomCenter, focusable = keyboard && keyboardPanelState.composing) {
+                    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) { keyboardPanel() }
+                        }
+                        if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
+                            dock(Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
         }
         CompanionRemoteSurfaceLayout(
-            layout = layout,
+            layout = CompanionRemoteLayout.STACKED,
             videoWanted = true,
             videoAspectRatio = if (videoOnly && (!keyboard || floatingKeyboard) && !immersive) videoSize.width / videoSize.height else null,
-            overlayPanel = immersive || floatingKeyboard,
+            overlayPanel = true,
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )

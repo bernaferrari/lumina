@@ -4,14 +4,26 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.lumina.domain.platform.resolveConfigFilePath
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.sql.DriverManager
 import java.util.Properties
 
 actual class DatabaseDriverFactory {
-    actual fun createDriver(): SqlDriver {
-        val dbPath = File(File(resolveConfigFilePath()).parentFile, "lumina.db").absolutePath
-        return createDesktopDatabaseDriver("jdbc:sqlite:$dbPath")
+    actual fun createDriver(): SqlDriver = createDesktopDatabaseDriverAt(File(resolveConfigFilePath()))
+}
+
+internal fun createDesktopDatabaseDriverAt(configFile: File): SqlDriver {
+    val directory = configFile.absoluteFile.parentFile
+    val attributes = if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
+        arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+    } else {
+        emptyArray()
     }
+    Files.createDirectories(directory.toPath(), *attributes)
+    val dbPath = File(directory, "lumina.db").absolutePath
+    return createDesktopDatabaseDriver("jdbc:sqlite:$dbPath")
 }
 
 internal fun createDesktopDatabaseDriver(url: String): SqlDriver = JdbcSqliteDriver(

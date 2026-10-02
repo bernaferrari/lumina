@@ -28,6 +28,70 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionControlDeckFixtureTest {
+    @Test fun nativeVideoUsesSharedMenusWithoutSunshinePairingOnPhoneAndDesktop() {
+        for ((width, height) in listOf(390 to 844, 1200 to 800)) {
+            var probes = 0
+            var enabledRequests = 0
+            val scene = ImageComposeScene(width, height, Density(1f)) {
+                LuminaTheme(darkTheme = true) {
+                    SessionControlDeck(
+                        visible = true, snapshot = companionSnapshot, loading = false, errorMessage = null,
+                        watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = {},
+                        fullScreen = true, sessionInputAvailable = true,
+                        onProbeSunshine = { probes++ },
+                        nativeVideo = NativeDeckVideo(
+                            enabled = false, changing = false, live = true, connected = true, error = null,
+                            width = 1280, height = 720, touchMode = false, audioSupported = true, audioEnabled = true,
+                            onEnabledChange = { if (it) enabledRequests++ }, onTouchModeChange = {}, onFit = {}, onToggleAudio = {},
+                            surface = { androidx.compose.material3.Text("Native picture") },
+                        ),
+                    )
+                }
+            }
+            try {
+                scene.draw()
+                assertTrue(probes == 0, "Native sessions never probe Sunshine")
+                assertTrue("Native picture" in scene.texts(), "Pause retains the native presenter")
+                assertTrue("Notifications" in scene.descriptions(), "Host tools are shared across sizes")
+                if (width < 500) assertTrue("Code" in scene.texts(), "The phone header names the active workspace")
+                assertFalse(scene.texts().any { it.contains("Pair Sunshine") }, "Native credentials need no Sunshine pairing")
+                scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Turn video on" } == true &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                assertTrue(enabledRequests == 1, "Pause resumes through the native media owner")
+                assertTrue(probes == 0)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun nativePictureAppearsBeforeCompanionMetadataArrives() {
+        val scene = ImageComposeScene(1200, 800, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true, snapshot = null, loading = true, errorMessage = null,
+                    watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = {},
+                    fullScreen = true, sessionInputAvailable = true,
+                    nativeVideo = NativeDeckVideo(
+                        enabled = true, changing = false, live = true, connected = true, error = null,
+                        width = 1280, height = 720, touchMode = false, audioSupported = false, audioEnabled = false,
+                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {},
+                        surface = { androidx.compose.material3.Text("Native picture before metadata") },
+                    ),
+                )
+            }
+        }
+        try {
+            scene.draw()
+            assertTrue("Native picture before metadata" in scene.texts())
+            assertFalse(scene.texts().any { it.contains("Pair Sunshine") })
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun ImageComposeScene.texts() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }

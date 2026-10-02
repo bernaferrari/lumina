@@ -645,7 +645,8 @@ struct Args {
     #[arg(long, default_value = "1080")]
     max_height: u32,
 
-    #[arg(long, default_value = "SRGB")]
+    /// Capture and encoder metadata currently support SDR sRGB only.
+    #[arg(long, default_value = "SRGB", value_parser = ["SRGB", "srgb"])]
     color_space: String,
 
     #[arg(long, default_value = "0")]

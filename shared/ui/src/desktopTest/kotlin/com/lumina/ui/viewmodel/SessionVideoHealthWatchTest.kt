@@ -10,14 +10,20 @@ import com.lumina.connectivity.vnc.VncMachineStore
 import com.lumina.domain.connectivity.HostEndpointResolver
 import com.lumina.domain.db.LuminaDatabase
 import com.lumina.domain.model.Capability
+import com.lumina.domain.model.ColorSpace
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.FrameRateCap
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.RemotePointerMode
+import com.lumina.domain.model.Resolution
+import com.lumina.domain.model.ResolutionCap
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamMetrics
+import com.lumina.domain.model.StreamingSettings
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.repository.MachineLifecycleRepository
@@ -34,6 +40,7 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
 import com.lumina.engine.protocol.RustStreamChannels
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.quality.QualityPreset
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.RustStreamMetrics
 import com.lumina.engine.rust.RustVideoFrame
@@ -75,6 +82,7 @@ import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * VM-level virtual-time tests for the live video-health side-channel,
@@ -145,16 +153,18 @@ class SessionVideoHealthWatchTest {
         }
     }
 
-    private fun TestScope.newHarness(): Harness {
+    private fun TestScope.newHarness(native: Boolean = false, streaming: StreamingSettings? = null): Harness {
         // Same detachment as the characterization harness: the VM's long-lived
         // collectors (watcher included) share the test scheduler's virtual
         // clock without being waited on by runTest.
         val vmScope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
-        val engine = EmittableProtocolEngine()
+        val engine = EmittableProtocolEngine(if (native) TransportType.QUIC else TransportType.VNC)
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
         val vault = CredentialVault(LuminaDatabase(driver))
-        val configRepository = FakeConfigRepository(LuminaConfig())
+        val defaults = LuminaConfig().let { if (streaming == null) it else it.copy(streaming = streaming) }
+        val configRepository =
+            FakeConfigRepository(if (native) defaults.copy(security = defaults.security.copy(e2ee = false)) else defaults)
         val sessionRepository = InMemorySessionRepository()
         val coordinator =
             SessionConnectCoordinator(
@@ -162,7 +172,7 @@ class SessionVideoHealthWatchTest {
                 ConnectToHostUseCase(
                     configRepository,
                     NegotiateCapabilitiesUseCase(configRepository),
-                    StaticVncEndpointResolver,
+                    if (native) StaticNativeEndpointResolver else StaticVncEndpointResolver,
                 ),
                 sessionRepository = sessionRepository,
                 vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
@@ -176,7 +186,7 @@ class SessionVideoHealthWatchTest {
         val vm =
             SessionViewModel(
                 sessionConnect = coordinator,
-                sessionMedia = SessionMediaServices(vmScope),
+                sessionMedia = SessionMediaServices(),
                 sessionInput = SessionInputActions(),
                 sessionRemoteIo = SessionRemoteIo(),
                 connectivity = RecordingConnectivityManager(),
@@ -466,12 +476,129 @@ class SessionVideoHealthWatchTest {
      * never-conflated idle-observation SharedFlow, so idle heartbeats travel
      * the production path end to end.
      */
-    private class EmittableProtocolEngine : ProtocolEngine {
+    @Test fun nativeQualityChangesPreserveNegotiatedColorAndLimits() = runTest {
+        val harness = newHarness(
+            native = true,
+            streaming = StreamingSettings(
+                wideColorEnabled = true,
+                resolutionCap = ResolutionCap.HD_720P,
+                frameRateCap = FrameRateCap.FPS_30,
+            ),
+        )
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            assertEquals(RemotePointerMode.ABSOLUTE, harness.vm.container.stateFlow.value.pointerMode)
+            harness.vm.setQualityPreset(QualityPreset.LOW_BANDWIDTH)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
+            }
+            harness.vm.setQualityPreset(QualityPreset.QUALITY)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.streamConfigs.size < 2) delay(10) }
+            }
+            val request = harness.engine.streamConfigs.last()
+            val agreed = harness.engine.negotiated!!.agreed
+            assertEquals(ColorSpace.SRGB, request.colorSpace)
+            assertEquals(Resolution(1280, 720), request.maxResolution)
+            assertEquals(30, request.maxFps)
+            assertTrue(request.targetBitrateKbps <= agreed.targetBitrateKbps)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun nativePauseDoesNotBecomeAnInterruptionAndResumeStartsFreshGrace() = runTest {
+        val harness = newHarness(native = true)
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            assertEquals(true, harness.vm.container.stateFlow.value.companionDeckVisible)
+            harness.vm.setDesktopVideoEnabled(false)
+            harness.awaitState { !it.nativeVideoEnabled && !it.nativeVideoChanging }
+            repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
+            assertEquals(VideoHealth.Unavailable, harness.vm.videoHealth.value)
+            harness.vm.setDesktopVideoEnabled(true)
+            harness.awaitState { it.nativeVideoEnabled && !it.nativeVideoChanging }
+            harness.tick()
+            assertEquals(VideoHealth.Starting, harness.vm.videoHealth.value)
+            assertEquals(listOf(false, true), harness.engine.mediaChanges)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun nativeFailedPausePreservesVideoAndDoesNotDisableDesktopControls() = runTest {
+        val harness = newHarness(native = true)
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.engine.mediaFailure = IllegalStateException("Media acknowledgment timed out")
+            harness.vm.setDesktopVideoEnabled(false)
+            val state = harness.awaitState { it.nativeVideoError != null && !it.nativeVideoChanging }
+            assertEquals(true, state.nativeVideoEnabled)
+            assertEquals(null, state.companionErrorMessage)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun speakerPlaybackNeverSendsMicrophoneFramesAndMuteStopsPlayback() = runTest {
+        val media = SessionMediaServices()
+        val engine = EmittableProtocolEngine(TransportType.QUIC)
+        try {
+            media.setAudioEnabled(true, engine)
+            assertEquals(true, media.audioPlaybackEnabled)
+            assertEquals(1, engine.audioStarts)
+            assertEquals(0, engine.microphoneFrames)
+            media.setAudioEnabled(false, engine)
+            assertEquals(false, media.audioPlaybackEnabled)
+            assertEquals(1, engine.audioStops)
+        } finally {
+            media.close()
+        }
+    }
+
+    @Test fun failedSpeakerRequestKeepsPlaybackDisabled() = runTest {
+        val media = SessionMediaServices()
+        val engine = EmittableProtocolEngine(TransportType.QUIC)
+        engine.audioFailure = IllegalStateException("Computer audio unavailable")
+        try {
+            kotlin.test.assertFailsWith<IllegalStateException> { media.setAudioEnabled(true, engine) }
+            assertEquals(false, media.audioPlaybackEnabled)
+            assertEquals(0, engine.microphoneFrames)
+        } finally {
+            media.close()
+        }
+    }
+
+    @Test fun failedMuteStillStopsLocalSound() = runTest {
+        val media = SessionMediaServices()
+        val engine = EmittableProtocolEngine(TransportType.QUIC)
+        try {
+            media.setAudioEnabled(true, engine)
+            engine.audioFailure = IllegalStateException("Computer disconnected")
+            kotlin.test.assertFailsWith<IllegalStateException> { media.setAudioEnabled(false, engine) }
+            assertEquals(false, media.audioPlaybackEnabled)
+        } finally {
+            media.close()
+        }
+    }
+
+    private class EmittableProtocolEngine(override val transport: TransportType = TransportType.VNC) : ProtocolEngine {
         private val channels = RustStreamChannels()
         private val generation = AtomicLong(0L)
         private var connected = false
 
-        override val transport: TransportType = TransportType.VNC
+        val mediaChanges = mutableListOf<Boolean>()
+        var mediaFailure: Throwable? = null
+        override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> {
+            mediaChanges.add(enabled)
+            return mediaFailure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
+        override suspend fun fetchDesktopCompanion() = Result.success(
+            com.lumina.engine.protocol.DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true),
+        )
         override val isConnected: Boolean get() = connected
 
         /** The connection token heartbeat events must match to be accepted. */
@@ -527,7 +654,27 @@ class SessionVideoHealthWatchTest {
             generation.incrementAndGet()
         }
 
+        var negotiated: NegotiatedSession? = null
+        val streamConfigs = java.util.concurrent.ConcurrentLinkedQueue<Capability>()
+        override suspend fun sendStreamConfig(
+            maxWidth: Int,
+            maxHeight: Int,
+            bitrateKbps: Int,
+            maxFps: Int,
+            colorSpace: String,
+        ): Result<Unit> {
+            streamConfigs.add(
+                Capability(
+                    maxResolution = Resolution(maxWidth, maxHeight),
+                    targetBitrateKbps = bitrateKbps,
+                    maxFps = maxFps,
+                    colorSpace = ColorSpace.valueOf(colorSpace),
+                ),
+            )
+            return Result.success(Unit)
+        }
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {
+            negotiated = session
             connected = true
             return Result.success(Unit)
         }
@@ -544,9 +691,22 @@ class SessionVideoHealthWatchTest {
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
         override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
             Result.success(FileTransferHandle(id = "test", totalBytes = 0))
-        override suspend fun startAudio(): Result<Unit> = Result.success(Unit)
-        override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
-        override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
+        var audioStarts = 0
+        var audioStops = 0
+        var microphoneFrames = 0
+        var audioFailure: Throwable? = null
+        override suspend fun startAudio(): Result<Unit> {
+            audioStarts++
+            return audioFailure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
+        override suspend fun stopAudio(): Result<Unit> {
+            audioStops++
+            return audioFailure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
+        override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> {
+            microphoneFrames++
+            return Result.success(Unit)
+        }
     }
 
     private class StaticEngineFactory(private val engine: ProtocolEngine) : ProtocolEngineFactory {
@@ -568,6 +728,11 @@ class SessionVideoHealthWatchTest {
     private object StaticVncEndpointResolver : HostEndpointResolver {
         override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
             Result.success(ResolvedEndpoint(hostAddress = "vnc://box.local:5900", path = ConnectivityPath.MANUAL))
+    }
+
+    private object StaticNativeEndpointResolver : HostEndpointResolver {
+        override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+            Result.success(ResolvedEndpoint(hostAddress = "127.0.0.1:4434", path = ConnectivityPath.MANUAL))
     }
 
     private class InMemorySessionRepository :
