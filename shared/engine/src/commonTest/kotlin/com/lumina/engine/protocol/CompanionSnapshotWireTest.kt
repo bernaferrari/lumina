@@ -27,8 +27,8 @@ class CompanionSnapshotWireTest {
         assertEquals("0123456789abcdef", snapshot.focusedPreview?.asset?.hash)
         assertEquals("mtime:1", snapshot.focusedPreview?.asset?.revision)
         val encoded = Json.encodeToString(DesktopCompanionSnapshot.serializer(), snapshot)
-        assert(encoded.contains("\"hash\":\"0123456789abcdef\""))
-        assert(encoded.contains("\"revision\":\"mtime:1\""))
+        assertTrue(encoded.contains("\"hash\":\"0123456789abcdef\""))
+        assertTrue(encoded.contains("\"revision\":\"mtime:1\""))
     }
 
     @Test fun olderHostWithoutAssetsStillDecodes() {
@@ -50,7 +50,7 @@ class CompanionSnapshotWireTest {
         assertEquals(DesktopCompanionActionOutcome.ACCEPTED, accepted.outcome)
 
         val encoded = Json.encodeToString(CompanionWireResponse.serializer(), accepted)
-        assert(encoded.contains("\"outcome\":\"accepted\""))
+        assertTrue(encoded.contains("\"outcome\":\"accepted\""))
     }
 
     @Test fun notificationsAvailabilitySurvivesTheWireInBothDirections() {
@@ -199,8 +199,8 @@ class CompanionSnapshotWireTest {
         assertEquals(7L, scoped.generation)
         assertEquals(12L, scoped.revision)
         val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
-        assert(encoded.contains("\"generation\":7"))
-        assert(encoded.contains("\"revision\":12"))
+        assertTrue(encoded.contains("\"generation\":7"))
+        assertTrue(encoded.contains("\"revision\":12"))
     }
 
     @Test fun scopedActionDoesNotInventTokensForLegacySnapshots() {
@@ -221,7 +221,7 @@ class CompanionSnapshotWireTest {
         )
         assertEquals("ui-action-9", scoped.actionId)
         val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
-        assert(encoded.contains("\"action_id\":\"ui-action-9\""))
+        assertTrue(encoded.contains("\"action_id\":\"ui-action-9\""))
     }
 
     @Test fun revisionTokenRequiresACompletePositiveWirePair() {

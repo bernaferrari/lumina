@@ -15,6 +15,12 @@ mod ffi {
             view: *mut c_void,
             parent_view: *mut c_void,
         ) -> i32;
+        pub fn lumina_present_impl_attach_to_awt_surface(
+            view: *mut c_void,
+            surface: *mut c_void,
+            width: f64,
+            height: f64,
+        ) -> i32;
         pub fn lumina_present_impl_detach_from_parent(view: *mut c_void);
         pub fn lumina_present_impl_set_bounds(
             view: *mut c_void,
@@ -68,6 +74,28 @@ pub fn attach_to_parent(view: *mut c_void, parent_view: *mut c_void) -> bool {
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     {
         let _ = (view, parent_view);
+        false
+    }
+}
+
+/// Attach to macOS JAWT_SurfaceLayers. The caller owns the locked drawing surface.
+pub fn attach_to_awt_surface(
+    view: *mut c_void,
+    surface: *mut c_void,
+    width: f64,
+    height: f64,
+) -> bool {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    {
+        !view.is_null()
+            && !surface.is_null()
+            && unsafe {
+                ffi::lumina_present_impl_attach_to_awt_surface(view, surface, width, height) != 0
+            }
+    }
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    {
+        let _ = (view, surface, width, height);
         false
     }
 }

@@ -91,6 +91,7 @@ private fun NativeSunshineSurface(
             }
             if (!disposed.get()) {
                 viewHandle = handle
+                useRasterFallback = handle == 0L
                 created.set(0L)
             }
         } finally {
@@ -142,16 +143,13 @@ private fun NativeSunshineSurface(
         return
     }
 
-    var attachedCanvas by remember(controller) { mutableStateOf<Canvas?>(null) }
     fun bindCanvas(canvas: Canvas) {
         val handle = viewHandle
         if (handle == 0L) return
-        if (attachedCanvas === canvas && canvas.isDisplayable) return
-        if (canvas.isDisplayable && DesktopNativePresent.attachToComponent(handle, canvas)) {
-            attachedCanvas = canvas
+        val attached = CanvasNativePresentation.attach(handle, canvas)
+        if (attached) {
             controller.attachPresentationView(handle)
         } else {
-            attachedCanvas = null
             controller.detachPresentationView(handle)
             DesktopNativePresent.detachFromParent(handle)
         }

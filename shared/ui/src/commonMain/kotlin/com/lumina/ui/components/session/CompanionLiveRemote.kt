@@ -41,6 +41,7 @@ import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
@@ -635,23 +636,27 @@ internal fun CompanionLiveRemote(
         }
         val panel: @Composable () -> Unit = {
             if (floatingKeyboard) {
-                Box(Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 12.dp), contentAlignment = Alignment.BottomEnd) {
-                    if (keyboard) {
-                        keyboardPanel()
-                    } else if (live) {
-                        Surface(
-                            color = colors.surfaceContainerLow,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(Dp.Hairline, colors.outlineVariant),
-                        ) {
-                            FineControlDockButton(
-                                "Keyboard",
-                                com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
-                                ::openKeyboard,
-                                Modifier.width(124.dp),
-                                compact = false,
-                                enabled = keyboardGate.enabled,
-                            )
+                Box(Modifier.fillMaxWidth()) {
+                    NativeVideoOverlay(Alignment.BottomEnd, focusable = keyboardPanelState.composing) {
+                        Box(Modifier.widthIn(max = 440.dp).padding(end = 12.dp, bottom = 12.dp), contentAlignment = Alignment.BottomEnd) {
+                            if (keyboard) {
+                                keyboardPanel()
+                            } else if (live) {
+                                Surface(
+                                    color = colors.surfaceContainerLow,
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(Dp.Hairline, colors.outlineVariant),
+                                ) {
+                                    FineControlDockButton(
+                                        "Keyboard",
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
+                                        ::openKeyboard,
+                                        Modifier.width(124.dp),
+                                        compact = false,
+                                        enabled = keyboardGate.enabled,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -690,17 +695,23 @@ internal fun CompanionLiveRemote(
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )
-        Column(Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            stream.audioHealth.error?.let { message ->
-                Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onErrorContainer,
-                    modifier = Modifier.background(colors.errorContainer).padding(12.dp),
-                )
-            }
-            inputInterruption?.let { interruption ->
-                LiteralInputInterruptionLine(interruption = interruption, onDismiss = onDismissInputInterruption)
+        if (stream.audioHealth.error != null || inputInterruption != null) {
+            Box(Modifier.align(Alignment.TopCenter)) {
+                NativeVideoOverlay(Alignment.TopCenter) {
+                    Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        stream.audioHealth.error?.let { message ->
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onErrorContainer,
+                                modifier = Modifier.background(colors.errorContainer).padding(12.dp),
+                            )
+                        }
+                        inputInterruption?.let { interruption ->
+                            LiteralInputInterruptionLine(interruption = interruption, onDismiss = onDismissInputInterruption)
+                        }
+                    }
+                }
             }
         }
     }

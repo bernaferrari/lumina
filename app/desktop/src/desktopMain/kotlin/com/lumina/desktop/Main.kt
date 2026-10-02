@@ -20,6 +20,9 @@ import java.time.Instant
 private data class DesktopLink(val uri: String? = null, val revision: Int = 0)
 
 fun main(args: Array<String>) {
+    // Native video must stay beneath the shared keyboard, errors, and tools.
+    System.setProperty("compose.interop.blending", "true")
+    System.setProperty("compose.layers.type", "WINDOW")
     installDesktopCrashLog()
     val links = MutableStateFlow(DesktopLink(args.firstOrNull { it.startsWith("lumina://", ignoreCase = true) }))
     if (Desktop.isDesktopSupported()) {

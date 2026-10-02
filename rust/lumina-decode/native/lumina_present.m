@@ -15,6 +15,12 @@
 #define LuminaView NSView
 #endif
 
+// JAWT's macOS platformInfo is an object with a retained CALayer property.
+// Keep this local declaration independent of desktop JDK headers/mobile builds.
+@protocol LuminaAwtSurfaceLayers
+@property (readwrite, retain) CALayer *layer;
+@end
+
 @interface LuminaMainThreadTask : NSObject
 @property (nonatomic, copy) void (^work)(void);
 - (void)run;
@@ -50,6 +56,7 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
     BOOL _invalidated;
 }
 @property (nonatomic, strong) AVSampleBufferDisplayLayer *displayLayer;
+@property (nonatomic) BOOL awtAttached;
 - (void)enqueuePixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
 - (BOOL)offerPixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
 - (void)invalidateMailbox;
@@ -218,6 +225,9 @@ void lumina_present_impl_destroy(void *view_ptr) {
     [view invalidateMailbox];
     void (^destroy)(void) = ^{
         [view removeFromSuperview];
+        [view.layer removeFromSuperlayer];
+        [view.displayLayer removeFromSuperlayer];
+        view.awtAttached = NO;
         view.displayLayer = nil;
     };
     LuminaRunOnMain(destroy, NO);
@@ -245,12 +255,36 @@ int lumina_present_impl_attach_to_parent(void *view_ptr, void *parent_view) {
     return 1;
 }
 
+int lumina_present_impl_attach_to_awt_surface(void *view_ptr, void *surface_ptr, double width, double height) {
+#if TARGET_OS_IPHONE
+    return 0;
+#else
+    if (view_ptr == NULL || surface_ptr == NULL || width <= 0 || height <= 0) { return 0; }
+    LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
+    id<LuminaAwtSurfaceLayers> surface = (__bridge id<LuminaAwtSurfaceLayers>)surface_ptr;
+    // Retain the borrowed JAWT object until AppKit has installed its layer.
+    LuminaRunOnMain(^{
+        [view removeFromSuperview];
+        view.frame = NSMakeRect(0, 0, width, height);
+        view.displayLayer.frame = view.bounds;
+        // JAWT hosts a layer, not an unattached NSView's backing layer.
+        // The latter can be hidden by AppKit because its view has no window.
+        surface.layer = view.displayLayer;
+        view.awtAttached = YES;
+    }, NO);
+    return 1;
+#endif
+}
+
 void lumina_present_impl_detach_from_parent(void *view_ptr) {
     if (view_ptr == NULL) {
         return;
     }
     LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
     void (^detach)(void) = ^{
+        view.awtAttached = NO;
+        [view.layer removeFromSuperlayer];
+        [view.displayLayer removeFromSuperlayer];
         [view removeFromSuperview];
     };
     LuminaRunOnMain(detach, NO);
@@ -291,7 +325,7 @@ int lumina_present_impl_ready_for_display(void *view_ptr) {
     LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
     __block BOOL ready = NO;
     LuminaRunOnMain(^{
-        ready = view.window != nil && view.displayLayer.readyForDisplay;
+        ready = (view.window != nil || (view.awtAttached && view.displayLayer.superlayer != nil)) && view.displayLayer.readyForDisplay;
     }, YES);
     return ready ? 1 : 0;
 }

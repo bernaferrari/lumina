@@ -44,7 +44,7 @@ actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewport
     fun bindCanvas(canvas: Canvas) {
         val handle = viewHandle
         if (handle == 0L) return
-        if (canvas.isDisplayable && DesktopNativePresent.attachToComponent(handle, canvas)) {
+        if (canvas.isDisplayable && CanvasNativePresentation.attach(handle, canvas)) {
             VideoDecoderSurface.attach(handle, width.coerceAtLeast(1), height.coerceAtLeast(1))
         } else {
             DesktopNativePresent.detachFromParent(handle)

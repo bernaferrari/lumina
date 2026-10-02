@@ -46,6 +46,26 @@ pub extern "C" fn lumina_present_attach_to_parent(
 }
 
 #[no_mangle]
+pub extern "C" fn lumina_present_attach_to_awt_surface(
+    view: *mut c_void,
+    surface: *mut c_void,
+    width: f64,
+    height: f64,
+) -> i32 {
+    #[cfg(feature = "software-decode")]
+    {
+        i32::from(lumina_decode::present::attach_to_awt_surface(
+            view, surface, width, height,
+        ))
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = (view, surface, width, height);
+        0
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn lumina_present_ready_for_display(view: *mut c_void) -> i32 {
     #[cfg(feature = "software-decode")]
     {

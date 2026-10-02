@@ -1,8 +1,15 @@
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
+#import <AVFoundation/AVFoundation.h>
 #import "../lumina_present.h"
 #include <assert.h>
 #include <pthread.h>
+
+@interface TestAwtSurface : NSObject
+@property (nonatomic, retain) CALayer *layer;
+@end
+@implementation TestAwtSurface
+@end
 
 typedef struct { void *view; CVPixelBufferRef buffer; } Producer;
 static void *produce(void *value) {
@@ -16,6 +23,12 @@ int main(void) {
     @autoreleasepool {
         void *view = lumina_present_impl_create();
         assert(view != NULL);
+        TestAwtSurface *surface = [[TestAwtSurface alloc] init];
+        assert(lumina_present_impl_attach_to_awt_surface(view, (__bridge void *)surface, 320, 180) == 1);
+        assert([surface.layer isKindOfClass:[AVSampleBufferDisplayLayer class]]);
+        assert(surface.layer.frame.size.width == 320 && surface.layer.frame.size.height == 180);
+        assert(lumina_present_impl_attach_to_awt_surface(view, NULL, 320, 180) == 0);
+        assert(lumina_present_impl_attach_to_awt_surface(view, (__bridge void *)surface, 0, 180) == 0);
         CVPixelBufferRef buffer = NULL;
         assert(CVPixelBufferCreate(kCFAllocatorDefault, 32, 32, kCVPixelFormatType_32BGRA, NULL, &buffer) == kCVReturnSuccess);
         Producer producer = {view, buffer};
