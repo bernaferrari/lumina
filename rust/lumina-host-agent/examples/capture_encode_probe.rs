@@ -38,7 +38,8 @@ fn main() -> anyhow::Result<()> {
     let codec = match args.codec.as_str() {
         "vp9" => VideoCodec::Vp9,
         "av1" => VideoCodec::Av1,
-        _ => anyhow::bail!("codec must be vp9 or av1"),
+        "h264" => VideoCodec::H264,
+        _ => anyhow::bail!("codec must be vp9, av1, or h264"),
     };
     let mut capture = CapturePipeline::new(CaptureConfig::default())?;
     let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {

@@ -172,7 +172,7 @@ pub fn rgba_to_yuv420_into(
             let row_start = row * stride;
             let src = data.get(row_start..).unwrap_or(&[]);
             let avail = src.len().min(row_bytes);
-            for (px, y_cell) in src[..avail].chunks_exact(4).zip(y_row.iter_mut()) {
+            for (px, y_cell) in src[..avail].as_chunks::<4>().0.iter().zip(y_row.iter_mut()) {
                 let (r, g, b) = if is_bgra {
                     (px[2], px[1], px[0])
                 } else {
@@ -215,16 +215,18 @@ pub fn rgba_to_yuv420_into(
 #[inline]
 fn rgb_to_y(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
     let (kr, kg, kb) = matrix_coefficients(matrix);
-    let y = 16u32.saturating_add((kr * u32::from(r) + kg * u32::from(g) + kb * u32::from(b)) >> 16);
+    let y = 16u32
+        .saturating_add((kr * u32::from(r) + kg * u32::from(g) + kb * u32::from(b) + 32_768) >> 16);
     u8::try_from(y.min(235)).unwrap_or(235)
 }
 
 #[inline]
 fn rgb_to_u(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
     let u = match matrix {
-        ColorMatrix::Bt709 => 128u32
-            .saturating_sub((38_018u32 * u32::from(r) + 75_422u32 * u32::from(g)) >> 16)
-            .saturating_add((112_438u32 * u32::from(b)) >> 16),
+        ColorMatrix::Bt709 => (128i32
+            + ((-6_596 * i32::from(r) - 22_189 * i32::from(g) + 28_785 * i32::from(b) + 32_768)
+                >> 16))
+            .clamp(16, 240) as u32,
         ColorMatrix::DisplayP3 => 128u32
             .saturating_sub((39_266u32 * u32::from(r) + 76_940u32 * u32::from(g)) >> 16)
             .saturating_add((112_438u32 * u32::from(b)) >> 16),
@@ -235,9 +237,10 @@ fn rgb_to_u(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
 #[inline]
 fn rgb_to_v(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
     let v = match matrix {
-        ColorMatrix::Bt709 => 128u32
-            .saturating_add((112_438u32 * u32::from(r)) >> 16)
-            .saturating_sub((94_150u32 * u32::from(g) + 18_678u32 * u32::from(b)) >> 16),
+        ColorMatrix::Bt709 => (128i32
+            + ((28_785 * i32::from(r) - 26_145 * i32::from(g) - 2_640 * i32::from(b) + 32_768)
+                >> 16))
+            .clamp(16, 240) as u32,
         ColorMatrix::DisplayP3 => 128u32
             .saturating_add((112_438u32 * u32::from(r)) >> 16)
             .saturating_sub((96_400u32 * u32::from(g) + 16_038u32 * u32::from(b)) >> 16),
@@ -245,10 +248,13 @@ fn rgb_to_v(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
     u8::try_from(v.min(240)).unwrap_or(240)
 }
 
-/// Fixed-point BT.709 (sRGB) and BT.2020 (wide / Display P3) coefficients.
+/// BT.709 limited-range coefficients, scaled by 65536 * 219/255.
+/// Reference: ITU-R BT.709-6 section 3 (0.2126, 0.7152, 0.0722).
+/// https://www.itu.int/rec/R-REC-BT.709-6-201506-I
+/// The legacy wide-color branch is separate; CPU H264 accepts only BT.709.
 fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
     match matrix {
-        ColorMatrix::Bt709 => (65_738, 129_057, 25_020),
+        ColorMatrix::Bt709 => (11_966, 40_254, 4_064),
         ColorMatrix::DisplayP3 => (68_492, 133_974, 21_026),
     }
 }
@@ -404,6 +410,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bt709_reference_levels_do_not_clip_midtones_or_tint_gray() {
+        let matrix = ColorMatrix::Bt709;
+        for (rgb, expected) in [
+            ((0, 0, 0), (16, 128, 128)),
+            ((255, 255, 255), (235, 128, 128)),
+            ((128, 128, 128), (126, 128, 128)),
+            ((255, 0, 0), (63, 102, 240)),
+            ((0, 255, 0), (173, 42, 26)),
+            ((0, 0, 255), (32, 240, 118)),
+        ] {
+            assert_eq!(
+                (
+                    rgb_to_y(rgb.0, rgb.1, rgb.2, matrix),
+                    rgb_to_u(rgb.0, rgb.1, rgb.2, matrix),
+                    rgb_to_v(rgb.0, rgb.1, rgb.2, matrix)
+                ),
+                expected
+            );
+        }
+    }
+
     /// The optimized batched loop must produce byte-identical luma/chroma to the
     /// per-pixel color math (only throughput changes, never the results).
     #[test]
@@ -469,7 +497,7 @@ mod tests {
                                               // Luma of the last pixel.
         assert_eq!(
             yuv.y_plane[5 * 3 - 1],
-            rgb_to_y(palette[1].0, palette[1].1, palette[1].2, ColorMatrix::Bt709)
+            rgb_to_y(palette[2].0, palette[2].1, palette[2].2, ColorMatrix::Bt709)
         );
     }
 

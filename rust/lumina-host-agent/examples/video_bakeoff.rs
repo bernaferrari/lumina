@@ -33,6 +33,12 @@ struct Args {
     /// Send harmless F24 press/release through the native keyboard path.
     #[arg(long, requires = "exercise_pointer")]
     exercise_keyboard: bool,
+    /// Retain VideoToolbox pixel buffers without a CPU RGBA conversion.
+    #[arg(long)]
+    zero_copy: bool,
+    /// Pointer workload cadence; use 16ms to exercise a 60Hz source.
+    #[arg(long, default_value_t = 33)]
+    input_interval_ms: u64,
 }
 
 fn percentile(values: &mut [f64], quantile: f64) -> f64 {
@@ -99,6 +105,10 @@ async fn main() -> anyhow::Result<()> {
     anyhow::ensure!(
         (1..=300).contains(&args.seconds),
         "seconds must be between 1 and 300"
+    );
+    anyhow::ensure!(
+        (8..=1000).contains(&args.input_interval_ms),
+        "input interval must be 8..1000 ms"
     );
     let credential = std::fs::read_to_string(&args.credential_file)?
         .trim()
@@ -167,7 +177,7 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
                 index += 1;
-                tokio::time::sleep(Duration::from_millis(33)).await;
+                tokio::time::sleep(Duration::from_millis(args.input_interval_ms)).await;
             }
             lease(&mut control, "control_lease_release").await?;
             Ok::<_, anyhow::Error>((index, control))
@@ -213,22 +223,39 @@ async fn main() -> anyhow::Result<()> {
         bytes += packet.payload.len() as u64;
         let plaintext = decryptor.decrypt_packet(&packet.payload)?;
         let decode_started = Instant::now();
-        let frame = decoder.decode(
-            &plaintext,
-            packet.timestamp_us,
-            packet.width,
-            packet.height,
-            packet.keyframe,
-        )?;
+        let dimensions_decoded = if args.zero_copy {
+            let frame = decoder.decode_zero_copy(
+                &plaintext,
+                packet.timestamp_us,
+                packet.width,
+                packet.height,
+                packet.keyframe,
+            )?;
+            anyhow::ensure!(
+                decoder.uses_hardware_decode(),
+                "zero-copy requires a hardware decoder"
+            );
+            frame.map(|frame| (frame.width, frame.height))
+        } else {
+            decoder
+                .decode(
+                    &plaintext,
+                    packet.timestamp_us,
+                    packet.width,
+                    packet.height,
+                    packet.keyframe,
+                )?
+                .map(|frame| (frame.width, frame.height))
+        };
         decode_ms.push(decode_started.elapsed().as_secs_f64() * 1000.0);
-        if let Some(frame) = frame {
+        if let Some(frame_dimensions) = dimensions_decoded {
             let now = Instant::now();
             if let Some(previous) = last_frame {
                 intervals_ms.push(now.duration_since(previous).as_secs_f64() * 1000.0);
             }
             last_frame = Some(now);
             first_decoded_ms.get_or_insert_with(|| now.duration_since(start).as_millis());
-            dimensions = (frame.width, frame.height);
+            dimensions = frame_dimensions;
             decoded += 1;
         }
     }
@@ -243,8 +270,8 @@ async fn main() -> anyhow::Result<()> {
     let decode_p50 = percentile(&mut decode_ms, 0.50);
     let decode_p95 = percentile(&mut decode_ms, 0.95);
     println!(
-        "native codec={codec:?} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} decode_p50_ms={decode_p50:.2} decode_p95_ms={decode_p95:.2} silent_5s_intervals={silent_intervals}",
-        decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
+        "native codec={codec:?} zero_copy={} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} decode_p50_ms={decode_p50:.2} decode_p95_ms={decode_p95:.2} silent_5s_intervals={silent_intervals}",
+        args.zero_copy, decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
         first_decoded_ms.unwrap_or_default(), p50, p95,
         (bytes as f64 * 8.0) / elapsed / 1_000_000.0, connection.rtt_ms(),
     );

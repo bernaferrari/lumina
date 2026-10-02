@@ -3,6 +3,8 @@ pub mod audio;
 pub mod diff;
 pub mod fast_av1;
 pub mod motion;
+#[cfg(feature = "software-h264")]
+pub mod software_h264;
 #[cfg(feature = "svt-av1-encode")]
 pub mod svt_av1;
 pub mod video;

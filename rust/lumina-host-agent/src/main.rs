@@ -663,9 +663,9 @@ struct Args {
     #[arg(long, default_value = "10")]
     speed_preset: u8,
     /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, VP8, H264, or H265.
-    /// H264/H265 use platform hardware encode (VideoToolbox on macOS, Media
-    /// Foundation on Windows, VAAPI on Linux with --features linux-vaapi).
-    /// They report an error when no matching hardware encoder is available.
+    /// H264 also supports CPU encode with linux-software-h264. Hardware paths
+    /// use VideoToolbox on macOS, Media Foundation on Windows, or VAAPI on
+    /// Linux with --features linux-vaapi. Unavailable encoders report an error.
     #[arg(long, value_enum, default_value_t = HostCodec::Av1)]
     codec: HostCodec,
 

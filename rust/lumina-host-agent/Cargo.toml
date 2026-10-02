@@ -14,6 +14,7 @@ default = []
 macos-hw = ["lumina-capture/sck", "lumina-capture/sck-audio", "lumina-encode/videotoolbox", "lumina-encode/sck"]
 windows-hw = ["lumina-encode/windows-mf"]
 linux-vaapi = ["lumina-encode/vaapi-encode"]
+linux-software-h264 = ["lumina-encode/software-h264"]
 ## Enable VPN tunneling (TUN/TAP over QUIC). Requires the `tun` crate and
 ## root/admin privileges at runtime. Forwards to `lumina-transport/vpn`.
 vpn = ["lumina-transport/vpn"]

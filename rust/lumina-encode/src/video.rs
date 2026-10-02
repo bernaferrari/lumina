@@ -452,12 +452,16 @@ pub enum BackendChoice {
     MediaFoundationH264,
     /// Linux VA-API hardware H.264 (Intel/AMD; feature `vaapi-encode`).
     H264Vaapi,
+    /// Source-built CPU H.264 (feature `software-h264`).
+    H264Software,
     /// Linux VA-API hardware HEVC (Intel/AMD; feature `vaapi-encode`).
     H265Vaapi,
 }
 
 /// Selects the best available encoder for the host platform and negotiated codec.
 pub enum VideoEncoderBackend {
+    #[cfg(feature = "software-h264")]
+    SoftwareH264(Box<crate::software_h264::SoftwareH264Encoder>),
     #[cfg(feature = "svt-av1-encode")]
     Av1Svt(Box<crate::svt_av1::SvtAv1Encoder>),
     Av1Rav1e(Box<VideoEncoder>),
@@ -481,7 +485,8 @@ pub enum VideoEncoderBackend {
 /// support is near-universal across VideoToolbox, Media Foundation, MediaCodec,
 /// and VA-API on Linux (Intel/AMD), while AV1 hardware is still uneven.
 ///
-/// When a codec has no HW backend compiled in for the host platform,
+/// H264 can use source-built CPU encoding with `software-h264`.
+/// When a codec has no backend compiled in for the host platform,
 /// `Av1Rav1e` is returned as a sentinel: `open` then errors for any non-AV1
 /// codec rather than mislabelling AV1 output. Android MediaCodec would slot in
 /// identically behind a `mediacodec` feature + `target_os = "android"` arm once
@@ -503,6 +508,8 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
             return BackendChoice::MediaFoundationH264;
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
             return BackendChoice::H264Vaapi;
+            #[cfg(feature = "software-h264")]
+            return BackendChoice::H264Software;
             BackendChoice::Av1Rav1e
         }
         VideoCodec::Av1 => {
@@ -524,10 +531,24 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
         // Single source of truth for the preference: `select_backend`. Each arm
-        // instantiates its choice. H.264/HEVC fail with the hardware error if
+        // instantiates its choice. H.264/HEVC fail with an encoder error if
         // no encoder opens; emitting AV1 under their negotiated labels would
         // corrupt the stream.
         match select_backend(config.codec) {
+            BackendChoice::H264Software => {
+                #[cfg(feature = "software-h264")]
+                {
+                    Ok(Self::SoftwareH264(Box::new(
+                        crate::software_h264::SoftwareH264Encoder::new(config)?,
+                    )))
+                }
+                #[cfg(not(feature = "software-h264"))]
+                {
+                    Err(LuminaError::Codec(
+                        "CPU H264 requires software-h264 feature".into(),
+                    ))
+                }
+            }
             BackendChoice::Vpx => {
                 #[cfg(feature = "vpx")]
                 {
@@ -654,6 +675,8 @@ impl VideoEncoderBackend {
     pub fn runtime_name(&self) -> &'static str {
         match self {
             Self::Av1Rav1e(_) => "rav1e",
+            #[cfg(feature = "software-h264")]
+            Self::SoftwareH264(_) => "openh264",
             #[cfg(feature = "svt-av1-encode")]
             Self::Av1Svt(_) => "svt-av1",
             #[cfg(feature = "vpx")]
@@ -703,6 +726,11 @@ impl VideoEncoderBackend {
         match self {
             Self::Av1Rav1e(encoder) => {
                 encoder.encode_into(frame, force_keyframe, motion, dirty, out)
+            }
+            #[cfg(feature = "software-h264")]
+            Self::SoftwareH264(encoder) => {
+                encoder.encode_into(frame, force_keyframe, out)?;
+                Ok(PendingOutput::None)
             }
             #[cfg(feature = "svt-av1-encode")]
             Self::Av1Svt(encoder) => {
@@ -794,6 +822,8 @@ impl VideoEncoderBackend {
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         match self {
             Self::Av1Rav1e(encoder) => encoder.drain_packets(),
+            #[cfg(feature = "software-h264")]
+            Self::SoftwareH264(_) => Ok(Vec::new()),
             #[cfg(feature = "svt-av1-encode")]
             Self::Av1Svt(_encoder) => {
                 // drain_packets is invoked between frames, not at end of
@@ -912,6 +942,41 @@ mod tests {
         assert_eq!(select_backend(VideoCodec::H265), BackendChoice::H265Vaapi);
     }
 
+    #[cfg(feature = "software-h264")]
+    #[cfg(not(any(
+        all(feature = "videotoolbox", target_os = "macos"),
+        all(feature = "windows-mf", target_os = "windows"),
+        all(feature = "vaapi-encode", target_os = "linux")
+    )))]
+    #[test]
+    fn cpu_h264_selection_emits_h264_without_hardware_or_pending_frames() {
+        assert_eq!(
+            select_backend(VideoCodec::H264),
+            BackendChoice::H264Software
+        );
+        let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            encode_width: 64,
+            encode_height: 64,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(encoder.runtime_name(), "openh264");
+        assert!(!encoder.hardware_accelerated());
+        let mut packets = Vec::new();
+        let source = solid_rgba(64, 64, 100, 150, 200);
+        assert_eq!(
+            encoder
+                .encode_into(&source, true, &MotionMetrics::default(), &[], &mut packets)
+                .unwrap(),
+            PendingOutput::None
+        );
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].codec, VideoCodec::H264);
+        assert!(packets[0].is_keyframe);
+        assert!(encoder.drain_packets().unwrap().is_empty());
+    }
+
     /// Without any H.264 HW backend, select_backend must return the rav1e
     /// sentinel; `VideoEncoderBackend::open` then turns that into a hard error
     /// for H.264 (no software fallback) rather than emitting AV1.
@@ -919,6 +984,7 @@ mod tests {
     #[cfg(not(all(feature = "windows-mf", target_os = "windows")))]
     #[cfg(not(all(feature = "vaapi-encode", target_os = "linux")))]
     #[test]
+    #[cfg(not(feature = "software-h264"))]
     fn h264_without_hardware_selects_sentinel_and_open_errors() {
         assert_eq!(select_backend(VideoCodec::H264), BackendChoice::Av1Rav1e);
         assert!(VideoEncoderBackend::open(VideoEncoderConfig {
@@ -1064,7 +1130,7 @@ mod tests {
     fn solid_rgba(width: u32, height: u32, r: u8, g: u8, b: u8) -> CapturedFrame {
         let stride = width * 4;
         let mut data = vec![0u8; (stride * height) as usize];
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px[0] = r;
             px[1] = g;
             px[2] = b;
@@ -1099,7 +1165,7 @@ mod tests {
             luma_change_percentage: 0.0,
             motion_score: 0.02,
         };
-        let green = solid_rgba(64, 64, 0, 100, 0);
+        let green = solid_rgba(64, 64, 0, 76, 0);
         let mut bytes = Vec::new();
         let mut out = Vec::new();
         encoder
@@ -1141,20 +1207,20 @@ mod tests {
     /// different bytes is the only failure mode that hides.)
     #[test]
     fn color_only_change_reaches_the_bitstream_at_low_motion() {
-        // BT.709 fixed-point luma of (0,100,0) and (196,0,0) is byte-equal
+        // BT.709 fixed-point luma of (0,76,0) and (255,0,0) is byte-equal
         // while their chroma differs strongly; verify the precondition with
         // the crate's own conversion so the colors cannot silently drift.
-        let green = solid_rgba(64, 64, 0, 100, 0);
-        let red = solid_rgba(64, 64, 196, 0, 0);
+        let green = solid_rgba(64, 64, 0, 76, 0);
+        let red = solid_rgba(64, 64, 255, 0, 0);
         let green_yuv = crate::yuv::rgba_to_yuv420_with_matrix(&green, ColorMatrix::Bt709).unwrap();
         let red_yuv = crate::yuv::rgba_to_yuv420_with_matrix(&red, ColorMatrix::Bt709).unwrap();
         assert_eq!(
             green_yuv.y_plane, red_yuv.y_plane,
             "test colors must share luma"
         );
-        assert_ne!(
+        assert_eq!(
             green_yuv.u_plane, red_yuv.u_plane,
-            "test colors must differ in chroma"
+            "equal luma and blue must share Cb"
         );
         assert_ne!(
             green_yuv.v_plane, red_yuv.v_plane,
