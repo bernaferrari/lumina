@@ -37,6 +37,7 @@ class ProtocolEngineContractTest {
             engine.invokeDesktopAction(DesktopCompanionAction("snapshot")),
             engine.setDesktopVideoEnabled(true),
             engine.sendCurtain(true),
+            engine.setReverseScroll(true),
             engine.sendPowerAction(PowerAction.LOCK),
             engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
             engine.sendPermissionRequest("input", "testing"),
@@ -163,6 +164,12 @@ class ProtocolEngineContractTest {
                 assertUnavailable(engine.uploadFileToRemote("local.txt", "remote"))
             }
         }
+    }
+
+    @Test
+    fun native_scroll_configuration_fails_before_connect() = runBlocking {
+        val engine = nativeEngines?.firstOrNull { it.transport == TransportType.QUIC } ?: return@runBlocking
+        assertUnavailable(engine.setReverseScroll(true))
     }
 
     @Test

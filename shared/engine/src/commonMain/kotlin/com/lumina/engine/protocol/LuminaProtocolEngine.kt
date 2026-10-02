@@ -380,6 +380,10 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         bridge.sendCurtain(enabled)
     }
 
+    override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = controlOperation("Scroll direction") {
+        bridge.setReverseScroll(enabled)
+    }
+
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
         requireConnected("Power action")
         bridge.sendPowerAction(action.wireName)

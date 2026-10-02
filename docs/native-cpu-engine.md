@@ -165,7 +165,8 @@ pixels as a transport failure.
 - Transport: existing authenticated QUIC sessions and encrypted media packets.
 - Input: existing control leases plus corrected Linux evdev key mapping.
   The shared app now acquires control lazily before raw input, input-scoped
-  companion actions, or protected configuration changes. Its connection owns
+  companion actions, or protected configuration changes (including scroll
+  direction, curtain and display selection). Its connection owns
   renewal independently of input traffic, including held keys. An applied
   acknowledgment is required; competing viewers retain read access. Concurrent
   requests share acquisition and failed acquisition has bounded retry backoff.

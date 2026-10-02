@@ -49,7 +49,8 @@ class NativeHostAcceptanceTest {
         val viewer = LuminaProtocolEngine(RustEngineBridge())
         try {
             owner.connectDesktopCompanion(session()).getOrThrow()
-            owner.sendInputEvent(InputEvent.MouseMove(13, 17, 1280, 720)).getOrThrow()
+            // A cold configuration change must acquire ownership too, without preceding input.
+            owner.setReverseScroll(false).getOrThrow()
             viewer.connectDesktopCompanion(session()).getOrThrow()
             assertTrue(viewer.fetchDesktopCompanion().getOrThrow().supported)
             assertIs<DeniedProtocolOperation>(viewer.sendInputEvent(InputEvent.MouseMove(17, 13, 1280, 720)).exceptionOrNull())

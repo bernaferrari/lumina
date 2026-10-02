@@ -122,6 +122,9 @@ interface ProtocolEngine {
 
     suspend fun sendCurtain(enabled: Boolean): Result<Unit> = unsupportedProtocolOperation("Curtain mode is unavailable for this transport")
 
+    suspend fun setReverseScroll(enabled: Boolean): Result<Unit> =
+        unsupportedProtocolOperation("Host scroll direction is unavailable for this transport")
+
     suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
         unsupportedProtocolOperation("Power actions are not available for this transport")
 

@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.domain.security.SessionPermissions
@@ -37,7 +38,14 @@ class SessionFeatureController(
     private val engineProvider: () -> ProtocolEngine?,
     private val sendWhiteboardToHost: (String) -> Unit = rustBridge::sendWhiteboard,
     private val requestSwitchSidesOnHost: () -> Unit = rustBridge::requestSwitchSides,
-    private val setReverseScrollOnHost: (Boolean) -> Unit = rustBridge::setReverseScroll,
+    private val setReverseScrollOnHost: suspend (Boolean) -> Unit = { enabled ->
+        val activeEngine = engineProvider()
+        if (activeEngine?.transport == TransportType.QUIC) {
+            activeEngine.setReverseScroll(enabled).getOrThrow()
+        } else {
+            rustBridge.setReverseScroll(enabled)
+        }
+    },
 ) {
     /** Permissions captured just before entering watch-only so leaving restores them. */
     private var permissionsBeforeWatchOnly: SessionPermissions? = null
