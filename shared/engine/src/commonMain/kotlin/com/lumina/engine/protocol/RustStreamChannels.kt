@@ -51,6 +51,7 @@ class RustStreamChannels(
                 timestampUs = frame.timestampUs,
                 data = frame.data,
                 stride = frame.stride,
+                nativeSessionGeneration = frame.nativeSessionGeneration,
             ),
         )
     }

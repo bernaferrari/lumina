@@ -54,7 +54,7 @@ fun main(args: Array<String>) {
 }
 
 internal fun configureDesktopRendering() {
-    // Blend native video with Compose controls. Component layers avoid the preview
+    // Blend protocol adapter surfaces with Compose controls. Component layers avoid the preview
     // window-layer geometry bug when dialogs and menus measure their content.
     System.setProperty("compose.interop.blending", "true")
     System.setProperty("compose.layers.type", "COMPONENT")

@@ -61,16 +61,6 @@ object DesktopNativePresent {
         }.getOrDefault(false)
     }
 
-    fun setActive(viewHandle: Long) {
-        runCatching {
-            native?.lumina_present_set_active(if (viewHandle == 0L) null else Pointer(viewHandle))
-        }
-    }
-
-    fun clearActive() {
-        runCatching { native?.lumina_present_set_active(null) }
-    }
-
     private val isMacOs: Boolean
         get() = System.getProperty("os.name").orEmpty().contains("Mac", ignoreCase = true)
 }
@@ -81,5 +71,4 @@ private interface LuminaPresentLib : Library {
     fun lumina_present_attach_to_awt_surface(view: Pointer?, surface: Pointer?, width: Double, height: Double): Int
     fun lumina_present_detach_from_parent(view: Pointer?)
     fun lumina_present_ready_for_display(view: Pointer?): Int
-    fun lumina_present_set_active(view: Pointer?)
 }

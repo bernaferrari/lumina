@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -28,9 +28,9 @@ import com.lumina.ui.platform.reducedMotionRequested
 
 /**
  * Modal tools share the session's available bounds, rather than the dialog's
- * platform default width. Dialog owns the scrim, focus isolation and dismissal;
- * the remote surface stays mounted behind it and cannot receive backdrop taps.
- * Content owns its heading, close action and scrolling.
+ * platform default width. Compose Dialog isolates local keyboard focus
+ * and blocks interaction with the mounted remote surface. Content owns its
+ * heading, close action and scrolling; Escape dismisses the current tool.
  */
 @Composable
 internal fun FineControlToolPanel(
@@ -56,17 +56,13 @@ internal fun FineControlToolPanel(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false,
-        ),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
             modifier = modifier.imePadding().width(panelWidth).heightIn(max = availableHeight).graphicsLayer {
                 alpha = progress
                 translationY = 16.dp.toPx() * (1f - progress)
-            }.onPreviewKeyEvent { event ->
+            }.onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     onDismiss()
                     true

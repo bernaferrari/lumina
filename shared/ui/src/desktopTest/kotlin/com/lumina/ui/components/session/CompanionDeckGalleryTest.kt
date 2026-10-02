@@ -45,7 +45,8 @@ class CompanionDeckGalleryTest {
             // desktop and phone sizes.
             render("deck", "Omarchy", "Windows", width = width, height = height)
         }
-        // The live-remote window strip leads with the focused window's title.
-        render("deck-wide", "Remote session", "Alacritty", width = 1280, height = 800)
+        // Desktop keeps only the compact controls over the video. Window names
+        // are available through Windows, rather than a second bottom strip.
+        render("deck-wide", "Windows", "Keyboard", "Tools", width = 1280, height = 800)
     }
 }

@@ -75,7 +75,9 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        requireViewerSession().startFramePump(callback)
+        val session = requireViewerSession()
+        com.lumina.engine.decode.DesktopNativeFrames.enable(session.generation)
+        session.startFramePump(callback)
     }
 
     actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {

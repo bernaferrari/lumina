@@ -294,8 +294,7 @@ internal fun SessionFloatingToolbar(
             onDisconnect = { viewModel.disconnect() },
             onToggleCurtain = { viewModel.toggleCurtainMode() },
             curtainSupported =
-            (!state.isVncSession && !state.isRdpSession) ||
-                (state.isVncSession && state.vncSftpAvailable),
+            state.isVncSession && state.vncSftpAvailable,
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
             displayCount = state.displays.size,

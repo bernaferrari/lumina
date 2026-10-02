@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -124,8 +125,13 @@ internal fun RemoteDesktopCanvas(
     // when the projected value changes, so these reads recompose on the first
     // frame or a resolution change — never per frame.
     val frameSize = remember { derivedStateOf { frameState.value?.let { it.width to it.height } } }
+    val nativeSessionGeneration = remember { derivedStateOf { frameState.value?.nativeSessionGeneration ?: 0L } }
     val hasFrame = remember { derivedStateOf { frameState.value != null } }
-    val softwareFrameReady = remember { derivedStateOf { frameState.value?.data?.isNotEmpty() == true } }
+    val composeFrameReady = remember {
+        derivedStateOf {
+            frameState.value?.let { it.data.isNotEmpty() || it.nativeSessionGeneration > 0L } == true
+        }
+    }
     // Attach the native surface as soon as dimensions are known. Waiting for an
     // empty-data frame deadlocks bootstrap on desktop: the decoder only emits
     // surface metadata after a presentation surface has been attached.
@@ -163,7 +169,7 @@ internal fun RemoteDesktopCanvas(
         contentAlignment = Alignment.Center,
     ) {
         val activeFrameSize = frameSize.value
-        if (activeFrameSize != null && (softwareFrameReady.value || gpuSurfaceActive.value)) {
+        if (activeFrameSize != null && (composeFrameReady.value || gpuSurfaceActive.value)) {
             val (frameWidth, frameHeight) = activeFrameSize
             val streamModifier =
                 if (phoneFrame) {
@@ -188,6 +194,7 @@ internal fun RemoteDesktopCanvas(
                         frameState = frameState,
                         frameCache = frameCache,
                         gpuSurface = gpuSurfaceActive.value,
+                        nativeSessionGeneration = nativeSessionGeneration.value,
                         frameWidth = frameWidth,
                         frameHeight = frameHeight,
                         smoothScaling = smoothScaling,
@@ -220,6 +227,7 @@ internal fun RemoteDesktopCanvas(
                     frameState = frameState,
                     frameCache = frameCache,
                     gpuSurface = gpuSurfaceActive.value,
+                    nativeSessionGeneration = nativeSessionGeneration.value,
                     frameWidth = frameWidth,
                     frameHeight = frameHeight,
                     smoothScaling = smoothScaling,
@@ -263,7 +271,7 @@ internal fun RemoteDesktopCanvas(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Controls appear at the bottom once you're in",
+                    text = "Controls float over the video once connected.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                     textAlign = TextAlign.Center,
@@ -296,6 +304,7 @@ private fun SessionVideoLayer(
     frameState: State<VideoFrame?>,
     frameCache: DrawPhaseFrameCache,
     gpuSurface: Boolean,
+    nativeSessionGeneration: Long,
     frameWidth: Int,
     frameHeight: Int,
     smoothScaling: Boolean,
@@ -324,14 +333,17 @@ private fun SessionVideoLayer(
 ) {
     Box(modifier = modifier) {
         if (gpuSurface) {
-            GpuVideoSurface(
-                width = frameWidth,
-                height = frameHeight,
-                modifier = Modifier.fillMaxSize(),
-                viewportZoom = viewportZoom,
-                viewportPanX = viewportPanX,
-                viewportPanY = viewportPanY,
-            )
+            key(nativeSessionGeneration) {
+                GpuVideoSurface(
+                    width = frameWidth,
+                    height = frameHeight,
+                    modifier = Modifier.fillMaxSize(),
+                    viewportZoom = viewportZoom,
+                    viewportPanX = viewportPanX,
+                    viewportPanY = viewportPanY,
+                    nativeSessionGeneration = nativeSessionGeneration,
+                )
+            }
         }
         // One canvas in every mode: with the GPU surface active the renderer
         // yields no bitmap (empty frame data) and only the cursors paint.

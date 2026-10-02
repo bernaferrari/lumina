@@ -122,9 +122,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainer
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
@@ -150,7 +150,7 @@ class SessionViewModel(
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
     @Named("main") parentScope: CoroutineScope,
-) : ContainerHost<SessionUiState, SessionSideEffect> {
+) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
 
@@ -160,8 +160,8 @@ class SessionViewModel(
      * blocking work must live outside the cancelled tree.
      */
     private val teardownScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Default)
-    override val container: Container<SessionUiState, SessionSideEffect> =
-        scope.container(SessionUiState())
+    override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> =
+        scope.orbitContainer(SessionUiState())
 
     /**
      * High-frequency frame side-channel. Decoded video frames (up to 60fps) bypass
@@ -711,7 +711,7 @@ class SessionViewModel(
     // ── Domain delegates ───────────────────────────────────────────────────────
     // Each controller owns one feature slice (viewport, features, tunnels, chat,
     // display picker, finder, Sunshine pairing/stream) and mutates this VM's Orbit state through the shared
-    // ContainerHost (this). Public methods below delegate to them.
+    // OrbitContainerHost (this). Public methods below delegate to them.
     private val viewportController =
         SessionViewportController(
             host = this,

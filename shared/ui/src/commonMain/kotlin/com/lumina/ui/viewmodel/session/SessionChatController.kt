@@ -11,17 +11,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.OrbitContainerHost
 import kotlin.time.Clock
 
 /**
  * In-session chat (sheet visibility + message send), extracted from
  * [com.lumina.ui.viewmodel.SessionViewModel]. The VM remains the single
  * Orbit source of truth for [SessionUiState]; this controller mutates it
- * through the shared [ContainerHost] and exposes its slice as [state].
+ * through the shared [OrbitContainerHost] and exposes its slice as [state].
  */
 class SessionChatController(
-    private val host: ContainerHost<SessionUiState, SessionSideEffect>,
+    private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     scope: CoroutineScope,
     rustBridge: RustEngineBridge,
     private val sendChat: (String) -> Unit = rustBridge::sendChat,

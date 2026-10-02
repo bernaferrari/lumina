@@ -28,15 +28,12 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
@@ -52,117 +49,6 @@ import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import org.jetbrains.compose.resources.stringResource
-
-internal enum class CompanionRemoteLayout {
-    STACKED,
-    SPLIT,
-}
-
-/** Short landscape keeps keys beside the video; roomy screens use a compact bottom accessory. */
-internal fun companionRemoteLayout(width: Dp, height: Dp): CompanionRemoteLayout =
-    if (width >= 640.dp && height <= 480.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
-
-/**
- * While immersive the keyboard opens OVER the picture instead of beside it
- * (RVW-T): full screen survives the keyboard, and leaving it stays a separate
- * explicit action.
- */
-internal fun companionRemoteKeyboardLayout(immersive: Boolean, width: Dp, height: Dp): CompanionRemoteLayout =
-    if (immersive) CompanionRemoteLayout.STACKED else companionRemoteLayout(width, height)
-
-/**
- * Measure the video and controls as siblings while keeping one composition slot
- * for the native video host. Breakpoint changes move that host; they do not
- * move the AndroidView/iOS presenter itself between different Row/Column call
- * sites, so a resize does not implicitly replace the streaming session.
- *
- * [overlayPanel] keeps the video at full size and floats the panel over its
- * bottom edge: immersive controls and the keyboard open OVER the picture
- * instead of shrinking it (RVW-T).
- */
-@Composable
-private fun CompanionRemoteSurfaceLayout(
-    layout: CompanionRemoteLayout,
-    videoWanted: Boolean,
-    videoAspectRatio: Float? = null,
-    video: @Composable () -> Unit,
-    panel: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
-    overlayPanel: Boolean = false,
-) {
-    Layout(
-        modifier = modifier,
-        content = {
-            Box(Modifier.layoutId("video")) {
-                if (videoWanted) video()
-            }
-            Box(Modifier.layoutId("panel")) { panel() }
-        },
-    ) { measurables, constraints ->
-        val videoMeasurable = measurables.first { it.layoutId == "video" }
-        val panelMeasurable = measurables.first { it.layoutId == "panel" }
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val spacing = (if (videoAspectRatio == null) 8.dp else 4.dp).roundToPx()
-
-        if (layout == CompanionRemoteLayout.SPLIT) {
-            val panelMaxWidth = minOf(width, 360.dp.roundToPx())
-            val panelMinWidth = minOf(panelMaxWidth, 288.dp.roundToPx())
-            val panelPlaceable = panelMeasurable.measure(
-                constraints.copy(
-                    minWidth = panelMinWidth,
-                    maxWidth = panelMaxWidth,
-                    minHeight = height,
-                ),
-            )
-            val videoWidth = (width - panelPlaceable.width - spacing).coerceAtLeast(0)
-            val videoPlaceable = videoMeasurable.measure(
-                constraints.copy(
-                    minWidth = videoWidth,
-                    maxWidth = videoWidth,
-                    minHeight = height,
-                    maxHeight = height,
-                ),
-            )
-            layout(width, height) {
-                videoPlaceable.placeRelative(0, 0)
-                panelPlaceable.placeRelative(videoWidth + spacing, 0)
-            }
-        } else {
-            val panelPlaceable = panelMeasurable.measure(
-                constraints.copy(minWidth = 0, minHeight = 0),
-            )
-            val videoHeight = if (overlayPanel) height else (height - panelPlaceable.height - spacing).coerceAtLeast(0)
-            val fitted = videoAspectRatio?.let { fitCompanionVideo(width, videoHeight, it) }
-            val measuredVideoWidth = fitted?.width ?: width
-            val measuredVideoHeight = fitted?.height ?: videoHeight
-            val videoPlaceable = videoMeasurable.measure(
-                constraints.copy(
-                    minWidth = measuredVideoWidth,
-                    maxWidth = measuredVideoWidth,
-                    minHeight = measuredVideoHeight,
-                    maxHeight = measuredVideoHeight,
-                ),
-            )
-            val top = if (fitted == null) 0 else (videoHeight - measuredVideoHeight) / 2
-            layout(width, height) {
-                videoPlaceable.placeRelative((width - measuredVideoWidth) / 2, top)
-                // An overlaid panel sits on the picture's bottom edge, not below it.
-                panelPlaceable.placeRelative(
-                    0,
-                    if (overlayPanel) height - panelPlaceable.height else top + measuredVideoHeight + spacing,
-                )
-            }
-        }
-    }
-}
-
-/** Fit the picture itself so its controls sit under the frame, not under letterboxing. */
-internal fun fitCompanionVideo(width: Int, height: Int, aspectRatio: Float): IntSize {
-    val ratio = aspectRatio.takeIf { it.isFinite() && it > 0f } ?: 16f / 9f
-    val fittedWidth = minOf(width, (height * ratio).toInt()).coerceAtLeast(0)
-    return IntSize(fittedWidth, minOf(height, (fittedWidth / ratio).toInt()).coerceAtLeast(0))
-}
 
 /** One persistent video surface. Tools open above it without detaching the decoder. */
 @Composable
@@ -217,7 +103,6 @@ internal fun CompanionLiveRemote(
     nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
     onTools: () -> Unit = {},
-    onMenu: () -> Unit = {},
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
     /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
@@ -294,7 +179,7 @@ internal fun CompanionLiveRemote(
     ) {
         val compactDock = maxWidth < 500.dp
         val motionDuration = if (reducedMotionRequested()) 0 else 180
-        val floatingKeyboard = !prefersOnScreenKeyboard && (keyboard || videoOnly)
+        val floatingControls = !prefersOnScreenKeyboard
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
                 videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
@@ -555,7 +440,7 @@ internal fun CompanionLiveRemote(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedVisibility(
-                    visible = controlsExpanded && !keyboard && !hideWindowStrip,
+                    visible = prefersOnScreenKeyboard && controlsExpanded && !keyboard && !hideWindowStrip,
                     enter = slideInVertically(tween(motionDuration)) { it / 4 } + fadeIn(tween(motionDuration)),
                     exit =
                     slideOutVertically(tween(if (motionDuration == 0) 0 else 120)) { it / 4 } +
@@ -659,13 +544,13 @@ internal fun CompanionLiveRemote(
         val panel: @Composable () -> Unit = {
             if (modalToolsOpen) {
                 // Modal tools own the only interactive overlay until dismissed.
-            } else if (floatingKeyboard) {
+            } else if (floatingControls) {
                 Box(Modifier.fillMaxWidth()) {
-                    NativeVideoOverlay(Alignment.BottomEnd, focusable = keyboardPanelState.composing) {
+                    NativeVideoOverlay(Alignment.BottomEnd) {
                         Box(Modifier.widthIn(max = 440.dp).padding(end = 12.dp, bottom = 12.dp), contentAlignment = Alignment.BottomEnd) {
                             if (keyboard) {
                                 keyboardPanel()
-                            } else if (live) {
+                            } else if (videoOnly && live) {
                                 Surface(
                                     color = colors.surfaceContainerLow,
                                     shape = RoundedCornerShape(4.dp),
@@ -680,12 +565,14 @@ internal fun CompanionLiveRemote(
                                         enabled = keyboardGate.enabled,
                                     )
                                 }
+                            } else if (!videoOnly && controlsExpanded) {
+                                dock(Modifier.fillMaxWidth())
                             }
                         }
                     }
                 }
             } else {
-                NativeVideoOverlay(Alignment.BottomCenter, focusable = keyboard && keyboardPanelState.composing) {
+                NativeVideoOverlay(Alignment.BottomCenter) {
                     Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) { keyboardPanel() }
@@ -697,14 +584,12 @@ internal fun CompanionLiveRemote(
                 }
             }
         }
-        CompanionRemoteSurfaceLayout(
-            layout = CompanionRemoteLayout.STACKED,
-            videoWanted = true,
-            videoAspectRatio = if (videoOnly && (!keyboard || floatingKeyboard) && !immersive) videoSize.width / videoSize.height else null,
-            overlayPanel = true,
-            video = { video(Modifier.fillMaxSize()) },
-            panel = panel,
-        )
+        // A single composition slot keeps the native presenter mounted.
+        // Controls float above it and never take space from the picture.
+        Box(Modifier.fillMaxSize()) {
+            video(Modifier.fillMaxSize())
+            Box(Modifier.align(Alignment.BottomCenter)) { panel() }
+        }
         if (stream.audioHealth.error != null || inputInterruption != null) {
             Box(Modifier.align(Alignment.TopCenter)) {
                 NativeVideoOverlay(Alignment.TopCenter) {
@@ -853,12 +738,22 @@ private fun FineControlDockButton(
         if (compact) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Icon(icon, null, Modifier.size(18.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
             }
         } else {
             Icon(icon, null, Modifier.size(18.dp))
             Spacer(Modifier.width(7.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
 }

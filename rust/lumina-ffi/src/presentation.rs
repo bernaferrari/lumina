@@ -42,6 +42,14 @@ impl PresentationRegistry {
             return None;
         }
 
+        if let Some(binding) = self
+            .surfaces
+            .values()
+            .find(|binding| binding.view == view && binding.lease.session.same_identity(&session))
+        {
+            return Some(binding.lease.clone());
+        }
+
         // A session owns one active surface. Opening another one is a
         // replacement boundary for that session only.
         let replaced: Vec<_> = self
@@ -90,23 +98,15 @@ impl PresentationRegistry {
         true
     }
 
-    pub(crate) fn close_view_for(&mut self, session: &SessionLease, view: usize) -> bool {
-        let generations: Vec<_> = self
-            .surfaces
-            .iter()
-            .filter(|(_, binding)| {
-                binding.view == view && binding.lease.session.same_identity(session)
-            })
-            .map(|(generation, _)| *generation)
-            .collect();
-        let mut closed = false;
-        for generation in generations {
-            if let Some(binding) = self.surfaces.remove(&generation) {
+    pub(crate) fn close_view(&mut self, view: usize) {
+        self.surfaces.retain(|_, binding| {
+            if binding.view == view {
                 binding.lease.active.store(false, Ordering::Release);
-                closed = true;
+                false
+            } else {
+                true
             }
-        }
-        closed
+        });
     }
 
     pub(crate) fn current(&self, session: &SessionLease) -> Option<PresentationLease> {
@@ -191,14 +191,7 @@ pub(crate) fn detach_current() {
 }
 
 pub(crate) fn close_view(view: usize) {
-    let Some(session) = ENGINE.lock().current_session() else {
-        return;
-    };
-    let _ = PRESENTATION.lock().close_view_for(&session, view);
-}
-
-pub(crate) fn has_surface(session: &SessionLease) -> bool {
-    surface_for(session).is_some()
+    PRESENTATION.lock().close_view(view);
 }
 
 pub(crate) fn surface_for(session: &SessionLease) -> Option<PresentationLease> {
@@ -223,22 +216,33 @@ pub(crate) fn enqueue(lease: &PresentationLease, pixel_buffer: *mut c_void, pts_
     lumina_decode::present::enqueue_for(view as *mut c_void, pixel_buffer, pts_us)
 }
 
-pub(crate) fn enqueue_current(pixel_buffer: *mut c_void, pts_us: i64) -> bool {
-    let Some(session) = ENGINE.lock().current_session() else {
-        return false;
-    };
-    let Some(lease) = surface_for(&session) else {
-        return false;
-    };
-    enqueue(&lease, pixel_buffer, pts_us)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn session(generation: u64) -> SessionLease {
         SessionLease::new(generation)
+    }
+
+    #[test]
+    fn repeated_binding_preserves_pending_frame_lease() {
+        let mut registry = PresentationRegistry::default();
+        let owner = session(1);
+        let first = registry.open(owner.clone(), 101).unwrap();
+        let again = registry.open(owner, 101).unwrap();
+        assert!(same_lease(&first, &again));
+        assert!(registry.accepts_frame(&first));
+    }
+
+    #[test]
+    fn destroying_a_view_invalidates_its_explicit_owner_only() {
+        let mut registry = PresentationRegistry::default();
+        let first = registry.open(session(1), 101).unwrap();
+        let second = registry.open(session(2), 202).unwrap();
+        registry.close_view(101);
+        assert!(!registry.accepts_frame(&first));
+        assert!(!registry.accepts_callback(&first));
+        assert_eq!(registry.view_for(&second), Some(202));
     }
 
     #[test]
@@ -318,20 +322,5 @@ mod tests {
         sessions[0].invalidate();
         assert!(registry.open(session(99), 99).is_some());
         assert!(!registry.accepts_frame(&leases[0]));
-    }
-
-    #[test]
-    fn closing_a_view_only_removes_the_owning_session_binding() {
-        let mut registry = PresentationRegistry::default();
-        let first = session(1);
-        let second = session(2);
-        let first_surface = registry.open(first.clone(), 77).unwrap();
-        let second_surface = registry.open(second.clone(), 77).unwrap();
-
-        assert!(registry.close_view_for(&first, 77));
-        assert!(!registry.accepts_frame(&first_surface));
-        assert!(registry.accepts_frame(&second_surface));
-        assert!(!registry.close_view_for(&first, 77));
-        assert!(registry.close_view_for(&second, 77));
     }
 }

@@ -6,8 +6,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
@@ -36,7 +40,7 @@ internal fun fineControlFixture() = DesktopCompanionSnapshot(
     ),
 )
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class FineControlLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
@@ -232,9 +236,15 @@ class FineControlLayoutTest {
         }
         try {
             scene.draw("tools-closed")
+            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            assertFalse(scene.nodes().any { it.named("Choose a window") }, "Desktop window names belong in Windows, not over the video")
+            val dock = scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }.boundsInRoot
+            assertTrue(dock.left > videoBounds.center.x && dock.bottom <= videoBounds.bottom, "Desktop controls float at the lower-right")
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-menu")
+            val controlPanel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            assertTrue(controlPanel.boundsInRoot.height < 350f, "Empty Computer controls must wrap content, without a large blank footer")
             assertFalse(
                 scene.nodes().any { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null },
                 "Modal tools must own the overlay; the dock must not intercept panel clicks",
@@ -245,9 +255,62 @@ class FineControlLayoutTest {
             val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
             assertTrue(panel.boundsInRoot.width <= 461f, "Desktop tools must remain a bounded panel")
             assertTrue(panel.boundsInRoot.height <= 672f, "Tools must leave room around the remote canvas")
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertEquals(1, mounts)
             assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
             assertTrue(actions.isEmpty(), "Browsing tools is local")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun overflowEscapeClosesLocallyAndPointerSelectionBelongsToTheRow() {
+        val input = mutableListOf<SunshineInputEvent>()
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val native = NativeDeckVideo(
+            enabled = true, changing = false, live = true, connected = true, error = null,
+            width = 1280, height = 720, touchMode = false, audioSupported = false, audioEnabled = false,
+            onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
+        )
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = actions::add,
+                    fullScreen = true, hostName = "Studio", sessionInputAvailable = true, onSessionInput = { input.addAll(it) },
+                    nativeVideo = native,
+                )
+            }
+        }
+        try {
+            scene.draw("overflow-before")
+            scene.nodes().single { it.named("More") }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("overflow-open")
+            repeat(3) {
+                Snapshot.sendApplyNotifications()
+                scene.render(System.nanoTime())
+            }
+            val trackpad = scene.nodes().single { it.named("Trackpad mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
+            val touch = scene.nodes().single { it.named("Touch mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
+            assertTrue(trackpad.config[SemanticsProperties.Selected])
+            assertFalse(touch.config[SemanticsProperties.Selected])
+            assertFalse(scene.nodes().any { it.named("Selected") }, "A decorative check must not be exposed as an unrelated row")
+            assertTrue(
+                scene.nodes().any { it.config.getOrNull(SemanticsProperties.Focused) == true },
+                "An open menu must have local keyboard focus before a row is selected",
+            )
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            // Material retains its popup during the exit transition. Advance
+            // frames and apply its completion before checking disposal.
+            val start = System.nanoTime()
+            repeat(60) { frame ->
+                Snapshot.sendApplyNotifications()
+                scene.render(start + frame * 16_000_000L)
+            }
+            assertFalse(scene.nodes().any { it.named("Trackpad mode") }, "Escape closes the menu before reaching the remote")
+            assertTrue(input.isEmpty())
+            assertTrue(actions.isEmpty())
         } finally {
             scene.close()
         }
@@ -305,7 +368,7 @@ class FineControlLayoutTest {
             scene.draw("session-search")
             width = 390
             scene.draw("session-phone")
-            scene.nodes().single { it.named("Choose a window") }
+            scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("session-phone-picker")
             assertEquals(

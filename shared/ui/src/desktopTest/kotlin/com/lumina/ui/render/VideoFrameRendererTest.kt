@@ -105,6 +105,10 @@ class VideoFrameRendererTest {
         // Too few bytes for the declared dimensions.
         assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(3), stride = 8)))
         assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(0), stride = 8)))
+        assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(16), stride = 8, format = PixelFormat.NV12)))
+        assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(16), stride = 7)))
+        assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(16), stride = 12)))
+        assertNull(renderer.render(VideoFrame(16_384, 16_384, 1, ByteArray(0), stride = 65_536)))
     }
 
     private fun rgbaFrame(width: Int, height: Int, timestampUs: Long, r: Int, g: Int, b: Int): VideoFrame {

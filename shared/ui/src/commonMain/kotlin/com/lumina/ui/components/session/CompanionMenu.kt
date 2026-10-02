@@ -1,9 +1,8 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,9 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +47,7 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
+import kotlinx.coroutines.launch
 
 /** Local navigation over host metadata; only a leaf selection crosses the network. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -66,10 +67,21 @@ internal fun CompanionMenu(
     var query by rememberSaveable { mutableStateOf("") }
     var confirmation by remember { mutableStateOf<DesktopCompanionMenuItem?>(null) }
     val menu = remember(items) { CompanionMenuIndex(items) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     // Host refresh may remove a folder. Fall back to the root without retaining stale actions.
     val folder = folderId?.let(menu::folder)
     val currentId = folder?.id
     val visible = menu.visibleItems(currentId, query)
+    val list = remember(currentId, query) { LazyListState() }
+    var highlighted by remember(currentId, query) { mutableStateOf<String?>(null) }
+    fun activate(item: DesktopCompanionMenuItem) {
+        if (menu.isFolder(item)) {
+            folderId = item.id
+            query = ""
+        } else if (actionsEnabled && !companionOperationBlocksAction(item.action ?: return, operation)) {
+            if (isDestructiveMenuItem(item)) confirmation = item else item.action?.let(onInvokeAction)
+        }
+    }
 
     val navigateBack: () -> Unit = {
         if (query.isNotEmpty()) {
@@ -81,7 +93,16 @@ internal fun CompanionMenu(
         }
     }
     LuminaBackHandler(onBack = navigateBack)
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                navigateBack()
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -98,7 +119,7 @@ internal fun CompanionMenu(
                 )
             }
             Text(
-                folder?.label ?: "Menu",
+                folder?.label ?: "Apps & commands",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
@@ -106,17 +127,39 @@ internal fun CompanionMenu(
             )
             OmarchyTextButton(onClick = onDismiss) { Text("Done") }
         }
-        Column(
-            Modifier.weight(
-                1f,
-            ).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape),
-        ) {
+        Column(Modifier.weight(1f, fill = false).padding(horizontal = 12.dp, vertical = 8.dp)) {
             LuminaSearchField(
                 autoFocus = true,
                 query = query,
                 onQueryChange = { query = it },
                 label = "Search menu",
-                placeholder = if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…",
+                placeholder = if (folder == null) "Search apps or commands…" else "Search ${folder.label.lowercase()}…",
+                onSubmit = { visible.firstOrNull { it.id == highlighted }?.let(::activate) ?: visible.firstOrNull()?.let(::activate) },
+                fieldModifier = Modifier.onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionDown, Key.DirectionUp -> {
+                            val old = visible.indexOfFirst { it.id == highlighted }
+                            val index = if (event.key == Key.DirectionDown) {
+                                (old + 1).coerceAtMost(visible.lastIndex)
+                            } else if (old < 0) {
+                                visible.lastIndex
+                            } else {
+                                (old - 1).coerceAtLeast(0)
+                            }
+                            visible.getOrNull(index)?.let {
+                                highlighted = it.id
+                                scope.launch { list.scrollToItem(index) }
+                            }
+                            true
+                        }
+                        Key.Enter -> {
+                            (visible.firstOrNull { it.id == highlighted } ?: visible.firstOrNull())?.let(::activate)
+                            true
+                        }
+                        else -> false
+                    }
+                },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = foreground,
                     unfocusedTextColor = foreground,
@@ -135,8 +178,8 @@ internal fun CompanionMenu(
                 )
             }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                state = remember(currentId, query) { LazyListState() },
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                state = list,
             ) {
                 items(visible, key = { it.id }) { item ->
                     val isFolder = menu.isFolder(item)
@@ -149,25 +192,17 @@ internal fun CompanionMenu(
                             .combinedClickable(
                                 enabled = canInvoke,
                                 role = Role.Button,
-                                onClick = {
-                                    if (isFolder) {
-                                        folderId = item.id
-                                        query = ""
-                                    } else if (actionsEnabled && !operationBlocked) {
-                                        if (isDestructiveMenuItem(item)) {
-                                            confirmation = item
-                                        } else {
-                                            item.action?.let(onInvokeAction)
-                                        }
-                                    }
-                                },
+                                onClick = { activate(item) },
                                 onLongClick = if (!isFolder && item.action != null) {
                                     { onToggleFavorite(CompanionFavorite(CompanionFavoriteSource.MENU, item.id, item.label)) }
                                 } else {
                                     null
                                 },
                             )
+                            .background(if (highlighted == item.id) accent.copy(alpha = .12f) else Color.Transparent)
                             .semantics {
+                                contentDescription = if (isFolder) "Browse ${item.label}" else "Run ${item.label}"
+                                selected = highlighted == item.id
                                 if (operationBlocked) {
                                     stateDescription = companionOperationUnavailableReason(operation)
                                 }
@@ -229,15 +264,31 @@ internal fun CompanionMenu(
         }
     }
     confirmation?.let { item ->
+        // Confirmation cannot resurrect an action removed or changed by a
+        // host refresh, nor bypass a newly disabled/running operation.
+        val confirmedAction = menu.action(item.id)?.takeIf {
+            actionsEnabled && it == item.action && !companionOperationBlocksAction(it, operation)
+        }
         OmarchyAlertDialog(
             onDismissRequest = { confirmation = null },
             title = { Text("Confirm ${item.label}") },
-            text = { Text("This action will run on your computer and may close sessions or change system files.") },
+            text = {
+                Text(
+                    if (confirmedAction == null) {
+                        "This action is no longer available. Close this confirmation and try again."
+                    } else {
+                        "This action will run on your computer and may close sessions or change system files."
+                    },
+                )
+            },
             confirmButton = {
-                OmarchyTextButton(onClick = {
-                    confirmation = null
-                    item.action?.let(onInvokeAction)
-                }) { Text("Continue") }
+                OmarchyTextButton(
+                    enabled = confirmedAction != null,
+                    onClick = {
+                        confirmation = null
+                        confirmedAction?.let(onInvokeAction)
+                    },
+                ) { Text("Continue") }
             },
             dismissButton = {
                 OmarchyTextButton(onClick = { confirmation = null }) { Text("Cancel") }

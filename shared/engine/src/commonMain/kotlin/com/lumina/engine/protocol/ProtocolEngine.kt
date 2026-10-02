@@ -230,14 +230,18 @@ data class VideoFrame(
     val data: ByteArray,
     val stride: Int,
     val format: PixelFormat = PixelFormat.RGBA,
+    val nativeSessionGeneration: Long = 0L,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is VideoFrame) return false
-        return width == other.width && height == other.height && timestampUs == other.timestampUs
+        return width == other.width &&
+            height == other.height &&
+            timestampUs == other.timestampUs &&
+            nativeSessionGeneration == other.nativeSessionGeneration
     }
 
-    override fun hashCode(): Int = 31 * width + height + timestampUs.hashCode()
+    override fun hashCode(): Int = 31 * (31 * width + height + timestampUs.hashCode()) + nativeSessionGeneration.hashCode()
 }
 
 enum class PixelFormat { RGBA, NV12, BGRA }

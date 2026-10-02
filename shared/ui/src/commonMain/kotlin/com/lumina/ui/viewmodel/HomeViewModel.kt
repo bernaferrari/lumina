@@ -43,9 +43,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainer
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import org.orbitmvi.orbit.syntax.Syntax
 import kotlin.time.Clock
 
@@ -68,11 +68,11 @@ class HomeViewModel(
     private val credentialVault: CredentialVault,
     private val pairingImport: PairingImportCoordinator,
     @Named("main") parentScope: CoroutineScope,
-) : ContainerHost<HomeState, HomeSideEffect> {
+) : OrbitContainerHost<HomeState, HomeState, HomeSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
-    override val container: Container<HomeState, HomeSideEffect> =
-        scope.container(HomeState())
+    override val container: OrbitContainer<HomeState, HomeState, HomeSideEffect> =
+        scope.orbitContainer(HomeState())
 
     private var autoConnectAttempted = false
     private var closed = false

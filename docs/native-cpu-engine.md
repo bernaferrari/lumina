@@ -166,7 +166,7 @@ pixels as a transport failure.
 - Input: existing control leases plus corrected Linux evdev key mapping.
   The shared app now acquires control lazily before raw input, input-scoped
   companion actions, or protected configuration changes (including scroll
-  direction, curtain and display selection). Its connection owns
+  direction and display selection). Its connection owns
   renewal independently of input traffic, including held keys. An applied
   acknowledgment is required; competing viewers retain read access. Concurrent
   requests share acquisition and failed acquisition has bounded retry backoff.
@@ -182,9 +182,37 @@ pixels as a transport failure.
   does not wait for desktop/menu snapshots. The shared client requires this
   acknowledgment before updating the toggle. Legacy `video` actions retain
   their snapshot response; hosts advertise support through `video_intent`.
-- Client: existing hardware decoder and direct presentation interfaces.
+- Desktop client: hardware decoding, a latest-frame slot owned by the exact
+  native session generation, and a direct copy into a reusable Skia bitmap.
+  Only dimensions and timestamps cross the UniFFI frame callback. A shared
+  Compose Canvas and Box render video and controls; tools use a common Dialog.
+  Android/iOS keep their session-owned native presentation surfaces.
+- Privacy curtain: unsupported on the native host. The removed stub blanked
+  remote encoded frames without hiding the physical display and persisted
+  across disconnect. The host rejects the request; native clients do not offer
+  the action. VNC SSH privacy control remains a separate implemented operation.
 
 The host process cannot open DRM devices under the launcher. The compositor
 still renders the desktop through its normal display stack; this restriction
 does not make a general promise that the operating system or GPU driver can
 never fail.
+
+## Desktop presentation acceptance, 2026-10-02
+
+The Compose desktop app displayed the live Omarchy motion fixture through the
+native pixel-copy path over Tailscale. A pointer click incremented the fixture
+counter. Both tool tabs appeared above moving video and accepted pointer
+navigation; desktop controls occupy a small lower-right overlay rather than
+reserving a footer or focused-window carousel. Headless shared UI tests cover
+menu dispatch, local search, resize bounds and keyboard isolation. Live desktop
+keyboard input typed `Lumina works` into the Linux fixture, and local menu
+search accepted text and Escape dismissal. These checks do not prove audible
+playback or establish glass-to-glass latency.
+
+Matched LAN acceptance of the previous direct presentation path measured
+median per-report capture-to-enqueue p50/p95/p99 of 17.60/191.23/211.25 ms with
+BBR and 16.78/93.38/106.72 ms with CUBIC, for 1080p60 at 12 Mbps. CUBIC is now
+the default; explicit BBR remains configurable. These are local results, not a
+universal network ranking. The current Compose pixel path reports decode and
+callback completion: its Rust capture-to-present metric does **not** include
+Skia draw or display scan-out. No glass-to-glass latency claim is established.

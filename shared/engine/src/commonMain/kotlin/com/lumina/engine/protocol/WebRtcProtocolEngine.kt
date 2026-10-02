@@ -244,11 +244,6 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
-        requireConnected("Curtain")
-        bridge.sendCurtain(enabled)
-    }
-
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
         requireConnected("Power action")
         bridge.sendPowerAction(action.wireName)

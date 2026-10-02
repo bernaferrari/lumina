@@ -29,7 +29,9 @@ impl Default for QuicConfig {
         Self {
             bind_addr: "0.0.0.0:4433".parse().expect("valid addr"),
             max_idle_timeout_ms: 30_000,
-            enable_bbr: true,
+            // Quinn's default CUBIC reduced interactive video tail latency
+            // in matched LAN acceptance. BBR remains an explicit option.
+            enable_bbr: false,
             alpn: "lumina/1".to_string(),
         }
     }

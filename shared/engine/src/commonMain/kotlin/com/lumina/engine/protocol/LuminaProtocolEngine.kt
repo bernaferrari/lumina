@@ -376,10 +376,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = controlOperation("Curtain") {
-        bridge.sendCurtain(enabled)
-    }
-
     override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = controlOperation("Scroll direction") {
         bridge.setReverseScroll(enabled)
     }

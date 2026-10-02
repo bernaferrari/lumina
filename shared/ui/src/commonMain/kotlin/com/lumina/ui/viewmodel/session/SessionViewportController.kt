@@ -12,17 +12,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.OrbitContainerHost
 
 /**
  * Viewport transform, preset bar, and pointer-mode logic, extracted from
  * [com.lumina.ui.viewmodel.SessionViewModel] so the VM only orchestrates
  * connection lifecycle. The VM remains the single Orbit source of truth for
  * [SessionUiState]; this controller mutates that state through the shared
- * [ContainerHost] reference and exposes its slice as [state].
+ * [OrbitContainerHost] reference and exposes its slice as [state].
  */
 class SessionViewportController(
-    private val host: ContainerHost<SessionUiState, SessionSideEffect>,
+    private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     scope: CoroutineScope,
     private val configRepository: ConfigRepository,
     private val interactionLogger: InteractionLogger,

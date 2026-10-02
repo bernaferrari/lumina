@@ -9,7 +9,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -45,20 +47,19 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
         onDispose { viewModel.flushRemoteModifiers() }
     }
     val imeCommittedKeys = remember { mutableSetOf<Int>() }
-    val focusRequester = remember { FocusRequester() }
     val windowHost = rememberSessionWindowHost()
     if (!enabled) return this
     return this
-        .focusRequester(focusRequester)
-        .focusable()
-        .onPointerEvent(PointerEventType.Press) { focusRequester.requestFocus() }
-        .onPreviewKeyEvent { event ->
+        .sessionFocusedHardwareInput(onFocusLost = {
+            imeCommittedKeys.clear()
+            viewModel.flushRemoteModifiers()
+        }) { event ->
             // Local shortcuts, as in VMware and Remote Desktop, never reach the remote computer.
             if (event.isCtrlPressed && event.isAltPressed && !event.isShiftPressed) {
                 when (event.key) {
                     Key.Enter, Key.NumPadEnter -> {
                         if (event.type == KeyEventType.KeyDown && windowHost.supportsFullscreen) windowHost.toggleFullscreen()
-                        return@onPreviewKeyEvent windowHost.supportsFullscreen
+                        return@sessionFocusedHardwareInput windowHost.supportsFullscreen
                     }
                     // Ctrl+Alt+End stands in for Ctrl+Alt+Delete, which the local OS keeps for itself.
                     Key.MoveEnd -> {
@@ -66,7 +67,7 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                             KeyEventType.KeyDown -> viewModel.sendRemoteKeyDown(AwtKeyEvent.VK_DELETE)
                             KeyEventType.KeyUp -> viewModel.sendRemoteKeyUp(AwtKeyEvent.VK_DELETE)
                         }
-                        return@onPreviewKeyEvent true
+                        return@sessionFocusedHardwareInput true
                     }
                 }
             }
@@ -76,7 +77,7 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                     if (SessionModifierTracker.isModifierKey(keyCode)) {
                         imeCommittedKeys.remove(keyCode)
                         viewModel.sendRemoteKeyDown(keyCode)
-                        return@onPreviewKeyEvent true
+                        return@sessionFocusedHardwareInput true
                     }
                     val typed = event.utf16CodePoint
                     val typedText = typedCodePointText(typed)
@@ -87,7 +88,7 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                     ) {
                         imeCommittedKeys.add(keyCode)
                         viewModel.sendImeCommit(typedText)
-                        return@onPreviewKeyEvent true
+                        return@sessionFocusedHardwareInput true
                     }
                     imeCommittedKeys.remove(keyCode)
                     viewModel.sendRemoteKeyDown(keyCode)
@@ -95,7 +96,7 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                 }
                 KeyEventType.KeyUp -> {
                     if (imeCommittedKeys.remove(keyCode)) {
-                        return@onPreviewKeyEvent true
+                        return@sessionFocusedHardwareInput true
                     }
                     viewModel.sendRemoteKeyUp(keyCode)
                     true
@@ -140,4 +141,16 @@ private fun composeKeyCode(nativeCode: Int): Int = when (nativeCode) {
     AwtKeyEvent.VK_ALT -> 18
     AwtKeyEvent.VK_META, AwtKeyEvent.VK_WINDOWS -> 91
     else -> nativeCode
+}
+
+/** Key handlers must wrap the focus target to receive its events. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun Modifier.sessionFocusedHardwareInput(onFocusLost: () -> Unit, onKey: (KeyEvent) -> Boolean): Modifier {
+    val focus = remember { FocusRequester() }
+    return this.focusRequester(focus)
+        .onFocusChanged { if (!it.isFocused) onFocusLost() }
+        .onPointerEvent(PointerEventType.Press) { focus.requestFocus() }
+        .onPreviewKeyEvent(onKey)
+        .focusable()
 }

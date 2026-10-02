@@ -1,8 +1,13 @@
 package com.lumina.ui.platform
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 
-/** Keeps session controls above platform video surfaces without changing their content. */
+/** Session controls share the video's Compose coordinates and lifecycle. */
 @Composable
-expect fun NativeVideoOverlay(alignment: Alignment, focusable: Boolean = false, content: @Composable () -> Unit)
+fun NativeVideoOverlay(alignment: Alignment, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = alignment) { content() }
+}

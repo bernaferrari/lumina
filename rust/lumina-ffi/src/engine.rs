@@ -100,6 +100,8 @@ pub(crate) struct EngineState {
     /// Latest decoded frame for screenshots (`Arc` so capture can clone the
     /// handle without copying the RGBA plane again).
     pub(crate) last_frame: Option<Arc<LuminaVideoFrame>>,
+    /// Desktop draws directly from this session's native pixels; callbacks carry metadata only.
+    pub(crate) native_frame_delivery: bool,
     pub(crate) metrics_callback: Option<Arc<dyn MetricsCallback>>,
     pub(crate) clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     pub(crate) file_callback: Option<Arc<dyn FileTransferCallback>>,
@@ -164,6 +166,7 @@ impl Default for EngineState {
             latency_ms: 0.0,
             frame_callback: None,
             last_frame: None,
+            native_frame_delivery: false,
             metrics_callback: None,
             clipboard_callback: None,
             file_callback: None,
@@ -318,6 +321,7 @@ impl EngineState {
         self.latency_ms = 0.0;
         self.frame_callback = None;
         self.last_frame = None;
+        self.native_frame_delivery = false;
         self.metrics_callback = None;
         self.clipboard_callback = None;
         self.file_callback = None;
@@ -446,6 +450,13 @@ impl EngineRegistry {
 
     pub(crate) fn current_session(&self) -> Option<SessionLease> {
         self.active_state().current_session()
+    }
+
+    #[cfg(feature = "software-decode")]
+    pub(crate) fn session_by_generation(&self, generation: u64) -> Option<SessionLease> {
+        self.sessions
+            .get(&generation)
+            .and_then(EngineState::current_session)
     }
 
     pub(crate) fn current_generation(&self) -> u64 {

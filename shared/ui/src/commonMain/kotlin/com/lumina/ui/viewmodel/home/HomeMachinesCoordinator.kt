@@ -7,18 +7,18 @@ import com.lumina.domain.model.VncMachine
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeState
-import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.OrbitContainerHost
 
 /**
  * Machine CRUD (VNC/RDP save + delete) and saved-host removal, extracted from
  * [com.lumina.ui.viewmodel.HomeViewModel] after the session-side controller
  * pattern. The VM remains the single Orbit source of truth for [HomeState];
- * this coordinator mutates it through the shared [ContainerHost]. Persistence
+ * this coordinator mutates it through the shared [OrbitContainerHost]. Persistence
  * and credential cleanup stay in [HomeConnectCoordinator]; this layer refreshes
  * the machine lists and posts the user-visible confirmations.
  */
 class HomeMachinesCoordinator(
-    private val host: ContainerHost<HomeState, HomeSideEffect>,
+    private val host: OrbitContainerHost<HomeState, HomeState, HomeSideEffect>,
     private val homeConnect: HomeConnectCoordinator,
     private val sessionRepository: SessionRepository,
     private val rdpMachineStore: RdpMachineStore,

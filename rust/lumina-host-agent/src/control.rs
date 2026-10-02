@@ -9,7 +9,6 @@ use crate::clipboard_sync::{
     hash_bytes, read_host_clipboard_image, read_host_clipboard_text, set_host_clipboard,
     ClipboardSyncState,
 };
-use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
 use lumina_capture::list_displays;
@@ -786,17 +785,16 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid input payload: {error}"),
         },
-        MSG_CURTAIN if permissions.input => match message.parse_curtain() {
-            Ok(enabled) => {
-                curtain::set_curtain(enabled);
-                if enabled {
-                    info!("privacy curtain enabled — locals see a blank screen");
-                } else {
-                    info!("privacy curtain disabled");
-                }
-            }
-            Err(error) => warn!("invalid curtain payload: {error}"),
-        },
+        // A privacy curtain must hide the physical display while keeping the
+        // viewer visible. This host cannot do that; never blank encoded frames.
+        MSG_CURTAIN if permissions.input => {
+            stream
+                .send_message(&ControlMessage::chat(
+                    "Privacy curtain is not supported by this host",
+                    true,
+                ))
+                .await?;
+        }
         MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
             Ok(reversed) => {
                 input.set_reverse_scroll(reversed);

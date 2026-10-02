@@ -22,7 +22,6 @@ use crate::clipboard_sync::set_host_clipboard;
 use crate::control::{
     control_message_requires_lease, release_input_if_control_lease_lost, HostPermissions,
 };
-use crate::curtain::set_curtain;
 use crate::file_ops;
 use crate::input_injection;
 use crate::session_media::companion_lease;
@@ -204,9 +203,12 @@ async fn handle_message(
             }
         }
         MSG_CURTAIN if permissions.input => {
-            if let Ok(enabled) = message.parse_curtain() {
-                set_curtain(enabled);
-            }
+            connection
+                .send_control(
+                    &ControlMessage::chat("Privacy curtain is not supported by this host", true)
+                        .encode(),
+                )
+                .await?;
         }
         MSG_LIST_DIR if permissions.files => {
             if let Ok(request) = message.parse_list_dir() {

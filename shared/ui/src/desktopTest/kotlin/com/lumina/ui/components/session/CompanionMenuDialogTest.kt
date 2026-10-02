@@ -1,0 +1,158 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
+import com.lumina.ui.theme.LuminaTheme
+import kotlin.test.*
+
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class CompanionMenuDialogTest {
+    private val editor = DesktopCompanionAction("menu_action", "launch.editor")
+    private val browser = DesktopCompanionAction("menu_action", "launch.browser")
+    private val menu = listOf(
+        DesktopCompanionMenuItem("apps", label = "Apps"),
+        DesktopCompanionMenuItem("editor", "apps", "Editor", action = editor),
+        DesktopCompanionMenuItem("browser", "apps", "Browser", action = browser),
+        DesktopCompanionMenuItem("help", label = "Help", action = DesktopCompanionAction("menu_action", "open.help")),
+    )
+
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun SemanticsNode.named(name: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(name) == true
+    private fun ImageComposeScene.settle() {
+        repeat(3) {
+            Snapshot.sendApplyNotifications()
+            render(System.nanoTime())
+        }
+    }
+    private fun ImageComposeScene.click(name: String) {
+        val center = nodes().single { it.named(name) }.boundsInRoot.center
+        sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
+        sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+        settle()
+    }
+    private fun ImageComposeScene.key(key: Key) {
+        sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+        sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        settle()
+    }
+
+    @Test fun compactDialogPointerRowsNavigateAndInvokeExactlyOnce() {
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                FineControlToolPanel(1280.dp, 720.dp, {}) {
+                    CompanionMenu(
+                        menu,
+                        true,
+                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        actions::add,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        try {
+            scene.settle()
+            val bounds = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }.boundsInRoot
+            assertTrue(bounds.height < 340f, "A two-row menu should wrap its content, not reserve a tall blank panel: $bounds")
+            scene.click("Browse Apps")
+            assertTrue(actions.isEmpty(), "Folder navigation is local")
+            assertTrue(scene.nodes().any { it.named("Run Editor") })
+            scene.click("Run Editor")
+            assertEquals(listOf(editor), actions, "One pointer click must send one advertised action")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun searchEnterInvokesResultAndEscapeReturnsThroughSearchFolderThenDialog() {
+        val actions = mutableListOf<DesktopCompanionAction>()
+        var dismissed = 0
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                FineControlToolPanel(1280.dp, 720.dp, { dismissed++ }) {
+                    CompanionMenu(
+                        menu,
+                        true,
+                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        actions::add,
+                        onDismiss = { dismissed++ },
+                    )
+                }
+            }
+        }
+        try {
+            scene.settle()
+            scene.click("Browse Apps")
+            scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Browser"))
+            scene.settle()
+            scene.key(Key.Enter)
+            assertEquals(listOf(browser), actions)
+            scene.key(Key.Escape)
+            assertEquals(0, dismissed, "Escape clears the local search first")
+            assertTrue(scene.nodes().any { it.named("Run Editor") })
+            scene.key(Key.Escape)
+            assertEquals(0, dismissed, "Escape returns to the menu root before closing")
+            assertTrue(scene.nodes().any { it.named("Browse Apps") })
+            scene.key(Key.Escape)
+            assertEquals(1, dismissed)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun destructiveConfirmationCannotRunAChangedHostAction() {
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val shutdown = DesktopCompanionAction("menu_action", "system.shutdown")
+        var items by mutableStateOf(listOf(DesktopCompanionMenuItem("shutdown", label = "Shutdown", action = shutdown)))
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                FineControlToolPanel(1280.dp, 720.dp, {}) {
+                    CompanionMenu(
+                        items,
+                        true,
+                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        actions::add,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        try {
+            scene.settle()
+            scene.click("Run Shutdown")
+            assertTrue(actions.isEmpty(), "Opening a destructive confirmation must not run its action")
+            items = items.map { it.copy(action = DesktopCompanionAction("menu_action", "system.reboot")) }
+            scene.settle()
+            val continueButton = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Continue" } == true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            assertNotNull(continueButton.config.getOrNull(SemanticsProperties.Disabled))
+            val center = continueButton.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            scene.settle()
+            assertTrue(actions.isEmpty(), "A changed host action must not reuse the old confirmation")
+        } finally {
+            scene.close()
+        }
+    }
+}

@@ -127,6 +127,7 @@ class ProtocolEngineContractTest {
         val engines = nativeEngines ?: return@runBlocking
 
         engines.forEach { engine ->
+            assertUnsupported(engine.sendCurtain(true))
             assertUnsupported(engine.sendPermissionRequest("input", "testing"))
             assertUnsupported(engine.sendPermissionResponse("input", false, PermissionScope.ONCE))
         }
@@ -139,7 +140,6 @@ class ProtocolEngineContractTest {
         luminaEngines.forEach { engine ->
             listOf(
                 engine.selectDisplay(0),
-                engine.sendCurtain(true),
                 engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
                 engine.requestFileTransfer(FileTransferRequest("local.txt", TransferDirection.UPLOAD)),
                 engine.sendCollaboratorCursor("participant", "name", 0.5f, 0.5f, true),

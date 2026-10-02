@@ -167,7 +167,6 @@ data class ProtocolAdapterContract(val adapter: ProtocolAdapterKind, val support
                 ProtocolAdapterOperation.AUDIO_RECEIVE,
                 ProtocolAdapterOperation.MONITOR_LIST,
                 ProtocolAdapterOperation.MONITOR_SELECT,
-                ProtocolAdapterOperation.CURTAIN,
                 ProtocolAdapterOperation.POWER_ACTION,
                 ProtocolAdapterOperation.STREAM_CONFIGURATION,
                 ProtocolAdapterOperation.REMOTE_DIRECTORY_LIST,

@@ -8,7 +8,6 @@ mod clipboard_sync;
 mod companion;
 mod companion_replay;
 mod control;
-mod curtain;
 mod direct_viewers;
 mod doctor;
 mod file_ops;
@@ -40,8 +39,7 @@ mod sharing_service;
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_capture::{
-    black_frame, downscale_for_encode, CameraBackend, CameraConfig, CapturedFrame, DirtyRect,
-    FrameDiffer,
+    downscale_for_encode, CameraBackend, CameraConfig, CapturedFrame, DirtyRect, FrameDiffer,
 };
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::file_transfer::set_incoming_directory;
@@ -2186,16 +2184,11 @@ fn run_capture_encode_loop(
                 prev.ensure_cpu_pixels();
             }
         }
-        let Ok(mut frame) = downscale_for_encode(raw_frame, active.max_width, active.max_height)
-        else {
+        let Ok(frame) = downscale_for_encode(raw_frame, active.max_width, active.max_height) else {
             continue;
         };
         if source == Source::Screen {
             output_mapping::publish_capture_frame(active.display, frame.width, frame.height);
-        }
-
-        if crate::curtain::is_curtain_enabled() {
-            frame = black_frame(&frame);
         }
 
         let scale_us = preparation_started.elapsed().as_micros() as u64;

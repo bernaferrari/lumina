@@ -2,7 +2,7 @@ package com.lumina.ui.components.session
 
 import androidx.compose.runtime.Composable
 
-/** Native presentation owns its pointer and hardware input; the deck owns shared chrome. */
+/** The shared video view owns pointer and hardware input; the deck owns controls. */
 internal class NativeDeckVideo(
     val enabled: Boolean,
     val changing: Boolean,

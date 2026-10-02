@@ -9,7 +9,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lumina.engine.decode.VideoDecoderSurface
 
 @Composable
-actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
+actual fun GpuVideoSurface(
+    width: Int,
+    height: Int,
+    modifier: Modifier,
+    viewportZoom: Float,
+    viewportPanX: Float,
+    viewportPanY: Float,
+    nativeSessionGeneration: Long,
+) {
     DisposableEffect(Unit) {
         onDispose { VideoDecoderSurface.detach() }
     }

@@ -23,7 +23,7 @@ import com.lumina.ui.viewmodel.sunshinePreferredCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.OrbitContainerHost
 import kotlin.concurrent.Volatile
 
 /**
@@ -31,12 +31,12 @@ import kotlin.concurrent.Volatile
  * [com.lumina.ui.viewmodel.SessionViewModel] so the VM only orchestrates the
  * desktop connection. The VM remains the single Orbit source of truth for
  * [SessionUiState]; this orchestrator mutates the Sunshine slice of that state
- * through the shared [ContainerHost] reference and owns the supersession
+ * through the shared [OrbitContainerHost] reference and owns the supersession
  * bookkeeping (pairing sequence, start generation, background liveness) that
  * stops stale async work from touching a newer session.
  */
 internal class SunshineSessionOrchestrator(
-    private val host: ContainerHost<SessionUiState, SessionSideEffect>,
+    private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     private val scope: CoroutineScope,
     private val credentialVault: CredentialVault,
     private val streamController: SunshineStreamController,

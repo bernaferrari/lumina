@@ -140,7 +140,7 @@ pub fn transport_config(enable_bbr: bool, max_idle_timeout_ms: u64) -> Arc<quinn
 }
 
 pub fn server_config(identity: &SelfSigned) -> Result<quinn::ServerConfig> {
-    server_config_with_transport(identity, transport_config(true, 30_000))
+    server_config_with_transport(identity, transport_config(false, 30_000))
 }
 
 pub fn server_config_with_transport(
@@ -169,7 +169,7 @@ pub fn client_config(identity: &SelfSigned) -> Result<quinn::ClientConfig> {
 }
 
 pub fn client_config_from_cert(cert: &CertificateDer<'static>) -> Result<quinn::ClientConfig> {
-    client_config_from_cert_with_transport(cert, transport_config(true, 30_000))
+    client_config_from_cert_with_transport(cert, transport_config(false, 30_000))
 }
 
 pub fn client_config_from_cert_with_transport(

@@ -221,17 +221,36 @@ pub(crate) fn process_video_packet(
     if !state.session_is_current() {
         return;
     }
-    if frame
-        .timestamp_us
-        .saturating_sub(state.last_screenshot_store_us)
-        >= SCREENSHOT_CACHE_MIN_INTERVAL_US
-        || state.last_screenshot_store_us == 0
-    {
-        crate::ENGINE
-            .lock()
-            .publish_frame(&state.session, frame.clone());
-        state.last_screenshot_store_us = frame.timestamp_us;
-    }
+    let native_frame_delivery = crate::ENGINE
+        .lock()
+        .with_session(&state.session, |owner| owner.native_frame_delivery)
+        .unwrap_or(false);
+    let callback_frame = if native_frame_delivery {
+        let metadata = LuminaVideoFrame {
+            width: frame.width,
+            height: frame.height,
+            timestamp_us: frame.timestamp_us,
+            data: Vec::new(),
+            stride: frame.stride,
+        };
+        if !crate::ENGINE.lock().publish_frame(&state.session, frame) {
+            return;
+        }
+        metadata
+    } else {
+        if frame
+            .timestamp_us
+            .saturating_sub(state.last_screenshot_store_us)
+            >= SCREENSHOT_CACHE_MIN_INTERVAL_US
+            || state.last_screenshot_store_us == 0
+        {
+            crate::ENGINE
+                .lock()
+                .publish_frame(&state.session, frame.clone());
+            state.last_screenshot_store_us = frame.timestamp_us;
+        }
+        frame
+    };
     let present_us = 0;
     record_pipeline_sample(
         packet.timestamp_us,
@@ -240,7 +259,7 @@ pub(crate) fn process_video_packet(
         present_us,
         transport_us,
     );
-    if !emit_frame_callback_if_current(&state.session, frame_callback, frame) {
+    if !emit_frame_callback_if_current(&state.session, frame_callback, callback_frame) {
         return;
     }
     state.sampler.record_presented();

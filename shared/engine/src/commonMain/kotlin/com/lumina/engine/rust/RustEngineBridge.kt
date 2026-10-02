@@ -158,7 +158,14 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 /** Sends Unicode text to the remote host via the FFI text-input path. */
 expect fun RustEngineBridge.sendTextInput(text: String)
 
-data class RustVideoFrame(val width: Int, val height: Int, val timestampUs: Long, val data: ByteArray, val stride: Int)
+data class RustVideoFrame(
+    val width: Int,
+    val height: Int,
+    val timestampUs: Long,
+    val data: ByteArray,
+    val stride: Int,
+    val nativeSessionGeneration: Long = 0L,
+)
 
 data class RustStreamMetrics(
     val latencyMs: Double,

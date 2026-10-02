@@ -1,6 +1,7 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -157,6 +158,7 @@ internal fun SessionControlDeck(
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
     var sidebarShown by rememberSaveable { mutableStateOf(false) }
+    val sidebarVisibility = remember { MutableTransitionState(false) }
     // Picker state keys on the stable computer id + generation, never the
     // display name (N11): a rename keeps the search and pending selection.
     val windowPickerState = remember(hostId, snapshot?.generation) { WindowPickerState() }
@@ -269,6 +271,7 @@ internal fun SessionControlDeck(
                         val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                         val compactHeader = compactSessionHeader(maxWidth)
                         val showSidebar = wideWindows && sidebarShown && !immersive && toolPage == null && snapshot?.supported == true
+                        sidebarVisibility.targetState = showSidebar
                         // Deck shortcuts are read before the video's keyboard capture, so they never
                         // reach the remote. This box sits inside the layout so the Windows shortcut can
                         // share the same adaptive routing as the Windows button (RVW-F).
@@ -634,13 +637,17 @@ internal fun SessionControlDeck(
                                                         SunshinePointerMode.entries.forEach { mode ->
                                                             DropdownMenuItem(
                                                                 text = { Text("${mode.name} mode") },
+                                                                modifier = Modifier.semantics {
+                                                                    selected = selectedPointerMode == mode
+                                                                    contentDescription = "${mode.name} mode"
+                                                                },
                                                                 trailingIcon = {
                                                                     if (selectedPointerMode ==
                                                                         mode
                                                                     ) {
                                                                         Icon(
                                                                             com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                                                                            "Selected",
+                                                                            null,
                                                                         )
                                                                     }
                                                                 },
@@ -777,7 +784,6 @@ internal fun SessionControlDeck(
                                                 hideWindowStrip = showSidebar || videoOnly,
                                                 videoOnly = videoOnly,
                                                 onTools = { toolPage = "deck" },
-                                                onMenu = { toolPage = "menu" },
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,
@@ -806,26 +812,30 @@ internal fun SessionControlDeck(
                             // Panels float above a persistent full-size video surface.
                             // Opening Windows never changes capture size or pointer mapping.
                             val panelMotion = if (reducedMotionRequested()) 0 else 180
-                            NativeVideoOverlay(Alignment.TopStart, focusable = showSidebar) {
-                                AnimatedVisibility(
-                                    visible = showSidebar,
-                                    enter = slideInHorizontally(tween(panelMotion)) { -it / 8 } + fadeIn(tween(panelMotion)),
-                                    exit = slideOutHorizontally(tween(if (panelMotion == 0) 0 else 120)) { -it / 8 } +
-                                        fadeOut(tween(if (panelMotion == 0) 0 else 120)),
-                                ) {
-                                    snapshot?.let { current ->
-                                        CompanionWindowPicker(
-                                            current,
-                                            enabled,
-                                            onInvokeAction,
-                                            compact = true,
-                                            state = windowPickerState,
-                                            selection = selection,
-                                            onClose = { sidebarShown = false },
-                                            onArrange = { toolPage = "arrange" },
-                                            modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 12.dp)
-                                                .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp)),
-                                        )
+                            // Retain Windows through its exit motion, then remove it.
+                            // Modal tools own interaction while the sidebar is hidden.
+                            if (toolPage == null && (showSidebar || sidebarVisibility.currentState || sidebarVisibility.targetState)) {
+                                NativeVideoOverlay(Alignment.TopStart) {
+                                    AnimatedVisibility(
+                                        visibleState = sidebarVisibility,
+                                        enter = slideInHorizontally(tween(panelMotion)) { -it / 8 } + fadeIn(tween(panelMotion)),
+                                        exit = slideOutHorizontally(tween(if (panelMotion == 0) 0 else 120)) { -it / 8 } +
+                                            fadeOut(tween(if (panelMotion == 0) 0 else 120)),
+                                    ) {
+                                        snapshot?.let { current ->
+                                            CompanionWindowPicker(
+                                                current,
+                                                enabled,
+                                                onInvokeAction,
+                                                compact = true,
+                                                state = windowPickerState,
+                                                selection = selection,
+                                                onClose = { sidebarShown = false },
+                                                onArrange = { toolPage = "arrange" },
+                                                modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 12.dp)
+                                                    .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp)),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -846,10 +856,14 @@ internal fun SessionControlDeck(
                                     )
                                 }
                             }
-                            // Tools cover the remote but keep its native video surface mounted.
+                            // Tools cover the remote while its video surface stays mounted.
                             if (toolPage in setOf("menu", "deck") && snapshot != null) {
                                 FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
-                                    Column(Modifier.fillMaxWidth().height((toolHeight - 48.dp).coerceIn(240.dp, 600.dp))) {
+                                    Column(
+                                        Modifier.fillMaxWidth().heightIn(
+                                            max = (toolHeight - 48.dp).coerceAtLeast(0.dp).coerceAtMost(600.dp),
+                                        ),
+                                    ) {
                                         Row(
                                             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -862,7 +876,7 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
-                                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                                        Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                                             if (toolPage == "menu") {
                                                 pages.SaveableStateProvider("menu") {
                                                     CompanionMenu(
@@ -873,7 +887,7 @@ internal fun SessionControlDeck(
                                                 }
                                             } else {
                                                 Column(
-                                                    Modifier.fillMaxSize().verticalScroll(
+                                                    Modifier.fillMaxWidth().verticalScroll(
                                                         rememberScrollState(),
                                                     ).padding(horizontal = 16.dp),
                                                 ) {

@@ -75,15 +75,15 @@ class ProtocolAdapterContractTest {
 
         assertEquals(
             ProtocolOperationState.AVAILABLE,
-            contract.state(ProtocolAdapterOperation.CURTAIN),
+            contract.state(ProtocolAdapterOperation.TEXT_INPUT),
         )
         assertEquals(
             ProtocolOperationState.UNAVAILABLE,
-            contract.state(ProtocolAdapterOperation.CURTAIN, connected = false),
+            contract.state(ProtocolAdapterOperation.TEXT_INPUT, connected = false),
         )
         assertEquals(
             ProtocolOperationState.DENIED,
-            contract.state(ProtocolAdapterOperation.CURTAIN, permissionGranted = false),
+            contract.state(ProtocolAdapterOperation.TEXT_INPUT, permissionGranted = false),
         )
         assertEquals(
             ProtocolOperationState.UNSUPPORTED,
@@ -96,6 +96,7 @@ class ProtocolAdapterContractTest {
         assertTrue(ProtocolAdapterContract.native().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
         assertFalse(ProtocolAdapterContract.webrtc().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
         listOf(ProtocolAdapterContract.native(), ProtocolAdapterContract.webrtc()).forEach { contract ->
+            assertFalse(contract.supports(ProtocolAdapterOperation.CURTAIN))
             assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_REQUEST))
             assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_RESPONSE))
         }

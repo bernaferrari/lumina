@@ -757,6 +757,7 @@ internal object UniffiBridgeCore {
  * and routing, while legacy free-function helpers remain unchanged.
  */
 internal class NativeViewerSessionAdapter private constructor(private val native: NativeViewerSession) {
+    val generation: Long get() = native.generation().toLong()
     companion object {
         fun open(sessionId: String, relayEndpoint: String?, capabilitiesJson: String): NativeViewerSessionAdapter =
             NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
@@ -817,6 +818,7 @@ internal class NativeViewerSessionAdapter private constructor(private val native
     fun selectDisplay(index: Int) = native.selectDisplay(index.toUInt())
 
     fun startFramePump(callback: (RustVideoFrame) -> Unit) {
+        val ownerGeneration = native.generation().toLong()
         native.startFramePump(
             object : FrameCallback {
                 override fun onFrame(frame: LuminaVideoFrame) {
@@ -827,6 +829,7 @@ internal class NativeViewerSessionAdapter private constructor(private val native
                             timestampUs = frame.timestampUs.toLong(),
                             data = frame.data,
                             stride = frame.stride.toInt(),
+                            nativeSessionGeneration = ownerGeneration,
                         ),
                     )
                 }

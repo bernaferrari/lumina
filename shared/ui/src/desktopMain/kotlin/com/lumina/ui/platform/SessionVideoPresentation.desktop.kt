@@ -1,9 +1,7 @@
 package com.lumina.ui.platform
 
-import com.lumina.engine.decode.DesktopNativePresent
-
-/** macOS hosts a native AVSampleBufferDisplayLayer. Linux/Windows stay on Skia. */
-actual val usesGpuVideoSurface: Boolean = DesktopNativePresent.available
+/** Desktop video and controls share the same Compose/Skia surface. */
+actual val usesGpuVideoSurface: Boolean = false
 
 actual val supportsTabletViewportGestures: Boolean = false
 
