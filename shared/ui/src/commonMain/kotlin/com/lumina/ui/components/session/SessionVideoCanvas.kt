@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,12 +50,14 @@ import com.lumina.domain.model.RemotePointerMode
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.CollaboratorCursor
+import com.lumina.engine.protocol.PixelFormat
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.components.LuminaLoadingIndicator
 import com.lumina.ui.components.NotSharingIllustration
 import com.lumina.ui.platform.LuminaHapticFeedback
 import com.lumina.ui.platform.LuminaHapticType
 import com.lumina.ui.platform.NoOpLuminaHaptics
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.rememberLuminaHaptics
 import com.lumina.ui.platform.sessionHardwareInput
 import com.lumina.ui.platform.supportsPinchZoomViewport
@@ -117,10 +120,14 @@ internal fun RemoteDesktopCanvas(
     // Frame holder read ONLY inside the Canvas draw lambda below; writing it
     // invalidates the draw phase, not composition.
     val frameState = remember { mutableStateOf<VideoFrame?>(null) }
+    val frameCache = remember { DrawPhaseFrameCache(VideoFrameRenderer()::render) }
     LaunchedEffect(frameFlow) {
-        frameFlow.collect { frame -> frameState.value = frame }
+        frameCache.bitmapFor(null)
+        frameFlow.collect { frame ->
+            if (frame == null) frameCache.bitmapFor(null)
+            frameState.value = frame
+        }
     }
-    val frameCache = remember { DrawPhaseFrameCache(VideoFrameRenderer()) }
     // Rarely-changing projections: derivedStateOf notifies composition only
     // when the projected value changes, so these reads recompose on the first
     // frame or a resolution change — never per frame.
@@ -465,7 +472,7 @@ private fun VideoFrameCanvas(
                 filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
             )
         }
-        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD) {
+        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
             drawCircle(
@@ -503,22 +510,43 @@ private fun VideoFrameCanvas(
 
 /**
  * Draw-phase render cache for [VideoFrameCanvas]. Both new frames and cursor
- * updates invalidate the Canvas draw scope; this skips the renderer's pixel
- * upload when the frame timestamp is unchanged (cursor-only redraws). The
- * renderer inside owns the reused backing store, so uploads are one copy into
- * a stable bitmap plus the per-frame image wrap.
+ * updates invalidate the Canvas draw scope; successful frames skip pixel uploads
+ * on cursor-only redraws. Failed uploads keep compatible pixels and retry on
+ * the next draw, while owner/layout changes discard the previous image.
  */
-private class DrawPhaseFrameCache(private val renderer: VideoFrameRenderer) {
-    private var cachedTimestampUs: Long = Long.MIN_VALUE
+internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> ImageBitmap?) {
+    private var cachedKey: FrameRenderKey? = null
     private var cachedBitmap: ImageBitmap? = null
 
     fun bitmapFor(frame: VideoFrame?): ImageBitmap? {
-        val timestampUs = frame?.timestampUs ?: Long.MIN_VALUE
-        if (timestampUs != cachedTimestampUs) {
-            cachedTimestampUs = timestampUs
-            cachedBitmap = frame?.let(renderer::render)
+        if (frame == null) {
+            cachedKey = null
+            cachedBitmap = null
+            return null
+        }
+        val key = FrameRenderKey(frame.nativeSessionGeneration, frame.width, frame.height, frame.format, frame.stride, frame.timestampUs)
+        if (key == cachedKey) return cachedBitmap
+        if (cachedKey?.compatibleWith(key) == false) {
+            cachedKey = null
+            cachedBitmap = null
+        }
+        render(frame)?.let { bitmap ->
+            cachedKey = key
+            cachedBitmap = bitmap
         }
         return cachedBitmap
+    }
+
+    private data class FrameRenderKey(
+        val owner: Long,
+        val width: Int,
+        val height: Int,
+        val format: PixelFormat,
+        val stride: Int,
+        val timestampUs: Long,
+    ) {
+        fun compatibleWith(other: FrameRenderKey) =
+            owner == other.owner && width == other.width && height == other.height && format == other.format
     }
 }
 
@@ -574,13 +602,14 @@ internal fun Modifier.sessionVideoCanvasGestures(
         val canvasSize = Size(size.width.toFloat(), size.height.toFloat())
         val canvasWidth = size.width.toFloat()
         val canvasHeight = size.height.toFloat()
-        val mode =
+        val touchMode =
             when {
                 remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> SessionCanvasGestureMode.ABSOLUTE
                 remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD -> SessionCanvasGestureMode.TRACKPAD
                 collaborationPointerEnabled -> SessionCanvasGestureMode.COLLABORATION
                 else -> return@pointerInput
             }
+        var mode = touchMode
 
         var absoluteDragActive = false
         var collaborationPointerActive = false
@@ -658,6 +687,9 @@ internal fun Modifier.sessionVideoCanvasGestures(
                     requireUnconsumed = false,
                     pass = PointerEventPass.Initial,
                 )
+                // Touch preferences never change a physical mouse into a
+                // relative trackpad: its click/drag follows its hovered point.
+                mode = if (remoteInputEnabled && down.type == PointerType.Mouse) SessionCanvasGestureMode.ABSOLUTE else touchMode
                 down.consume()
 
                 var lastPosition = down.position

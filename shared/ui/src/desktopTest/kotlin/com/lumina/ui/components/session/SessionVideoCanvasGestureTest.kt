@@ -7,6 +7,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
@@ -83,6 +84,46 @@ class SessionVideoCanvasGestureTest {
             timeMillis = time,
         )
         render(time * 1_000_000)
+    }
+
+    private fun ImageComposeScene.mouse(type: PointerEventType, point: Offset, time: Long, pressed: Boolean = false) {
+        sendPointerEvent(
+            eventType = type,
+            position = point,
+            type = PointerType.Mouse,
+            buttons = PointerButtons(isPrimaryPressed = pressed),
+            timeMillis = time,
+        )
+        render(time * 1_000_000)
+    }
+
+    @Test
+    fun physicalMouseClicksTheHoveredPositionInBothTouchPreferences() {
+        RemotePointerMode.entries.forEach { mode ->
+            withScene(mode) { scene, events ->
+                scene.mouse(PointerEventType.Move, Offset(100f, 150f), 50)
+                events.clear()
+                scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+                scene.mouse(PointerEventType.Release, Offset(100f, 150f), 150)
+                assertEquals(listOf<Event>(Event.AbsoluteTap(.25f, .25f)), events)
+            }
+        }
+    }
+
+    @Test
+    fun physicalMouseDragsAtItsAbsolutePositionInBothTouchPreferences() {
+        RemotePointerMode.entries.forEach { mode ->
+            withScene(mode) { scene, events ->
+                scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, pressed = true)
+                scene.mouse(PointerEventType.Move, Offset(150f, 200f), 120, pressed = true)
+                scene.mouse(PointerEventType.Move, Offset(200f, 225f), 140, pressed = true)
+                scene.mouse(PointerEventType.Release, Offset(200f, 225f), 160)
+                assertEquals(
+                    listOf<Event>(Event.AbsoluteDragStart(.375f, .5f), Event.AbsoluteMove(.5f, .625f), Event.AbsoluteDragEnd),
+                    events,
+                )
+            }
+        }
     }
 
     @Test

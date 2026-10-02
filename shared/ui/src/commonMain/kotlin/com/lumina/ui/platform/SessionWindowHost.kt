@@ -9,6 +9,9 @@ interface SessionWindowHost {
 
     fun resetToDefault()
 
+    /** Fit a floating viewer window to the complete remote picture, without cropping it. */
+    fun fitVideo(width: Int, height: Int, headerHeightDp: Float = 56f) = Unit
+
     fun setFileDropHandler(enabled: Boolean, onFilesDropped: ((List<String>) -> Unit)?) = Unit
 
     /** Whether the session can take the whole screen (desktop windows). Observable. */

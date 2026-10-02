@@ -328,6 +328,11 @@ fun SessionScreen(
     val nativePictureSize by remember(viewModel) {
         viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
     }.collectAsState(initial = null)
+    LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize) {
+        if (state.nativeVideoSession && state.viewportPreset.isFull) {
+            nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+        }
+    }
     val nativeDeckVideo = if (state.nativeVideoSession) {
         NativeDeckVideo(
             enabled = state.nativeVideoEnabled,
@@ -344,7 +349,10 @@ fun SessionScreen(
             onTouchModeChange = { touch ->
                 if (touch != (state.pointerMode == com.lumina.domain.model.RemotePointerMode.ABSOLUTE)) viewModel.togglePointerMode()
             },
-            onFit = viewModel::resetViewportTransform,
+            onFit = {
+                viewModel.resetViewportTransform()
+                nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+            },
             onToggleAudio = viewModel::toggleAudio,
             surface = { SessionVideoRegion(state, viewModel, Modifier.fillMaxSize()) },
         )

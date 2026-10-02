@@ -4,8 +4,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import com.lumina.domain.model.ViewportPreset
+import java.awt.Toolkit
 import java.awt.Window
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DropTarget
@@ -42,6 +44,31 @@ class DesktopSessionWindowHost(
         windowState.size = defaultSize
     }
 
+    override fun fitVideo(width: Int, height: Int, headerHeightDp: Float) {
+        if (windowState.placement != WindowPlacement.Floating) return
+        val screen = window.graphicsConfiguration ?: return
+        val screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(screen)
+        val workWidth = screen.bounds.width - screenInsets.left - screenInsets.right
+        val workHeight = screen.bounds.height - screenInsets.top - screenInsets.bottom
+        val insets = window.insets
+        val fitted = fittedVideoWindowSize(
+            windowState.size.width.value,
+            width,
+            height,
+            workWidth.toFloat(),
+            workHeight.toFloat(),
+            (insets.left + insets.right).toFloat(),
+            (insets.top + insets.bottom).toFloat() + headerHeightDp,
+        ) ?: return
+        windowState.size = DpSize(fitted.first.dp, fitted.second.dp)
+        val left = screen.bounds.x + screenInsets.left
+        val top = screen.bounds.y + screenInsets.top
+        windowState.position = WindowPosition.Absolute(
+            window.x.coerceIn(left, left + workWidth - fitted.first.toInt()).dp,
+            window.y.coerceIn(top, top + workHeight - fitted.second.toInt()).dp,
+        )
+    }
+
     override val supportsFullscreen: Boolean get() = true
 
     override val isFullscreen: Boolean get() = windowState.placement == WindowPlacement.Fullscreen
@@ -74,4 +101,35 @@ class DesktopSessionWindowHost(
             },
         )
     }
+}
+
+internal fun fittedVideoWindowSize(
+    currentWidth: Float,
+    frameWidth: Int,
+    frameHeight: Int,
+    workWidth: Float,
+    workHeight: Float,
+    horizontalChrome: Float,
+    verticalChrome: Float,
+): Pair<Float, Float>? {
+    if (frameWidth <= 0 ||
+        frameHeight <= 0 ||
+        !currentWidth.isFinite() ||
+        currentWidth <= 0f ||
+        !workWidth.isFinite() ||
+        !workHeight.isFinite() ||
+        !horizontalChrome.isFinite() ||
+        !verticalChrome.isFinite() ||
+        horizontalChrome < 0f ||
+        verticalChrome < 0f ||
+        workWidth <= horizontalChrome ||
+        workHeight <= verticalChrome
+    ) {
+        return null
+    }
+    val ratio = frameWidth.toFloat() / frameHeight
+    val pictureWidth = minOf(currentWidth, workWidth) - horizontalChrome
+    if (pictureWidth <= 0f) return null
+    val fittedWidth = minOf(pictureWidth, (workHeight - verticalChrome) * ratio)
+    return (fittedWidth + horizontalChrome) to (fittedWidth / ratio + verticalChrome)
 }
