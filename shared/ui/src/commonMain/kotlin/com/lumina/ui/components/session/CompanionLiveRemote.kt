@@ -9,6 +9,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +26,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
@@ -287,7 +291,12 @@ internal fun CompanionLiveRemote(
         val floatingKeyboard = !prefersOnScreenKeyboard && (keyboard || videoOnly)
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.onFocusChanged {
+                videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
+                    }
+                }.onFocusChanged {
                     if (it.isFocused && keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
                 }.sunshineHardwareInput(
                     enabled = inputEnabled,
