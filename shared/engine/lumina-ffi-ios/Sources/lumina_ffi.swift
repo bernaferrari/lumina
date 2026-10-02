@@ -705,6 +705,12 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
     func activate() throws
 
     /**
+     * Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
+     * the platform saver; the returned stride always describes raw pixels.
+     */
+    func captureScreenshot() throws  -> LuminaVideoFrame
+
+    /**
      * Connect this exact session without changing the active legacy facade.
      */
     func connect() throws
@@ -882,6 +888,19 @@ open func activate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiErr
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
+}
+
+    /**
+     * Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
+     * the platform saver; the returned stride always describes raw pixels.
+     */
+open func captureScreenshot()throws  -> LuminaVideoFrame  {
+    return try  FfiConverterTypeLuminaVideoFrame_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_capture_screenshot(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -5754,11 +5773,8 @@ public func companionRequest(actionJson: String) -> String  {
 /**
  * Capture the most recently decoded video frame as a screenshot.
  *
- * Returns a [`LuminaVideoFrame`] whose `data` holds PNG-encoded bytes (with
- * `stride == 0` to denote compression) when the PNG encoder succeeds;
- * otherwise the raw RGBA buffer with `stride == width * 4`. Requires the
- * software-decode frame pump to have produced at least one frame — the
- * encoded-packet-only path has no decoded buffer to snapshot.
+ * Returns raw RGBA pixels for the existing platform screenshot savers.
+ * New viewer callers use the owned NativeViewerSession method.
  */
 public func captureScreenshot()throws  -> LuminaVideoFrame  {
     return try  FfiConverterTypeLuminaVideoFrame_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
@@ -7143,7 +7159,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_companion_request() != 36713) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_capture_screenshot() != 57254) {
+    if (uniffi_lumina_ffi_checksum_func_capture_screenshot() != 62179) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_is_switched_sides() != 56186) {
@@ -7606,6 +7622,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_activate() != 14935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_capture_screenshot() != 38965) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_connect() != 15893) {

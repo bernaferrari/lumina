@@ -759,6 +759,17 @@ internal class NativeViewerSessionAdapter private constructor(private val native
             NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
     }
 
+    fun captureScreenshot(): RustVideoFrame = ffiJvmCall {
+        val frame = native.captureScreenshot()
+        RustVideoFrame(
+            width = frame.width.toInt(),
+            height = frame.height.toInt(),
+            timestampUs = frame.timestampUs.toLong(),
+            data = frame.data,
+            stride = frame.stride.toInt(),
+        )
+    }
+
     fun connect() = ffiJvmCall { native.connect() }
 
     fun disconnect() = native.disconnect()

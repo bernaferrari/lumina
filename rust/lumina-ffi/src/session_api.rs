@@ -152,6 +152,18 @@ impl NativeViewerSession {
         Ok(Arc::new(Self { lease }))
     }
 
+    /// Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
+    /// the platform saver; the returned stride always describes raw pixels.
+    pub fn capture_screenshot(&self) -> Result<crate::types::LuminaVideoFrame, LuminaFfiError> {
+        let frame = ENGINE
+            .lock()
+            .with_session(&self.lease, |state| state.last_frame.clone())
+            .flatten()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        crate::control_api::validate_screenshot_frame(&frame)?;
+        Ok((*frame).clone())
+    }
+
     /// Connect this exact session without changing the active legacy facade.
     pub fn connect(&self) -> Result<(), LuminaFfiError> {
         connect_for_session(self.lease.clone())
@@ -1265,6 +1277,43 @@ mod tests {
             backpressure_events: 0,
             desktop_idle_healthy: false,
         }
+    }
+
+    #[test]
+    fn screenshots_return_raw_pixels_from_exact_owner_and_reject_closed_sessions() {
+        let _guard = lock_engine_tests();
+        let first =
+            NativeViewerSession::open("screenshot-first".into(), None, "{}".into()).unwrap();
+        let second =
+            NativeViewerSession::open("screenshot-second".into(), None, "{}".into()).unwrap();
+        assert!(matches!(
+            first.capture_screenshot(),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        for (session, color) in [(&first, 17), (&second, 29)] {
+            ENGINE
+                .lock()
+                .with_session_mut(&session.lease, |state| {
+                    state.last_frame = Some(Arc::new(crate::types::LuminaVideoFrame {
+                        width: 2,
+                        height: 2,
+                        timestamp_us: 42,
+                        stride: 8,
+                        data: vec![color; 16],
+                    }));
+                })
+                .unwrap();
+        }
+        second.activate().unwrap();
+        assert_eq!(first.capture_screenshot().unwrap().data, vec![17; 16]);
+        assert_eq!(second.capture_screenshot().unwrap().stride, 8);
+        first.disconnect().unwrap();
+        assert!(matches!(
+            first.capture_screenshot(),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert_eq!(second.capture_screenshot().unwrap().data, vec![29; 16]);
+        second.disconnect().unwrap();
     }
 
     #[test]

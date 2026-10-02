@@ -178,7 +178,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         UniffiBridgeCore.sendChat(text)
     }
 
-    actual fun captureScreenshot(): RustVideoFrame = UniffiBridgeCore.captureScreenshot()
+    actual fun captureScreenshot(): RustVideoFrame = requireViewerSession().captureScreenshot()
 
     actual fun requestSwitchSides() {
         UniffiBridgeCore.requestSwitchSides()
