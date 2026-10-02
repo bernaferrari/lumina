@@ -5,6 +5,35 @@ import UIKit
 
 @objc public class LuminaGpuVideoView: UIView {
     @objc public let displayLayer = AVSampleBufferDisplayLayer()
+    private let pendingLock = NSLock()
+    private var pending: (CVPixelBuffer, Int64)?
+    private var drainScheduled = false
+
+    func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64) {
+        pendingLock.lock()
+        pending = (pixelBuffer, timestampUs)
+        let schedule = !drainScheduled
+        drainScheduled = true
+        pendingLock.unlock()
+        if schedule {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingLock.lock()
+                let next = self.pending
+                self.pending = nil
+                self.drainScheduled = false
+                self.pendingLock.unlock()
+                if let next { self.enqueue(pixelBuffer: next.0, timestampUs: next.1) }
+            }
+        }
+    }
+
+    func resetDecodedFrames() {
+        pendingLock.lock()
+        pending = nil
+        pendingLock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.displayLayer.flushAndRemoveImage() }
+    }
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -29,6 +58,7 @@ import UIKit
         if displayLayer.status == .failed {
             displayLayer.flushAndRemoveImage()
         }
+        guard displayLayer.isReadyForMoreMediaData else { return }
         var format: CMVideoFormatDescription?
         let formatStatus = CMVideoFormatDescriptionCreateForImageBuffer(
             allocator: kCFAllocatorDefault,
@@ -50,6 +80,10 @@ import UIKit
             sampleBufferOut: &sample
         )
         guard sampleStatus == noErr, let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
+            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
         displayLayer.enqueue(sample)
     }
 }
@@ -82,15 +116,7 @@ import UIKit
         let target = view
         lock.unlock()
         guard let target else { return false }
-        if Thread.isMainThread {
-            target.enqueue(pixelBuffer: pixelBuffer, timestampUs: timestampUs)
-        } else {
-            let retained = Unmanaged.passRetained(pixelBuffer)
-            DispatchQueue.main.async {
-                target.enqueue(pixelBuffer: retained.takeUnretainedValue(), timestampUs: timestampUs)
-                retained.release()
-            }
-        }
+        target.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: timestampUs)
         return true
     }
 }

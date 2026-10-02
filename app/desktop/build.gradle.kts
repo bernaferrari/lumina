@@ -45,7 +45,9 @@ koinCompiler {
 
 val luminaResourcesRoot = layout.buildDirectory.dir("compose/resources")
 val luminaProjectRoot = rootProject.projectDir
-val luminaReleaseDir = luminaProjectRoot.resolve("rust/target/release")
+val luminaNativeProfile = providers.gradleProperty("lumina.nativeProfile").orElse("release").get()
+require(luminaNativeProfile in listOf("debug", "release")) { "lumina.nativeProfile must be debug or release" }
+val luminaReleaseDir = luminaProjectRoot.resolve("rust/target/$luminaNativeProfile")
 val luminaStagingDir = layout.buildDirectory.dir("compose/resources/common")
 val luminaOsName = System.getProperty("os.name").lowercase()
 val luminaHostSuffix = if (luminaOsName.contains("win")) ".exe" else ""
@@ -110,6 +112,14 @@ compose.desktop {
             macOS {
                 bundleID = "com.lumina.desktop"
                 packageVersion = luminaMacBundleVersion
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>CFBundleURLTypes</key><array><dict>
+                        <key>CFBundleURLName</key><string>com.lumina.invitation</string>
+                        <key>CFBundleURLSchemes</key><array><string>lumina</string></array>
+                        </dict></array>
+                    """.trimIndent()
+                }
             }
         }
     }
@@ -131,8 +141,21 @@ tasks.matching { it.name == "createDistributableImpl" }.configureEach {
 }
 
 // Compose Multiplatform bundles Hot Reload. Run the real app with its native backend.
+val verifyLuminaDevBinaries = tasks.register("verifyLuminaDevBinaries") {
+    group = "build"
+    val binaries = listOf(
+        luminaProjectRoot.resolve("rust/target/debug/lumina-host-agent$luminaHostSuffix"),
+        luminaProjectRoot.resolve("rust/target/debug/$luminaNativeLibraryName"),
+    )
+    doLast {
+        check(binaries.all { it.isFile }) {
+            "Build the development runtime with SKIP_MOBILE=1 ./scripts/build-rust.sh debug before hot reload."
+        }
+    }
+}
 tasks.withType<ComposeHotRun>().configureEach {
-    dependsOn(verifyLuminaBinaries)
+    dependsOn(verifyLuminaDevBinaries)
+    environment("LUMINA_NATIVE_PROFILE", "debug")
     workingDir(luminaProjectRoot)
     mainClass.set("com.lumina.desktop.MainKt")
 }

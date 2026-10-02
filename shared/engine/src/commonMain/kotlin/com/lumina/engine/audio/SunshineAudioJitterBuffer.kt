@@ -104,8 +104,9 @@ class SunshineAudioJitterBuffer(
             ?: queue.first().extendedTimestamp.also { clockRemoteTimestamp = it }
         if (nowUs < localStart) return@withLock emptyList()
         val elapsedUs = (nowUs - localStart).coerceAtLeast(0L)
-        val sampleRate = audioFormat?.first ?: return@withLock emptyList()
-        val dueRemoteTimestamp = remoteStart + sampleRate.toLong() * elapsedUs / 1_000_000L
+        // Sunshine increments this wire timestamp in milliseconds, independently
+        // of the PCM sample rate (stream.cpp: audio.timestamp += packetDuration).
+        val dueRemoteTimestamp = remoteStart + elapsedUs / 1_000L
         val ready = mutableListOf<SunshineAudioPacket>()
         while (queue.firstOrNull()?.extendedTimestamp?.let { it <= dueRemoteTimestamp } == true) {
             val entry = queue.removeAt(0)

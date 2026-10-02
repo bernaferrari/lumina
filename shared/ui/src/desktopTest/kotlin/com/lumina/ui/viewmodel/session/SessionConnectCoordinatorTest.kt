@@ -40,8 +40,12 @@ class SessionConnectCoordinatorTest {
         return CredentialVault(LuminaDatabase(driver))
     }
 
-    private fun newCoordinator(vault: CredentialVault, profiles: MutableList<ConnectionProfile>): SessionConnectCoordinator {
-        val configRepository = FakeConfigRepository(LuminaConfig())
+    private fun newCoordinator(
+        vault: CredentialVault,
+        profiles: MutableList<ConnectionProfile>,
+        config: LuminaConfig = LuminaConfig(),
+    ): SessionConnectCoordinator {
+        val configRepository = FakeConfigRepository(config)
         val sessionRepository = FakeSessionRepository(profiles)
         return SessionConnectCoordinator(
             connectToHost =
@@ -56,6 +60,33 @@ class SessionConnectCoordinatorTest {
             credentialVault = vault,
             hostRepository = NoOpHostRepository(),
         )
+    }
+
+    @Test
+    fun sunshineUsesOnlyAnUnambiguousAlreadyTrustedComputer() = runBlocking {
+        val base = LuminaConfig()
+        val id = "cert_box"
+        val config = base.copy(
+            connectivity = base.connectivity.copy(preconnectHosts = listOf("$id@192.168.18.205:4433")),
+            security = base.security.copy(
+                pairingCertificates = mapOf(id to "pairing"),
+                trustedCertFingerprints = mapOf(id to "fingerprint"),
+            ),
+        )
+        val vault = newVault()
+        assertEquals(id, newCoordinator(vault, mutableListOf(), config).pairedHostForSunshine("192.168.18.205:47989"))
+        assertNull(newCoordinator(vault, mutableListOf(), config).pairedHostForSunshine("192.168.18.206"))
+        assertNull(newCoordinator(vault, mutableListOf(), config.copy(security = base.security)).pairedHostForSunshine("192.168.18.205"))
+        val conflict = config.copy(
+            connectivity = config.connectivity.copy(
+                preconnectHosts = config.connectivity.preconnectHosts + "cert_other@192.168.18.205:4433",
+            ),
+            security = config.security.copy(
+                pairingCertificates = config.security.pairingCertificates + ("cert_other" to "other"),
+                trustedCertFingerprints = config.security.trustedCertFingerprints + ("cert_other" to "other"),
+            ),
+        )
+        assertNull(newCoordinator(vault, mutableListOf(), conflict).pairedHostForSunshine("192.168.18.205"))
     }
 
     @Test

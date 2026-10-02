@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/rust"
+. "$ROOT/scripts/native-build-env.sh"
 
 echo "==> Building lumina-ffi (debug)..."
 cargo build -p lumina-ffi

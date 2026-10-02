@@ -160,6 +160,23 @@ private class DesktopSunshineSessionConnection(
     private var lastDiagnosticAt = System.nanoTime()
     private var decodedFrames = 0L
 
+    override fun audioHealth(): SunshineAudioHealth {
+        val playback = audioPlayer.diagnostics()
+        val transport = native.mediaQueueStats()
+        return SunshineAudioHealth(
+            available = playback.available,
+            transportDrops = transport.audioDroppedPackets.toLong(),
+            opusPackets = transport.audioOpusPackets.toLong(),
+            fecPackets = transport.audioFecPackets.toLong(),
+            recoveredPackets = transport.audioRecoveredPackets.toLong(),
+            malformedPackets = transport.audioMalformedPackets.toLong(),
+            jitterDrops = audioBuffer.stats().droppedPackets,
+            playbackDrops = playback.droppedBuffers,
+            sinkFailures = playback.sinkFailures,
+            error = playback.error,
+        )
+    }
+
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
 
@@ -222,7 +239,10 @@ private class DesktopSunshineSessionConnection(
                 "received=${stats.videoDatagramsReceived} authFailures=${stats.videoAuthenticationFailures} " +
                 "reassemblyLosses=${stats.videoReassemblyLossEvents} assembled=${stats.videoAssembledFrames} " +
                 "delivered=${stats.videoDeliveredFrames} queueDrops=${stats.videoDroppedFrames} " +
-                "audioDrops=${stats.audioDroppedPackets}",
+                "audioOpus=${stats.audioOpusPackets} audioFec=${stats.audioFecPackets} audioRecovered=${stats.audioRecoveredPackets} " +
+                "audioMalformed=${stats.audioMalformedPackets} audioDrops=${stats.audioDroppedPackets} " +
+                "jitterDrops=${audioBuffer.stats().droppedPackets} " +
+                "playerDrops=${audioPlayer.diagnostics().droppedBuffers} sinkFailures=${audioPlayer.diagnostics().sinkFailures}",
         )
     }
 
@@ -237,7 +257,7 @@ private class DesktopSunshineSessionConnection(
     }
 
     private companion object {
-        const val MAX_AUDIO_PACKETS_PER_POLL = 4
+        const val MAX_AUDIO_PACKETS_PER_POLL = 16
     }
 }
 

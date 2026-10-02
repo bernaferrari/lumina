@@ -677,6 +677,7 @@ internal fun SessionControlDeck(
                                         advanced = diagnosticsAdvanced,
                                         onRetry = onDiagnosticRetry,
                                         onReconnect = onDiagnosticReconnect,
+                                        audioHealth = sunshineState.audioHealth,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     )
                                 }

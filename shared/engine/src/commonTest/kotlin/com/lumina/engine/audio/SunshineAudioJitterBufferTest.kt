@@ -6,6 +6,18 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SunshineAudioJitterBufferTest {
+    @Test
+    fun sunshineFiveMillisecondPacketsKeepTheirWireDeadlines() {
+        val buffer = SunshineAudioJitterBuffer()
+        buffer.offer(packet(0))
+        buffer.offer(packet(5))
+        buffer.offer(packet(10))
+        buffer.drain(0)
+        assertEquals(listOf(0L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(5L), buffer.drain(25_000).map { it.rtpTimestamp })
+        assertEquals(listOf(10L), buffer.drain(30_000).map { it.rtpTimestamp })
+    }
+
     private fun packet(timestamp: Long, bytes: Int = 8, sequence: Int = timestamp.toInt()) = SunshineAudioPacket(
         sequence = sequence,
         rtpTimestamp = timestamp,
@@ -18,26 +30,26 @@ class SunshineAudioJitterBufferTest {
     fun futureAudioWaitsForItsRtpClockDeadline() {
         val buffer = SunshineAudioJitterBuffer(maxPackets = 4, maxBytes = 128, maxPacketBytes = 64)
         assertTrue(buffer.offer(packet(0)))
-        assertTrue(buffer.offer(packet(960))) // 20 ms at 48 kHz
+        assertTrue(buffer.offer(packet(20))) // 20 ms in Sunshine wire units
 
         assertTrue(buffer.drain(0).isEmpty())
         assertTrue(buffer.drain(19_999).isEmpty())
         assertEquals(listOf(0L), buffer.drain(20_000).map { it.rtpTimestamp })
-        assertEquals(listOf(960L), buffer.drain(40_000).map { it.rtpTimestamp })
+        assertEquals(listOf(20L), buffer.drain(40_000).map { it.rtpTimestamp })
     }
 
     @Test
     fun queueDropsOldestDecodedPcmAtPacketOrByteLimit() {
         val buffer = SunshineAudioJitterBuffer(maxPackets = 2, maxBytes = 16, maxPacketBytes = 16)
         assertTrue(buffer.offer(packet(0, bytes = 8)))
-        assertTrue(buffer.offer(packet(960, bytes = 8)))
-        assertTrue(buffer.offer(packet(1920, bytes = 8)))
+        assertTrue(buffer.offer(packet(20, bytes = 8)))
+        assertTrue(buffer.offer(packet(40, bytes = 8)))
 
         assertEquals(2, buffer.stats().queuedPackets)
         assertEquals(16, buffer.stats().queuedBytes)
         assertEquals(1, buffer.stats().droppedPackets)
         assertTrue(buffer.drain(0).isEmpty())
-        assertEquals(listOf(960L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(20L), buffer.drain(20_000).map { it.rtpTimestamp })
     }
 
     @Test
@@ -45,7 +57,7 @@ class SunshineAudioJitterBufferTest {
         val buffer = SunshineAudioJitterBuffer(maxPackets = 4, maxBytes = 32, maxPacketBytes = 16)
         assertTrue(buffer.offer(packet(0)))
         assertFalse(buffer.offer(packet(0, sequence = 2)))
-        assertFalse(buffer.offer(packet(960, bytes = 17)))
+        assertFalse(buffer.offer(packet(20, bytes = 17)))
         assertEquals(1, buffer.stats().queuedPackets)
         assertEquals(2, buffer.stats().droppedPackets)
     }
@@ -64,18 +76,18 @@ class SunshineAudioJitterBufferTest {
     fun rtpTimestampWrapDoesNotRewindTheAudioClock() {
         val buffer = SunshineAudioJitterBuffer(maxBytes = 32, maxPacketBytes = 16)
         assertTrue(buffer.offer(packet(0xfffffff0L)))
-        assertTrue(buffer.offer(packet(0x000003b0L))) // +960 samples after wrap
+        assertTrue(buffer.offer(packet(0x00000004L))) // +20 milliseconds after wrap
 
         assertTrue(buffer.drain(0).isEmpty())
         assertEquals(listOf(0xfffffff0L), buffer.drain(20_000).map { it.rtpTimestamp })
-        assertEquals(listOf(0x000003b0L), buffer.drain(40_000).map { it.rtpTimestamp })
+        assertEquals(listOf(0x00000004L), buffer.drain(40_000).map { it.rtpTimestamp })
     }
 
     @Test
     fun formatChangeIsDroppedUntilTheClockIsReset() {
         val buffer = SunshineAudioJitterBuffer(maxBytes = 32, maxPacketBytes = 16)
         assertTrue(buffer.offer(packet(0)))
-        assertFalse(buffer.offer(packet(960).copy(sampleRate = 24_000)))
+        assertFalse(buffer.offer(packet(20).copy(sampleRate = 24_000)))
         assertEquals(1, buffer.stats().queuedPackets)
 
         buffer.reset()

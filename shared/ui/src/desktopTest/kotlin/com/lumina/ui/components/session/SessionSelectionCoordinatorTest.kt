@@ -18,6 +18,18 @@ import kotlin.test.assertTrue
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionSelectionCoordinatorTest {
+    @Test fun reopeningAfterSelectionDoesNotReplayAnOldAcceptance() = runTest {
+        val selection = SessionSelectionCoordinator(backgroundScope)
+        selection.request("0x1")
+        selection.accept("0x1")
+        selection.cancel() // picker disposal
+        assertNull(selection.accepted)
+        selection.request("0x1")
+        assertNull(selection.accepted)
+        selection.accept("0x1")
+        assertEquals("0x1", selection.accepted)
+    }
+
     private fun snapshot(vararg windows: DesktopCompanionWindow) =
         DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, windows = windows.toList())
 

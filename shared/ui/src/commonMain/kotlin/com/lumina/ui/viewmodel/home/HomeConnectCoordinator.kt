@@ -21,6 +21,7 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.InvitationLinks
 import com.lumina.network.WakeOnLan
+import kotlinx.coroutines.CancellationException
 import org.koin.core.annotation.Factory
 
 /**
@@ -53,7 +54,13 @@ class HomeConnectCoordinator(
         configRepository.updateConfig { config ->
             HomeConnectValidation.withRelayUrl(config, normalized)
         }
-        runCatching { syncRelayBootstrap(normalized, relayBootstrapClient, configRepository) }
+        try {
+            syncRelayBootstrap(normalized, relayBootstrapClient, configRepository)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Bootstrap is optional; a temporarily offline relay must remain configurable.
+        }
         return normalized
     }
 
@@ -217,14 +224,11 @@ class HomeConnectCoordinator(
      * connect form can pre-fill device id / password / support code.
      */
     suspend fun applyInvitation(invitation: SessionInvitation): SessionInvitation {
-        val relayUrl = invitation.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
-        if (relayUrl != null) {
-            configRepository.updateConfig {
-                it.copy(connectivity = it.connectivity.copy(relayUrl = relayUrl))
-            }
-            runCatching { syncRelayBootstrap(relayUrl, relayBootstrapClient, configRepository) }
+        val relayUrl = invitation.relayUrl?.let {
+            normalizeRelayUrl(it) ?: throw IllegalArgumentException("This invitation has an invalid relay address.")
         }
-        return invitation
+        if (relayUrl != null) applyRelayUrl(relayUrl)
+        return invitation.copy(relayUrl = relayUrl)
     }
 
     /**

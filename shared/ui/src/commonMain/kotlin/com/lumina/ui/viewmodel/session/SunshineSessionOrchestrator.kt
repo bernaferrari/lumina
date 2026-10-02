@@ -35,7 +35,7 @@ import kotlin.concurrent.Volatile
  * bookkeeping (pairing sequence, start generation, background liveness) that
  * stops stale async work from touching a newer session.
  */
-class SunshineSessionOrchestrator(
+internal class SunshineSessionOrchestrator(
     private val host: ContainerHost<SessionUiState, SessionSideEffect>,
     private val scope: CoroutineScope,
     private val credentialVault: CredentialVault,
@@ -43,6 +43,7 @@ class SunshineSessionOrchestrator(
     private val companionSessionProvider: () -> Boolean,
     /** Resolves the session's StreamQualityProfile so stream starts carry the configured quality. */
     private val streamQualityProvider: suspend () -> StreamQualityProfile,
+    private val startBackend: SunshineStartBackend = ControllerSunshineStartBackend(streamController),
 ) {
     private var pairingJob: Job? = null
     private var pairingSequence = 0L
@@ -73,7 +74,7 @@ class SunshineSessionOrchestrator(
         autoStartSession = null
         startGeneration++
         wasLiveOnBackground = false
-        streamController.stop()
+        startBackend.stop()
     }
 
     /** Composition teardown: cancels pairing and releases the stream controller. */
@@ -260,7 +261,7 @@ class SunshineSessionOrchestrator(
             } else {
                 reduce { state.copy(sunshineSelectedCodec = null) }
                 // Stops only the Sunshine stream; the session connection outlives it.
-                streamController.stop()
+                startBackend.stop()
             }
         }
     }
@@ -273,10 +274,13 @@ class SunshineSessionOrchestrator(
         val endpoint = state.resolvedEndpoint
         val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
         val sessionKey = "$hostId|$endpoint"
-        val phase = streamController.state.value.phase
-        if (phase == SunshineStreamPhase.WAITING_FOR_SURFACE ||
-            phase == SunshineStreamPhase.CONNECTING ||
-            phase == SunshineStreamPhase.STREAMING
+        val phase = startBackend.phase
+        if (autoStart &&
+            (
+                phase == SunshineStreamPhase.WAITING_FOR_SURFACE ||
+                    phase == SunshineStreamPhase.CONNECTING ||
+                    phase == SunshineStreamPhase.STREAMING
+                )
         ) {
             return@intent
         }
@@ -329,7 +333,7 @@ class SunshineSessionOrchestrator(
             // The stream controller performs the platform decoder check before
             // opening the connection; keep this set limited to codecs exposed
             // by the current client decoder ladder.
-            sunshineAvailableCodecs(),
+            startBackend.codecs(),
         )
         if (codec == null) {
             reduce {
@@ -350,9 +354,20 @@ class SunshineSessionOrchestrator(
                 sunshineErrorMessage = null,
             )
         }
-        streamController.start(
+        val quality = streamQualityProvider()
+        if (startGeneration != generation ||
+            state.hostId != hostId ||
+            state.resolvedEndpoint != endpoint ||
+            !state.sunshineVideoEnabled
+        ) {
+            return@intent
+        }
+        // Manual recovery replaces the stale native session even when its phase
+        // still says STREAMING. Automatic composition starts remain idempotent.
+        if (!autoStart) startBackend.stop()
+        startBackend.start(
             buildSunshineStreamRequest(
-                profile = streamQualityProvider(),
+                profile = quality,
                 host = sunshineTarget.address(),
                 identityJson = identity,
                 codec = codec,
@@ -375,7 +390,7 @@ class SunshineSessionOrchestrator(
 
                     else -> false
                 }
-            streamController.stop()
+            startBackend.stop()
         }
     }
 
@@ -431,14 +446,7 @@ class SunshineSessionOrchestrator(
     }
 
     /** Probes a Sunshine host; shared by the pairing ladder, stream start, and the VM's connect routing. */
-    internal suspend fun probeHost(endpoint: SunshineEndpoint): Result<SunshineServerInfo> {
-        val probe = SunshineProbe()
-        return try {
-            probe.probe(endpoint.probeEndpoint())
-        } finally {
-            probe.close()
-        }
-    }
+    internal suspend fun probeHost(endpoint: SunshineEndpoint): Result<SunshineServerInfo> = startBackend.probe(endpoint.probeEndpoint())
 
     /** String overload for callers holding a pure Sunshine address (`host[:port]`). */
     internal suspend fun probeHost(address: String): Result<SunshineServerInfo> =
@@ -527,4 +535,28 @@ private fun String.toVideoCodec(): VideoCodec? = when (lowercase()) {
     "hevc", "h265" -> VideoCodec.H265
     "h264" -> VideoCodec.H264
     else -> null
+}
+
+/** Native start boundary; permits lifecycle tests without opening a host stream. */
+internal interface SunshineStartBackend {
+    val phase: SunshineStreamPhase
+    fun codecs(): Set<String>
+    suspend fun probe(endpoint: com.lumina.engine.sunshine.SunshineEndpoint): Result<SunshineServerInfo>
+    fun start(request: SunshineStreamRequest)
+    fun stop()
+}
+
+private class ControllerSunshineStartBackend(private val controller: SunshineStreamController) : SunshineStartBackend {
+    override val phase get() = controller.state.value.phase
+    override fun codecs() = sunshineAvailableCodecs()
+    override suspend fun probe(endpoint: com.lumina.engine.sunshine.SunshineEndpoint): Result<SunshineServerInfo> {
+        val probe = SunshineProbe()
+        return try {
+            probe.probe(endpoint)
+        } finally {
+            probe.close()
+        }
+    }
+    override fun start(request: SunshineStreamRequest) = controller.start(request)
+    override fun stop() = controller.stop()
 }

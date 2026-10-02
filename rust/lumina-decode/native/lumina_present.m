@@ -42,9 +42,17 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
                                modes:@[NSRunLoopCommonModes]];
 }
 
-@interface LuminaPresentView : LuminaView
+@interface LuminaPresentView : LuminaView {
+    NSLock *_pendingLock;
+    CVPixelBufferRef _pendingBuffer;
+    int64_t _pendingPts;
+    BOOL _drainScheduled;
+    BOOL _invalidated;
+}
 @property (nonatomic, strong) AVSampleBufferDisplayLayer *displayLayer;
 - (void)enqueuePixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
+- (BOOL)offerPixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs;
+- (void)invalidateMailbox;
 @end
 
 @implementation LuminaPresentView
@@ -61,6 +69,7 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
 #if !TARGET_OS_IPHONE
     self.wantsLayer = YES;
 #endif
+    _pendingLock = [[NSLock alloc] init];
     _displayLayer = [[AVSampleBufferDisplayLayer alloc] init];
     _displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     _displayLayer.opaque = YES;
@@ -90,6 +99,45 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
     self.displayLayer.frame = self.bounds;
 }
 #endif
+
+- (BOOL)offerPixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs {
+    [_pendingLock lock];
+    if (_invalidated) { [_pendingLock unlock]; return NO; }
+    CVPixelBufferRef old = _pendingBuffer;
+    _pendingBuffer = CVPixelBufferRetain(buffer);
+    _pendingPts = ptsUs;
+    BOOL schedule = !_drainScheduled;
+    _drainScheduled = YES;
+    [_pendingLock unlock];
+    if (old != NULL) { CVPixelBufferRelease(old); }
+    if (schedule) {
+        LuminaRunOnMain(^{
+            [self->_pendingLock lock];
+            CVPixelBufferRef next = self->_pendingBuffer;
+            int64_t pts = self->_pendingPts;
+            self->_pendingBuffer = NULL;
+            self->_drainScheduled = NO;
+            BOOL active = !self->_invalidated;
+            [self->_pendingLock unlock];
+            if (next != NULL) {
+                if (active) { [self enqueuePixelBuffer:next ptsUs:pts]; }
+                CVPixelBufferRelease(next);
+            }
+        }, NO);
+    }
+    return YES;
+}
+
+- (void)invalidateMailbox {
+    [_pendingLock lock];
+    _invalidated = YES;
+    CVPixelBufferRef old = _pendingBuffer;
+    _pendingBuffer = NULL;
+    [_pendingLock unlock];
+    if (old != NULL) { CVPixelBufferRelease(old); }
+}
+
+- (void)dealloc { [self invalidateMailbox]; }
 
 - (void)enqueuePixelBuffer:(CVPixelBufferRef)buffer ptsUs:(int64_t)ptsUs {
     if (buffer == NULL) {
@@ -133,14 +181,14 @@ static void LuminaRunOnMain(void (^work)(void), BOOL wait) {
         if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
             [renderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
         }
-        [renderer enqueueSampleBuffer:sample];
+        if (renderer.readyForMoreMediaData) { [renderer enqueueSampleBuffer:sample]; }
     } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         if (layer.status == AVQueuedSampleBufferRenderingStatusFailed) {
             [layer flushAndRemoveImage];
         }
-        [layer enqueueSampleBuffer:sample];
+        if (layer.readyForMoreMediaData) { [layer enqueueSampleBuffer:sample]; }
 #pragma clang diagnostic pop
     }
     CFRelease(sample);
@@ -167,6 +215,7 @@ void lumina_present_impl_destroy(void *view_ptr) {
         return;
     }
     LuminaPresentView *view = (__bridge_transfer LuminaPresentView *)view_ptr;
+    [view invalidateMailbox];
     void (^destroy)(void) = ^{
         [view removeFromSuperview];
         view.displayLayer = nil;
@@ -232,12 +281,7 @@ int lumina_present_impl_enqueue_for(void *view_ptr, void *pixel_buffer, int64_t 
     // session's surface after a view switch.
     LuminaPresentView *view = (__bridge LuminaPresentView *)view_ptr;
     CVPixelBufferRef buffer = (CVPixelBufferRef)pixel_buffer;
-    CVPixelBufferRetain(buffer);
-    LuminaRunOnMain(^{
-        [view enqueuePixelBuffer:buffer ptsUs:pts_us];
-        CVPixelBufferRelease(buffer);
-    }, NO);
-    return 1;
+    return [view offerPixelBuffer:buffer ptsUs:pts_us] ? 1 : 0;
 }
 
 int lumina_present_impl_ready_for_display(void *view_ptr) {

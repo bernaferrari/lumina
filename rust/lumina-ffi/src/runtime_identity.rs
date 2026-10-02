@@ -1,5 +1,7 @@
 //! Native build identity exposed before callers use the rest of the FFI surface.
 
+include!(concat!(env!("OUT_DIR"), "/native_identity_stamp.rs"));
+
 const IDENTITY_SCHEMA_VERSION: u32 = 1;
 const MAX_SOURCE_REVISION_LENGTH: usize = 128;
 const MAX_BUILD_ID_LENGTH: usize = 128;
@@ -7,7 +9,7 @@ const MAX_ABI_ID_LENGTH: usize = 64;
 
 const DEFAULT_SOURCE_REVISION: &str = "source-unknown";
 const DEFAULT_BUILD_ID: &str = "source-build";
-const DEFAULT_ABI_ID: &str = "uniffi-0.31";
+const DEFAULT_ABI_ID: &str = "uniffi-0.32";
 
 fn bounded_token<'a>(value: &'a str, max_length: usize, fallback: &'static str) -> &'a str {
     if value.is_empty()

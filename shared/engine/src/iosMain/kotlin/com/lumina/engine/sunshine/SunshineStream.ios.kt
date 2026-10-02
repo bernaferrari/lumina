@@ -8,6 +8,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import lumina_ffi.LuminaGpuVideoView
 import lumina_ffi.LuminaSunshineStream
+import platform.Foundation.NSDictionary
 import platform.Foundation.NSLock
 
 actual class SunshineStreamController actual constructor() {
@@ -70,9 +71,24 @@ private class IosSunshineBackend(private val captureState: IosSunshineCaptureSta
             }
             captureState.set(native)
             return object : SunshineSessionConnection {
+                override fun audioHealth(): SunshineAudioHealth {
+                    val info = native.audioHealth() as NSDictionary
+                    fun count(key: String) = (info.objectForKey(key) as? Number)?.toLong() ?: 0L
+                    return SunshineAudioHealth(
+                        available = true,
+                        transportDrops = count("transportDrops"),
+                        opusPackets = count("opusPackets"),
+                        fecPackets = count("fecPackets"),
+                        recoveredPackets = count("recoveredPackets"),
+                        malformedPackets = count("malformedPackets"),
+                        playbackDrops = count("droppedBuffers"),
+                        sinkFailures = count("sinkFailures"),
+                        error = info.objectForKey("error") as? String,
+                    )
+                }
                 override suspend fun poll(): SunshineDecodedFrame? {
                     val presented = IosFfiInterop.runResult("Present Sunshine") { native.pollAndPresentAndReturnError(it) }
-                    return if (presented.boolValue) SunshineDecodedFrame(request.width, request.height) else null
+                    return if (presented.boolValue) SunshineDecodedFrame(request.width, request.height, presented.longLongValue) else null
                 }
                 override suspend fun sendInput(event: SunshineInputEvent) {
                     IosFfiInterop.runBool("Send Sunshine input") { error ->

@@ -150,6 +150,7 @@ internal fun SessionDiagnosticsPanel(
     advanced: Boolean,
     onRetry: (() -> Unit)? = null,
     onReconnect: (() -> Unit)? = null,
+    audioHealth: com.lumina.engine.sunshine.SunshineAudioHealth? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!advanced && !report.isActionable()) return
@@ -176,6 +177,15 @@ internal fun SessionDiagnosticsPanel(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(stringResource(Res.string.session_diagnostic_title), style = MaterialTheme.typography.titleSmall)
+            audioHealth?.takeIf { advanced && it.available }?.let { audio ->
+                DiagnosticRow("Audio", audio.error ?: "Playback available")
+                DiagnosticRow("Audio transport drops", audio.transportDrops.toString())
+                DiagnosticRow("Audio recovery", "${audio.recoveredPackets} recovered · ${audio.fecPackets} parity packets")
+                DiagnosticRow("Audio malformed packets", audio.malformedPackets.toString())
+                DiagnosticRow("Audio jitter drops", audio.jitterDrops.toString())
+                DiagnosticRow("Audio playback drops", audio.playbackDrops.toString())
+                DiagnosticRow("Audio device failures", audio.sinkFailures.toString())
+            }
             DiagnosticRow(
                 stringResource(Res.string.session_diagnostic_label_route),
                 diagnosticRouteLabel(report.route.kind),

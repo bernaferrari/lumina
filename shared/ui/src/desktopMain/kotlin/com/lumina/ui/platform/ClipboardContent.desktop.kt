@@ -7,8 +7,11 @@ import java.awt.datatransfer.Transferable
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
+import javax.imageio.stream.MemoryCacheImageOutputStream
 
-actual fun readClipboardContent(): ClipboardContent? {
+actual fun readClipboardContent(): ClipboardContent? = runCatching { readDesktopClipboardContent() }.getOrNull()
+
+private fun readDesktopClipboardContent(): ClipboardContent? {
     val clipboard = Toolkit.getDefaultToolkit().systemClipboard
     val transferable: Transferable = runCatching { clipboard.getContents(null) }.getOrNull()
         ?: return null
@@ -41,7 +44,12 @@ actual fun readClipboardContent(): ClipboardContent? {
     }
 
     val bytes = ByteArrayOutputStream().use { output ->
-        if (!ImageIO.write(buffered, "png", output)) return null
+        // Own a memory stream explicitly: ImageIO's automatic disk-cache stream
+        // registers a JVM shutdown closer that can race active clipboard reads.
+        MemoryCacheImageOutputStream(output).use { stream ->
+            if (!ImageIO.write(buffered, "png", stream)) return null
+            stream.flush()
+        }
         output.toByteArray()
     }
     return ClipboardContent.Image(

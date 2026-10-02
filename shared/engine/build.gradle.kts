@@ -16,10 +16,10 @@ val checkoutSourceRevision = providers.exec {
 val generatedRuntimeIdentityDir = layout.buildDirectory.dir("generated/lumina-runtime-identity/commonMain")
 val runtimeIdentitySourceRevision = providers.environmentVariable("LUMINA_SOURCE_REVISION")
     .orElse(checkoutSourceRevision)
-val runtimeIdentityBuildId = providers.gradleProperty("lumina.version")
+val runtimeIdentityBuildId = providers.environmentVariable("LUMINA_BUILD_ID").orElse(providers.gradleProperty("lumina.version"))
     .map { it.removeSuffix("-SNAPSHOT") }
     .orElse("source-build")
-val runtimeIdentityAbiId = providers.environmentVariable("LUMINA_ABI_ID").orElse("uniffi-0.31")
+val runtimeIdentityAbiId = providers.environmentVariable("LUMINA_ABI_ID").orElse(providers.gradleProperty("lumina.nativeAbi"))
 
 fun String.asKotlinStringLiteral(): String = replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
 

@@ -38,6 +38,24 @@ class SessionConnectCoordinator(
         )
     }
 
+    /** Use an already paired identity for the same endpoint, never infer trust from discovery. */
+    suspend fun pairedHostForSunshine(address: String): String? {
+        val target = sunshineEndpoint(address, sunshineAddress = true)?.host?.lowercase() ?: return null
+        val config = configRepository.getConfig()
+        val candidates = config.connectivity.preconnectHosts.mapNotNull { entry ->
+            val id = entry.substringBefore('@')
+            val endpoint = entry.substringAfter('@', "")
+            id.takeIf {
+                it.startsWith("cert_") &&
+                    config.security.pairingCertificates.containsKey(it) &&
+                    config.security.trustedCertFingerprints.containsKey(it) &&
+                    sunshineEndpoint(endpoint, sunshineAddress = false)?.host?.lowercase() == target
+            }
+        }.distinct()
+        // An endpoint with conflicting paired identities needs an explicit choice.
+        return candidates.singleOrNull()
+    }
+
     suspend fun resolveProfile(hostId: String): ConnectionProfile {
         vncMachineStore.profileForHostId(hostId)?.let { return withVaultSshCredential(it) }
         val saved = sessionRepository.getProfiles().find { it.hostId == hostId || it.id == hostId }

@@ -76,6 +76,19 @@ sealed class SunshineInputDelivery {
 
 enum class SunshineStreamPhase { IDLE, WAITING_FOR_SURFACE, CONNECTING, STREAMING, FAILED }
 
+data class SunshineAudioHealth(
+    val available: Boolean = false,
+    val transportDrops: Long = 0,
+    val opusPackets: Long = 0,
+    val fecPackets: Long = 0,
+    val recoveredPackets: Long = 0,
+    val malformedPackets: Long = 0,
+    val jitterDrops: Long = 0,
+    val playbackDrops: Long = 0,
+    val sinkFailures: Long = 0,
+    val error: String? = null,
+)
+
 data class SunshineStreamState(
     val phase: SunshineStreamPhase = SunshineStreamPhase.IDLE,
     /** Generation of the backend session this state describes; 0 when none. A stream restart allocates a new one. */
@@ -91,6 +104,7 @@ data class SunshineStreamState(
     val lastFrame: SunshineScreenshot? = null,
     /** The desktop native view failed over to its RGBA/Skia fallback this session. */
     val nativePresentationFallback: Boolean = false,
+    val audioHealth: SunshineAudioHealth = SunshineAudioHealth(),
 )
 
 data class SunshineScreenshot(val width: Int, val height: Int, val rgba: ByteArray, val stride: Int)

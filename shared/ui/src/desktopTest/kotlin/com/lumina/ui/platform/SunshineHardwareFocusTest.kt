@@ -61,7 +61,14 @@ class SunshineHardwareFocusTest {
             key(AwtKeyEvent.KEY_PRESSED, AwtKeyEvent.VK_A, 'a')
             key(AwtKeyEvent.KEY_RELEASED, AwtKeyEvent.VK_A, 'a')
             key(AwtKeyEvent.KEY_PRESSED, AwtKeyEvent.VK_RIGHT)
-            assertEquals(listOf(SunshineInputEvent.Text("a"), SunshineInputEvent.Key(0x27, true)), events)
+            assertEquals(
+                listOf<SunshineInputEvent>(
+                    SunshineInputEvent.Key(0x41, true),
+                    SunshineInputEvent.Key(0x41, false),
+                    SunshineInputEvent.Key(0x27, true),
+                ),
+                events,
+            )
             click("search")
             assertEquals(SunshineInputEvent.Key(0x27, false), events.last())
             val localStart = events.size

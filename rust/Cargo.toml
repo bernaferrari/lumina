@@ -75,13 +75,16 @@ rustls-pemfile = "2.2"
 lto = true
 codegen-units = 1
 opt-level = 3
-strip = true
+# Apple dyld rejects some Rust-stripped LINKEDIT string pools (rust#157750).
+# debug=false still omits our DWARF without invoking the broken stripping path.
+strip = false
 debug = false
 
 # Dev profile tuned for disk size. target/debug can otherwise hit multi-GB
 # from full DWARF + fat dep codegen + leftover incremental trees.
 [profile.dev]
 opt-level = 1
+strip = false
 # Omit debug symbols; local native debugging can opt in with
 # CARGO_PROFILE_DEV_DEBUG=line-tables-only.
 debug = false
@@ -96,6 +99,7 @@ opt-level = 1
 debug = false
 
 [profile.test]
+strip = false
 debug = false
 incremental = false
 

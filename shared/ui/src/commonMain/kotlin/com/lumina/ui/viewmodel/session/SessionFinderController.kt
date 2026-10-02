@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import org.orbitmvi.orbit.ContainerHost
+import org.orbitmvi.orbit.syntax.Syntax
 
 /**
  * Remote finder (browse/navigate/download/upload), extracted from
@@ -30,6 +31,8 @@ class SessionFinderController(
 ) {
     /** The remote-finder slice of [SessionUiState]. */
     data class Slice(val finderVisible: Boolean, val finderLoading: Boolean, val finderListing: RemoteDirectoryListing?)
+
+    private var requestGeneration = 0L
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
@@ -51,6 +54,7 @@ class SessionFinderController(
     }
 
     fun closeRemoteFinder() = host.intent {
+        requestGeneration++
         interactionLogger.action("sheet.remote_finder", "finder.close")
         reduce {
             state.copy(
@@ -91,6 +95,7 @@ class SessionFinderController(
     }
 
     fun uploadToRemoteFinderDirectory(localPath: String) = host.intent {
+        if (state.finderLoading || !state.finderVisible) return@intent
         if (localPath.isBlank()) {
             postSideEffect(SessionSideEffect.ShowToast("No file selected"))
             return@intent
@@ -106,28 +111,31 @@ class SessionFinderController(
             }
     }
 
-    private fun loadRemoteFinderPath(path: String) = host.intent {
+    private suspend fun Syntax<SessionUiState, SessionSideEffect>.loadRemoteFinderPath(path: String) {
+        val generation = ++requestGeneration
+        val engine = engineProvider()
+        val hostId = state.hostId
         reduce { state.copy(finderLoading = true) }
-        sessionRemoteIo
-            .listDirectory(engineProvider(), path, state.permissions)
-            .onSuccess { listing ->
-                reduce {
-                    state.copy(
-                        finderListing = listing,
-                        finderLoading = false,
-                    )
-                }
-            }.onFailure { error ->
-                reduce {
-                    state.copy(
-                        finderLoading = false,
-                        finderListing =
-                        RemoteDirectoryListing(
-                            currentPath = path,
-                            error = error.message ?: "Couldn't read remote folder",
-                        ),
-                    )
-                }
+        val result = sessionRemoteIo.listDirectory(engine, path, state.permissions)
+        if (generation != requestGeneration || engine !== engineProvider() || hostId != state.hostId || !state.finderVisible) return
+        result.onSuccess { listing ->
+            reduce {
+                state.copy(
+                    finderListing = listing,
+                    finderLoading = false,
+                )
             }
+        }.onFailure { error ->
+            reduce {
+                state.copy(
+                    finderLoading = false,
+                    finderListing =
+                    RemoteDirectoryListing(
+                        currentPath = path,
+                        error = error.message ?: "Couldn't read remote folder",
+                    ),
+                )
+            }
+        }
     }
 }

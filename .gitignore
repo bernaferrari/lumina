@@ -69,3 +69,6 @@ relay/devices.json
 *.db
 .beads-credential-key
 dist/
+
+# Generated iOS application project (source of truth: project.yml)
+app/ios/native/*.xcodeproj/

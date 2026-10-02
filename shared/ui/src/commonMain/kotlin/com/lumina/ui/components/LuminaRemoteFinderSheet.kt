@@ -3,8 +3,10 @@ package com.lumina.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -106,9 +108,8 @@ fun LuminaRemoteFinderSheet(
                 )
             }
             else -> {
-                LuminaChoiceGroup {
-                    listing.entries.forEachIndexed { index, entry ->
-                        if (index > 0) LuminaChoiceDivider()
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    items(listing.entries, key = { it.path }) { entry ->
                         LuminaChoiceRow(
                             title = entry.name,
                             detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes),
@@ -132,6 +133,7 @@ fun LuminaRemoteFinderSheet(
                                 )
                             },
                         )
+                        LuminaChoiceDivider()
                     }
                 }
             }

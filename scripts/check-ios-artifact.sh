@@ -35,11 +35,19 @@ XCFRAMEWORK="${XCFRAMEWORK:-$ROOT/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcf
 python3 - "$ROOT" "$SOURCE_DIR" "$XCFRAMEWORK" <<'PY'
 import hashlib
 import plistlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 
-_, source_arg, xcframework_arg = sys.argv[1:]
+root_arg, source_arg, xcframework_arg = sys.argv[1:]
+root = Path(root_arg)
+properties = dict(line.split("=", 1) for line in (root / "gradle.properties").read_text().splitlines() if "=" in line and not line.startswith("#"))
+revision = os.environ.get("LUMINA_SOURCE_REVISION") or subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+build_id = os.environ.get("LUMINA_BUILD_ID") or properties["lumina.version"].removesuffix("-SNAPSHOT")
+abi = os.environ.get("LUMINA_ABI_ID") or properties["lumina.nativeAbi"]
+expected_stamp = f"lumina-native-identity/v1|{revision}|{build_id}|{abi}\0".encode()
 source_dir = Path(source_arg).resolve()
 xcframework = Path(xcframework_arg).resolve()
 
@@ -107,7 +115,10 @@ for identifier in required_slices:
     binary = slice_dir / "liblumina_ffi.a"
     if not binary.is_file():
         fail(f"missing static library for {identifier}")
-    if b"ffi_lumina_ffi_uniffi_contract_version" not in binary.read_bytes():
+    binary_bytes = binary.read_bytes()
+    if expected_stamp not in binary_bytes:
+        fail(f"static library for {identifier} has a stale source/build/ABI identity")
+    if b"ffi_lumina_ffi_uniffi_contract_version" not in binary_bytes:
         fail(f"static library for {identifier} has no UniFFI contract symbol")
 
     headers_dir = slice_dir / "Headers"

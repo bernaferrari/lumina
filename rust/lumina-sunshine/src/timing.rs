@@ -1,7 +1,7 @@
 //! Session-local media timing for Sunshine audio/video.
 //!
 //! Sunshine gives the viewer two useful, but different, clocks: a wrapping
-//! video frame counter (plus host-side frame-processing latency) and a 48 kHz
+//! video frame counter (plus host-side frame-processing latency) and a millisecond
 //! RTP audio timestamp.  It does not put one absolute capture timestamp on
 //! both streams.  This module therefore deliberately exposes an
 //! arrival-anchored contract instead of claiming a remote host clock:
@@ -16,10 +16,10 @@
 
 use std::time::Instant;
 
-pub const AUDIO_CLOCK_RATE_HZ: u32 = 48_000;
-pub const AUDIO_FRAME_DURATION_US: u64 = 20_000;
+pub const AUDIO_CLOCK_RATE_HZ: u32 = 1_000;
+pub const AUDIO_FRAME_DURATION_US: u64 = 5_000;
 pub const AUDIO_STARTUP_LATENCY_US: u64 = 20_000;
-pub const MAX_AUDIO_QUEUE_AGE_US: u64 = AUDIO_FRAME_DURATION_US * 8;
+pub const MAX_AUDIO_QUEUE_AGE_US: u64 = AUDIO_FRAME_DURATION_US * 32;
 pub const MAX_VIDEO_QUEUE_AGE_US: u64 = 100_000;
 pub const MAX_VIDEO_QUEUE_FRAMES: usize = 3;
 pub const MAX_AV_SKEW_US: i64 = 50_000;
@@ -275,8 +275,8 @@ mod tests {
     #[test]
     fn audio_clock_unwraps_timestamp_across_boundary() {
         let mut clock = SessionMediaClock::new(60);
-        let first = clock.observe_audio(u32::MAX - 479, 0);
-        let second = clock.observe_audio(480, 20_000);
+        let first = clock.observe_audio(u32::MAX - 9, 0);
+        let second = clock.observe_audio(10, 20_000);
         assert_eq!(first.media_timestamp_us, 0);
         assert_eq!(second.media_timestamp_us, 20_000);
     }

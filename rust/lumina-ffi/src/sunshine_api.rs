@@ -93,6 +93,10 @@ pub struct SunshineSyncContract {
 pub struct SunshineMediaQueueStats {
     pub audio_depth: u32,
     pub audio_dropped_packets: u64,
+    pub audio_opus_packets: u64,
+    pub audio_fec_packets: u64,
+    pub audio_recovered_packets: u64,
+    pub audio_malformed_packets: u64,
     pub audio_expired_packets: u64,
     pub audio_reordered_packets: u64,
     pub audio_startup_holds: u64,
@@ -287,6 +291,10 @@ impl SunshineConnection {
         Ok(SunshineMediaQueueStats {
             audio_depth: audio.queue_depth,
             audio_dropped_packets: audio.dropped_packets,
+            audio_opus_packets: audio.opus_packets,
+            audio_fec_packets: audio.fec_packets,
+            audio_recovered_packets: audio.recovered_packets,
+            audio_malformed_packets: audio.malformed_packets,
             audio_expired_packets: audio.expired_packets,
             audio_reordered_packets: audio.reordered_packets,
             audio_startup_holds: audio.startup_holds,
@@ -718,7 +726,7 @@ fn input_worker<S: InputSession>(
     loop {
         // Keep ENet and media hole-punches alive independently of decoder/UI
         // frame polling. A disconnected command owner still exits promptly.
-        match rx.recv_timeout(Duration::from_millis(50)) {
+        match rx.recv_timeout(Duration::from_millis(2)) {
             Ok(InputCommand::Event(event)) => {
                 match &event {
                     InputEvent::Button { button, pressed } if *button < 3 => {
@@ -894,7 +902,7 @@ mod tests {
     #[test]
     fn sync_contract_is_explicitly_bounded_and_does_not_claim_host_clock_sync() {
         let contract = sync_contract();
-        assert_eq!(contract.audio_clock_rate_hz, 48_000);
+        assert_eq!(contract.audio_clock_rate_hz, 1_000);
         assert_eq!(contract.audio_startup_latency_us, 20_000);
         assert_eq!(contract.max_audio_queue_packets, 32);
         assert_eq!(contract.max_video_queue_frames, 3);

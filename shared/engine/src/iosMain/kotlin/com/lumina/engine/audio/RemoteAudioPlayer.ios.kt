@@ -7,6 +7,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import lumina_ffi.LuminaFfiBridge
 import platform.Foundation.NSData
+import platform.Foundation.NSDictionary
 import platform.Foundation.create
 
 @OptIn(ExperimentalForeignApi::class)
@@ -22,6 +23,15 @@ actual class RemoteAudioPlayer actual constructor() {
             samples.toNSData(),
             sampleRate.toUInt(),
             channels.toUByte(),
+        )
+    }
+
+    actual fun diagnostics(): AudioPlaybackDiagnostics {
+        val info = bridge.remoteAudioPlaybackDiagnostics() as NSDictionary
+        return AudioPlaybackDiagnostics(
+            droppedBuffers = (info.objectForKey("droppedBuffers") as? Number)?.toLong() ?: 0,
+            sinkFailures = (info.objectForKey("sinkFailures") as? Number)?.toLong() ?: 0,
+            error = info.objectForKey("error") as? String,
         )
     }
 

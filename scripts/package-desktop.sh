@@ -27,8 +27,10 @@ if [[ "${SKIP_RUST:-0}" != "1" ]]; then
   SKIP_MOBILE=1 ./scripts/build-rust.sh release
 fi
 
-HOST_BIN="$ROOT/rust/target/release/lumina-host-agent"
-GW_BIN="$ROOT/rust/target/release/lumina-web-gateway"
+EXE_SUFFIX=""
+case "$OS" in mingw*|mingo*|msys*|cygwin*|windows*) EXE_SUFFIX=".exe" ;; esac
+HOST_BIN="$ROOT/rust/target/release/lumina-host-agent$EXE_SUFFIX"
+GW_BIN="$ROOT/rust/target/release/lumina-web-gateway$EXE_SUFFIX"
 if [[ ! -x "$HOST_BIN" ]]; then
   echo "FAIL: missing $HOST_BIN — run without SKIP_RUST"
   exit 1
@@ -38,8 +40,8 @@ fi
 STAGE="$DIST/lumina-host-bundle"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/scripts"
-cp "$HOST_BIN" "$STAGE/bin/lumina-host-agent"
-[[ -x "$GW_BIN" ]] && cp "$GW_BIN" "$STAGE/bin/lumina-web-gateway"
+cp -f "$HOST_BIN" "$STAGE/bin/lumina-host-agent$EXE_SUFFIX"
+[[ -x "$GW_BIN" ]] && cp -f "$GW_BIN" "$STAGE/bin/lumina-web-gateway$EXE_SUFFIX"
 
 cat > "$STAGE/share-screen.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -94,7 +96,7 @@ echo "Starting Lumina host on ${HOST_BIND}…"
 lumina-host-agent --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" --device-password-file "$PASSWORD_FILE" &
 sleep 1
 
-if [[ -x "$DIR/bin/lumina-web-gateway" ]]; then
+if [[ -x "$DIR/bin/lumina-web-gateway" || -x "$DIR/bin/lumina-web-gateway.exe" ]]; then
   echo "Starting web gateway on ${WS_BIND}…"
   # Gateway has no --device-password-file flag; same secret via env, never argv.
   LUMINA_DEVICE_PASSWORD="$(tr -d '\n' < "$PASSWORD_FILE")" \
@@ -177,7 +179,7 @@ case "$OS" in
     PACKAGE_EXT="deb"
     PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/deb"
     ;;
-  mingo* | msys* | cygwin* | windows*)
+  mingw* | mingo* | msys* | cygwin* | windows*)
     PACKAGE_TASK=":app:desktop:packageMsi"
     PACKAGE_EXT="msi"
     PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/msi"

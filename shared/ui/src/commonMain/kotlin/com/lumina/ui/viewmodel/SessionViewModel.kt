@@ -779,7 +779,7 @@ class SessionViewModel(
         companionMode: Boolean = false,
         launchCredential: SessionLaunchCredential.Value? = null,
         allowFromDisconnected: Boolean = false,
-    ) = intent {
+    ): Job = intent {
         if (closed) return@intent
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
@@ -799,6 +799,18 @@ class SessionViewModel(
             !allowFromDisconnected &&
             state.hostId == hostId
         ) {
+            return@intent
+        }
+        val videoAddress = sunshineAddressOf(hostId)
+            ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null }
+        val pairedHost = videoAddress?.let { sessionConnect.pairedHostForSunshine(it) }
+        if (pairedHost != null && videoAddress != null) {
+            if (credentialVault.sunshineIdentity(pairedHost) == null) {
+                credentialVault.sunshineIdentity(sunshineHostId(videoAddress))?.let {
+                    credentialVault.saveSunshineIdentity(pairedHost, pairedHost, it)
+                }
+            }
+            trackConnectJob(connectInternal(pairedHost, companionMode = true, allowFromDisconnected = allowFromDisconnected))
             return@intent
         }
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode

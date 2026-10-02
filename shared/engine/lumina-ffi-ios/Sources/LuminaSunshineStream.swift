@@ -49,7 +49,7 @@ import VideoToolbox
         // Keep the native audio queue bounded by draining a small batch on the
         // same IO poll that advances video. LuminaPcmAudioPlayer drops excess
         // queued PCM rather than allowing latency to grow without limit.
-        for _ in 0..<4 {
+        for _ in 0..<16 {
             guard let audio = try connection.pollAudio() else { break }
             audioPlayer.play(
                 samples: audio.pcmS16le,
@@ -67,10 +67,22 @@ import VideoToolbox
                 userInfo: [NSLocalizedDescriptionKey: "Sunshine video stopped arriving"],
             )
         }
-        guard let packet else { return false }
-        let presented = presenter.present(payload: packet.payload, width: packet.width, height: packet.height, timestampUs: packet.timestampUs)
+        guard let packet else { return NSNumber(value: presenter.drainDecodedFrames()) }
+        let presented = presenter.present(payload: packet.payload, width: packet.width, height: packet.height, timestampUs: packet.timestampUs, keyframe: packet.keyframe)
         if !presented && Date().timeIntervalSince(lastIdr) >= 1 { try connection.requestIdr(); lastIdr = Date() }
-        return NSNumber(value: presented)
+        return NSNumber(value: presenter.drainDecodedFrames())
+    }
+    @objc public func audioHealth() -> NSDictionary {
+        var result = (audioPlayer.diagnostics() as? [String: Any]) ?? [:]
+        lock.lock(); let connection = self.connection; lock.unlock()
+        if let stats = try? connection?.mediaQueueStats() {
+            result["transportDrops"] = stats.audioDroppedPackets
+            result["opusPackets"] = stats.audioOpusPackets
+            result["fecPackets"] = stats.audioFecPackets
+            result["recoveredPackets"] = stats.audioRecoveredPackets
+            result["malformedPackets"] = stats.audioMalformedPackets
+        }
+        return result as NSDictionary
     }
     @objc(captureScreenshotAndReturnError:)
     public func captureScreenshot(_ error: NSErrorPointer) -> LuminaSunshineScreenshot? {
@@ -124,6 +136,7 @@ private final class LuminaSunshineVideoPresenter {
     private var decoder: VTDecompressionSession?
     private var latestPixelBuffer: CVPixelBuffer?
     private var latestTimestampUs: UInt64 = 0
+    private var unreportedFrames: UInt64 = 0
     private let pixelBufferLock = NSLock()
 
     private let maxSnapshotPixels = 33_177_600
@@ -140,11 +153,14 @@ private final class LuminaSunshineVideoPresenter {
         }
         decoder = nil
         format = nil; codec = nil; parameterSets = []
+        awaitingKeyframe = true
         pixelBufferLock.lock()
+        decodeFailed = false
         latestPixelBuffer = nil
         latestTimestampUs = 0
+        unreportedFrames = 0
         pixelBufferLock.unlock()
-        if let view { DispatchQueue.main.async { view.displayLayer.flushAndRemoveImage() } }
+        if let view { view.resetDecodedFrames() }
     }
 
     func snapshot() throws -> LuminaSunshineScreenshot {
@@ -217,9 +233,28 @@ private final class LuminaSunshineVideoPresenter {
         )
     }
 
-    func present(payload: Data, width: UInt32, height: UInt32, timestampUs: UInt64) -> Bool {
+    private var awaitingKeyframe = true
+    private var decodeFailed = false // guarded by pixelBufferLock; callbacks run off the poll owner
+
+    func drainDecodedFrames() -> UInt64 {
+        pixelBufferLock.lock(); defer { pixelBufferLock.unlock() }
+        let count = unreportedFrames
+        unreportedFrames = 0
+        return count
+    }
+
+    func present(payload: Data, width: UInt32, height: UInt32, timestampUs: UInt64, keyframe: Bool) -> Bool {
+        pixelBufferLock.lock()
+        let failed = decodeFailed
+        decodeFailed = false
+        pixelBufferLock.unlock()
+        if failed {
+            awaitingKeyframe = true
+            if let format { configureDecoder(format: format, width: width, height: height) }
+        }
+        if awaitingKeyframe && !keyframe { return false }
         let nalus = annexB(payload)
-        guard !nalus.isEmpty, let view else { return false }
+        guard !nalus.isEmpty, view != nil else { return false }
         let kind = configuredCodec
         let sets = nalus.filter { nal in
             let type = kind == "h264" ? (nal[0] & 31) : ((nal[0] >> 1) & 63)
@@ -243,16 +278,15 @@ private final class LuminaSunshineVideoPresenter {
             let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
-        decode(sample: sample)
-        // Compressed interframes must stay ordered: never replace pending samples.
-        // The shared session invokes this on IO; synchronizing only presentation
-        // bounds memory without copying decoded pixels through Kotlin.
-        return DispatchQueue.main.sync {
-            if view.displayLayer.status == .failed { view.displayLayer.flush() }
-            guard view.displayLayer.isReadyForMoreMediaData else { return false }
-            view.displayLayer.enqueue(sample)
-            return view.displayLayer.status == .rendering
+        // Decode each access unit once. Presentation pressure may discard a
+        // decoded image without discarding references required by later frames.
+        if keyframe { awaitingKeyframe = false }
+        guard decode(sample: sample) else {
+            awaitingKeyframe = true
+            configureDecoder(format: format, width: width, height: height)
+            return false
         }
+        return true
     }
 
     private func configureDecoder(format: CMVideoFormatDescription, width: UInt32, height: UInt32) {
@@ -263,8 +297,14 @@ private final class LuminaSunshineVideoPresenter {
         decoder = nil
         var callback = VTDecompressionOutputCallbackRecord(
             decompressionOutputCallback: { refCon, _, status, _, imageBuffer, presentationTimeStamp, _ in
-                guard status == noErr, let refCon, let imageBuffer else { return }
+                guard let refCon else { return }
                 let presenter = Unmanaged<LuminaSunshineVideoPresenter>.fromOpaque(refCon).takeUnretainedValue()
+                guard status == noErr, let imageBuffer else {
+                    presenter.pixelBufferLock.lock()
+                    presenter.decodeFailed = true
+                    presenter.pixelBufferLock.unlock()
+                    return
+                }
                 presenter.storeDecodedPixelBuffer(
                     imageBuffer,
                     timestampUs: presenter.timestampUs(from: presentationTimeStamp),
@@ -290,15 +330,15 @@ private final class LuminaSunshineVideoPresenter {
         if status == noErr { decoder = nextDecoder }
     }
 
-    private func decode(sample: CMSampleBuffer) {
-        guard let decoder else { return }
-        _ = VTDecompressionSessionDecodeFrame(
+    private func decode(sample: CMSampleBuffer) -> Bool {
+        guard let decoder else { return false }
+        return VTDecompressionSessionDecodeFrame(
             decoder,
             sampleBuffer: sample,
             flags: [],
             frameRefcon: nil,
             infoFlagsOut: nil,
-        )
+        ) == noErr
     }
 
     private func storeDecodedPixelBuffer(_ pixelBuffer: CVImageBuffer, timestampUs: UInt64) {
@@ -306,7 +346,9 @@ private final class LuminaSunshineVideoPresenter {
         pixelBufferLock.lock()
         latestPixelBuffer = pixelBuffer
         latestTimestampUs = timestampUs
+        unreportedFrames &+= 1
         pixelBufferLock.unlock()
+        view?.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: Int64(clamping: timestampUs))
     }
 
     private func timestampUs(from time: CMTime) -> UInt64 {

@@ -13,6 +13,7 @@ pub use starfire_core::video::Codec;
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
+mod audio_fec;
 mod input_crypto;
 mod media_crypto;
 mod pairing;
@@ -405,7 +406,7 @@ pub struct EncodedFrame {
 }
 
 /// The two audio RTP packet classes emitted by the pinned Sunshine protocol
-/// fixtures. FEC is retained as an event so a future recovery stage can use it;
+/// fixtures. FEC is consumed by recovery before the audio delivery queue;
 /// it is never handed to an Opus decoder as if it were audio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioPacketKind {
@@ -561,6 +562,7 @@ pub struct AudioStats {
     pub malformed_packets: u64,
     pub opus_packets: u64,
     pub fec_packets: u64,
+    pub recovered_packets: u64,
     pub reordered_packets: u64,
     pub duplicate_packets: u64,
     pub out_of_order_packets: u64,
@@ -596,7 +598,10 @@ impl AudioQueue {
         self.stats.valid_packets += 1;
         match timed.packet.kind {
             AudioPacketKind::Opus => self.stats.opus_packets += 1,
-            AudioPacketKind::Fec => self.stats.fec_packets += 1,
+            AudioPacketKind::Fec => {
+                self.stats.fec_packets += 1;
+                return;
+            }
         }
 
         self.evict_expired(timed.local_timestamp_us);
@@ -825,6 +830,7 @@ pub struct Session {
     last_control_ping: Instant,
     depacketizer: reassembly::Reassembler,
     audio_queue: AudioQueue,
+    audio_fec: audio_fec::AudioFec,
     video_queue: VideoQueue,
     media_clock: timing::SessionMediaClock,
     config: SessionConfig,
@@ -992,6 +998,7 @@ impl Session {
             last_control_ping: Instant::now() - Duration::from_secs(1),
             depacketizer: reassembly::Reassembler::new(config.codec),
             audio_queue: AudioQueue::default(),
+            audio_fec: audio_fec::AudioFec::default(),
             video_queue: VideoQueue::default(),
             media_clock: timing::SessionMediaClock::new(config.fps),
             config,
@@ -1046,6 +1053,12 @@ impl Session {
     /// FFI calls this from its input owner while presentation is idle or busy.
     pub fn maintain_connection(&mut self) -> Result<(), Error> {
         self.poll_control()?;
+        // The native command owner pumps ingress independently of decoding.
+        // Queued access units retain their ingestion timestamp; a slow decoder
+        // now reaches the bounded queue instead of hiding backlog in UDP.
+        self.ingest_video()?;
+        self.drain_audio()?;
+        self.service_video_recovery()?;
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
             self.ping();
         }
@@ -1061,13 +1074,22 @@ impl Session {
     /// and requests a fresh keyframe when dependency continuity is uncertain.
     pub fn poll_frame_timed(&mut self) -> Result<Option<EncodedFrame>, Error> {
         self.maintain_connection()?;
-        self.drain_audio()?;
+        if let Some(frame) = self.video_queue.pop(self.media_clock.now_us()) {
+            return Ok(Some(frame));
+        }
+        if self.last_frame.elapsed() > STALL_TIMEOUT {
+            return Err(Error::Stalled(STALL_TIMEOUT));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        Ok(None)
+    }
+
+    fn service_video_recovery(&mut self) -> Result<(), Error> {
         if self.last_loss_report.elapsed() >= Duration::from_secs(1) {
             let _ = self.send_loss_stats(self.loss_count, 1000, 0);
             self.loss_count = 0;
             self.last_loss_report = Instant::now();
         }
-        self.ingest_video()?;
         if self.depacketizer.take_loss() {
             self.loss_count = self.loss_count.saturating_add(1);
         }
@@ -1085,24 +1107,12 @@ impl Session {
             let _ = self.request_idr();
             self.last_idr = Instant::now();
         }
-        if let Some(frame) = self.video_queue.pop(self.media_clock.now_us()) {
-            return Ok(Some(frame));
-        }
-        if self.last_frame.elapsed() > STALL_TIMEOUT {
-            return Err(Error::Stalled(STALL_TIMEOUT));
-        }
-        std::thread::sleep(Duration::from_millis(2));
-        Ok(None)
+        Ok(())
     }
 
     fn ingest_video(&mut self) -> Result<(), Error> {
-        // A decoded access unit depends on the previous one. Do not assemble
-        // more complete frames than the caller can consume in this poll: a
-        // burst of small P-frames otherwise overflows VideoQueue and makes us
-        // discard the entire reference chain we just received.
-        if !self.video_queue.frames.is_empty() {
-            return Ok(());
-        }
+        // Drain even while completed frames await decode. Queue overflow
+        // invalidates dependent pictures and requests a new random-access frame.
         let mut buf = [0u8; MAX_DATAGRAM + 1];
         for _ in 0..MAX_PACKETS_PER_POLL {
             let n = match self.video.recv(&mut buf) {
@@ -1221,8 +1231,13 @@ impl Session {
                 continue;
             }
             match AudioPacket::parse(&datagram[..n]) {
-                Ok(mut packet) => {
-                    if packet.kind == AudioPacketKind::Opus {
+                Ok(packet) => {
+                    if packet.kind == AudioPacketKind::Fec {
+                        self.audio_queue.stats.valid_packets += 1;
+                        self.audio_queue.stats.fec_packets += 1;
+                    }
+                    let now_us = self.media_clock.now_us();
+                    for (mut packet, recovered) in self.audio_fec.offer(packet, now_us) {
                         if let Some(cipher) = self.audio_cipher.as_ref() {
                             match cipher.open(packet.sequence, &packet.payload) {
                                 Ok(payload) => packet.payload = payload,
@@ -1232,18 +1247,18 @@ impl Session {
                                 }
                             }
                         }
+                        if recovered {
+                            self.audio_queue.stats.recovered_packets += 1;
+                        }
+                        let timing = self.media_clock.observe_audio(packet.timestamp, now_us);
+                        self.audio_queue.push(TimedAudioPacket {
+                            packet,
+                            local_timestamp_us: timing.local_timestamp_us,
+                            media_timestamp_us: timing.media_timestamp_us,
+                            presentation_timestamp_us: timing.presentation_timestamp_us,
+                            sync_decision: timing.decision,
+                        });
                     }
-                    let local_timestamp_us = self.media_clock.now_us();
-                    let timing = self
-                        .media_clock
-                        .observe_audio(packet.timestamp, local_timestamp_us);
-                    self.audio_queue.push(TimedAudioPacket {
-                        packet,
-                        local_timestamp_us: timing.local_timestamp_us,
-                        media_timestamp_us: timing.media_timestamp_us,
-                        presentation_timestamp_us: timing.presentation_timestamp_us,
-                        sync_decision: timing.decision,
-                    });
                 }
                 Err(_) => self.audio_queue.record_malformed(),
             }

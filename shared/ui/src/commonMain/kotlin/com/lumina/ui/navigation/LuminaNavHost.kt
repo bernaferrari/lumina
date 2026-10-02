@@ -226,6 +226,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         if (raw.startsWith("lumina://host?", ignoreCase = true)) {
             while (backStack.size > 1) popTopRoute()
             homeViewModel.previewPairing(raw)
+        } else if (raw.startsWith("lumina://connect?", ignoreCase = true)) {
+            while (backStack.size > 1) popTopRoute()
+            homeViewModel.consumeInvitationDeepLink(raw)
         }
     }
 

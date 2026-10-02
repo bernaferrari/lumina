@@ -333,6 +333,8 @@ import Security
         pcmPlayer.stop()
     }
 
+    @objc public func remoteAudioPlaybackDiagnostics() -> NSDictionary { pcmPlayer.diagnostics() }
+
     @objc public func startAudioStream() {
         LuminaFfi.startAudio()
     }

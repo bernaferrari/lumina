@@ -59,6 +59,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="lumina" android:host="host" />
+                <data android:scheme="lumina" android:host="connect" />
             </intent-filter>
         </activity>
     </application>

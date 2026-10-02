@@ -529,14 +529,36 @@ class HomeViewModel(
 
     /**
      * Consumes an inbound invitation deep link (`lumina://connect?…` or
-     * `https://relay/#deviceId=…`): parses it, persists the relay URL, and exposes
+     * `https://relay/#deviceId=…`): parses it and exposes
      * the invitation as [HomeState.pendingInvitation] so the connect form pre-fills.
      * Returns true when [raw] was a recognized invitation link.
      */
     fun consumeInvitationDeepLink(raw: String) = intent {
         val invitation = homeConnect.parseInvitationDeepLink(raw) ?: return@intent
-        homeConnect.applyInvitation(invitation)
         reduce { state.copy(pendingInvitation = invitation) }
+    }
+
+    fun acceptPendingInvitation() = intent {
+        val invitation = state.pendingInvitation ?: return@intent
+        val supportCode = invitation.supportCode
+        if (supportCode.isNullOrBlank() && invitation.password.isNullOrBlank()) {
+            postSideEffect(HomeSideEffect.ShowMessage("This invitation has no access code. Ask for a fresh link."))
+            return@intent
+        }
+        val accepted = try {
+            homeConnect.applyInvitation(invitation)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(HomeSideEffect.ShowMessage("Couldn't apply this invitation. Check its relay address and try again."))
+            return@intent
+        }
+        reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }
+        if (!supportCode.isNullOrBlank()) {
+            connectToRelayWithSupportCode(supportCode)
+        } else {
+            connectToRelayDevice(invitation.deviceId, invitation.password.orEmpty())
+        }
     }
 
     fun clearPendingInvitation() = intent {

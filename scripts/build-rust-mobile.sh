@@ -4,14 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/rust"
 
-# Inject the same bounded native identity into Android/iOS libraries and the
-# desktop dylib used for binding generation. CI/release jobs can supply
-# immutable identifiers explicitly; local builds fall back to the checkout.
-LUMINA_SOURCE_REVISION="${LUMINA_SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || printf '%s' source-unknown)}"
-LUMINA_BUILD_ID="${LUMINA_BUILD_ID:-$(sed -n 's/^lumina\.version=//p' "$ROOT/gradle.properties" | sed 's/-SNAPSHOT$//' | head -n 1)}"
-LUMINA_BUILD_ID="${LUMINA_BUILD_ID:-source-build}"
-LUMINA_ABI_ID="${LUMINA_ABI_ID:-uniffi-0.32}"
-export LUMINA_SOURCE_REVISION LUMINA_BUILD_ID LUMINA_ABI_ID
+. "$ROOT/scripts/native-build-env.sh"
 
 TARGET="${1:-release}"
 case "$TARGET" in
@@ -116,7 +109,8 @@ for abi in arm64-v8a x86_64; do
     fi
     "$android_strip" --strip-unneeded "$JNI_OUT/$abi/liblumina_ffi.so"
   fi
-  if "$android_readelf" --dyn-syms "$JNI_OUT/$abi/liblumina_ffi.so" | grep -qE 'UND[[:space:]]+(opus_|vpx_)'; then
+  android_symbols="$("$android_readelf" --dyn-syms --wide "$JNI_OUT/$abi/liblumina_ffi.so")"
+  if grep -E 'UND[[:space:]]+(opus_|vpx_)' <<< "$android_symbols" >/dev/null; then
     echo "error: $abi liblumina_ffi.so contains unresolved codec symbols" >&2
     exit 1
   fi
@@ -125,6 +119,12 @@ fi
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC PKG_CONFIG_ALLOW_CROSS
 
 if [[ "$MOBILE_SCOPE" == "android" ]]; then
+  unset VPX_VERSION
+  echo "==> Kotlin bindings from the shipped Android export surface"
+  mkdir -p ../shared/engine/generated/uniffi
+  cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
+    --out-dir ../shared/engine/generated/uniffi "$JNI_OUT/arm64-v8a/liblumina_ffi.so"
+  "$ROOT/scripts/check-android-jni.sh"
   echo "==> iOS targets skipped (MOBILE_SCOPE=android)"
   exit 0
 fi

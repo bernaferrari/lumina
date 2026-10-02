@@ -45,6 +45,7 @@ internal class SessionSelectionCoordinator(private val scope: CoroutineScope, pr
     fun request(address: String) {
         timeout?.cancel()
         requested = address
+        accepted = null
         failure = null
         timeout = scope.launch {
             delay(timeoutMillis)
@@ -76,7 +77,11 @@ internal class SessionSelectionCoordinator(private val scope: CoroutineScope, pr
         timeout?.cancel()
         timeout = null
         requested = null
+        accepted = null
     }
+
+    /** Consumes one acceptance so reopening cannot replay it. */
+    fun consumeAcceptance(): String? = accepted.also { accepted = null }
 
     /**
      * Observes the latest snapshot against the pending request. Returns the

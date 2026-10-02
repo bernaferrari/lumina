@@ -1,0 +1,54 @@
+name: LuminaIOS
+options:
+  deploymentTarget:
+    iOS: '15.0'
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: com.lumina.ios
+    SWIFT_VERSION: '5.0'
+    TARGETED_DEVICE_FAMILY: '1,2'
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    OTHER_LDFLAGS: ['$(inherited)', '-lsqlite3', '-lc++', '-lz']
+targets:
+  LuminaIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../build/xcodeNative/compose-resources
+        type: folder
+        buildPhase: resources
+    info:
+      path: ../build/xcodeNative/Info.plist
+      properties:
+        CFBundleDisplayName: Lumina
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: Lumina connects to the computers you choose on your local network.
+        NSBonjourServices: ['_lumina._tcp', '_rfb._tcp', '_nvstream._tcp']
+        CFBundleURLTypes:
+          - CFBundleURLName: com.lumina.invitation
+            CFBundleURLSchemes: [lumina]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    dependencies:
+      - framework: ../build/xcodeNative/Lumina.framework
+        embed: false
+      - framework: ../build/xcodeNative/LuminaFfi.framework
+        embed: true
+        codeSign: true
+schemes:
+  LuminaIOS:
+    build:
+      targets:
+        LuminaIOS: all
+    run:
+      config: Debug

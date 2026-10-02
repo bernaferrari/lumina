@@ -19,15 +19,29 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     fake.chmod(0o755)
     systemctl = commands / "systemctl"
     systemctl.write_text(
-        '#!/bin/bash\n'
-        'printf "systemctl %s\\n" "$*" >> "$TEST_LOG"\n'
-        'if [[ "${1:-}" == "--user" && "${2:-}" == "restart" && "${FAIL_RESTART_ONCE:-0}" == "1" && ! -e "${RESTART_STATE:?}" ]]; then\n'
-        '  touch "$RESTART_STATE"\n'
-        '  exit 1\n'
-        'fi\n'
+        '#!/usr/bin/env python3\n'
+        'import json, os, pathlib, sys\n'
+        'args = sys.argv[1:]\n'
+        'with open(os.environ["TEST_LOG"], "a") as log: log.write("systemctl " + " ".join(args) + "\\n")\n'
+        'path = pathlib.Path(os.environ["SERVICE_STATE"])\n'
+        'state = json.loads(path.read_text()) if path.exists() else {"active": False, "enabled": False}\n'
+        'action = args[1] if args[0] == "--user" else args[0]\n'
+        'if action == "is-active": sys.exit(0 if state["active"] else 3)\n'
+        'if action == "is-enabled":\n'
+        ' print("enabled" if state["enabled"] else "static" if state.get("static") else "disabled")\n'
+        ' sys.exit(0 if state["enabled"] or state.get("static") else 1)\n'
+        'if action == "restart" and os.environ.get("FAIL_RESTART_ONCE") == "1":\n'
+        ' failure = pathlib.Path(os.environ["RESTART_STATE"])\n'
+        ' if not failure.exists(): failure.touch(); sys.exit(1)\n'
+        'if action in ("start", "restart"): state["active"] = True\n'
+        'if action == "stop": state["active"] = False\n'
+        'if action == "enable": state["enabled"] = True\n'
+        'if action == "disable": state["enabled"] = False\n'
+        'path.write_text(json.dumps(state))\n'
     )
     systemctl.chmod(0o755)
-    env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+    service_state = root / "service-state.json"
+    env = dict(os.environ, SERVICE_STATE=str(service_state), HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_BIN_HOME=str(home / ".local/bin"), TEST_LOG=str(log),
                PATH=f"{commands}:{os.environ['PATH']}", WAYLAND_DISPLAY="wayland-test")
     args = ["bash", str(script), f"--binary={fake}", "--bind=100.64.0.1:4455", "--address=100.64.0.1:4455",
@@ -81,7 +95,22 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     )
     assert failed_upgrade.returncode == 1, "failed service restart must fail the install"
     assert active_binary.read_bytes() == previous_bytes, "failed upgrade must restore the previous binary"
+    assert (home / ".config/systemd/user/lumina-host-agent.service").read_text() == service, "rollback must restore the custom service configuration"
     assert not previous_binary.exists(), "successful rollback must consume the previous-binary snapshot"
+    assert json.loads(service_state.read_text()) == {"active": True, "enabled": True}
+    for state in ({"active": False, "enabled": False}, {"active": False, "enabled": False, "static": True}):
+        service_state.write_text(json.dumps(state))
+        restart_state.unlink()
+        failed_upgrade = subprocess.run(
+            ["bash", str(script), f"--binary={replacement}"],
+            env=dict(env, FAIL_RESTART_ONCE="1", RESTART_STATE=str(restart_state)),
+            capture_output=True, text=True,
+        )
+        assert failed_upgrade.returncode == 1
+        assert json.loads(service_state.read_text()) == state, "rollback must preserve inactive / disabled / static state"
+        assert active_binary.read_bytes() == previous_bytes
+        assert (home / ".config/systemd/user/lumina-host-agent.service").read_text() == service
+
     assert "systemctl --user status lumina-host-agent.service" in failed_upgrade.stderr
     assert "journalctl --user -u lumina-host-agent.service" in failed_upgrade.stderr
     subprocess.run(["bash", str(script), "--uninstall"], env=env, check=True, capture_output=True)

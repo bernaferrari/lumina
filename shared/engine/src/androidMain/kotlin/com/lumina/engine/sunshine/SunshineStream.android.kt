@@ -98,6 +98,23 @@ private class AndroidSunshineSessionConnection(
     private val audioPlayer = RemoteAudioPlayer()
     private val audioBuffer = SunshineAudioJitterBuffer()
 
+    override fun audioHealth(): SunshineAudioHealth {
+        val playback = audioPlayer.diagnostics()
+        val transport = native.mediaQueueStats()
+        return SunshineAudioHealth(
+            available = playback.available,
+            transportDrops = transport.audioDroppedPackets.toLong(),
+            opusPackets = transport.audioOpusPackets.toLong(),
+            fecPackets = transport.audioFecPackets.toLong(),
+            recoveredPackets = transport.audioRecoveredPackets.toLong(),
+            malformedPackets = transport.audioMalformedPackets.toLong(),
+            jitterDrops = audioBuffer.stats().droppedPackets,
+            playbackDrops = playback.droppedBuffers,
+            sinkFailures = playback.sinkFailures,
+            error = playback.error,
+        )
+    }
+
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
         return try {
@@ -173,7 +190,7 @@ private class AndroidSunshineSessionConnection(
     }
 
     private companion object {
-        const val MAX_AUDIO_PACKETS_PER_POLL = 4
+        const val MAX_AUDIO_PACKETS_PER_POLL = 16
     }
 }
 

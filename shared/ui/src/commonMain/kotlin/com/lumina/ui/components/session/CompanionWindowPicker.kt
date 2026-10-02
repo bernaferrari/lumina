@@ -85,7 +85,7 @@ internal fun CompanionWindowPicker(
     // The coordinator owns the observers (N11): a confirmed focus closes the
     // picker, and the verdict text renders from its state, never a local timer.
     LaunchedEffect(snapshot, enabled) { selection.observe(snapshot, enabled) }
-    LaunchedEffect(selection.accepted) { if (selection.accepted != null) latestFocused() }
+    LaunchedEffect(selection.accepted) { if (selection.consumeAcceptance() != null) latestFocused() }
     val feedback = when {
         selection.requested != null -> fineWaiting
         selection.failure != null -> when (selection.failure) {

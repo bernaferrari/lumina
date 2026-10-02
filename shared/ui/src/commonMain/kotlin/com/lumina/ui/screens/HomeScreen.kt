@@ -287,6 +287,19 @@ fun HomeScreen(
         }
     }
 
+    state.pendingInvitation?.let { invitation ->
+        LuminaExpressiveDialog(
+            visible = true,
+            title = "Connect to ${invitation.deviceId}?",
+            confirmLabel = "Connect",
+            onConfirm = { viewModel.acceptPendingInvitation() },
+            onDismiss = { viewModel.clearPendingInvitation() },
+        ) {
+            Text("Relay: ${invitation.relayUrl ?: state.relayUrl ?: "Not configured"}")
+            Text("Only connect if you recognize this invitation. Access codes may expire.")
+        }
+    }
+
     LuminaInvitationSheet(
         visible = state.invitationDialogVisible,
         url = state.invitationUrl,
@@ -407,6 +420,7 @@ fun HomeScreen(
                             onShare = shareThisComputer,
                             onOpenSettings = onOpenSettings,
                             compact = maxWidth < 600.dp,
+                            onInvitation = { viewModel.openInvitationDialog() },
                         )
                     },
                 ) { padding ->

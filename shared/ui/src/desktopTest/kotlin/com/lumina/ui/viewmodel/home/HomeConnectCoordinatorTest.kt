@@ -29,11 +29,13 @@ import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 /**
@@ -70,6 +72,45 @@ class HomeConnectCoordinatorTest {
             vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
             rdpMachineStore = RdpMachineStore(sessionRepository, sessionRepository),
         )
+    }
+
+    @Test
+    fun invitationPreviewDoesNotChangeRelayOrPersistAccessCode() = runBlocking {
+        val config = FakeConfigRepository(LuminaConfig())
+        val coordinator = newCoordinator(newVault(), config)
+        val preview = coordinator.parseInvitationDeepLink("lumina://connect?deviceId=123456789&relay=https%3A%2F%2Fexample.com&code=ABC123")
+        assertEquals("123456789", preview?.deviceId)
+        assertNull(config.getConfig().connectivity.relayUrl)
+        assertNull(config.getConfig().connectivity.relayDevicePassword)
+    }
+
+    @Test
+    fun invalidInvitationCannotOverwriteExistingRelay() = runBlocking {
+        val config = FakeConfigRepository(
+            LuminaConfig().let {
+                it.copy(connectivity = it.connectivity.copy(relayUrl = "https://trusted.example"))
+            },
+        )
+        val coordinator = newCoordinator(newVault(), config)
+        assertFailsWith<IllegalArgumentException> {
+            coordinator.applyInvitation(SessionInvitation("123456789", relayUrl = "file:///tmp/relay"))
+        }
+        assertEquals("https://trusted.example", config.getConfig().connectivity.relayUrl)
+    }
+
+    @Test
+    fun cancelledInvitationUpdatePropagatesWithoutConnecting() = runBlocking {
+        val base = FakeConfigRepository(LuminaConfig())
+        val cancelled = object : ConfigRepository by base {
+            override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig): Unit =
+                throw CancellationException("cancelled confirmation")
+        }
+        assertFailsWith<CancellationException> {
+            newCoordinator(newVault(), cancelled).applyInvitation(
+                SessionInvitation("123456789", relayUrl = "https://relay.example"),
+            )
+        }
+        assertNull(base.getConfig().connectivity.relayUrl)
     }
 
     @Test

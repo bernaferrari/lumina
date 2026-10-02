@@ -33,7 +33,7 @@ mod vnc;
 mod vnc_sftp;
 mod vpn;
 
-#[cfg(feature = "mobile-vpx-decode")]
+#[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
 mod vpx_decode;
 
 #[cfg(feature = "webrtc")]

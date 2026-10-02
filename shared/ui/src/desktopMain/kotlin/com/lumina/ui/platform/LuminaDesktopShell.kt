@@ -19,7 +19,13 @@ import com.lumina.ui.LuminaApp
 import org.koin.compose.koinInject
 
 @Composable
-fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: DpSize = DpSize(1280.dp, 800.dp), onQuit: () -> Unit) {
+fun ApplicationScope.LuminaDesktopShell(
+    windowState: WindowState,
+    defaultSize: DpSize = DpSize(1280.dp, 800.dp),
+    onQuit: () -> Unit,
+    initialDeepLink: String? = null,
+    deepLinkRevision: Int = 0,
+) {
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val hostSharing by DesktopHostLauncher.current.isRunning.collectAsState()
@@ -67,7 +73,12 @@ fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: D
         val sessionWindowHost = remember(windowState, window) {
             DesktopSessionWindowHost(windowState, window, defaultSize.width, defaultSize.height)
         }
-        LuminaApp(sessionWindowHost = sessionWindowHost, logAppClose = true)
+        LuminaApp(
+            sessionWindowHost = sessionWindowHost,
+            logAppClose = true,
+            initialDeepLink = initialDeepLink,
+            deepLinkRevision = deepLinkRevision,
+        )
     }
 
     // Tray image conversion requires the graphics implementation registered

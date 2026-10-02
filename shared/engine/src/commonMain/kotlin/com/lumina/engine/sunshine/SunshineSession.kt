@@ -37,6 +37,7 @@ data class SunshineDecodedFrame(
 interface SunshineSessionConnection {
     val encoderName: String? get() = null
     val decoderName: String? get() = null
+    fun audioHealth(): SunshineAudioHealth = SunshineAudioHealth()
     suspend fun poll(): SunshineDecodedFrame?
     suspend fun sendInput(event: SunshineInputEvent)
     suspend fun close()
@@ -156,6 +157,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                     active.value = owner
                     var frames = 0L
                     var lastFrame = TimeSource.Monotonic.markNow()
+                    var lastAudioCheck = TimeSource.Monotonic.markNow()
                     while (currentCoroutineContext().isActive && intent.value === current && failedRequest.value !== request) {
                         check(lastFrame.elapsedNow().inWholeMilliseconds < 15_000) {
                             "No video frames arrived. Check the connection and retry."
@@ -163,6 +165,11 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                         val frame = connection.poll()
                         ensureActive()
                         if (intent.value !== current || failedRequest.value === request) break
+                        if (lastAudioCheck.elapsedNow().inWholeMilliseconds >= 1_000) {
+                            val audio = connection.audioHealth()
+                            mutableState.update { it.copy(audioHealth = audio) }
+                            lastAudioCheck = TimeSource.Monotonic.markNow()
+                        }
                         if (frame != null && frame.decodedCount > 0) {
                             frames += frame.decodedCount
                             lastFrame = TimeSource.Monotonic.markNow()
@@ -187,6 +194,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
                                 } ?: mutableState.value.lastFrame,
                                 nativePresentationFallback = fallback,
+                                audioHealth = mutableState.value.audioHealth,
                             )
                         } else {
                             delay(8)

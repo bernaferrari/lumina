@@ -603,9 +603,7 @@ internal fun CompanionLiveRemote(
                 // inline. "Send to the focused window" is the explicit unbound
                 // opt-in for a companion-bound record.
                 pending = textSubmissions[keyboardTarget].orEmpty(),
-                onSubmitText = keyboardGate.enabled.takeIf { _ ->
-                    "paste_text" in snapshot.capabilities && textSubmitAvailable
-                }?.let { _ ->
+                onSubmitText = (keyboardGate.enabled && textSubmitAvailable).takeIf { it }?.let { _ ->
                     { text, onDecided -> onSubmitText(keyboardTarget, text, onDecided) }
                 },
                 onRetryText = { opId, onDecided -> onRetryText(keyboardTarget, opId, onDecided) },
@@ -692,12 +690,18 @@ internal fun CompanionLiveRemote(
             video = { video(Modifier.fillMaxSize()) },
             panel = panel,
         )
-        inputInterruption?.let { interruption ->
-            LiteralInputInterruptionLine(
-                interruption = interruption,
-                onDismiss = onDismissInputInterruption,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
+        Column(Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            stream.audioHealth.error?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onErrorContainer,
+                    modifier = Modifier.background(colors.errorContainer).padding(12.dp),
+                )
+            }
+            inputInterruption?.let { interruption ->
+                LiteralInputInterruptionLine(interruption = interruption, onDismiss = onDismissInputInterruption)
+            }
         }
     }
     if (pairingDialog) {

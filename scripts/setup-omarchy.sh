@@ -38,6 +38,10 @@ ACTIVE_BINARY="$BIN_DIR/lumina-host-agent"
 PREVIOUS_BINARY="$BIN_DIR/lumina-host-agent.previous"
 BINARY_REPLACED=0
 PREVIOUS_BINARY_SAVED=0
+PREVIOUS_SERVICE=""
+SERVICE_REPLACED=0
+SERVICE_WAS_ACTIVE=0
+SERVICE_WAS_ENABLED=0
 run() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@"; fi; }
 run_optional() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@" || true; fi; }
 
@@ -164,6 +168,19 @@ rollback_binary() {
     return 0
   fi
 
+  if (( SERVICE_REPLACED )); then
+    if [[ -n "$PREVIOUS_SERVICE" ]]; then
+      mv -f "$PREVIOUS_SERVICE" "$SERVICE" || return 1
+    else
+      rm -f "$SERVICE"
+    fi
+    systemctl --user daemon-reload || return 1
+    if (( SERVICE_WAS_ENABLED )); then
+      systemctl --user enable lumina-host-agent.service || return 1
+    else
+      systemctl --user disable lumina-host-agent.service || return 1
+    fi
+  fi
   echo "Attempting to restore the previous host binary." >&2
   if (( PREVIOUS_BINARY_SAVED )); then
     if ! mv -f "$PREVIOUS_BINARY" "$ACTIVE_BINARY"; then
@@ -171,19 +188,23 @@ rollback_binary() {
       service_diagnostics
       return 1
     fi
-    if ! systemctl --user restart lumina-host-agent.service || \
-       ! systemctl --user is-active --quiet lumina-host-agent.service; then
+    if (( SERVICE_WAS_ACTIVE )) && { ! systemctl --user restart lumina-host-agent.service ||
+       ! systemctl --user is-active --quiet lumina-host-agent.service; }; then
       echo "FAIL: the previous binary was restored, but the service did not recover." >&2
       service_diagnostics
       return 1
     fi
-    echo "Rollback restored the previous host binary and service." >&2
+    if (( ! SERVICE_WAS_ACTIVE )); then
+      systemctl --user stop lumina-host-agent.service || return 1
+    fi
+    echo "Rollback restored the previous host binary and service configuration." >&2
   else
     if ! rm -f "$ACTIVE_BINARY"; then
       echo "FAIL: rollback could not remove the failed first installation at $ACTIVE_BINARY." >&2
       service_diagnostics
       return 1
     fi
+    systemctl --user stop lumina-host-agent.service || true
     echo "Rollback removed the failed first installation; no previous binary existed." >&2
   fi
   service_diagnostics
@@ -256,6 +277,15 @@ NAME_ARG=$(unit_quote "$HOST_LABEL")
 if ((DRY_RUN)); then
   printf 'Would write user service: %s\n' "$SERVICE"
 else
+  if [[ -f "$SERVICE" ]]; then
+    PREVIOUS_SERVICE=$(mktemp "$SERVICE_DIR/lumina-host-agent.previous.XXXXXX")
+    cp -f "$SERVICE" "$PREVIOUS_SERVICE"
+    if systemctl --user is-active --quiet lumina-host-agent.service; then SERVICE_WAS_ACTIVE=1; fi
+    case "$(systemctl --user is-enabled lumina-host-agent.service 2>/dev/null || true)" in
+      enabled|enabled-runtime) SERVICE_WAS_ENABLED=1 ;;
+    esac
+  fi
+  SERVICE_REPLACED=1
   cat > "$SERVICE" <<UNIT
 [Unit]
 Description=Lumina Omarchy host companion
@@ -306,6 +336,7 @@ if (( ! DRY_RUN )); then
     exit 1
   fi
   rm -f "$PREVIOUS_BINARY"
+  [[ -z "$PREVIOUS_SERVICE" ]] || rm -f "$PREVIOUS_SERVICE"
 else
   run systemctl --user is-active --quiet lumina-host-agent.service
   run rm -f "$PREVIOUS_BINARY"

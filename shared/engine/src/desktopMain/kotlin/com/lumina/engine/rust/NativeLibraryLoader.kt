@@ -47,7 +47,14 @@ object NativeLibraryLoader {
 
         // 2) Dev tree: rust/target/{release,debug}
         val root = projectRoot ?: findProjectRoot()
-        for (profile in listOf("release", "debug")) {
+        val selected = System.getenv("LUMINA_NATIVE_PROFILE")
+        val profiles = if (selected == null) {
+            listOf("release", "debug")
+        } else {
+            require(selected == "debug" || selected == "release") { "Invalid native build profile" }
+            listOf(selected)
+        }
+        for (profile in profiles) {
             for (name in libNames) {
                 val path = root.resolve("rust/target/$profile/$name")
                 if (path.toFile().isFile) {

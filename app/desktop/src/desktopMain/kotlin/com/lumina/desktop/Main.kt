@@ -1,5 +1,7 @@
 package com.lumina.desktop
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.application
@@ -9,12 +11,27 @@ import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.ui.di.startLuminaKoin
 import com.lumina.ui.platform.DesktopHostLauncher
 import com.lumina.ui.platform.LuminaDesktopShell
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import java.awt.Desktop
 import java.io.File
 import java.time.Instant
 
-fun main() {
+private data class DesktopLink(val uri: String? = null, val revision: Int = 0)
+
+fun main(args: Array<String>) {
     installDesktopCrashLog()
+    val links = MutableStateFlow(DesktopLink(args.firstOrNull { it.startsWith("lumina://", ignoreCase = true) }))
+    if (Desktop.isDesktopSupported()) {
+        val desktop = Desktop.getDesktop()
+        if (desktop.isSupported(Desktop.Action.APP_OPEN_URI)) {
+            desktop.setOpenURIHandler { event ->
+                links.update { DesktopLink(event.uri.toString(), it.revision + 1) }
+            }
+        }
+    }
     application {
+        val link by links.collectAsState()
         // One-time LuminaFlex → Lumina rename migration: must run before anything
         // resolves paths under ~/.lumina (config, DB, credential key).
         migrateLegacyLuminaFlexDirectory()
@@ -29,6 +46,8 @@ fun main() {
             windowState = windowState,
             defaultSize = DpSize(1280.dp, 800.dp),
             onQuit = ::exitApplication,
+            initialDeepLink = link.uri,
+            deepLinkRevision = link.revision,
         )
     }
 }
