@@ -43,6 +43,64 @@ class PairedEndpointResolutionTest {
     }
 
     @Test
+    fun pairedNativeHostKeepsNearbyLanAndSavedRouteForCertificateVerifiedFallback() = runBlocking {
+        val initial = LuminaConfig()
+        val repository = PairingConfig(
+            initial.copy(
+                security = initial.security.copy(pairingCertificates = mapOf("cert_test" to "pinned-der")),
+                connectivity = initial.connectivity.copy(
+                    tailscaleEnabled = true,
+                    preferTailscaleOverLan = false,
+                    preconnectHosts = listOf("cert_test@100.107.85.3:4434"),
+                ),
+            ),
+        )
+        val registry = HostRegistry()
+        registry.upsert(RegisteredHost("cert_test", "Omarchy", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS))
+        val resolver = DefaultHostEndpointResolver(
+            repository,
+            registry,
+            KtorRelayDeviceRegistry(repository),
+            TailscaleProbe(),
+            WireGuardProbe(),
+            EndpointCandidateConnector { _, _ -> error("TCP probing must not decide native QUIC routing") },
+        )
+        val endpoint = resolver.resolve("cert_test", ConnectionProfile(id = "test", name = "Test", hostId = "cert_test")).getOrThrow()
+        assertEquals(listOf("192.168.0.169:4434", "100.107.85.3:4434"), endpoint.hostAddressCandidates)
+        assertEquals("pinned-der", endpoint.hostCertB64)
+        assertEquals("100.107.85.3:4434", endpoint.hostAddress)
+    }
+
+    @Test
+    fun nativeRoutingHintsRespectTailnetPreferenceAndNeverMatchAnotherHostsName() = runBlocking {
+        for ((preferTailnet, nearbyId) in listOf(true to "cert_test", false to "other-host")) {
+            val initial = LuminaConfig()
+            val repository = PairingConfig(
+                initial.copy(
+                    security = initial.security.copy(pairingCertificates = mapOf("cert_test" to "pinned-der")),
+                    connectivity = initial.connectivity.copy(
+                        tailscaleEnabled = true,
+                        preferTailscaleOverLan = preferTailnet,
+                        preconnectHosts = listOf("cert_test@100.107.85.3:4434"),
+                    ),
+                ),
+            )
+            val registry = HostRegistry()
+            registry.upsert(RegisteredHost(nearbyId, "cert_test", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS))
+            val resolver = DefaultHostEndpointResolver(
+                repository,
+                registry,
+                KtorRelayDeviceRegistry(repository),
+                TailscaleProbe(),
+                WireGuardProbe(),
+            )
+            val endpoint = resolver.resolve("cert_test", ConnectionProfile(id = "test", name = "Test", hostId = "cert_test")).getOrThrow()
+            assertEquals(emptyList(), endpoint.hostAddressCandidates)
+            assertEquals("pinned-der", endpoint.hostCertB64)
+        }
+    }
+
+    @Test
     fun disabledDirectRouteDoesNotSilentlyResolveAHostAddress() = runBlocking {
         val initial = LuminaConfig()
         val repository = PairingConfig(

@@ -51,6 +51,33 @@ class ConnectToHostUseCaseRelayTest {
     }
 
     @Test
+    fun nativeRouteHintsReachOnlyDirectPinnedQuicSessions() = runBlocking {
+        val defaults = LuminaConfig()
+        val routes = listOf("192.168.0.169:4434", "100.107.85.3:4434")
+        for (pin in listOf(null, "paired-certificate")) {
+            val config = FakeConfigRepository(defaults)
+            val useCase = ConnectToHostUseCase(
+                config,
+                NegotiateCapabilitiesUseCase(config),
+                FakeHostEndpointResolver(
+                    ResolvedEndpoint(
+                        hostAddress = routes.last(),
+                        hostCertB64 = pin,
+                        hostAddressCandidates = routes,
+                    ),
+                ),
+            )
+            val session = useCase(
+                ConnectionProfile(id = "test", name = "Test", hostId = "computer"),
+                StreamQualityProfiles.hostCapability(),
+                StreamQualityProfiles.clientCapability(defaults.streaming),
+            )
+            assertEquals(if (pin == null) emptyList() else routes, session.hostAddressCandidates)
+            assertEquals(pin, session.hostCertB64)
+        }
+    }
+
+    @Test
     fun protocolSessionsPreserveIpv6AndCustomPortsAfterResolution() = runBlocking {
         for ((scheme, transport, port) in listOf(
             Triple("vnc", TransportType.VNC, 15900),

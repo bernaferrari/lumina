@@ -36,6 +36,8 @@ struct CapabilityJson {
     #[serde(default)]
     host_addr: Option<String>,
     #[serde(default)]
+    host_candidates: Vec<String>,
+    #[serde(default)]
     cert_path: Option<String>,
     #[serde(default)]
     companion_mode: bool,
@@ -45,6 +47,7 @@ fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson
     let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_default();
     let json: CapabilityJson = serde_json::from_str(capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
+        host_candidates: Vec::new(),
         cert_path: None,
         companion_mode: false,
     });
@@ -90,6 +93,11 @@ fn configure_session(
             state.companion_mode = json.companion_mode;
             state.host_addr = json.host_addr.as_ref().and_then(|value| value.parse().ok());
             state.host_endpoint = json.host_addr;
+            state.host_candidates = json
+                .host_candidates
+                .into_iter()
+                .take(MAX_ENDPOINT_CANDIDATES)
+                .collect();
             if let Some(cert_path) = json.cert_path {
                 state.cert_path = PathBuf::from(cert_path);
             }
@@ -674,6 +682,34 @@ async fn resolve_host_endpoints(endpoint: Option<&str>) -> Result<Vec<SocketAddr
     Ok(addresses)
 }
 
+/// Routing hints never replace the trusted certificate. A stale hint cannot
+/// erase the saved endpoint, and the bounded pool limits DNS and socket work.
+async fn resolve_host_route_candidates(
+    endpoint: Option<&str>,
+    hints: &[String],
+) -> Result<Vec<SocketAddr>, LuminaFfiError> {
+    if hints.is_empty() {
+        return resolve_host_endpoints(endpoint).await;
+    }
+    let mut routes = Vec::new();
+    // Reserve a route for the saved endpoint even with excess hints.
+    let hints = hints.iter().take(MAX_ENDPOINT_CANDIDATES - 1);
+    for hint in hints.map(String::as_str).chain(endpoint) {
+        if let Ok(addresses) = resolve_host_endpoints(Some(hint)).await {
+            for address in addresses {
+                if !routes.contains(&address) {
+                    routes.push(address);
+                    break;
+                }
+            }
+        }
+    }
+    if routes.is_empty() {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    Ok(routes)
+}
+
 /// Failed handshakes must not wait for an OS DNS worker during Runtime::drop.
 /// Successful publication leaves an Arc in ENGINE, whose existing lifetime
 /// management continues to own the connected reactor.
@@ -725,10 +761,9 @@ where
     }
 }
 
-/// Try a bounded, typed set of socket candidates using one deadline. Each
-/// failed candidate gets a fair share of the remaining budget, so a blackhole
-/// on one family cannot consume the entire reconnect window before another
-/// family or route gets a chance.
+/// Race a bounded pool against one deadline. Every production attempt uses
+/// the same pinned DER; a blackholed route cannot delay a verified fast route.
+/// JoinSet aborts losing attempts on return, timeout, cancellation or drop.
 async fn connect_endpoint_candidates<R, T, F, Fut>(
     attempts: Vec<(SocketAddr, T)>,
     deadline: tokio::time::Instant,
@@ -736,27 +771,27 @@ async fn connect_endpoint_candidates<R, T, F, Fut>(
     mut connect: F,
 ) -> Result<(SocketAddr, R), LuminaFfiError>
 where
+    R: Send + 'static,
     F: FnMut(SocketAddr, T) -> Fut,
-    Fut: Future<Output = Result<R, LuminaFfiError>>,
+    Fut: Future<Output = Result<R, LuminaFfiError>> + Send + 'static,
 {
-    let attempts: Vec<_> = attempts.into_iter().take(MAX_ENDPOINT_CANDIDATES).collect();
-    let total_candidates = attempts.len();
-    for (index, (address, resource)) in attempts.into_iter().enumerate() {
+    let mut pending = tokio::task::JoinSet::new();
+    for (address, resource) in attempts.into_iter().take(MAX_ENDPOINT_CANDIDATES) {
         if cancelled() || tokio::time::Instant::now() >= deadline {
             return Err(LuminaFfiError::ConnectionFailed);
         }
-
-        let remaining_candidates = (total_candidates - index).max(1) as u32;
-        let now = tokio::time::Instant::now();
-        let remaining = deadline.saturating_duration_since(now);
-        let attempt_deadline = now + remaining / remaining_candidates;
-        match connection_step(attempt_deadline, &mut cancelled, connect(address, resource)).await {
-            Ok(result) => return Ok((address, result)),
-            Err(_) if cancelled() => return Err(LuminaFfiError::ConnectionFailed),
-            Err(_) => {}
-        }
+        let attempt = connect(address, resource);
+        pending.spawn(async move { attempt.await.map(|connected| (address, connected)) });
     }
-    Err(LuminaFfiError::ConnectionFailed)
+    connection_step(deadline, &mut cancelled, async {
+        while let Some(attempt) = pending.join_next().await {
+            if let Ok(Ok(connected)) = attempt {
+                return Ok(connected);
+            }
+        }
+        Err(LuminaFfiError::ConnectionFailed)
+    })
+    .await
 }
 
 fn create_viewer_client(
@@ -814,13 +849,14 @@ fn connect_for_session(session: crate::engine::SessionLease) -> Result<(), Lumin
 }
 
 fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
-    let (session_id, host_endpoint, cert_path, negotiated_caps) = {
+    let (session_id, host_endpoint, host_route_hints, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
         state
             .with_session(&guard.session, |session| {
                 (
                     session.session_id.clone(),
                     session.host_endpoint.clone(),
+                    session.host_candidates.clone(),
                     session.cert_path.clone(),
                     session.negotiated_caps.clone(),
                 )
@@ -841,7 +877,7 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
     let host_candidates = runtime.block_on(connection_step(
         deadline,
         &mut cancelled,
-        resolve_host_endpoints(host_endpoint.as_deref()),
+        resolve_host_route_candidates(host_endpoint.as_deref(), &host_route_hints),
     ))?;
     {
         let mut state = ENGINE.lock();
@@ -1124,6 +1160,86 @@ mod tests {
         assert!(super::resolve_host_endpoints(Some("")).await.is_err());
     }
 
+    #[test]
+    fn actual_quic_candidates_keep_certificate_pin_and_skip_silent_route() {
+        use lumina_transport::quic::QuicServer;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let config = QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            };
+            let identity = tls::generate_self_signed().unwrap();
+            let pinned_der = identity.cert().as_ref().to_vec();
+            let trusted =
+                Arc::new(QuicServer::new_with_identity(config.clone(), identity).unwrap());
+            let rogue = Arc::new(QuicServer::new(config).unwrap());
+            let trusted_address = trusted.local_addr().unwrap();
+            let rogue_address = rogue.local_addr().unwrap();
+            let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let rogue_server = rogue.clone();
+            let reject = tokio::spawn(async move { rogue_server.accept().await });
+            let mismatched = super::connect_quic_candidates(
+                &runtime,
+                &[rogue_address],
+                &pinned_der,
+                tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+                || false,
+            )
+            .await;
+            assert!(
+                mismatched.is_err(),
+                "a responding QUIC listener with another certificate is never selected"
+            );
+            assert!(reject.await.unwrap().is_err());
+            let trusted_server = trusted.clone();
+            let accept = tokio::spawn(async move { trusted_server.accept().await });
+            let rogue_server = rogue.clone();
+            let reject = tokio::spawn(async move { rogue_server.accept().await });
+            let result = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                super::connect_quic_candidates(
+                    &runtime,
+                    &[silent.local_addr().unwrap(), rogue_address, trusted_address],
+                    &pinned_der,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+                    || false,
+                ),
+            )
+            .await
+            .expect("silent UDP route must not delay the real trusted listener")
+            .unwrap();
+            assert_eq!(result.0, trusted_address);
+            assert_eq!(result.1.remote_address(), trusted_address);
+            assert!(accept.await.unwrap().is_ok());
+            reject.abort();
+        });
+    }
+
+    #[tokio::test]
+    async fn native_route_hints_are_bounded_deduplicated_and_keep_saved_fallback() {
+        let hints = vec![
+            "127.0.0.1:4434".into(),
+            "invalid host".into(),
+            "127.0.0.1:4434".into(),
+            "127.0.0.2:4434".into(),
+        ];
+        let addresses = super::resolve_host_route_candidates(Some("100.64.0.42:4434"), &hints)
+            .await
+            .unwrap();
+        assert_eq!(
+            addresses,
+            vec![
+                "127.0.0.1:4434".parse::<SocketAddr>().unwrap(),
+                "100.64.0.42:4434".parse().unwrap()
+            ]
+        );
+        let (_, parsed) = super::parse_capabilities(
+            r#"{"host_addr":"100.64.0.42:4434","host_candidates":["127.0.0.1:4434"]}"#,
+        );
+        assert_eq!(parsed.host_candidates, vec!["127.0.0.1:4434"]);
+    }
+
     #[tokio::test]
     async fn endpoint_candidates_fall_back_after_unreachable_first_route() {
         let unreachable = "127.0.0.1:1".parse().unwrap();
@@ -1151,6 +1267,31 @@ mod tests {
 
         assert_eq!(result, (reachable, reachable));
         assert_eq!(*attempted.lock(), vec![unreachable, reachable]);
+    }
+
+    #[tokio::test]
+    async fn endpoint_candidates_fast_route_does_not_wait_for_blackhole() {
+        let unreachable: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let reachable: SocketAddr = "100.64.0.42:4433".parse().unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            super::connect_endpoint_candidates(
+                vec![(unreachable, ()), (reachable, ())],
+                tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+                || false,
+                move |address, ()| async move {
+                    if address == unreachable {
+                        std::future::pending::<Result<SocketAddr, LuminaFfiError>>().await
+                    } else {
+                        Ok(address)
+                    }
+                },
+            ),
+        )
+        .await
+        .expect("a verified fast route must not wait for a blackholed route")
+        .unwrap();
+        assert_eq!(result, (reachable, reachable));
     }
 
     #[tokio::test]
@@ -1184,7 +1325,7 @@ mod tests {
         .expect("cancellation must interrupt candidate fallback");
 
         assert!(result.is_err());
-        assert_eq!(attempted.lock().len(), 1);
+        assert_eq!(attempted.lock().len(), 2);
     }
 
     #[test]

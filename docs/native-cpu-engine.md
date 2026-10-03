@@ -10,6 +10,28 @@ speaker audio have live acceptance evidence. Pairing and presentation in the
 shared UI, physical Android acceptance, and a matched comparison with Sunshine
 remain tracked under Beads epic `remote-jxip`.
 
+## Native route fallback
+
+A paired native QUIC session can retain a nearby mDNS address and its saved
+endpoint when LAN routing is allowed. The nearby hint must have the same host
+ID; matching a display name is insufficient. Explicit Tailscale preferences
+exclude LAN hints. These addresses are routing hints, not proof of identity.
+Every native attempt verifies the same pinned DER certificate; the winning
+connection still performs the normal credential-authenticated handshake.
+
+The client races at most four QUIC candidates under one connection deadline.
+A silent first address cannot consume the reconnect budget before a working
+address is tried. Losing attempts are cancelled when a winner is selected or
+the session is cancelled. The saved endpoint remains a fallback. VNC, RDP,
+relay and unpaired sessions do not receive native routing hints.
+
+The CPU installer currently disables nearby advertisement (`--no-nearby`).
+Automatic LAN selection therefore requires a host that advertises nearby
+addresses; this client change alone does not discover an unadvertised address.
+The generic TCP discovery probe is not evidence that a native UDP listener is
+usable. Check the actual authenticated native connection and scoped firewall
+rule when diagnosing LAN access.
+
 ## Build and launch on Linux
 
 The build requires the repository's Linux capture/codec dependencies, a C++17

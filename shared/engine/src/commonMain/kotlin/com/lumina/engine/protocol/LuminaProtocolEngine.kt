@@ -135,7 +135,20 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 ).let { serialized ->
                     val fields = kotlinx.serialization.json.Json.parseToJsonElement(serialized) as kotlinx.serialization.json.JsonObject
                     kotlinx.serialization.json.JsonObject(
-                        fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode)),
+                        fields + buildMap {
+                            put("companion_mode", kotlinx.serialization.json.JsonPrimitive(companionMode))
+                            if (transport == TransportType.QUIC && !session.hostCertB64.isNullOrBlank()) {
+                                put(
+                                    "host_candidates",
+                                    kotlinx.serialization.json.JsonArray(
+                                        session.hostAddressCandidates
+                                            .distinct().take(4).map {
+                                                kotlinx.serialization.json.JsonPrimitive(it)
+                                            },
+                                    ),
+                                )
+                            }
+                        },
                     ).toString()
                 },
             )

@@ -105,6 +105,8 @@ data class NegotiatedSession(
     /** Shared E2EE credential (relay device password / access code) proven
      * during the Lumina handshake; null => ECDHE-only session. */
     val e2eeCredential: String? = null,
+    /** Native QUIC routing hints, always verified against this session's pinned host certificate. */
+    val hostAddressCandidates: List<String> = emptyList(),
 )
 
 @Serializable

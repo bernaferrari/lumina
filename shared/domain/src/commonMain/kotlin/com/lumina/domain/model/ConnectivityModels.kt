@@ -27,4 +27,6 @@ data class ResolvedEndpoint(
     /** Ephemeral relay authorization; never saved as a device password. */
     val sessionCredential: String? = null,
     val relayTransport: TransportType? = null,
+    /** Untrusted routing hints; native QUIC verifies the same pinned certificate on every route. */
+    val hostAddressCandidates: List<String> = emptyList(),
 )

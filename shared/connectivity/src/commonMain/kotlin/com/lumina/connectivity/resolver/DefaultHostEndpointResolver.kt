@@ -135,6 +135,21 @@ class DefaultHostEndpointResolver(
                         hostAddress = formatHostPort(entry.host, entry.port),
                         hostCertB64 = pairingCertificate,
                         path = ConnectivityPath.PRECONNECT,
+                        hostAddressCandidates = if (
+                            connectivity.directP2P &&
+                            !profile.tailscaleEnabled &&
+                            !(connectivity.tailscaleEnabled && connectivity.preferTailscaleOverLan) &&
+                            !isVncTransport(profile) &&
+                            !isVncHostId(hostId) &&
+                            !isRdpSession(profile, hostId) &&
+                            registered?.id == hostId &&
+                            registered.path == ConnectivityPath.MDNS &&
+                            registered.transport == com.lumina.domain.model.TransportType.QUIC
+                        ) {
+                            listOf(formatHostPort(registered.address, registered.port), formatHostPort(entry.host, entry.port)).distinct()
+                        } else {
+                            emptyList()
+                        },
                     )
                 }
         }

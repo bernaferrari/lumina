@@ -135,6 +135,9 @@ class ConnectToHostUseCase(
             // an explicitly configured certificate path remains supported.
             certPath = config.viewer.hostCertPath.takeUnless { it == ViewerSettings().hostCertPath || it.isBlank() },
             hostCertB64 = resolved.hostCertB64,
+            hostAddressCandidates = resolved.hostAddressCandidates.takeIf {
+                agreed.transport == TransportType.QUIC && !resolved.hostCertB64.isNullOrBlank() && relayEndpoint == null
+            }.orEmpty(),
             connectionPath = resolved.path,
             // Endpoint selection identifies a route, not an authenticated host.
             hostPresence = HostPresence.unknown(routeKind = resolved.path.toHostRouteKind()),
