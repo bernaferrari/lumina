@@ -1,7 +1,10 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,6 +22,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -135,6 +140,8 @@ internal fun SessionControlDeck(
     onApplyPerformanceMode: (String) -> Unit = {},
     windowsPinned: Boolean = false,
     onWindowsPinnedChange: (Boolean) -> Unit = {},
+    onWindowsDockingTransitionChange: (Boolean) -> Unit = {},
+    reduceMotion: Boolean = reducedMotionRequested(),
 ) {
     if (!visible) return
     val videoEnabled = nativeVideo?.enabled ?: sunshineVideoEnabled
@@ -279,12 +286,22 @@ internal fun SessionControlDeck(
                         val compactHeader = compactSessionHeader(maxWidth)
                         val pinnedWindows = windowsPinned && snapshot?.supported == true
                         val pinnedWidth = minOf(300.dp, maxWidth / 2)
+                        val dockingFraction by animateFloatAsState(
+                            targetValue = if (pinnedWindows) 1f else 0f,
+                            animationSpec = if (reduceMotion) snap() else tween(180, easing = FastOutSlowInEasing),
+                            label = "Windows docking",
+                        )
+                        val dockingActive = kotlin.math.abs(dockingFraction - if (pinnedWindows) 1f else 0f) > .0001f
+                        SideEffect { onWindowsDockingTransitionChange(dockingActive) }
+                        var videoAreaTop by remember { mutableStateOf(if (immersive) 0.dp else 56.dp) }
+                        var videoAreaHeight by remember { mutableStateOf((toolHeight - videoAreaTop).coerceAtLeast(0.dp)) }
+                        val docking = windowDockingGeometry(dockingFraction, pinnedWidth, videoAreaTop, videoAreaHeight, immersive)
                         val showSidebar = sidebarShown &&
                             !pinnedWindows &&
                             !immersive &&
                             toolPage == null &&
                             snapshot?.supported == true
-                        sidebarVisibility.targetState = showSidebar
+                        sidebarVisibility.targetState = pinnedWindows || showSidebar
                         fun openWindows() {
                             if (pinnedWindows) {
                                 onWindowsPinnedChange(false)
@@ -752,30 +769,15 @@ internal fun SessionControlDeck(
                                     )
                                 }
                                 if (snapshot?.supported == true || (videoOnly && snapshot != null) || nativeVideo != null) {
-                                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                                        if (pinnedWindows && snapshot != null) {
-                                            key("pinned-windows") {
-                                                CompanionWindowPicker(
-                                                    snapshot,
-                                                    enabled,
-                                                    onInvokeAction,
-                                                    compact = true,
-                                                    pinned = true,
-                                                    state = windowPickerState,
-                                                    selection = selection,
-                                                    onClose = { onWindowsPinnedChange(false) },
-                                                    onPinToggle = {
-                                                        onWindowsPinnedChange(false)
-                                                        sidebarShown = true
-                                                        toolPage = null
-                                                    },
-                                                    onArrange = { toolPage = "arrange" },
-                                                    modifier = Modifier.width(pinnedWidth).fillMaxHeight()
-                                                        .semantics { contentDescription = "Pinned Windows panel" },
-                                                )
+                                    Row(
+                                        Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { coordinates ->
+                                            with(density) {
+                                                videoAreaTop = coordinates.positionInParent().y.toDp()
+                                                videoAreaHeight = coordinates.size.height.toDp()
                                             }
-                                            VerticalDivider(color = scheme.outlineVariant, thickness = Dp.Hairline)
-                                        }
+                                        },
+                                    ) {
+                                        Spacer(Modifier.width(docking.reservedWidth).fillMaxHeight())
                                         key("live-remote") {
                                             CompanionLiveRemote(
                                                 remoteSnapshot, enabled, onInvokeAction,
@@ -854,14 +856,18 @@ internal fun SessionControlDeck(
                                     }
                                 }
                             }
-                            // Panels float above a persistent full-size video surface.
-                            // Opening Windows never changes capture size or pointer mapping.
-                            val panelMotion = if (reducedMotionRequested()) 0 else 180
+                            // One panel stays mounted while its docking fraction reserves actual video width.
+                            val panelMotion = if (reduceMotion) 0 else 180
                             // Retain Windows through its exit motion, then remove it.
                             // Modal tools own interaction while the sidebar is hidden.
-                            if (!pinnedWindows &&
-                                toolPage == null &&
-                                (showSidebar || sidebarVisibility.currentState || sidebarVisibility.targetState)
+                            if ((pinnedWindows || dockingFraction > 0f || toolPage == null) &&
+                                (
+                                    pinnedWindows ||
+                                        dockingFraction > 0f ||
+                                        showSidebar ||
+                                        sidebarVisibility.currentState ||
+                                        sidebarVisibility.targetState
+                                    )
                             ) {
                                 NativeVideoOverlay(Alignment.TopStart) {
                                     AnimatedVisibility(
@@ -876,14 +882,32 @@ internal fun SessionControlDeck(
                                                 enabled,
                                                 onInvokeAction,
                                                 compact = true,
+                                                pinned = pinnedWindows,
                                                 state = windowPickerState,
                                                 selection = selection,
-                                                onClose = { sidebarShown = false },
-                                                onPinToggle = ::pinWindows,
+                                                onClose = {
+                                                    sidebarShown = false
+                                                    onWindowsPinnedChange(false)
+                                                },
+                                                onPinToggle = {
+                                                    if (pinnedWindows) {
+                                                        onWindowsPinnedChange(false)
+                                                        sidebarShown = true
+                                                        toolPage = null
+                                                    } else {
+                                                        pinWindows()
+                                                    }
+                                                },
                                                 onArrange = { toolPage = "arrange" },
-                                                modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 12.dp)
-                                                    .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp))
-                                                    .semantics { contentDescription = "Floating Windows panel" },
+                                                modifier = Modifier.offset(docking.left, docking.top)
+                                                    .width(docking.width).height(docking.height)
+                                                    .semantics {
+                                                        contentDescription = if (pinnedWindows) {
+                                                            "Pinned Windows panel"
+                                                        } else {
+                                                            "Floating Windows panel"
+                                                        }
+                                                    },
                                             )
                                         }
                                     }

@@ -330,8 +330,9 @@ fun SessionScreen(
         viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
     }.collectAsState(initial = null)
     var windowsPinned by remember(hostId) { mutableStateOf(false) }
-    LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned) {
-        if (state.nativeVideoSession && state.viewportPreset.isFull && !windowsPinned) {
+    var windowsDocking by remember(hostId) { mutableStateOf(false) }
+    LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned, windowsDocking) {
+        if (state.nativeVideoSession && state.viewportPreset.isFull && !windowsPinned && !windowsDocking) {
             nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
         }
     }
@@ -353,7 +354,7 @@ fun SessionScreen(
             },
             onFit = {
                 viewModel.resetViewportTransform()
-                if (!windowsPinned) nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+                if (!windowsPinned && !windowsDocking) nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
             },
             onToggleAudio = viewModel::toggleAudio,
             surface = { SessionVideoRegion(state, viewModel, Modifier.fillMaxSize()) },
@@ -435,7 +436,11 @@ fun SessionScreen(
 
                         SessionControlDeck(
                             windowsPinned = windowsPinned,
-                            onWindowsPinnedChange = { windowsPinned = it },
+                            onWindowsPinnedChange = {
+                                if (windowsPinned != it) windowsDocking = true
+                                windowsPinned = it
+                            },
+                            onWindowsDockingTransitionChange = { windowsDocking = it },
                             performanceComparison = performanceComparison,
                             onStartPerformanceComparison = viewModel.performanceComparison::start,
                             onCancelPerformanceComparison = viewModel.performanceComparison::cancel,

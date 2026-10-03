@@ -31,12 +31,16 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class PinnedWindowsPanelTest {
+    private var frameTimeNs = System.nanoTime()
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.named(name: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(name) == true
     private fun ImageComposeScene.draw(name: String? = null) {
         Snapshot.sendApplyNotifications()
-        repeat(20) { render(System.nanoTime() + it * 16_000_000L) }
+        repeat(20) {
+            frameTimeNs += 16_000_000L
+            render(frameTimeNs)
+        }
         if (name != null) {
             File("build/outputs/fine-control/$name.png").apply {
                 parentFile.mkdirs()
