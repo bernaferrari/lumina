@@ -382,6 +382,48 @@ loaded click/key/scroll medians were 96/107/106 ms, with maxima of 109/134/115 m
 All inputs were acknowledged over two connections. This supports retaining the
 renewal fix while leaving the transport-tail investigation open.
 
+### Bounding unread video
+
+An empty application queue did not bound video already buffered inside QUIC.
+An authenticated loopback regression let the host finish a third packet write
+while the viewer was deliberately not reading. Both endpoints now negotiate
+`video_receipts_v1`: the sender limits outstanding video packets to one RTT's
+worth of frames plus one, clamped to 2–12 packets. This limits video independently
+of the connection's existing file and control windows. A receipt means the
+viewer has read and validated the packet envelope; it does **not** certify
+decryption, video decoding or physical presentation.
+
+The host waits before selecting another encoded frame. It preserves H.264
+reference order and requests a keyframe if its bounded upstream queue overruns.
+The embedded FFI host also stops forwarding dependent interframes after queue
+overflow until a keyframe actually enters its queue; a dropped keyframe cannot
+restore the reference chain. Recovery there waits for the platform encoder's
+next keyframe. No UniFFI API or ABI changed.
+
+Partial receipt progress and its five-second deadline survive select
+cancellation. Invalid/future receipts fail the stream, duplicate receipts do
+not create credit, and an explicit video pause starts a fresh wait budget on
+resume. Real QUIC tests cover those paths, concurrent control traffic, and
+negotiation with either endpoint lacking receipt support.
+
+Two CPU 1080p60 full-catalog stress runs acknowledged all 30 inputs each. They
+resumed a fresh picture in 138/149 ms after a seven-second media pause. Loaded
+click/key/scroll medians were 66/74/62 ms and 91/91/97 ms; maxima were 82/157/119
+ms and 99/103/129 ms. A fresh previous-build comparison measured medians of
+91/77/81 ms and a 360 ms loaded key response. The repeat delivered approximately
+60 decoded FPS during its loaded session. Median performance varied, and both
+new runs still failed the separate 125 ms tail gate. This validates the backlog
+bound and live compatibility, not a consistent latency win, physical Compose
+presentation or competitive superiority. `LUMINA_ACCEPTANCE_VIDEO_PAUSE=1`
+enables the prolonged pause/resume check in the visual acceptance test.
+
+The subsequent correctness run verified the actual Kotlin/UniFFI command path:
+26 semantic/low-level input acknowledgements over two connections, four duplicate
+retry attempts without executing input again, all 306 menu entries retained,
+and 1,659 decoded frames in 37.459 seconds. Its seven-second pause resumed in
+138 ms. This run omitted the latency budget to isolate correctness; it does
+not supersede the two failed stress gates above.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,

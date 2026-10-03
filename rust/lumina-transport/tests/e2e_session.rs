@@ -1,7 +1,7 @@
 //! End-to-end integration test: a real host↔viewer Lumina session over
 //! loopback QUIC, through the authenticated E2EE handshake.
 //!
-//! This is the "better than RustDesk" trust proof. It exercises a *genuine*
+//! This exercises a *genuine*
 //! QUIC connection (quinn) on `127.0.0.1` with an ephemeral port — nothing is
 //! mocked. It proves:
 //!
@@ -29,7 +29,7 @@ use lumina_transport::{
 
 /// The shared credential both endpoints know (e.g. device access code). Because
 /// it is mixed into HKDF-Extract, only parties that know it can derive traffic
-/// keys — a relaying MITM that merely observes the handshake cannot.
+/// keys. This does not protect against a relay that already knows the credential.
 const CREDENTIAL: &[u8] = b"e2ee-test-password";
 
 /// A `QuicConfig` bound to an ephemeral loopback port (`127.0.0.1:0`). Each
@@ -60,6 +60,132 @@ fn synthetic_payload() -> Vec<u8> {
 /// ring provider.
 fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn negotiated_video_waits_for_receipts_without_parking_control() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    install_ring_provider();
+    for (viewer_receipts, host_receipts) in [(true, true), (false, true), (true, false)] {
+        let negotiated = viewer_receipts && host_receipts;
+        let server = QuicServer::new(loopback_config()).unwrap();
+        let address = server.local_addr().unwrap();
+        let certificate = server.identity().cert();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let host_sent = sent.clone();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let host = tokio::spawn(async move {
+            let connection = server.accept().await.unwrap();
+            let mut control = if host_receipts {
+                connection.accept_control_stream().await.unwrap()
+            } else {
+                // An endpoint without receipt support must not acknowledge it,
+                // even when the newer viewer requests it.
+                let (send, recv) = connection.accept_bi_stream().await.unwrap();
+                lumina_transport::quic::ControlStream::new(send, recv)
+            };
+            server_handshake(&mut control, CREDENTIAL).await.unwrap();
+            assert!(session_intent::server(&mut control).await.unwrap());
+            let mut video = connection.open_video_stream().await.unwrap();
+            video.set_frame_rate(1); // Deterministic two-frame window on busy CI.
+            let writer = tokio::spawn(async move {
+                let mut ready_tx = Some(ready_tx);
+                for index in 1..=3 {
+                    video
+                        .send_packet(&VideoPacket {
+                            timestamp_us: index,
+                            width: 16,
+                            height: 16,
+                            keyframe: index == 1,
+                            encrypted: false,
+                            payload: vec![index as u8; 4096],
+                        })
+                        .await
+                        .unwrap();
+                    host_sent.fetch_add(1, Ordering::SeqCst);
+                    if index == 2 {
+                        ready_tx.take().unwrap().send(()).unwrap();
+                    }
+                }
+                video
+            });
+            assert_eq!(
+                control
+                    .recv_message()
+                    .await
+                    .unwrap()
+                    .parse_chat()
+                    .unwrap()
+                    .text,
+                "while video waits"
+            );
+            control
+                .send_message(&ControlMessage::chat("control is responsive", true))
+                .await
+                .unwrap();
+            assert_eq!(
+                control
+                    .recv_message()
+                    .await
+                    .unwrap()
+                    .parse_chat()
+                    .unwrap()
+                    .text,
+                "video consumed"
+            );
+            let _video = writer.await.unwrap();
+        });
+        let client = QuicClient::with_trusted_cert(loopback_config(), &certificate).unwrap();
+        let connection = client.connect(address).await.unwrap();
+        let mut control = connection.open_control_stream().await.unwrap();
+        client_handshake(&mut control, CREDENTIAL).await.unwrap();
+        let mut intent = lumina_core::control::SessionOpenPayload::versioned(true);
+        if viewer_receipts {
+            intent.features.push("video_receipts_v1".into());
+        }
+        session_intent::client_with_payload(&mut control, intent)
+            .await
+            .unwrap();
+        let mut video = connection.accept_video_stream().await.unwrap();
+        ready_rx.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            sent.load(Ordering::SeqCst),
+            if negotiated { 2 } else { 3 },
+            "a parked viewer must bound outstanding video"
+        );
+        control
+            .send_message(&ControlMessage::chat("while video waits", false))
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), control.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .parse_chat()
+                .unwrap()
+                .text,
+            "control is responsive"
+        );
+        for index in 1..=3 {
+            let packet = tokio::time::timeout(Duration::from_secs(1), video.recv_packet())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(packet.timestamp_us, index);
+            assert_eq!(packet.payload, vec![index as u8; 4096]);
+        }
+        control
+            .send_message(&ControlMessage::chat("video consumed", false))
+            .await
+            .unwrap();
+        host.await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -5,9 +5,9 @@ use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
     MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_COMPANION_DEFLATE,
     SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
-    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
-    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
-    SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    SESSION_FEATURE_VIDEO_RECEIPTS, SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES,
+    SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
+    SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -118,6 +118,11 @@ pub async fn client(stream: &mut ControlStream, video: bool) -> Result<()> {
 /// Send the versioned session-intent shape when both peers support LF-10.
 pub async fn client_versioned(stream: &mut ControlStream, video: bool) -> Result<()> {
     let mut payload = SessionOpenPayload::versioned(video);
+    if video {
+        payload
+            .features
+            .push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
+    }
     payload
         .features
         .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
@@ -151,6 +156,9 @@ async fn client_with_codec_features(
     cursor: bool,
 ) -> Result<(VideoCodec, bool)> {
     let mut payload = SessionOpenPayload::versioned(true);
+    payload
+        .features
+        .push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
     payload
         .features
         .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
@@ -233,6 +241,19 @@ async fn client_with_payload_ack(
             .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE)
     {
         stream.enable_companion_deflate()?;
+    }
+    if requested.video
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_VIDEO_RECEIPTS)
+        && ack
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_VIDEO_RECEIPTS)
+    {
+        stream.enable_video_receipts()?;
     }
     Ok(ack)
 }
@@ -341,6 +362,16 @@ async fn server_with_codec_policy(
         ack.features
             .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
     }
+    let video_receipts = requested.video
+        && stream.supports_video_receipts()
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_VIDEO_RECEIPTS);
+    if video_receipts {
+        ack.features.push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
+    }
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,
@@ -349,6 +380,9 @@ async fn server_with_codec_policy(
         .await?;
     if companion_deflate {
         stream.enable_companion_deflate()?;
+    }
+    if video_receipts {
+        stream.enable_video_receipts()?;
     }
     Ok((requested.video, cursor_enabled))
 }

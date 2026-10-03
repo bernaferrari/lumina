@@ -132,7 +132,7 @@ pub(crate) fn host_session_credential() -> Vec<u8> {
 const PACKET_QUEUE_DEPTH: usize = 4;
 
 struct HostSession {
-    packet_tx: std::sync::mpsc::SyncSender<VideoPacket>,
+    packets: crate::host_packets::HostPackets,
     encryptor: Mutex<Encryptor>,
 }
 
@@ -607,7 +607,7 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
 
                 let mut host_state = HOST.lock();
                 host_state.session = Some(HostSession {
-                    packet_tx,
+                    packets: crate::host_packets::HostPackets::new(packet_tx),
                     encryptor: Mutex::new(Encryptor::new(&video_key)),
                 });
                 drop(host_state);
@@ -674,8 +674,8 @@ pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaF
         payload,
     };
 
-    if let Some(session) = state.session.as_ref() {
-        return match session.packet_tx.try_send(video_packet) {
+    if let Some(session) = state.session.as_mut() {
+        return match session.packets.send(video_packet) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Ok(()),
             Err(TrySendError::Disconnected(_)) => {

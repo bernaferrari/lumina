@@ -13,6 +13,7 @@ mod file_api;
 mod file_channel;
 mod frame_c;
 mod host;
+mod host_packets;
 mod moq_transport;
 mod present_c;
 #[cfg(feature = "software-decode")]

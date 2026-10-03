@@ -84,6 +84,17 @@ while confirmation remained held; denial and disconnect stay fail-closed.
 The following bulk-load sample still reached 134 ms for a key response, so the
 125 ms tail gate remains open and the provisional rating is unchanged.
 
+Negotiated viewer receipts now bound unread video independently of QUIC's bulk
+window. Authenticated real-QUIC coverage verifies the bound while control stays
+responsive, old-peer compatibility, partial receipt cancellation, invalid
+receipts and timeout. Two Omarchy CPU 1080p60 runs each acknowledged 30 inputs
+and resumed video after a seven-second pause; the repeat held about 60 decoded
+FPS under catalog refresh. Both still failed the 125 ms input-tail gate
+(157/129 ms maxima), and median improvements were not consistent. Embedded
+host queue overflow now waits for a queued keyframe before forwarding dependent
+frames. These are correctness improvements, not evidence of a higher product
+rating or a competitor win.
+
 ### Competitive acceptance boundaries
 
 | Category | Evidence required before claiming a win |

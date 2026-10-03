@@ -1,6 +1,10 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 use lumina_core::control::ControlMessage;
@@ -132,6 +136,12 @@ pub struct QuicConnection {
     // Client sessions own their endpoint's reactor drainage. Server sessions
     // must never wait for all the other viewers sharing the server endpoint.
     client_endpoint: Option<Endpoint>,
+    features: Arc<SessionFeatures>,
+}
+
+#[derive(Default)]
+struct SessionFeatures {
+    video_receipts: AtomicBool,
 }
 
 impl QuicConnection {
@@ -139,6 +149,7 @@ impl QuicConnection {
         Self {
             connection,
             client_endpoint,
+            features: Arc::new(SessionFeatures::default()),
         }
     }
 
@@ -152,7 +163,7 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream { send, recv })
+        Ok(VideoStream::new(send, recv, self))
     }
 
     pub async fn accept_video_stream(&self) -> Result<VideoStream> {
@@ -161,7 +172,7 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream { send, recv })
+        Ok(VideoStream::new(send, recv, self))
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
@@ -170,7 +181,11 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(ControlStream::new(send, recv))
+        Ok(ControlStream::with_features(
+            send,
+            recv,
+            self.features.clone(),
+        ))
     }
 
     pub async fn accept_control_stream(&self) -> Result<ControlStream> {
@@ -179,7 +194,11 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(ControlStream::new(send, recv))
+        Ok(ControlStream::with_features(
+            send,
+            recv,
+            self.features.clone(),
+        ))
     }
     /// Open a raw bidirectional QUIC stream, returning the unframed send/recv
     /// halves. Used by the viewer to open a TCP tunnel bi-stream.
@@ -220,19 +239,79 @@ impl QuicConnection {
 pub struct VideoStream {
     send: SendStream,
     recv: RecvStream,
+    connection: Connection,
+    feedback: crate::video_receipts::Feedback,
+    frame_rate: u32,
 }
 
 impl VideoStream {
+    fn new(send: SendStream, recv: RecvStream, connection: &QuicConnection) -> Self {
+        Self {
+            send,
+            recv,
+            connection: connection.connection.clone(),
+            frame_rate: 60,
+            feedback: if connection.features.video_receipts.load(Ordering::Acquire) {
+                crate::video_receipts::Feedback::Unbound
+            } else {
+                crate::video_receipts::Feedback::Disabled
+            },
+        }
+    }
+
+    pub fn set_frame_rate(&mut self, fps: u32) {
+        self.frame_rate = fps.clamp(1, 240);
+    }
+
+    /// A requested media pause is not a stalled viewer. Preserve sequence and
+    /// partial receipt state, but start a fresh wait budget on resume.
+    pub fn pause(&mut self) {
+        if let crate::video_receipts::Feedback::Sending(window) = &mut self.feedback {
+            window.pause();
+        }
+    }
+
+    /// Wait before selecting the next frame. Cancellation retains partial
+    /// receipt progress; this method never writes a video packet.
+    pub async fn ready_for_packet(&mut self) -> Result<()> {
+        if matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
+            return Ok(());
+        }
+        let allowance = crate::video_receipts::allowance(self.connection.rtt(), self.frame_rate);
+        let result = self
+            .feedback
+            .sender()?
+            .ready(&mut self.recv, allowance)
+            .await;
+        if result.is_err() {
+            self.fail_feedback();
+        }
+        result
+    }
+
+    fn fail_feedback(&mut self) {
+        self.feedback = crate::video_receipts::Feedback::Failed;
+        let _ = self.send.reset(1u32.into());
+        let _ = self.recv.stop(1u32.into());
+    }
+
     pub async fn send_packet(&mut self, packet: &VideoPacket) -> Result<()> {
+        self.ready_for_packet().await?;
         let encoded = packet.encode();
         self.send
             .write_all(&encoded)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
+            self.feedback.sender()?.sent()?;
+        }
         Ok(())
     }
 
     pub async fn recv_packet(&mut self) -> Result<VideoPacket> {
+        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
+            self.feedback.receiver()?;
+        }
         let mut length_buf = [0u8; 25];
         self.recv
             .read_exact(&mut length_buf)
@@ -259,7 +338,22 @@ impl VideoStream {
         let mut frame = Vec::with_capacity(25 + payload_len);
         frame.extend_from_slice(&length_buf);
         frame.extend_from_slice(&payload);
-        VideoPacket::decode(&frame)
+        let packet = VideoPacket::decode(&frame)?;
+        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
+            let sequence = self.feedback.receiver()?;
+            *sequence = sequence
+                .checked_add(1)
+                .ok_or_else(|| LuminaError::Transport("video receipt sequence exhausted".into()))?;
+            if let Err(error) = self
+                .send
+                .write_all(&crate::video_receipts::record(*sequence))
+                .await
+            {
+                self.fail_feedback();
+                return Err(LuminaError::Transport(error.to_string()));
+            }
+        }
+        Ok(packet)
     }
 }
 
@@ -280,6 +374,7 @@ pub struct ControlStream {
     open: Option<Mutex<Decryptor>>,
     recv_buf: Vec<u8>,
     companion_deflate: bool,
+    features: Option<Arc<SessionFeatures>>,
 }
 /// Independently owned outbound half of an authenticated control stream.
 /// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
@@ -299,6 +394,11 @@ pub struct ControlRecvHalf {
 }
 
 impl ControlStream {
+    fn with_features(send: SendStream, recv: RecvStream, features: Arc<SessionFeatures>) -> Self {
+        let mut stream = Self::new(send, recv);
+        stream.features = Some(features);
+        stream
+    }
     pub fn new(send: SendStream, recv: RecvStream) -> Self {
         Self {
             send: Some(send),
@@ -308,6 +408,7 @@ impl ControlStream {
             open: None,
             recv_buf: Vec::new(),
             companion_deflate: false,
+            features: None,
         }
     }
 
@@ -330,6 +431,23 @@ impl ControlStream {
             ));
         }
         self.companion_deflate = true;
+        Ok(())
+    }
+
+    pub(crate) fn supports_video_receipts(&self) -> bool {
+        self.features.is_some()
+    }
+
+    pub(crate) fn enable_video_receipts(&mut self) -> Result<()> {
+        if !self.crypto_enabled() || self.outbound.is_some() {
+            return Err(LuminaError::Auth(
+                "video receipts require an authenticated unsplit stream".into(),
+            ));
+        }
+        let features = self.features.as_ref().ok_or_else(|| {
+            LuminaError::Transport("video receipts require a connection-owned stream".into())
+        })?;
+        features.video_receipts.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -865,6 +983,128 @@ async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut re
 #[cfg(test)]
 mod outbound_tests {
     use super::*;
+
+    struct ReceiptFixture {
+        _server: QuicServer,
+        _viewer: QuicConnection,
+        video: VideoStream,
+        peer_send: SendStream,
+        _peer_recv: RecvStream,
+    }
+
+    async fn receipt_fixture() -> ReceiptFixture {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let config = QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        };
+        let server = QuicServer::new(config.clone()).unwrap();
+        let client = QuicClient::with_trusted_cert(config, &server.identity().cert()).unwrap();
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            client.connect(server.local_addr().unwrap())
+        );
+        let host = host.unwrap();
+        let viewer = viewer.unwrap();
+        // This IO seam isolates receipt cancellation; the authenticated
+        // negotiation path has a separate end-to-end session regression.
+        host.features.video_receipts.store(true, Ordering::Release);
+        let mut video = host.open_video_stream().await.unwrap();
+        video.set_frame_rate(1);
+        for timestamp_us in 1..=2 {
+            video
+                .send_packet(&VideoPacket {
+                    timestamp_us,
+                    width: 16,
+                    height: 16,
+                    keyframe: timestamp_us == 1,
+                    encrypted: false,
+                    payload: vec![1; 32],
+                })
+                .await
+                .unwrap();
+        }
+        let (peer_send, peer_recv) = viewer.accept_bi_stream().await.unwrap();
+        ReceiptFixture {
+            _server: server,
+            _viewer: viewer,
+            video,
+            peer_send,
+            _peer_recv: peer_recv,
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_receipt_wait_preserves_partial_record() {
+        let mut fixture = receipt_fixture().await;
+        let receipt = crate::video_receipts::record(1);
+        fixture.peer_send.write_all(&receipt[..6]).await.unwrap();
+        assert!(
+            time::timeout(Duration::from_millis(20), fixture.video.ready_for_packet())
+                .await
+                .is_err()
+        );
+        fixture.peer_send.write_all(&receipt[6..]).await.unwrap();
+        time::timeout(Duration::from_secs(1), fixture.video.ready_for_packet())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsent_receipt_fails_the_video_stream_permanently() {
+        let mut fixture = receipt_fixture().await;
+        fixture
+            .peer_send
+            .write_all(&crate::video_receipts::record(3))
+            .await
+            .unwrap();
+        assert!(fixture.video.ready_for_packet().await.is_err());
+        assert!(fixture.video.ready_for_packet().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_receipt_has_a_deadline_and_cannot_resume_a_partial_stream() {
+        let mut fixture = receipt_fixture().await;
+        let result = time::timeout(Duration::from_secs(6), fixture.video.ready_for_packet())
+            .await
+            .unwrap();
+        assert!(result.is_err());
+        assert!(fixture.video.ready_for_packet().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn duplicate_receipt_flood_cannot_extend_the_wait_budget() {
+        let mut fixture = receipt_fixture().await;
+        fixture
+            .peer_send
+            .write_all(&crate::video_receipts::record(1))
+            .await
+            .unwrap();
+        fixture
+            .video
+            .send_packet(&VideoPacket {
+                timestamp_us: 3,
+                width: 16,
+                height: 16,
+                keyframe: false,
+                encrypted: false,
+                payload: vec![1; 32],
+            })
+            .await
+            .unwrap();
+        let mut peer_send = fixture.peer_send;
+        let flood = tokio::spawn(async move {
+            let duplicates = crate::video_receipts::record(1).repeat(2048);
+            while peer_send.write_all(&duplicates).await.is_ok() {}
+        });
+        let result = time::timeout(Duration::from_secs(6), fixture.video.ready_for_packet()).await;
+        flood.abort();
+        assert!(result
+            .expect("duplicate receipts must not reset the deadline")
+            .is_err());
+        assert!(fixture.video.ready_for_packet().await.is_err());
+    }
 
     fn demoted_queue(capacity: usize) -> DemotedSendQueue {
         DemotedSendQueue {

@@ -9,6 +9,7 @@ pub mod session_intent;
 pub mod str0m_webrtc;
 pub mod tls;
 pub mod video_fragment;
+mod video_receipts;
 
 #[cfg(feature = "vpn")]
 pub mod vpn;

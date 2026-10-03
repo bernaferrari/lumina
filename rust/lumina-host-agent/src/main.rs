@@ -1827,15 +1827,23 @@ async fn stream_to_client(
                     if stream.is_none() { stream = Some(connection.open_video_stream().await?); }
                 } else {
                     packet_rx = None;
+                    if let Some(video) = stream.as_mut() { video.pause(); }
                 }
                 continue;
             },
             recv = async {
-                match packet_rx.as_mut() {
+                if packet_rx.is_some() {
+                    if let Some(video) = stream.as_mut() {
+                        let (_, _, _, fps, _) = stream_config.snapshot();
+                        video.set_frame_rate(fps);
+                        video.ready_for_packet().await?;
+                    }
+                }
+                Ok::<_, lumina_core::error::LuminaError>(match packet_rx.as_mut() {
                     Some(receiver) => receiver.recv().await,
                     None => std::future::pending().await,
-                }
-            } => match recv {
+                })
+            } => match recv? {
                 Ok(frame) => frame,
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                     waiting_for_keyframe = true;

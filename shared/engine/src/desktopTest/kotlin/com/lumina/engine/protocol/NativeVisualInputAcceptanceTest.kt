@@ -85,6 +85,25 @@ class NativeVisualInputAcceptanceTest {
                     ),
                 ).getOrThrow()
                 initial.await()
+                if (connection == 0 && System.getenv("LUMINA_ACCEPTANCE_VIDEO_PAUSE") == "1") {
+                    engine.setDesktopVideoEnabled(false).getOrThrow()
+                    delay(1000) // Allow the already sent frames to drain.
+                    val pausedFrames = frames.get()
+                    val previousTimestamp = requireNotNull(markerReader.latest).timestampUs
+                    delay(6000) // Longer than the transport's stalled-viewer deadline.
+                    assertTrue(frames.get() == pausedFrames, "Paused video must stop producing frames")
+                    val resumed = async(start = CoroutineStart.UNDISPATCHED) {
+                        withTimeout(5000) {
+                            engine.observeVideoFrames().first {
+                                it.timestampUs > previousTimestamp && markerReader.read(it) != null
+                            }
+                        }
+                    }
+                    val started = System.nanoTime()
+                    engine.setDesktopVideoEnabled(true).getOrThrow()
+                    resumed.await()
+                    println("native_video pause_ms=7000 fresh_resume_ms=${(System.nanoTime() - started) / 1_000_000}")
+                }
                 if (connection == 0 && System.getenv("LUMINA_ACCEPTANCE_PENDING_RENEWAL") == "1") {
                     verifyPendingRenewal(bridge, engine, markerReader)
                 }

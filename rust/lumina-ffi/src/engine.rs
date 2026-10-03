@@ -758,9 +758,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         });
         busy_rx.recv().unwrap();
-        let mut state = EngineState::default();
-        state.runtime = Some(runtime);
-        state.quic_connection = Some(connection);
+        let mut state = EngineState {
+            runtime: Some(runtime),
+            quic_connection: Some(connection),
+            ..EngineState::default()
+        };
         let started = Instant::now();
         state.clear_session_resources();
         assert!(
