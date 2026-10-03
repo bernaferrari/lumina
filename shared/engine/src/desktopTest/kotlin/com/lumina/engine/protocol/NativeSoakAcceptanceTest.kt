@@ -21,6 +21,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -40,6 +41,9 @@ class NativeSoakAcceptanceTest {
         val address = requireNotNull(System.getenv("LUMINA_ACCEPTANCE_HOST"))
         val identity = Path.of(requireNotNull(System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")))
         val output = Path.of(requireNotNull(System.getenv("LUMINA_ACCEPTANCE_SOAK_LOG")))
+        val callbackThreadRateLimit = System.getenv("LUMINA_ACCEPTANCE_CALLBACK_THREAD_RATE_LIMIT")?.toDouble()?.also {
+            require(it.isFinite() && it > 0)
+        }
         Files.createDirectories(output.toAbsolutePath().parent)
         NativeLibraryLoader.ensureLoaded()
         val engine = LuminaProtocolEngine(RustEngineBridge())
@@ -75,6 +79,7 @@ class NativeSoakAcceptanceTest {
                 ).getOrThrow()
                 initial.join()
                 val started = System.nanoTime()
+                val initialStartedThreads = ManagementFactory.getThreadMXBean().totalStartedThreadCount
                 val warmup = minOf(300, seconds / 3)
                 var baselineRss = 0L
                 var baselineThreads = 0
@@ -96,11 +101,18 @@ class NativeSoakAcceptanceTest {
                         baselineRss = max(baselineRss, rss)
                         baselineThreads = max(baselineThreads, threads)
                     }
-                    val sample = Sample(elapsed, count, fps, rss, threads, maxGap.get() / 1_000_000)
+                    val startedThreads = ManagementFactory.getThreadMXBean().totalStartedThreadCount - initialStartedThreads
+                    val sample = Sample(elapsed, count, fps, rss, threads, maxGap.get() / 1_000_000, startedThreads)
                     log.appendLine(Json.encodeToString(sample))
                     log.flush()
                     println("native_soak ${Json.encodeToString(sample)}")
                     assertTrue(fps >= 48, "Moving 60fps fixture delivered only $fps decoded frames/s")
+                    if (callbackThreadRateLimit != null && elapsed >= 15) {
+                        assertTrue(
+                            startedThreads.toDouble() / elapsed <= callbackThreadRateLimit,
+                            "Native callbacks started $startedThreads JVM threads in ${elapsed}s",
+                        )
+                    }
                     assertTrue(
                         (now - lastFrame.get()) < 1_000_000_000 && maxGap.get() < 1_000_000_000,
                         "Video froze for at least one second",
@@ -137,5 +149,6 @@ class NativeSoakAcceptanceTest {
         val rssBytes: Long,
         val threads: Int,
         val maxFrameGapMs: Long,
+        val startedThreads: Long,
     )
 }

@@ -24,6 +24,10 @@ import uniffi.lumina_ffi.MetricsCallback
 import uniffi.lumina_ffi.NativeViewerSession
 
 internal object UniffiBridgeCore {
+    init {
+        NativeCallbackThreads.ensureConfigured()
+    }
+
     fun runtimeIdentity(): String = uniffi.lumina_ffi.runtimeIdentity()
 
     fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {

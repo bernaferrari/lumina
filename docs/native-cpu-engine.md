@@ -483,6 +483,25 @@ samples, a 324 ms maximum frame gap, 190–219 MB RSS and 77–78 native/JVM thr
 The Linux observer's separate idle smoke validated process/hash/resource/kernel
 sampling; it was not a loaded host soak. The full-duration result remains pending.
 
+### JVM callback overhead
+
+A 60-second profile of the Mac viewer recorded 3,756 Java thread starts,
+approximately one per native video callback. JNA now keeps streaming callback
+workers attached as daemon threads until native thread exit, using its supported
+[callback thread initializer](https://raw.githubusercontent.com/java-native-access/jna/5.18.1/src/com/sun/jna/CallbackThreadInitializer.java) API. The policy applies to generated frame, encoded
+packet, audio, cursor and metrics trampolines without modifying generated code.
+
+The opt-in `LUMINA_ACCEPTANCE_CALLBACK_THREAD_RATE_LIMIT=5` gate measures total
+JVM threads started, rather than only live thread count. The real viewer failed
+before the change with 810 starts in 15 seconds; after the change it passed a
+30-second run with two starts, 1,802 decoded frames and about 60 FPS. Three more
+connections in the same JVM passed 30 seconds each, with two/one/one new thread
+starts, 77–79 live threads and 55–60 FPS samples; the JVM exited normally afterward.
+This removes
+measured callback attachment overhead; it does not establish physical latency,
+explain every frame gap or prove competitive superiority. The isolated original
+eight-hour runtime remains unchanged while the new callback policy is tested.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,
