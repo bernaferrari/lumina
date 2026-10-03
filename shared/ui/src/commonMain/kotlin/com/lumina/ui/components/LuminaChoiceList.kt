@@ -99,6 +99,28 @@ internal fun LuminaChoiceRow(
     }
 }
 
+/**
+ * A text link inside dialog content that leads somewhere else. Its text sits flush with the
+ * content edge, like [com.lumina.ui.components.settings.SettingsDisclosure], instead of
+ * floating inside a button's padding.
+ */
+@Composable
+internal fun LuminaInlineLink(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(3.dp)).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 40.dp).padding(start = 2.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
 /** Short explanatory copy inside dialogs; keeps body text one size and one color everywhere. */
 @Composable
 internal fun LuminaDialogText(text: String, modifier: Modifier = Modifier, muted: Boolean = true) {

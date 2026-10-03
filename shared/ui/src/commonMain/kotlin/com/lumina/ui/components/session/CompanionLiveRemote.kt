@@ -553,6 +553,7 @@ internal fun CompanionLiveRemote(
                             } else if (videoOnly && live) {
                                 Surface(
                                     color = colors.surfaceContainerLow,
+                                    contentColor = colors.onSurface,
                                     shape = RoundedCornerShape(4.dp),
                                     border = BorderStroke(Dp.Hairline, colors.outlineVariant),
                                 ) {

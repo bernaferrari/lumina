@@ -129,17 +129,14 @@ internal fun RemoteKeyAccessory(
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 (1..12).forEach { number -> RemoteAccessoryKey("F$number", "F$number", enabled) { send(0x6F + number) } }
             }
-            OmarchyTextButton(onClick = { options = !options }, modifier = Modifier.heightIn(min = 48.dp)) { Text(fineModifierOptions) }
+            com.lumina.ui.components.settings.SettingsDisclosure(fineModifierOptions, options) { options = !options }
             if (options) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(fineKeepModifiers, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        selection.sticky,
-                        { selection = selection.copy(sticky = it, modifiers = emptySet()) },
-                        modifier = Modifier.semantics { contentDescription = fineKeepModifiers },
-                    )
-                }
-                Text(fineModifierHint, style = MaterialTheme.typography.bodySmall)
+                com.lumina.ui.components.settings.LuminaSwitchRow(
+                    title = fineKeepModifiers,
+                    description = fineModifierHint,
+                    checked = selection.sticky,
+                    onCheckedChange = { selection = selection.copy(sticky = it, modifiers = emptySet()) },
+                )
             }
         }
     }

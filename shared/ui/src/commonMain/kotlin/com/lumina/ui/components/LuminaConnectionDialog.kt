@@ -97,6 +97,7 @@ internal fun LuminaDialogFrame(
                 },
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column {
@@ -374,6 +375,7 @@ fun LuminaToolSheet(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
         dragHandle = null,
         modifier = modifier,
@@ -382,7 +384,13 @@ fun LuminaToolSheet(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp))
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+            )
             IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp)) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))

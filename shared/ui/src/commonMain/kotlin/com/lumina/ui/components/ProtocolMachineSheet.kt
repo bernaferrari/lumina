@@ -1,8 +1,5 @@
 package com.lumina.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,7 +7,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,11 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -235,9 +228,10 @@ internal fun ProtocolMachineSheet(
         )
         primaryFields?.invoke(ProtocolMachineSlot(::save))
 
-        OmarchyTextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (advanced) stringResource(Res.string.protocol_hide_options) else stringResource(Res.string.protocol_options))
-        }
+        com.lumina.ui.components.settings.SettingsDisclosure(
+            if (advanced) stringResource(Res.string.protocol_hide_options) else stringResource(Res.string.protocol_options),
+            advanced,
+        ) { advanced = !advanced }
         if (advanced) {
             ConnectionFormField(
                 value = name,
@@ -265,28 +259,12 @@ internal fun ProtocolMachineSheet(
             )
             advancedFields?.invoke(ProtocolMachineSlot(::save))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = model.sshTitle, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = model.sshHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = sshEnabled,
-                    onCheckedChange = { sshEnabled = it },
-                    modifier = Modifier.semantics {
-                        contentDescription =
-                            model.sshTitle
-                    },
-                )
-            }
+            com.lumina.ui.components.settings.LuminaSwitchRow(
+                title = model.sshTitle,
+                description = model.sshHint,
+                checked = sshEnabled,
+                onCheckedChange = { sshEnabled = it },
+            )
 
             if (sshEnabled) {
                 ConnectionFormField(
@@ -337,28 +315,12 @@ internal fun ProtocolMachineSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (model.filesOnlyTitle != null && model.filesOnlyHint != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = model.filesOnlyTitle, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                text = model.filesOnlyHint,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = sshSidecarOnly,
-                            onCheckedChange = { sshSidecarOnly = it },
-                            modifier = Modifier.semantics {
-                                contentDescription =
-                                    model.filesOnlyTitle
-                            },
-                        )
-                    }
+                    com.lumina.ui.components.settings.LuminaSwitchRow(
+                        title = model.filesOnlyTitle,
+                        description = model.filesOnlyHint,
+                        checked = sshSidecarOnly,
+                        onCheckedChange = { sshSidecarOnly = it },
+                    )
                 }
             }
 

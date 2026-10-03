@@ -428,7 +428,7 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
                 groups.forEach { (g, items) -> SessionToolGroupSection(g, items, onDismiss) }
             }
             if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
-                LuminaDialogText(
+                FormFieldHint(
                     "Ctrl+Alt+Enter toggles full screen. Ctrl+Alt+End sends Ctrl+Alt+Delete. Every other key goes to the remote computer.",
                 )
             }

@@ -277,6 +277,7 @@ internal fun CompanionCommandPalette(
                     },
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
             ) {
                 Column {

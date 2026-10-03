@@ -253,6 +253,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
         shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp), modifier = Modifier.size(40.dp)) {

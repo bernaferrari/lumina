@@ -277,6 +277,7 @@ private fun LuminaHostRow(
             "${friendlyPlatformLabel(host.platform)} · $where"
         },
         badge = if (sunshine) "Sunshine" else null,
+        tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
         modifier = modifier,
         onConnect = onConnect,

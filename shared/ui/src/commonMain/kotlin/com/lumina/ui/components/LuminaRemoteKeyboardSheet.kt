@@ -105,9 +105,10 @@ fun LuminaRemoteKeyboardSheet(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OmarchyTextButton(onClick = { showFunctionKeys = !showFunctionKeys }, modifier = Modifier.heightIn(min = 40.dp)) {
-                Text(if (showFunctionKeys) "Hide function keys" else "Function keys")
-            }
+            com.lumina.ui.components.settings.SettingsDisclosure(
+                if (showFunctionKeys) "Hide function keys" else "Function keys",
+                showFunctionKeys,
+            ) { showFunctionKeys = !showFunctionKeys }
             if (showFunctionKeys) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     remoteFunctionKeys.forEach { key -> LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) }) }

@@ -25,7 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +83,7 @@ internal fun CompanionLockScreen(
         modifier.widthIn(max = 380.dp).fillMaxWidth().padding(16.dp),
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
@@ -260,6 +260,7 @@ private fun CompanionNotificationInbox(
         Modifier.width(320.dp),
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -292,20 +293,8 @@ private fun CompanionNotificationInbox(
                 }
             }
             HorizontalDivider()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Notification content", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Switch(checked = contentEnabled, onCheckedChange = onContentEnabledChange)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Banner popups", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Switch(checked = bannersEnabled, onCheckedChange = onBannersEnabledChange)
-            }
+            com.lumina.ui.components.settings.LuminaSwitchRow("Notification content", null, contentEnabled, onContentEnabledChange)
+            com.lumina.ui.components.settings.LuminaSwitchRow("Banner popups", null, bannersEnabled, onBannersEnabledChange)
         }
     }
 }

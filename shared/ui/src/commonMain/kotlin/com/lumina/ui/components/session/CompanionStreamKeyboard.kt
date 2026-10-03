@@ -289,6 +289,7 @@ internal fun CompanionStreamKeyboard(
         val panelMaxHeight = maxHeight
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(4.dp),
             border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },

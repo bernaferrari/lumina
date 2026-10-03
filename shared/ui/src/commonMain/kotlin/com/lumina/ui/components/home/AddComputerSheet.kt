@@ -2,7 +2,6 @@ package com.lumina.ui.components.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,11 +30,11 @@ import com.lumina.ui.components.LuminaChoiceGroup
 import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaDialogText
+import com.lumina.ui.components.LuminaInlineLink
 import com.lumina.ui.components.LuminaRelayConnectCard
 import com.lumina.ui.components.LuminaSupportCodeConnectCard
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
-import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
@@ -233,12 +232,7 @@ internal fun OmarchySetupSheet(
                             detail = stringResource(Res.string.add_setup_detail),
                         )
                     }
-                    OmarchyTextButton(onClick = { go(AddComputerPage.Other) }, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(
-                            stringResource(Res.string.add_other),
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-                        )
-                    }
+                    LuminaInlineLink(stringResource(Res.string.add_other), onClick = { go(AddComputerPage.Other) })
                 }
                 AddComputerPage.Nearby -> NearbyComputerResults(
                     nearbyHosts,
@@ -386,20 +380,7 @@ private fun SetupOtherComputer() {
     val guide = "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md"
     Column {
         SetupStep(1, stringResource(Res.string.add_setup_step1_title), stringResource(Res.string.add_setup_step1_body)) {
-            Row(
-                Modifier.padding(top = 6.dp).clip(RoundedCornerShape(3.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                    uriHandler.openUri(guide)
-                },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    stringResource(Res.string.add_setup_guide),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Icon(OmarchyHomeIcons.Forward, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-            }
+            LuminaInlineLink(stringResource(Res.string.add_setup_guide), onClick = { uriHandler.openUri(guide) })
         }
         SetupStep(2, stringResource(Res.string.add_setup_step2_title), stringResource(Res.string.add_setup_step2_body))
         SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body), last = true)
@@ -497,11 +478,8 @@ private fun ConfirmComputer(preview: PairingPreview) {
         }
     }
     LuminaDialogText(stringResource(Res.string.add_confirm_body))
-    OmarchyTextButton(onClick = { showIdentity = !showIdentity }, modifier = Modifier.heightIn(min = 40.dp)) {
-        Text(
-            stringResource(Res.string.ux_identity_details),
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-        )
+    com.lumina.ui.components.settings.SettingsDisclosure(stringResource(Res.string.ux_identity_details), showIdentity) {
+        showIdentity = !showIdentity
     }
     if (showIdentity) {
         LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))

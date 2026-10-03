@@ -132,7 +132,7 @@ internal fun DesktopSharingPanel(
                 SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
                 Note("Devices connecting for the first time show this code. It should match.")
             } else {
-                SmallAction("Show security code") { showFingerprint = true }
+                com.lumina.ui.components.settings.SettingsDisclosure("Show security code", expanded = false) { showFingerprint = true }
             }
         }
         error?.let {

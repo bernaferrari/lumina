@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -100,40 +101,40 @@ fun LuminaRemoteFinderSheet(
                 )
             }
             listing?.entries.isNullOrEmpty() -> {
-                Text(
-                    text = "This folder is empty. Upload a file or open another location.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
+                LuminaDialogText(
+                    "This folder is empty. Upload a file or open another location.",
+                    Modifier.padding(vertical = 12.dp),
                 )
             }
             else -> {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                    items(listing.entries, key = { it.path }) { entry ->
-                        LuminaChoiceRow(
-                            title = entry.name,
-                            detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes),
-                            icon =
-                            if (entry.isDirectory) {
-                                com.lumina.ui.components.home.OmarchyHomeIcons.Folder
-                            } else {
-                                com.lumina.ui.components.home.OmarchyHomeIcons.File
-                            },
-                            onClick = { if (entry.isDirectory) onOpenPath(entry.path) else onDownloadFile(entry) },
-                            trailing = {
-                                Icon(
-                                    if (entry.isDirectory) {
-                                        com.lumina.ui.components.home.OmarchyHomeIcons.Forward
-                                    } else {
-                                        com.lumina.ui.components.home.OmarchyHomeIcons.Download
-                                    },
-                                    if (entry.isDirectory) null else "Download",
-                                    Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        )
-                        LuminaChoiceDivider()
+                LuminaChoiceGroup {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
+                            if (index > 0) LuminaChoiceDivider()
+                            LuminaChoiceRow(
+                                title = entry.name,
+                                detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes),
+                                icon =
+                                if (entry.isDirectory) {
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Folder
+                                } else {
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.File
+                                },
+                                onClick = { if (entry.isDirectory) onOpenPath(entry.path) else onDownloadFile(entry) },
+                                trailing = {
+                                    Icon(
+                                        if (entry.isDirectory) {
+                                            com.lumina.ui.components.home.OmarchyHomeIcons.Forward
+                                        } else {
+                                            com.lumina.ui.components.home.OmarchyHomeIcons.Download
+                                        },
+                                        if (entry.isDirectory) null else "Download",
+                                        Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }

@@ -1,10 +1,13 @@
 package com.lumina.ui.components.settings
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.FrameRateCap
 import com.lumina.domain.model.FrameRateOption
@@ -26,16 +29,6 @@ internal fun SettingsStreamingPage(
     onSmoothScalingChanged: (Boolean) -> Unit,
     onOpenSavedComputers: (() -> Unit)? = null,
 ) {
-    SettingsSectionHeader(title = "Performance comparison", subtitle = "Try the available encoders on your computer.")
-    if (onOpenSavedComputers != null) {
-        SettingsActionRow(
-            title = "Choose a computer",
-            description = "Connect, then open Tools → Computer controls → Performance comparison. Each mode runs for a few seconds.",
-            onClick = onOpenSavedComputers,
-        )
-    } else {
-        androidx.compose.material3.Text("Connect to a computer, then open Tools → Computer controls → Performance comparison.")
-    }
     PictureQualitySettingsGroup(
         settings = settings,
         expanded = true,
@@ -113,6 +106,22 @@ internal fun SettingsStreamingPage(
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
     )
+    SettingsSectionHeader(title = "Performance comparison", subtitle = "Try the available encoders on your computer.")
+    if (onOpenSavedComputers != null) {
+        SettingsActionRow(
+            title = "Choose a computer",
+            description = "Connect, then open Tools → Computer controls → Performance comparison. Each mode runs for a few seconds.",
+            onClick = onOpenSavedComputers,
+        )
+    } else {
+        SettingsGroupItem {
+            SettingsRowText(
+                title = "Run it during a session",
+                description = "Connect to a computer, then open Tools → Computer controls → Performance comparison.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
 }
 
 @Composable

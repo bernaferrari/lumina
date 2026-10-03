@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -227,17 +228,41 @@ internal fun SettingsToggle(
     shape: Shape = SettingsShape,
     containerColor: Color? = null,
 ) {
+    LuminaSwitchRow(
+        title = title,
+        description = description,
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.settingsContainer().heightIn(min = 60.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    )
+}
+
+/**
+ * A labelled on/off choice without its own container, for forms and panels. The whole row
+ * toggles; the switch is the same squared [LuminaSwitch] the settings pages use.
+ */
+@Composable
+internal fun LuminaSwitchRow(
+    title: String,
+    description: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(vertical = 6.dp),
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .settingsContainer()
-            .heightIn(min = 60.dp)
+            .heightIn(min = 48.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .semantics(mergeDescendants = true) {
                 contentDescription = title
                 stateDescription = if (checked) "On" else "Off"
             }
-            .then(RowPadding),
+            .padding(contentPadding),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
