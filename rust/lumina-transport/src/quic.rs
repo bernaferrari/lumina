@@ -160,6 +160,7 @@ impl QuicConnection {
     }
 
     pub async fn open_video_stream(&self) -> Result<VideoStream> {
+        self.require_video_available()?;
         let (send, recv) = self
             .connection
             .open_bi()
@@ -169,12 +170,24 @@ impl QuicConnection {
     }
 
     pub async fn accept_video_stream(&self) -> Result<VideoStream> {
+        self.require_video_available()?;
         let (send, recv) = self
             .connection
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         VideoStream::new(send, recv, self, false).await
+    }
+
+    fn require_video_available(&self) -> Result<()> {
+        if self.features.video_datagrams.load(Ordering::Acquire)
+            && self.features.datagram_video_owned.load(Ordering::Acquire)
+        {
+            return Err(LuminaError::Transport(
+                "video datagrams already have an owner; reconnect before replacing media".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
@@ -249,10 +262,21 @@ pub enum VideoEvent {
     Discontinuity,
 }
 
-struct DatagramOwner(Arc<SessionFeatures>);
+// A connection has one datagram video lifetime. Reopening on the same
+// connection would let buffered fragments from the old sequence enter the new
+// reader. Failed initialization releases the reservation; successful ownership
+// stays consumed until a fresh authenticated connection is created.
+struct DatagramOwner {
+    features: Arc<SessionFeatures>,
+    committed: bool,
+}
 impl Drop for DatagramOwner {
     fn drop(&mut self) {
-        self.0.datagram_video_owned.store(false, Ordering::Release);
+        if !self.committed {
+            self.features
+                .datagram_video_owned
+                .store(false, Ordering::Release);
+        }
     }
 }
 
@@ -291,7 +315,10 @@ impl VideoStream {
                     "video datagrams already have an owner".into(),
                 ));
             }
-            let owner = DatagramOwner(connection.features.clone());
+            let mut owner = DatagramOwner {
+                features: connection.features.clone(),
+                committed: false,
+            };
             let delivery = if sender {
                 send.write_all(crate::datagram_video::PREFACE)
                     .await
@@ -315,6 +342,7 @@ impl VideoStream {
                     send,
                 ))
             };
+            owner.committed = true;
             tracing::info!("native video negotiated bounded FEC datagrams");
             VideoMedia::Datagrams {
                 delivery,

@@ -139,6 +139,12 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
             .text,
         "control while media sends"
     );
+    assert!(
+        connection.accept_video_stream().await.is_err(),
+        "a second datagram reader must fail before waiting for another stream"
+    );
+    drop(video);
+    assert!(connection.accept_video_stream().await.is_err(), "replacing media requires a fresh connection so old datagrams cannot enter the new sequence");
     control
         .send_message(&ControlMessage::chat("media authenticated", false))
         .await
