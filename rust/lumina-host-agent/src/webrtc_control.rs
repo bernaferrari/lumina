@@ -100,7 +100,7 @@ pub async fn run_webrtc_control_loop(
                     }
                 };
                 let download_connection = Arc::clone(&connection);
-                if is_lease_mutation(message.kind) {
+                if is_lease_mutation(message.kind) && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned()) {
                     let owns_lease = lease_registry.can_mutate(&session_id, crate::now_millis());
                     if !owns_lease {
                         release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
@@ -174,7 +174,7 @@ async fn handle_message(
                 }
             }
         }
-        MSG_STREAM_CONFIG => {
+        MSG_STREAM_CONFIG if permissions.view => {
             if let Ok(config) = message.parse_stream_config() {
                 stream_config.apply(
                     config.max_width,

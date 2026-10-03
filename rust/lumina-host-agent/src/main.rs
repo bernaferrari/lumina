@@ -1,7 +1,9 @@
 mod audio_capture;
 mod audio_playback;
 mod audit;
+mod capture_fanout;
 mod clipboard_sync;
+mod viewer_video;
 // Keep the platform-independent parser tests available on every host; the
 // Hyprland adapter is intentionally inactive outside Linux.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -30,7 +32,7 @@ mod webrtc_control;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -42,7 +44,7 @@ mod sharing_service;
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_capture::{
-    downscale_for_encode, CameraBackend, CameraConfig, CapturedFrame, DirtyRect, FrameDiffer,
+    downscale_cpu_frame, CameraBackend, CameraConfig, CapturedFrame, DirtyRect, FrameDiffer,
 };
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::file_transfer::set_incoming_directory;
@@ -160,6 +162,7 @@ struct SharingStateInner {
     /// fingerprint. Kept for compatibility with existing consumers.
     base: serde_json::Value,
     video: Mutex<VideoServiceStatus>,
+    parent: Option<SharingState>,
 }
 
 impl SharingState {
@@ -169,6 +172,7 @@ impl SharingState {
                 path,
                 base,
                 video: Mutex::new(VideoServiceStatus::initializing()),
+                parent: None,
             }),
         };
         state.publish();
@@ -181,6 +185,19 @@ impl SharingState {
     /// control-only sessions.
     fn video_offered(&self) -> bool {
         self.inner.video.lock().state != VideoServiceState::Failed
+    }
+
+    /// Encoder failures belong to the viewer. Successful encoded delivery can
+    /// prove host readiness, but cannot override a shared capture failure.
+    fn viewer(&self) -> Self {
+        Self {
+            inner: Arc::new(SharingStateInner {
+                path: None,
+                base: serde_json::json!({}),
+                video: Mutex::new(VideoServiceStatus::initializing()),
+                parent: Some(self.clone()),
+            }),
+        }
     }
 
     /// Current video status snapshot (test- and rule-facing).
@@ -196,6 +213,18 @@ impl SharingState {
 
     /// Update the video status and republish the state file on change.
     fn set_video(&self, next: VideoServiceStatus) {
+        if next.state == VideoServiceState::Ready {
+            if let Some(parent) = &self.inner.parent {
+                // Serialize with capture failure publication. Readiness from
+                // another encoder must never erase that failure.
+                let mut status = parent.inner.video.lock();
+                if status.state != VideoServiceState::Failed && *status != next {
+                    *status = next.clone();
+                    drop(status);
+                    parent.publish();
+                }
+            }
+        }
         {
             let mut video = self.inner.video.lock();
             if *video == next {
@@ -1288,12 +1317,25 @@ async fn main() -> anyhow::Result<()> {
     // control loop relays this to subscribed viewers as the idle-but-healthy
     // production statement (MSG_DESKTOP_IDLE) so their video-health policy
     // can tell "unchanged desktop" apart from "frames stopped". 0 = never.
-    let desktop_idle_signal = Arc::new(AtomicU64::new(0));
     let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
     let (audio_tx, _) = tokio::sync::broadcast::channel::<lumina_encode::EncodedAudioFrame>(64);
+    let capture = Arc::new(capture_fanout::CaptureFanout::default());
+    let preference = match args.encoder.as_str() {
+        "cpu" => EncoderPreference::Cpu,
+        "gpu" => EncoderPreference::Gpu,
+        _ => EncoderPreference::Auto,
+    };
+    let video_factory = Arc::new(viewer_video::ViewerVideoFactory {
+        capture: capture.clone(),
+        display: display_index.clone(),
+        defaults: (args.max_width, args.max_height, args.bitrate_kbps, args.fps),
+        codec: VideoCodec::from(args.codec),
+        speed: args.speed_preset,
+        preference,
+        state: sharing_state.clone(),
+    });
     if args.audio {
-        let _audio_enabled =
-            audio_capture::spawn_audio_capture(audio_tx.clone(), packet_tx.clone());
+        let _audio_enabled = audio_capture::spawn_audio_capture(audio_tx.clone(), capture.demand());
         info!("host audio capture enabled");
     } else {
         info!("host audio capture disabled (pass --audio to enable)");
@@ -1303,76 +1345,70 @@ async fn main() -> anyhow::Result<()> {
     } else {
         info!("VPN tunneling disabled (pass --enable-vpn to allow)");
     }
-    if !args.companion_only {
-        let capture_packet_tx = packet_tx.clone();
-        let capture_stream_config = stream_config.clone();
-        let capture_display = display_index.clone();
-        let capture_idle_signal = desktop_idle_signal.clone();
-        let capture_speed = args.speed_preset;
-        let capture_codec = VideoCodec::from(args.codec);
-        let capture_source = args.source;
-        let capture_cursor_mode = args.cursor_mode;
-        let capture_encoder = match args.encoder.as_str() {
-            "cpu" => EncoderPreference::Cpu,
-            "gpu" => EncoderPreference::Gpu,
-            _ => EncoderPreference::Auto,
-        };
-        let capture_encoder_runtime = Arc::new(encoder_runtime::EncoderRuntime::new(
-            capture_codec,
-            capture_encoder,
+    let _publication_video = if !args.companion_only {
+        let runtime = Arc::new(encoder_runtime::EncoderRuntime::new(
+            video_factory.codec,
+            preference,
         ));
-        encoder_runtime::register(capture_encoder_runtime.clone());
-        let capture_camera_index = args.camera_index;
+        encoder_runtime::register(runtime.clone());
         moq_publish::spawn_if_enabled(
             args.moq_relay.as_deref(),
             &args.cert_out,
             &packet_tx,
             &e2ee_credential,
         );
+        let capture_display = display_index.clone();
+        let capture_source = args.source;
+        let capture_cursor = args.cursor_mode;
+        let camera_index = args.camera_index;
+        let capture_fps = args.fps;
         let capture_state = sharing_state.clone();
-        let supervision_state = sharing_state.clone();
+        let supervision = sharing_state.clone();
         let worker = std::thread::Builder::new()
-            .name("lumina-capture-encode".into())
+            .name("lumina-capture".into())
             .spawn(move || {
-                // Supervise the worker: the encode loop never returns
-                // normally, so a caught panic or a startup error marks
-                // video failed (with its reason) instead of silently
-                // killing the thread. Control-only sessions keep working.
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    run_capture_encode_loop(
+                let signal = capture.clone();
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_shared_capture_loop(
                         capture_display,
-                        capture_stream_config,
-                        capture_packet_tx,
-                        capture_speed,
-                        capture_codec,
+                        capture_fps,
                         capture_source,
-                        capture_camera_index,
-                        capture_cursor_mode,
-                        capture_encoder,
-                        capture_encoder_runtime,
-                        capture_state.clone(),
-                        capture_idle_signal,
+                        camera_index,
+                        capture_cursor,
+                        capture_state,
+                        capture,
                     )
                 }));
                 let status = capture_worker_exit_status(outcome);
-                warn!(
-                    "capture/encode worker stopped: {}",
-                    status.reason.as_deref().unwrap_or("unknown")
+                signal.failed(
+                    status
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "capture stopped".into()),
                 );
-                supervision_state.set_video(status);
+                supervision.set_video(status);
             });
         if let Err(error) = worker {
-            let reason = format!("failed to start capture worker: {error}");
-            warn!("{reason}");
-            sharing_state.set_video(VideoServiceStatus::failed(reason));
+            sharing_state.set_video(VideoServiceStatus::failed(format!(
+                "failed to start capture worker: {error}"
+            )));
         }
-        info!("shared capture encoder started");
+        Some(
+            video_factory
+                .start(
+                    stream_config.clone(),
+                    packet_tx.clone(),
+                    runtime,
+                    sharing_state.viewer(),
+                )
+                .map_err(anyhow::Error::msg)?,
+        )
     } else {
         sharing_state.set_video(VideoServiceStatus::failed(
             "companion-only host: Sunshine owns screen sharing; this agent publishes no video",
         ));
-        info!("companion-only host: Sunshine owns screen sharing; no capture or encoder started");
-    }
+        None
+    };
 
     if let (Some(relay_url), Some(device_id), Some(device_token)) = (
         args.relay.as_ref(),
@@ -1384,9 +1420,8 @@ async fn main() -> anyhow::Result<()> {
             device_id.clone(),
             device_token.clone(),
             e2ee_credential.clone(),
-            packet_tx.clone(),
+            video_factory.clone(),
             audio_tx.clone(),
-            stream_config.clone(),
             display_index.clone(),
             args.max_viewers,
             host_permissions,
@@ -1444,9 +1479,8 @@ async fn main() -> anyhow::Result<()> {
             continue;
         }
         let session_live_trust = live_trust.clone();
-        let packet_tx = packet_tx.clone();
+        let video_factory = video_factory.clone();
         let audio_tx = audio_tx.clone();
-        let desktop_idle_signal = desktop_idle_signal.clone();
         let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
         let allow_power_actions = args.allow_power_actions;
@@ -1461,7 +1495,7 @@ async fn main() -> anyhow::Result<()> {
         // initializing/ready does NOT observe a later Failed transition —
         // its video stream simply stops producing frames while control (and
         // the companion protocol) keep working until the worker recovers
-        // (see the recovery probe in `run_capture_encode_loop`) or the
+        // (see the recovery probe in `run_encode_loop`) or the
         // session ends. Wiring live health into sessions would mean either
         // closing the connection on Failed — which contradicts the
         // control-only-keeps-working failure design — or defining
@@ -1498,11 +1532,10 @@ async fn main() -> anyhow::Result<()> {
             stream_to_client(
                 connection,
                 display_index.clone(),
-                stream_config.clone(),
+                video_factory,
                 session_live_trust.clone(),
                 session_id.clone(),
                 power_action::DisconnectPowerAction::None,
-                packet_tx.clone(),
                 audio_tx.subscribe(),
                 max_session_millis,
                 idle_timeout_millis,
@@ -1512,7 +1545,6 @@ async fn main() -> anyhow::Result<()> {
                 host_permissions,
                 video_available && host_permissions.view,
                 configured_video_codec,
-                desktop_idle_signal,
             )
             .await
         };
@@ -1615,11 +1647,10 @@ async fn run_trust_supervisor<F>(
 async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
-    stream_config: Arc<StreamRuntimeConfig>,
+    video_factory: Arc<viewer_video::ViewerVideoFactory>,
     live_trust: Arc<trust_store::LiveTrustState>,
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
-    packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
     max_session_millis: Option<u64>,
     idle_timeout_millis: Option<u64>,
@@ -1629,14 +1660,12 @@ async fn stream_to_client(
     fallback_permissions: control::HostPermissions,
     video_available: bool,
     configured_video_codec: VideoCodec,
-    desktop_idle_signal: Arc<AtomicU64>,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
     // idle-timeout policy measures real viewer activity, not wall-clock alone.
     let last_input = Arc::new(AtomicU64::new(session_start_millis));
     let control_display = display_index.clone();
-    let control_stream_config = stream_config.clone();
     // The viewer opens control and writes ClientHello first. Only after the
     // authenticated handshake does the host open the video stream it writes.
     let mut control_stream =
@@ -1718,14 +1747,49 @@ async fn stream_to_client(
         connection.clone(),
     );
     let cursor_rx = remote_cursor::receiver();
-    let (video_enabled, cursor_enabled) =
-        lumina_transport::session_intent::server_with_cursor_and_codec(
+    let (video_enabled, cursor_enabled, profile) =
+        lumina_transport::session_intent::server_with_cursor_codec_and_profile(
             &mut control_stream,
             video_available && permissions.view,
             configured_video_codec,
             cursor_rx.is_some(),
+            {
+                let (max_width, max_height, bitrate_kbps, max_fps) = video_factory.defaults;
+                lumina_core::control::StreamConfigPayload {
+                    max_width,
+                    max_height,
+                    bitrate_kbps,
+                    max_fps,
+                    color_space: "SRGB".into(),
+                }
+            },
         )
         .await?;
+    let video = if video_available && permissions.view {
+        Some(
+            video_factory
+                .open(&session_id, profile)
+                .map_err(lumina_core::error::LuminaError::Capture)?,
+        )
+    } else {
+        None
+    };
+    let stream_config = video
+        .as_ref()
+        .map(|video| video.settings.clone())
+        .unwrap_or_else(|| {
+            let (width, height, bitrate, fps) = video_factory.defaults;
+            Arc::new(StreamRuntimeConfig::viewer(width, height, bitrate, fps))
+        });
+    let control_stream_config = stream_config.clone();
+    let packet_tx = video
+        .as_ref()
+        .map(|video| video.packets.clone())
+        .unwrap_or_else(|| tokio::sync::broadcast::channel(8).0);
+    let desktop_idle_signal = video
+        .as_ref()
+        .map(|video| video.idle.clone())
+        .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
     let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);
     let mut packet_rx = video_enabled.then(|| packet_tx.subscribe());
     let mut stream = if video_enabled {
@@ -1966,22 +2030,109 @@ fn open_capture_pipeline(
     }
 }
 
+fn run_shared_capture_loop(
+    display: Arc<AtomicUsize>,
+    fps: u32,
+    source: Source,
+    camera_index: usize,
+    cursor_mode: CursorMode,
+    state: SharingState,
+    fanout: Arc<capture_fanout::CaptureFanout>,
+) -> Result<(), String> {
+    let mut active = display.load(Ordering::SeqCst);
+    let mut pipeline =
+        open_capture_pipeline(active, fps, source, camera_index, cursor_mode, &state);
+    let interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+    let mut next = Instant::now();
+    let mut failures = 0u32;
+    loop {
+        if !fanout.has_viewers() && state.video_offered() {
+            pipeline.pause();
+            fanout.clear();
+            next = Instant::now();
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        let requested = display.load(Ordering::SeqCst);
+        if requested != active {
+            match try_open_capture_pipeline(requested, fps, source, camera_index, cursor_mode) {
+                Ok(replacement) => {
+                    pipeline = replacement;
+                    active = requested;
+                    failures = 0;
+                }
+                Err(error) => {
+                    fanout.failed(error.clone());
+                    state.set_video(VideoServiceStatus::failed(error));
+                    thread::sleep(CAPTURE_RETRY_INTERVAL);
+                    continue;
+                }
+            }
+        }
+        match pipeline.capture_frame() {
+            Ok(frame) => {
+                failures = 0;
+                if !state.video_offered() {
+                    // A fresh native capture restores admission. Readiness
+                    // still waits for successful encoded delivery to a viewer.
+                    state.set_video(VideoServiceStatus::initializing());
+                }
+                if let Some(recovered) = pipeline.active_display_index() {
+                    active = recovered;
+                    display.store(recovered, Ordering::SeqCst);
+                }
+                if source == Source::Screen {
+                    output_mapping::publish_capture_frame(active, frame.width, frame.height);
+                }
+                let timing = pipeline
+                    .last_frame_timing()
+                    .map(|value| (value.source_us, value.queue_us));
+                fanout.publish(frame, Some(active), timing);
+            }
+            Err(error) => {
+                failures = failures.saturating_add(1);
+                fanout.failed(error.to_string());
+                if failures >= CAPTURE_FAILURE_REPORT_AT {
+                    state.set_video(VideoServiceStatus::failed(format!(
+                        "screen frame unavailable (display {active}: {error})"
+                    )));
+                }
+                thread::sleep(CAPTURE_RETRY_INTERVAL);
+                continue;
+            }
+        }
+        next += interval;
+        if next < Instant::now() - interval {
+            next = Instant::now();
+        }
+        thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+}
+
 // Media pipeline wiring is inherently wide; grouped in a struct only when it grows further.
 #[allow(clippy::too_many_arguments)]
-fn run_capture_encode_loop(
+fn run_encode_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     speed_preset: u8,
     video_codec: VideoCodec,
-    source: Source,
-    camera_index: usize,
-    cursor_mode: CursorMode,
     mut encoder_preference: EncoderPreference,
     encoder_runtime: Arc<encoder_runtime::EncoderRuntime>,
     sharing_state: SharingState,
     desktop_idle_signal: Arc<AtomicU64>,
+    shared_capture: Arc<capture_fanout::CaptureFanout>,
+    stop: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    // Control-only connections and an unused publication must not allocate an
+    // encoder or activate capture. A subscription proves demand; Drop cancels
+    // this bounded wait along with the viewer's media lifetime.
+    while packet_tx.receiver_count() == 0 {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut active = ActivePipeline {
@@ -1992,14 +2143,7 @@ fn run_capture_encode_loop(
         fps,
         matrix: color_matrix,
     };
-    let mut capture = open_capture_pipeline(
-        active.display,
-        active.fps,
-        source,
-        camera_index,
-        cursor_mode,
-        &sharing_state,
-    );
+    let mut capture = shared_capture.subscribe();
     let mut encoder = match open_encoder(
         video_codec,
         active.fps,
@@ -2027,7 +2171,7 @@ fn run_capture_encode_loop(
     // failed status left over from the bounded startup retry loop above.
     let mut video_failed = false;
     sharing_state.set_video(VideoServiceStatus::initializing());
-    let mut previous: Option<CapturedFrame> = None;
+    let mut previous: Option<Arc<CapturedFrame>> = None;
     // Encode-attempt bookkeeping: the keyframe baseline, the retry an
     // encode failure owes the viewer, and the consecutive-failure streak
     // reported past ENCODE_FAILURE_REPORT_AT (see EncodeRetryState).
@@ -2044,7 +2188,6 @@ fn run_capture_encode_loop(
     let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
     // Consecutive reopen failures for the currently requested display;
     // reported as a stopped video service past the threshold.
-    let mut open_failures = 0u32;
     // Consecutive capture_frame failures; same reporting threshold.
     let mut frame_failures = 0u32;
     // Pacing timestamps for the bounded reconfiguration and recovery-probe
@@ -2053,7 +2196,7 @@ fn run_capture_encode_loop(
     let mut last_recovery_probe = Instant::now();
     let mut profiled_frames = 0u64;
 
-    loop {
+    while !stop.load(Ordering::Acquire) {
         if packet_tx.receiver_count() == 0 {
             capture.pause();
             // A broadcast channel without viewers is idle, not disconnected.
@@ -2070,30 +2213,19 @@ fn run_capture_encode_loop(
                 let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
                     stream_config.snapshot();
                 let requested_display = display_index.load(Ordering::SeqCst);
-                let probe = try_open_capture_pipeline(
-                    requested_display,
+                let probe = open_encoder(
+                    video_codec,
                     fps,
-                    source,
-                    camera_index,
-                    cursor_mode,
-                )
-                .and_then(|pipeline| {
-                    open_encoder(
-                        video_codec,
-                        fps,
-                        bitrate_kbps,
-                        max_width,
-                        max_height,
-                        color_matrix,
-                        speed_preset,
-                        encoder_preference,
-                    )
-                    .map(|encoder| (pipeline, encoder))
-                    .map_err(|error| error.to_string())
-                });
+                    bitrate_kbps,
+                    max_width,
+                    max_height,
+                    color_matrix,
+                    speed_preset,
+                    encoder_preference,
+                );
                 match probe {
-                    Ok((pipeline, new_encoder)) => {
-                        capture = pipeline;
+                    Ok(new_encoder) => {
+                        capture = shared_capture.subscribe();
                         encoder = new_encoder;
                         active = ActivePipeline {
                             display: requested_display,
@@ -2108,7 +2240,6 @@ fn run_capture_encode_loop(
                         previous = None;
                         differ.reset();
                         retry = EncodeRetryState::fresh_pipeline();
-                        open_failures = 0;
                         frame_failures = 0;
                         video_failed = false;
                         // Not `ready`: with no subscriber nothing has been
@@ -2168,96 +2299,56 @@ fn run_capture_encode_loop(
         if reconfig_retry_due(reconfig_requested, last_reconfig_attempt.elapsed()) {
             last_reconfig_attempt = Instant::now();
             let target_display = requested_display;
-            // Transactional reconfiguration: build BOTH replacements before
-            // committing either. On any failure the previously committed
-            // pipeline, encoder and config survive together — the published
-            // config keeps describing the running encoder — and the pending
-            // request retries on the paced cadence above. (frame_interval
-            // only moves on a successful commit: it must pace the pipeline
-            // that is actually running.)
-            match try_open_capture_pipeline(target_display, fps, source, camera_index, cursor_mode)
-            {
-                Ok(pipeline) => {
-                    match open_encoder(
-                        video_codec,
-                        fps,
-                        bitrate_kbps,
+            // Open the replacement encoder before committing this viewer's
+            // configuration. Shared capture remains open and other viewers
+            // continue. Failed requests retry on the paced cadence.
+            match open_encoder(
+                video_codec,
+                fps,
+                bitrate_kbps,
+                max_width,
+                max_height,
+                color_matrix,
+                speed_preset,
+                encoder_preference,
+            ) {
+                Ok(new_encoder) => {
+                    let requested = ActivePipeline {
+                        display: target_display,
                         max_width,
                         max_height,
-                        color_matrix,
-                        speed_preset,
-                        encoder_preference,
-                    ) {
-                        Ok(new_encoder) => {
-                            let requested = ActivePipeline {
-                                display: target_display,
-                                max_width,
-                                max_height,
-                                bitrate_kbps,
-                                fps,
-                                matrix: color_matrix,
-                            };
-                            active = reconfig_decision(&requested, &active, true);
-                            capture = pipeline;
-                            encoder = new_encoder;
-                            frame_interval =
-                                Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
-                            next_frame = Instant::now();
-                            previous = None;
-                            differ.reset();
-                            retry = EncodeRetryState::fresh_pipeline();
-                            open_failures = 0;
-                            video_failed = false;
-                            // The new pipeline is unproven until it encodes.
-                            sharing_state.set_video(VideoServiceStatus::initializing());
-                            info!(
-                                "stream config updated — display={} {}x{} {}kbps {}fps {:?}",
-                                active.display,
-                                active.max_width,
-                                active.max_height,
-                                active.bitrate_kbps,
-                                active.fps,
-                                active.matrix
-                            );
-                        }
-                        Err(error) => {
-                            // Encoder open failed: keep BOTH the previous
-                            // encoder and the committed config (they still
-                            // describe each other). The freshly opened
-                            // pipeline is dropped — committing it alone
-                            // would leave the loop capturing a display its
-                            // encoder was never reconfigured for. The still-
-                            // pending request retries on the paced cadence.
-                            warn!(
-                                "encoder reopen failed ({error}); keeping previous capture \
-                                 pipeline, encoder and config (display={} {}x{})",
-                                active.display, active.max_width, active.max_height
-                            );
-                        }
-                    }
+                        bitrate_kbps,
+                        fps,
+                        matrix: color_matrix,
+                    };
+                    active = reconfig_decision(&requested, &active, true);
+                    capture = shared_capture.subscribe();
+                    encoder = new_encoder;
+                    frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+                    next_frame = Instant::now();
+                    previous = None;
+                    differ.reset();
+                    retry = EncodeRetryState::fresh_pipeline();
+                    video_failed = false;
+                    // The new pipeline is unproven until it encodes.
+                    sharing_state.set_video(VideoServiceStatus::initializing());
+                    info!(
+                        "stream config updated — display={} {}x{} {}kbps {}fps {:?}",
+                        active.display,
+                        active.max_width,
+                        active.max_height,
+                        active.bitrate_kbps,
+                        active.fps,
+                        active.matrix
+                    );
                 }
                 Err(error) => {
-                    let label = match source {
-                        Source::Screen => "screen",
-                        Source::Camera => "camera",
-                    };
-                    open_failures = open_failures.saturating_add(1);
+                    // Keep the working encoder and its committed settings.
                     warn!(
-                        "{label} capture reopen failed on display {target_display} ({error}); attempt {open_failures}"
+                        "encoder reopen failed ({error}); keeping previous capture \
+                                 pipeline, encoder and config (display={} {}x{})",
+                        active.display, active.max_width, active.max_height
                     );
-                    if let Some(status) =
-                        capture_open_failure_status(open_failures, target_display, &error)
-                    {
-                        // Never silently substitute another display: keep
-                        // retrying the requested output identity and report
-                        // the stopped state with its reason. Re-targeting
-                        // happens only through an explicit viewer selection.
-                        video_failed = true;
-                        sharing_state.set_video(status);
-                    }
-                    // Keep serving the previous pipeline until a reopen succeeds.
-                    thread::sleep(CAPTURE_RETRY_INTERVAL);
-                    continue;
                 }
             }
         }
@@ -2293,7 +2384,7 @@ fn run_capture_encode_loop(
         let capture_wait_us = capture_started.elapsed().as_micros() as u64;
         let capture_us = capture
             .last_frame_timing()
-            .map(|timing| timing.source_us.saturating_add(timing.queue_us))
+            .map(|timing| timing.0.saturating_add(timing.1))
             .unwrap_or(capture_wait_us);
         let preparation_started = Instant::now();
         if let Some(recovered_display) = capture.active_display_index() {
@@ -2311,18 +2402,30 @@ fn run_capture_encode_loop(
         }
         let zero_copy = raw_frame.prefers_zero_copy_encode(active.max_width, active.max_height);
         if !zero_copy {
-            raw_frame.ensure_cpu_pixels();
+            if raw_frame.data.is_empty() {
+                Arc::make_mut(&mut raw_frame).ensure_cpu_pixels();
+            }
             if let Some(prev) = &mut previous {
-                prev.ensure_cpu_pixels();
+                if prev.data.is_empty() {
+                    Arc::make_mut(prev).ensure_cpu_pixels();
+                }
             }
         }
-        encoder_runtime.paint_activity(&mut raw_frame);
-        let Ok(frame) = downscale_for_encode(raw_frame, active.max_width, active.max_height) else {
-            continue;
-        };
-        if source == Source::Screen {
-            output_mapping::publish_capture_frame(active.display, frame.width, frame.height);
+        if encoder_runtime.activity_active() {
+            encoder_runtime.paint_activity(Arc::make_mut(&mut raw_frame));
         }
+        let frame = if raw_frame.width <= active.max_width && raw_frame.height <= active.max_height
+        {
+            raw_frame
+        } else {
+            match downscale_cpu_frame(&raw_frame, active.max_width, active.max_height) {
+                Ok(frame) => Arc::new(frame),
+                Err(error) => {
+                    warn!("frame resize failed: {error}");
+                    continue;
+                }
+            }
+        };
 
         let scale_us = preparation_started.elapsed().as_micros() as u64;
         let analysis_started = Instant::now();
@@ -2518,6 +2621,7 @@ fn run_capture_encode_loop(
         next_frame += frame_interval;
         thread::sleep(next_frame.saturating_duration_since(Instant::now()));
     }
+    Ok(())
 }
 
 fn even_dimension(value: u32) -> u32 {
@@ -2569,6 +2673,26 @@ fn sample_permissions() -> control::HostPermissions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn viewer_failure_is_scoped_and_capture_recovery_requires_encoded_delivery() {
+        let host = SharingState::new(None, serde_json::json!({}));
+        let first = host.viewer();
+        let second = host.viewer();
+        first.set_video(VideoServiceStatus::ready());
+        assert!(host.video_ready());
+        second.set_video(VideoServiceStatus::failed("encoder unavailable"));
+        assert!(host.video_ready());
+        host.set_video(VideoServiceStatus::failed("capture unavailable"));
+        first.set_video(VideoServiceStatus::ready());
+        assert!(!host.video_offered());
+        host.set_video(VideoServiceStatus::initializing());
+        assert!(host.video_offered());
+        assert!(!host.video_ready());
+        first.set_video(VideoServiceStatus::ready());
+        assert!(host.video_ready());
+        assert!(!second.video_ready());
+    }
+
     use super::*;
 
     #[test]

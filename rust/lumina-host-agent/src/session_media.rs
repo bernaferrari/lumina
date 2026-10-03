@@ -234,6 +234,7 @@ async fn dispatch_companion(
             host_policy.admin,
         ),
         std::mem::replace(input, InputInjector::new()),
+        crate::encoder_runtime::for_session(session_id),
     )
     .await;
     *input = restored_input;

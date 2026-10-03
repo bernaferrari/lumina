@@ -379,7 +379,7 @@ pub async fn run_control_loop(
                     if message.kind == MSG_INPUT && permissions.input {
                         last_input.store(now_millis(), Ordering::Relaxed);
                     }
-                    if control_message_requires_lease(message.kind) {
+                    if control_message_requires_lease(message.kind) && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned()) {
                         let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
                         if !owns_lease {
                             release_input_if_control_lease_lost(
@@ -657,7 +657,7 @@ async fn handle_control_message(
         MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
             stream_config.request_keyframe();
         }
-        MSG_STREAM_CONFIG => match message.parse_stream_config() {
+        MSG_STREAM_CONFIG if permissions.view => match message.parse_stream_config() {
             Ok(config) => {
                 stream_config.apply(
                     config.max_width,

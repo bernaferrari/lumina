@@ -922,11 +922,26 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         ))?;
         (None, false)
     } else {
-        let (codec, cursor_negotiated) = runtime.block_on(connection_step(
+        let (codec, cursor_negotiated, profile) = runtime.block_on(connection_step(
             deadline,
             &mut cancelled,
-            lumina_transport::session_intent::client_with_cursor_and_codec(&mut control_stream),
+            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+                &mut control_stream,
+                lumina_core::control::StreamConfigPayload {
+                    max_width: negotiated_caps.max_width,
+                    max_height: negotiated_caps.max_height,
+                    bitrate_kbps: negotiated_caps.bitrate_kbps,
+                    max_fps: negotiated_caps.max_fps,
+                    color_space: "SRGB".into(),
+                },
+            ),
         ))?;
+        ENGINE.lock().with_session_mut(&session, |session| {
+            session.negotiated_caps.max_width = profile.max_width;
+            session.negotiated_caps.max_height = profile.max_height;
+            session.negotiated_caps.max_fps = profile.max_fps;
+            session.negotiated_caps.bitrate_kbps = profile.bitrate_kbps;
+        });
         #[cfg(feature = "software-decode")]
         lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
             LuminaFfiError::NegotiationFailed(format!(

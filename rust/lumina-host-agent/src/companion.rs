@@ -317,11 +317,18 @@ pub(crate) async fn handle(
     permissions: CompanionPermissions,
     host_policy: CompanionPermissions,
     input: InputInjector,
+    runtime: Option<std::sync::Arc<crate::encoder_runtime::EncoderRuntime>>,
 ) -> (CompanionResponse, InputInjector) {
     let request_id = request.request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let mut input = input;
-        let response = handle_sync(&request, permissions, host_policy, &mut input);
+        let response = handle_sync_with_runtime(
+            &request,
+            permissions,
+            host_policy,
+            &mut input,
+            runtime.as_deref(),
+        );
         (response, input)
     })
     .await
@@ -356,13 +363,24 @@ pub(crate) fn strip_notification_content(snapshot: &mut DesktopCompanionSnapshot
     }
 }
 
+#[cfg(test)]
 fn handle_sync(
     request: &CompanionRequest,
     permissions: CompanionPermissions,
     host_policy: CompanionPermissions,
     input: &mut InputInjector,
 ) -> CompanionResponse {
-    let kind = match authorize(request, permissions, host_policy) {
+    handle_sync_with_runtime(request, permissions, host_policy, input, None)
+}
+
+fn handle_sync_with_runtime(
+    request: &CompanionRequest,
+    permissions: CompanionPermissions,
+    host_policy: CompanionPermissions,
+    input: &mut InputInjector,
+    runtime: Option<&crate::encoder_runtime::EncoderRuntime>,
+) -> CompanionResponse {
+    let kind = match authorize_with_runtime(request, permissions, host_policy, runtime.is_some()) {
         Ok(kind) => kind,
         Err(error) => return CompanionResponse::rejected(&request.request_id, error),
     };
@@ -386,17 +404,21 @@ fn handle_sync(
         CompanionActionKind::Snapshot
             if request.action.target.as_deref() == Some("stream_performance") =>
         {
-            performance_snapshot()
+            performance_snapshot(runtime)
         }
         CompanionActionKind::Snapshot => snapshot(),
-        CompanionActionKind::PerformanceActivity => {
-            crate::encoder_runtime::activity(request.action.target.as_deref().unwrap_or(""))
-                .and_then(|()| performance_snapshot())
-        }
-        CompanionActionKind::EncoderMode => {
-            crate::encoder_runtime::request(request.action.target.as_deref().unwrap_or(""))
-                .and_then(|()| performance_snapshot())
-        }
+        CompanionActionKind::PerformanceActivity => runtime
+            .map_or_else(
+                || crate::encoder_runtime::activity(request.action.target.as_deref().unwrap_or("")),
+                |runtime| runtime.activity(request.action.target.as_deref().unwrap_or("")),
+            )
+            .and_then(|()| performance_snapshot(runtime)),
+        CompanionActionKind::EncoderMode => runtime
+            .map_or_else(
+                || crate::encoder_runtime::request(request.action.target.as_deref().unwrap_or("")),
+                |runtime| runtime.request(request.action.target.as_deref().unwrap_or("")),
+            )
+            .and_then(|()| performance_snapshot(runtime)),
         // The current capture pipeline is intentionally isolated from the
         // companion worker. Keep the request explicit and truthful until a
         // bounded visible-region capture seam is available.
@@ -445,6 +467,12 @@ fn handle_sync(
         CompanionActionKind::AppMode => dispatch_app_mode(request.action.target.as_deref()),
         CompanionActionKind::Unknown => Err("unsupported companion action".to_owned()),
     };
+    let result = result.map(|mut snapshot| {
+        if let Some(runtime) = runtime {
+            snapshot.stream_performance = Some(runtime.snapshot());
+        }
+        snapshot
+    });
     match result {
         Ok(snapshot) => {
             let outcome = semantic_action_outcome(kind, &snapshot);
@@ -473,10 +501,20 @@ fn semantic_action_outcome(
     }
 }
 
+#[cfg(test)]
 fn authorize(
     request: &CompanionRequest,
     permissions: CompanionPermissions,
     host_policy: CompanionPermissions,
+) -> Result<CompanionActionKind, String> {
+    authorize_with_runtime(request, permissions, host_policy, false)
+}
+
+fn authorize_with_runtime(
+    request: &CompanionRequest,
+    permissions: CompanionPermissions,
+    host_policy: CompanionPermissions,
+    viewer_runtime: bool,
 ) -> Result<CompanionActionKind, String> {
     request.correlation_id()?;
     let kind = request.action.kind();
@@ -550,7 +588,10 @@ fn authorize(
     }
 
     validate_snapshot_token(&request.action)?;
-    check_live_capability(kind, request.action.policy().capability)?;
+    let capability = request.action.policy().capability;
+    if capability != CompanionCapability::StreamPerformance || !viewer_runtime {
+        check_live_capability(kind, capability)?;
+    }
     Ok(kind)
 }
 
@@ -743,8 +784,12 @@ fn next_desktop_revision() -> u64 {
 
 /// Runtime counters must not wait for compositor IPC, menus or icon loading.
 /// This partial response is never a replacement for the client's desktop cache.
-fn performance_snapshot() -> Result<DesktopCompanionSnapshot, String> {
-    let report = crate::encoder_runtime::snapshot()
+fn performance_snapshot(
+    runtime: Option<&crate::encoder_runtime::EncoderRuntime>,
+) -> Result<DesktopCompanionSnapshot, String> {
+    let report = runtime
+        .map(crate::encoder_runtime::EncoderRuntime::snapshot)
+        .or_else(crate::encoder_runtime::snapshot)
         .ok_or("encoder comparison is unavailable on this host")?;
     Ok(performance_response(report))
 }

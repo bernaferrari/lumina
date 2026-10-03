@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_payload, Encryptor};
-use lumina_encode::video::EncodedVideoFrame;
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection, MAX_SCTP_MESSAGE_SIZE};
@@ -16,7 +15,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::control::HostPermissions;
-use crate::stream_runtime::StreamRuntimeConfig;
+use crate::viewer_video::ViewerVideoFactory;
 use crate::webrtc_control;
 
 #[derive(Debug, Deserialize)]
@@ -149,12 +148,8 @@ fn handle_pending_session(
     SessionDecision::Spawn { credential }
 }
 
-/// Spawn the relay poll loop that fans one shared encoder out to many viewers.
-///
-/// Each pending session becomes its own tokio task with an independent WebRTC
-/// connection subscribed to the shared `broadcast::Sender<EncodedVideoFrame>`.
-/// There is **no per-viewer re-encoding**: every viewer receives the same
-/// encoded stream, each re-encrypted under its own nonce counter.
+/// Spawn the relay poll loop. Each authenticated viewer owns its encoder,
+/// quality settings and encryption counter; native capture is shared.
 ///
 /// `max_viewers` caps concurrent *handshaked* viewers (`0` disables fan-out
 /// entirely); sessions still connecting do not starve later pending entries.
@@ -164,9 +159,8 @@ pub fn spawn_relay_poll(
     device_id: String,
     device_token: String,
     e2ee_credential: Vec<u8>,
-    packet_tx: broadcast::Sender<EncodedVideoFrame>,
+    video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
-    stream_config: Arc<StreamRuntimeConfig>,
     display_index: Arc<AtomicUsize>,
     max_viewers: usize,
     permissions: HostPermissions,
@@ -283,9 +277,8 @@ pub fn spawn_relay_poll(
                                     info!("relay spawning viewer session {sid}");
                                     let handle = tokio::spawn(run_viewer_session(
                                         session,
-                                        packet_tx.clone(),
+                                        video_factory.clone(),
                                         audio_tx.clone(),
-                                        stream_config.clone(),
                                         display_index.clone(),
                                         credential,
                                         permissions,
@@ -306,15 +299,12 @@ pub fn spawn_relay_poll(
     });
 }
 
-/// One viewer: a single WebRTC connection subscribed to the shared broadcast
-/// encoder. Each viewer gets its own [`Encryptor`] (independent nonce counter)
-/// and its own control/data-channel loop, so fan-out adds no re-encoding cost.
+/// One viewer: an isolated encoder, encryption counter and control loop.
 #[allow(clippy::too_many_arguments)]
 async fn run_viewer_session(
     pending: PendingSession,
-    packet_tx: broadcast::Sender<EncodedVideoFrame>,
+    video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
-    stream_config: Arc<StreamRuntimeConfig>,
     display_index: Arc<AtomicUsize>,
     // Per-session E2EE credential, resolved by the poll loop's admission
     // decision: the relay-minted wormhole secret when present and non-empty,
@@ -364,6 +354,15 @@ async fn run_viewer_session(
             }
         };
 
+    let video = match video_factory.open(&session_id, None) {
+        Ok(video) => video,
+        Err(error) => {
+            warn!("relay viewer encoder unavailable: {error}");
+            return ViewerOutcome::ConnectFailed;
+        }
+    };
+    let stream_config = video.settings.clone();
+    let packet_tx = video.packets.clone();
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
     // are not consumed by the input/display handler.
     let control_session_id = session_id.clone();
@@ -385,7 +384,7 @@ async fn run_viewer_session(
         }
     });
 
-    // Video forwarding: subscribe independently to the shared broadcast encoder.
+    // Subscribe to this viewer's encoded stream.
     if !permissions.view {
         // Keep the authenticated control channel alive for an explicitly
         // non-viewing device, but never publish media to it.
@@ -811,16 +810,22 @@ mod tests {
         );
         let (relay_url, log) = spawn_fake_relay(listener, envelope);
 
-        let (packet_tx, _packet_rx) = broadcast::channel::<EncodedVideoFrame>(16);
         let (audio_tx, _audio_rx) = broadcast::channel::<EncodedAudioFrame>(16);
         spawn_relay_poll(
             relay_url,
             "test-device".to_owned(),
             "test-token".to_owned(),
             DEVICE_CREDENTIAL.to_vec(),
-            packet_tx,
+            Arc::new(ViewerVideoFactory {
+                capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
+                display: Arc::new(AtomicUsize::new(0)),
+                defaults: (640, 360, 1000, 30),
+                codec: lumina_core::capabilities::VideoCodec::H264,
+                speed: 10,
+                preference: lumina_encode::video::EncoderPreference::Cpu,
+                state: crate::SharingState::new(None, serde_json::json!({})),
+            }),
             audio_tx,
-            Arc::new(StreamRuntimeConfig::new(640, 360, 1000, 30, "bt709")),
             Arc::new(AtomicUsize::new(0)),
             DEFAULT_MAX_VIEWERS,
             HostPermissions {

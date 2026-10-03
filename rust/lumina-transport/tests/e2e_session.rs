@@ -708,3 +708,67 @@ async fn cursor_channel_is_opt_in_and_authenticated_independently_of_video() {
         host.await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_viewer_profile_is_bounded_before_media_starts() {
+    use lumina_core::control::StreamConfigPayload;
+    install_ring_provider();
+    let limit = StreamConfigPayload {
+        max_width: 1920,
+        max_height: 1080,
+        max_fps: 60,
+        bitrate_kbps: 12000,
+        color_space: "SRGB".into(),
+    };
+    for (width, height, fps, bitrate) in [(1280, 720, 30, 2000), (3840, 2160, 144, 40000)] {
+        let request = StreamConfigPayload {
+            max_width: width,
+            max_height: height,
+            max_fps: fps,
+            bitrate_kbps: bitrate,
+            color_space: "srgb".into(),
+        };
+        let expected = StreamConfigPayload {
+            max_width: width.min(limit.max_width),
+            max_height: height.min(limit.max_height),
+            max_fps: fps.min(limit.max_fps),
+            bitrate_kbps: bitrate.min(limit.bitrate_kbps),
+            color_space: "SRGB".into(),
+        };
+        let server = QuicServer::new(loopback_config()).unwrap();
+        let address = server.local_addr().unwrap();
+        let certificate = server.identity().cert();
+        let host_limit = limit.clone();
+        let host_expected = expected.clone();
+        let host = tokio::spawn(async move {
+            let connection = server.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            server_handshake(&mut control, CREDENTIAL).await.unwrap();
+            let (video, cursor, profile) = session_intent::server_with_cursor_codec_and_profile(
+                &mut control,
+                true,
+                VideoCodec::H264,
+                false,
+                host_limit,
+            )
+            .await
+            .unwrap();
+            assert!(video);
+            assert!(!cursor);
+            assert_eq!(profile, Some(host_expected));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+        let client = QuicClient::with_trusted_cert(loopback_config(), &certificate).unwrap();
+        let connection = client.connect(address).await.unwrap();
+        let mut control = connection.open_control_stream().await.unwrap();
+        client_handshake(&mut control, CREDENTIAL).await.unwrap();
+        let (codec, cursor, profile) =
+            session_intent::client_with_cursor_codec_and_profile(&mut control, request)
+                .await
+                .unwrap();
+        assert_eq!(codec, VideoCodec::H264);
+        assert!(!cursor);
+        assert_eq!(profile, expected);
+        host.await.unwrap();
+    }
+}

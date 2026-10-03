@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -25,7 +25,7 @@ mod linux_monitor;
 
 pub fn spawn_audio_capture(
     sender: broadcast::Sender<EncodedAudioFrame>,
-    _video: broadcast::Sender<lumina_encode::EncodedVideoFrame>,
+    _video: Arc<AtomicUsize>,
 ) -> Arc<AtomicBool> {
     let enabled = Arc::new(AtomicBool::new(true));
 
@@ -35,7 +35,7 @@ pub fn spawn_audio_capture(
         thread::spawn(move || {
             let mut last_error = None;
             while enabled_flag.load(Ordering::Acquire) {
-                if sender.receiver_count() == 0 || _video.receiver_count() == 0 {
+                if sender.receiver_count() == 0 || _video.load(Ordering::Acquire) == 0 {
                     thread::sleep(Duration::from_millis(100));
                     continue;
                 }

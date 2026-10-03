@@ -106,7 +106,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 response.requireAppliedSessionChange("control request")
             },
             onFirstControl = {
-                if (!companionMode) {
+                if (!companionMode && transport != TransportType.QUIC) {
                     val caps = session.agreed
                     bridge.sendStreamConfig(
                         caps.maxResolution.width,
@@ -422,8 +422,14 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        controlOperation("Stream configuration") {
-            bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        runCatching {
+            requireConnected("Stream configuration")
+            // Native QUIC quality belongs to this viewer. Shared MoQ publication
+            // changes still require the mouse and keyboard owner's lease.
+            if (transport != TransportType.QUIC) requireControl()
+            withContext(Dispatchers.IO) {
+                bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+            }
         }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {

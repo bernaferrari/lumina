@@ -2,12 +2,13 @@
 use crate::quic::ControlStream;
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
-    ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
-    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_COMPANION_DEFLATE,
-    SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
-    SESSION_FEATURE_VIDEO_RECEIPTS, SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES,
-    SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
-    SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    ControlMessage, SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload,
+    MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT,
+    SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_REMOTE_CURSOR,
+    SESSION_FEATURE_VIDEO, SESSION_FEATURE_VIDEO_PROFILE, SESSION_FEATURE_VIDEO_RECEIPTS,
+    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
+    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
+    SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -21,11 +22,13 @@ enum IntentError {
     InvalidFeature,
     InvalidMode,
     ConflictingMode,
+    InvalidProfile,
 }
 
 impl IntentError {
     fn message(self) -> &'static str {
         match self {
+            Self::InvalidProfile => "video profile is outside the supported bounds",
             Self::WrongMessage => "session intent message kind is invalid",
             Self::PayloadTooLarge => "session intent payload exceeds the protocol size limit",
             Self::Malformed => "session intent is not a valid supported payload",
@@ -87,6 +90,17 @@ fn validate_payload(payload: SessionOpenPayload) -> std::result::Result<ParsedIn
         None => return Err(IntentError::InvalidMode),
     };
 
+    if let Some(profile) = &payload.video_profile {
+        if !video
+            || !payload
+                .features
+                .iter()
+                .any(|feature| feature == SESSION_FEATURE_VIDEO_PROFILE)
+            || !valid_profile(profile)
+        {
+            return Err(IntentError::InvalidProfile);
+        }
+    }
     Ok(ParsedIntent {
         legacy: payload.protocol_version.is_none()
             && payload.features.is_empty()
@@ -94,6 +108,27 @@ fn validate_payload(payload: SessionOpenPayload) -> std::result::Result<ParsedIn
         payload,
         video,
     })
+}
+
+fn valid_profile(profile: &StreamConfigPayload) -> bool {
+    (320..=16_384).contains(&profile.max_width)
+        && (240..=16_384).contains(&profile.max_height)
+        && (1..=240).contains(&profile.max_fps)
+        && (1_000..=200_000).contains(&profile.bitrate_kbps)
+        && profile.color_space.eq_ignore_ascii_case("SRGB")
+}
+
+fn bounded_profile(
+    request: &StreamConfigPayload,
+    limit: &StreamConfigPayload,
+) -> StreamConfigPayload {
+    StreamConfigPayload {
+        max_width: request.max_width.min(limit.max_width),
+        max_height: request.max_height.min(limit.max_height),
+        max_fps: request.max_fps.min(limit.max_fps),
+        bitrate_kbps: request.bitrate_kbps.min(limit.bitrate_kbps),
+        color_space: "SRGB".into(),
+    }
 }
 
 fn intent(
@@ -140,21 +175,37 @@ pub async fn client_with_payload(
 /// A host that cannot report this must be updated before a native video session
 /// can safely select a decoder.
 pub async fn client_with_host_codec(stream: &mut ControlStream) -> Result<VideoCodec> {
-    client_with_codec_features(stream, false)
+    client_with_codec_features(stream, false, None)
         .await
-        .map(|(codec, _)| codec)
+        .map(|(codec, _, _)| codec)
 }
 
 pub async fn client_with_cursor_and_codec(
     stream: &mut ControlStream,
 ) -> Result<(VideoCodec, bool)> {
-    client_with_codec_features(stream, true).await
+    client_with_codec_features(stream, true, None)
+        .await
+        .map(|(codec, cursor, _)| (codec, cursor))
+}
+
+pub async fn client_with_cursor_codec_and_profile(
+    stream: &mut ControlStream,
+    profile: StreamConfigPayload,
+) -> Result<(VideoCodec, bool, StreamConfigPayload)> {
+    let (codec, cursor, accepted) = client_with_codec_features(stream, true, Some(profile)).await?;
+    let profile = accepted.ok_or_else(|| {
+        LuminaError::NegotiationFailed(
+            "Update Lumina on the other computer to use these video settings.".into(),
+        )
+    })?;
+    Ok((codec, cursor, profile))
 }
 
 async fn client_with_codec_features(
     stream: &mut ControlStream,
     cursor: bool,
-) -> Result<(VideoCodec, bool)> {
+    profile: Option<StreamConfigPayload>,
+) -> Result<(VideoCodec, bool, Option<StreamConfigPayload>)> {
     let mut payload = SessionOpenPayload::versioned(true);
     payload
         .features
@@ -170,6 +221,12 @@ async fn client_with_codec_features(
     payload
         .features
         .push(SESSION_FEATURE_CODEC_REPORT.to_owned());
+    if profile.is_some() {
+        payload
+            .features
+            .push(SESSION_FEATURE_VIDEO_PROFILE.to_owned());
+        payload.video_profile = profile.clone();
+    }
     let ack = client_with_payload_ack(stream, payload).await?;
     if !ack
         .features
@@ -184,9 +241,32 @@ async fn client_with_codec_features(
         .features
         .iter()
         .any(|f| f == SESSION_FEATURE_REMOTE_CURSOR);
-    ack.video_codec.map(|codec| (codec, cursor)).ok_or_else(|| {
-        LuminaError::NegotiationFailed("host omitted its selected video codec".into())
-    })
+    if let Some(requested) = &profile {
+        let accepted = ack.video_profile.as_ref().ok_or_else(|| {
+            LuminaError::NegotiationFailed(
+                "Update Lumina on the other computer to use these video settings.".into(),
+            )
+        })?;
+        if !ack
+            .features
+            .iter()
+            .any(|feature| feature == SESSION_FEATURE_VIDEO_PROFILE)
+            || !valid_profile(accepted)
+            || accepted.max_width > requested.max_width
+            || accepted.max_height > requested.max_height
+            || accepted.max_fps > requested.max_fps
+            || accepted.bitrate_kbps > requested.bitrate_kbps
+        {
+            return Err(LuminaError::NegotiationFailed(
+                "The computer returned unsupported video settings.".into(),
+            ));
+        }
+    }
+    ack.video_codec
+        .map(|codec| (codec, cursor, ack.video_profile))
+        .ok_or_else(|| {
+            LuminaError::NegotiationFailed("host omitted its selected video codec".into())
+        })
 }
 
 async fn client_with_payload_ack(
@@ -266,9 +346,9 @@ pub async fn server_with_media_policy(
     stream: &mut ControlStream,
     video_available: bool,
 ) -> Result<bool> {
-    server_with_codec_policy(stream, video_available, None, false)
+    server_with_codec_policy(stream, video_available, None, false, None)
         .await
-        .map(|(video, _)| video)
+        .map(|(video, _, _)| video)
 }
 
 /// Report the encoder selected by the host, but only to viewers that opt into
@@ -278,9 +358,9 @@ pub async fn server_with_media_codec(
     video_available: bool,
     codec: VideoCodec,
 ) -> Result<bool> {
-    server_with_codec_policy(stream, video_available, Some(codec), false)
+    server_with_codec_policy(stream, video_available, Some(codec), false, None)
         .await
-        .map(|(video, _)| video)
+        .map(|(video, _, _)| video)
 }
 
 pub async fn server_with_cursor_and_codec(
@@ -289,7 +369,31 @@ pub async fn server_with_cursor_and_codec(
     codec: VideoCodec,
     cursor_available: bool,
 ) -> Result<(bool, bool)> {
-    server_with_codec_policy(stream, video_available, Some(codec), cursor_available).await
+    server_with_codec_policy(stream, video_available, Some(codec), cursor_available, None)
+        .await
+        .map(|(video, cursor, _)| (video, cursor))
+}
+
+pub async fn server_with_cursor_codec_and_profile(
+    stream: &mut ControlStream,
+    video_available: bool,
+    codec: VideoCodec,
+    cursor_available: bool,
+    limit: StreamConfigPayload,
+) -> Result<(bool, bool, Option<StreamConfigPayload>)> {
+    if !valid_profile(&limit) {
+        return Err(LuminaError::NegotiationFailed(
+            "The computer's video settings are invalid.".into(),
+        ));
+    }
+    server_with_codec_policy(
+        stream,
+        video_available,
+        Some(codec),
+        cursor_available,
+        Some(limit),
+    )
+    .await
 }
 
 async fn server_with_codec_policy(
@@ -297,7 +401,8 @@ async fn server_with_codec_policy(
     video_available: bool,
     codec: Option<VideoCodec>,
     cursor_available: bool,
-) -> Result<(bool, bool)> {
+    limit: Option<StreamConfigPayload>,
+) -> Result<(bool, bool, Option<StreamConfigPayload>)> {
     if !stream.crypto_enabled() {
         return Err(LuminaError::Auth(
             "session intent requires authentication".into(),
@@ -330,7 +435,26 @@ async fn server_with_codec_policy(
             "this companion host delegates screen sharing to Sunshine".into(),
         ));
     }
+    let accepted_profile = if requested.video {
+        if let Some(limit) = &limit {
+            let profile = requested.payload.video_profile.as_ref().ok_or_else(|| {
+                LuminaError::NegotiationFailed(
+                    "Update Lumina on the viewing device to select independent video settings."
+                        .into(),
+                )
+            })?;
+            Some(bounded_profile(profile, limit))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut ack = SessionOpenAckPayload::accepted_for(&requested.payload, requested.video);
+    if let Some(profile) = &accepted_profile {
+        ack.features.push(SESSION_FEATURE_VIDEO_PROFILE.to_owned());
+        ack.video_profile = Some(profile.clone());
+    }
     if requested.video
         && requested
             .payload
@@ -384,7 +508,7 @@ async fn server_with_codec_policy(
     if video_receipts {
         stream.enable_video_receipts()?;
     }
-    Ok((requested.video, cursor_enabled))
+    Ok((requested.video, cursor_enabled, accepted_profile))
 }
 
 fn encode_payload(payload: &SessionOpenPayload) -> Result<Vec<u8>> {
@@ -428,6 +552,57 @@ fn parse_ack(message: &ControlMessage) -> Result<SessionOpenAckPayload> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_intent_requires_video_opt_in_and_bounded_values() {
+        let mut request = SessionOpenPayload::versioned(true);
+        request.features.push(SESSION_FEATURE_VIDEO_PROFILE.into());
+        request.video_profile = Some(StreamConfigPayload {
+            max_width: 1280,
+            max_height: 720,
+            max_fps: 30,
+            bitrate_kbps: 2000,
+            color_space: "SRGB".into(),
+        });
+        assert!(validate_payload(request.clone()).is_ok());
+        let mut missing_feature = request.clone();
+        missing_feature
+            .features
+            .retain(|value| value != SESSION_FEATURE_VIDEO_PROFILE);
+        assert_eq!(
+            validate_payload(missing_feature),
+            Err(IntentError::InvalidProfile)
+        );
+        let mut control = SessionOpenPayload::versioned(false);
+        control.features.push(SESSION_FEATURE_VIDEO_PROFILE.into());
+        control.video_profile = request.video_profile.clone();
+        assert_eq!(validate_payload(control), Err(IntentError::InvalidProfile));
+        for invalid in [
+            StreamConfigPayload {
+                max_width: 319,
+                ..request.video_profile.clone().unwrap()
+            },
+            StreamConfigPayload {
+                max_fps: 0,
+                ..request.video_profile.clone().unwrap()
+            },
+            StreamConfigPayload {
+                bitrate_kbps: 200001,
+                ..request.video_profile.clone().unwrap()
+            },
+            StreamConfigPayload {
+                color_space: "HDR".into(),
+                ..request.video_profile.clone().unwrap()
+            },
+        ] {
+            let mut invalid_request = request.clone();
+            invalid_request.video_profile = Some(invalid);
+            assert_eq!(
+                validate_payload(invalid_request),
+                Err(IntentError::InvalidProfile)
+            );
+        }
+    }
 
     #[test]
     fn explicit_media_intent_rejects_ambiguous_or_other_messages() {

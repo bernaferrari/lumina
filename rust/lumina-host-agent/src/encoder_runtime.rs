@@ -4,8 +4,9 @@ use lumina_core::encoder_state::{EncoderConfig, EncoderMode, EncoderState};
 use lumina_core::{capabilities::VideoCodec, companion::StreamPerformanceSnapshot};
 use lumina_encode::video::{EncoderPreference, VideoEncoderBackend};
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
@@ -28,6 +29,29 @@ pub fn activity(action: &str) -> Result<(), String> {
         .get()
         .ok_or("encoder comparison is unavailable on this host")?
         .activity(action)
+}
+
+static SESSIONS: OnceLock<Mutex<HashMap<String, Weak<EncoderRuntime>>>> = OnceLock::new();
+pub(crate) struct SessionEncoderRegistration(String);
+pub(crate) fn register_session(
+    session: &str,
+    runtime: Arc<EncoderRuntime>,
+) -> SessionEncoderRegistration {
+    SESSIONS
+        .get_or_init(Mutex::default)
+        .lock()
+        .insert(session.to_owned(), Arc::downgrade(&runtime));
+    SessionEncoderRegistration(session.to_owned())
+}
+pub(crate) fn for_session(session: &str) -> Option<Arc<EncoderRuntime>> {
+    SESSIONS.get()?.lock().get(session)?.upgrade()
+}
+impl Drop for SessionEncoderRegistration {
+    fn drop(&mut self) {
+        if let Some(sessions) = SESSIONS.get() {
+            sessions.lock().remove(&self.0);
+        }
+    }
 }
 
 struct Activity {
@@ -81,6 +105,12 @@ impl EncoderRuntime {
             _ => return Err("invalid performance activity".into()),
         }
         Ok(())
+    }
+    pub fn activity_active(&self) -> bool {
+        self.activity
+            .lock()
+            .until
+            .is_some_and(|until| Instant::now() < until)
     }
     /// Owned, temporary stream pixels, never compositor input or host pixels.
     /// The bounded moving strip gives both encoders the same workload on an
@@ -212,6 +242,25 @@ mod tests {
             format,
         )
     }
+    #[test]
+    fn viewer_performance_counters_and_requests_have_owned_lifetimes() {
+        let first = Arc::new(EncoderRuntime::with_modes(vec![EncoderMode::Cpu]));
+        let second = Arc::new(EncoderRuntime::with_modes(vec![EncoderMode::Cpu]));
+        let first_registration = register_session("encoder-isolation-first", first.clone());
+        let second_registration = register_session("encoder-isolation-second", second.clone());
+        for_session("encoder-isolation-second")
+            .unwrap()
+            .request("cpu")
+            .unwrap();
+        assert!(second.pending().is_some());
+        assert!(first.pending().is_none());
+        drop(first_registration);
+        assert!(for_session("encoder-isolation-first").is_none());
+        assert!(for_session("encoder-isolation-second").is_some());
+        drop(second_registration);
+        assert!(for_session("encoder-isolation-second").is_none());
+    }
+
     #[test]
     fn activity_is_bounded_stoppable_and_only_changes_its_stream_strip() {
         let runtime = EncoderRuntime::with_modes(vec![EncoderMode::Cpu]);

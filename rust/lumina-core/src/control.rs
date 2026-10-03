@@ -108,6 +108,7 @@ pub const SESSION_FEATURE_CONTROL_ONLY: &str = "control_only";
 pub const SESSION_FEATURE_VIDEO: &str = "video";
 /// A viewer may request the host's selected encoder in the authenticated ACK.
 pub const SESSION_FEATURE_CODEC_REPORT: &str = "codec_report";
+pub const SESSION_FEATURE_VIDEO_PROFILE: &str = "video_profile";
 pub const SESSION_UNSUPPORTED_VERSION_CODE: &str = "unsupported_version";
 pub const SESSION_UNSUPPORTED_VERSION_MESSAGE: &str =
     "Update the host and viewer to a compatible protocol version.";
@@ -122,6 +123,8 @@ pub struct SessionOpenPayload {
     /// Version-1 compatibility field used by old viewers and hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_profile: Option<StreamConfigPayload>,
 }
 
 impl SessionOpenPayload {
@@ -131,6 +134,7 @@ impl SessionOpenPayload {
             protocol_version: None,
             features: Vec::new(),
             video: Some(video),
+            video_profile: None,
         }
     }
 
@@ -144,6 +148,7 @@ impl SessionOpenPayload {
                 SESSION_FEATURE_CONTROL_ONLY.to_owned()
             }],
             video: Some(video),
+            video_profile: None,
         }
     }
 }
@@ -172,6 +177,8 @@ pub struct SessionOpenAckPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_codec: Option<VideoCodec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_profile: Option<StreamConfigPayload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<SessionOpenErrorPayload>,
 }
 
@@ -188,6 +195,7 @@ impl SessionOpenAckPayload {
                 features: Vec::new(),
                 video: Some(video),
                 video_codec: None,
+                video_profile: None,
                 error: None,
             };
         }
@@ -200,6 +208,7 @@ impl SessionOpenAckPayload {
             }],
             video: Some(video),
             video_codec: None,
+            video_profile: None,
             error: None,
         }
     }
@@ -211,6 +220,7 @@ impl SessionOpenAckPayload {
             features: Vec::new(),
             video: None,
             video_codec: None,
+            video_profile: None,
             error: Some(SessionOpenErrorPayload {
                 code: SESSION_UNSUPPORTED_VERSION_CODE.to_owned(),
                 message: SESSION_UNSUPPORTED_VERSION_MESSAGE.to_owned(),
@@ -225,6 +235,7 @@ impl SessionOpenAckPayload {
             protocol_version: self.protocol_version,
             features: self.features.clone(),
             video: self.video,
+            video_profile: self.video_profile.clone(),
         }
     }
 }

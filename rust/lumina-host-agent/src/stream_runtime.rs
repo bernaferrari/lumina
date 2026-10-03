@@ -7,6 +7,7 @@ use lumina_encode::yuv::ColorMatrix;
 pub struct StreamRuntimeConfig {
     keyframe_requested: AtomicBool,
     settings: StreamSettingsStore,
+    viewer_limit: Option<StreamSettings>,
 }
 
 impl StreamRuntimeConfig {
@@ -18,6 +19,7 @@ impl StreamRuntimeConfig {
         _color_space: &str,
     ) -> Self {
         Self {
+            viewer_limit: None,
             keyframe_requested: AtomicBool::new(true),
             settings: StreamSettingsStore::new(StreamSettings::new(
                 max_width,
@@ -26,6 +28,15 @@ impl StreamRuntimeConfig {
                 max_fps,
             )),
         }
+    }
+
+    pub fn viewer(width: u32, height: u32, bitrate: u32, fps: u32) -> Self {
+        let mut config = Self::new(width, height, bitrate, fps, "SRGB");
+        config.viewer_limit = Some(config.settings.snapshot());
+        config
+    }
+    pub fn viewer_owned(&self) -> bool {
+        self.viewer_limit.is_some()
     }
 
     /// A new viewer needs a decoder entry point even when the desktop is static.
@@ -45,6 +56,18 @@ impl StreamRuntimeConfig {
         max_fps: u32,
         _color_space: &str,
     ) {
+        let (max_width, max_height, bitrate_kbps, max_fps) = if let Some(limit) = self.viewer_limit
+        {
+            let (width, height, bitrate, fps) = limit.values();
+            (
+                max_width.min(width),
+                max_height.min(height),
+                bitrate_kbps.min(bitrate),
+                max_fps.min(fps),
+            )
+        } else {
+            (max_width, max_height, bitrate_kbps, max_fps)
+        };
         self.settings.apply(StreamSettings::new(
             max_width,
             max_height,
@@ -74,6 +97,29 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn viewer_quality_stays_inside_its_grant_and_never_changes_another_viewer() {
+        let normal = StreamRuntimeConfig::viewer(1920, 1080, 12000, 60);
+        let limited = StreamRuntimeConfig::viewer(1280, 720, 2000, 30);
+        limited.apply(3840, 2160, 50000, 144, "SRGB");
+        assert_eq!(
+            limited.snapshot(),
+            (1280, 720, 2000, 30, ColorMatrix::Bt709)
+        );
+        limited.apply(640, 360, 1000, 10, "SRGB");
+        assert_eq!(limited.snapshot(), (640, 360, 1000, 10, ColorMatrix::Bt709));
+        assert_eq!(
+            normal.snapshot(),
+            (1920, 1080, 12000, 60, ColorMatrix::Bt709)
+        );
+        limited.request_keyframe();
+        assert!(limited.take_keyframe_request());
+        assert!(normal.take_keyframe_request());
+        assert!(!normal.take_keyframe_request());
+        limited.request_keyframe();
+        assert!(!normal.take_keyframe_request());
+    }
 
     #[test]
     fn new_snapshot_validates_settings_like_apply() {

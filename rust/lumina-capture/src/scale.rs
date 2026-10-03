@@ -18,6 +18,16 @@ pub fn downscale_for_encode(
     frame.ensure_cpu_pixels();
     frame.release_pixel_buffer();
 
+    downscale_cpu_frame(&frame, max_width, max_height)
+}
+
+/// Resize shared CPU pixels without cloning the full source capture. Native
+/// retained buffers must be materialized by their owner before calling this.
+pub fn downscale_cpu_frame(
+    frame: &CapturedFrame,
+    max_width: u32,
+    max_height: u32,
+) -> Result<CapturedFrame> {
     let scale_w = f64::from(max_width) / f64::from(frame.width);
     let scale_h = f64::from(max_height) / f64::from(frame.height);
     let scale = scale_w.min(scale_h);
@@ -28,7 +38,7 @@ pub fn downscale_for_encode(
         return Err(LuminaError::Capture("downscale target size is zero".into()));
     }
 
-    let rgba = to_rgba_buffer(&frame)?;
+    let rgba = to_rgba_buffer(frame)?;
     downscale_rgba_frame(frame.timestamp_us, rgba, target_w, target_h)
 }
 

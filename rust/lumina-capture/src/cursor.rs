@@ -368,7 +368,9 @@ fn straight_rgba(bytes: &[u8], format: wl_shm::Format) -> Result<Vec<u8>> {
         return Err(error("unsupported cursor pixels"));
     }
     Ok(bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| {
             let a = if opaque { 255 } else { p[3] };
             let channel = |v: u8| {

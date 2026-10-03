@@ -6,7 +6,7 @@ use std::{
     os::fd::AsRawFd,
     process::{Child, ChildStdout, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     thread,
@@ -121,7 +121,7 @@ fn read_frame(
 pub(super) fn run(
     sender: &broadcast::Sender<EncodedAudioFrame>,
     enabled: &Arc<AtomicBool>,
-    video: &broadcast::Sender<lumina_encode::EncodedVideoFrame>,
+    video: &Arc<AtomicUsize>,
 ) -> anyhow::Result<()> {
     let device = default_monitor(enabled)?;
     let mut child = Command::new("/usr/bin/parec")
@@ -150,7 +150,7 @@ pub(super) fn run(
     let mut samples = [0i16; FRAME_BYTES / 2];
     let mut proven = false;
     while sender.receiver_count() > 0
-        && video.receiver_count() > 0
+        && video.load(Ordering::Acquire) > 0
         && read_frame(&mut monitor.output, &mut bytes, enabled, READ_LIMIT)?
     {
         for (sample, pair) in samples.iter_mut().zip(bytes.as_chunks::<2>().0.iter()) {
