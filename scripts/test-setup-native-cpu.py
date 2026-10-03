@@ -52,6 +52,9 @@ if command=="restart":
  unit=Path(os.environ["UNIT_PATH"]).read_text()
  line=next(line for line in unit.splitlines() if line.startswith("ExecStart="))
  args=shlex.split(line.split("=",1)[1].replace("%%","%").replace("$$","$"))
+ process=Path(os.environ["PROC_ROOT"])/"42"
+ process.mkdir(parents=True,exist_ok=True)
+ (process/"exe").write_bytes(b"stale build" if os.environ.get("MISMATCH_RUNTIME") else Path(args[1]).read_bytes())
  report=Path(args[args.index("--sharing-state")+1])
  report.write_text(json.dumps({"pid":42,"controlReady":True,"port":4434,"videoState":os.environ.get("VIDEO_STATE","initializing")}))
 path.write_text(json.dumps(state))
@@ -62,8 +65,8 @@ path.write_text(json.dumps(state))
     validator.chmod(0o755)
     unit = home / ".config/systemd/user" / installer.SERVICE
     env = dict(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
-               PATH=f"{commands}:{os.environ['PATH']}", SERVICE_STATE=str(root / "service.json"), UNIT_PATH=str(unit))
-    with patch.dict(os.environ, env), patch.object(installer.time, "sleep", lambda _: None):
+               PATH=f"{commands}:{os.environ['PATH']}", SERVICE_STATE=str(root / "service.json"), UNIT_PATH=str(unit), PROC_ROOT=str(root / "proc"))
+    with patch.dict(os.environ, env), patch.object(installer.time, "sleep", lambda _: None), patch.object(installer, "PROC_ROOT", root / "proc"):
         installer.install(source, "0.0.0.0:4434", dry_run=True, credential_file=credential)
         assert not unit.exists()
         try:
@@ -79,6 +82,30 @@ path.write_text(json.dumps(state))
         assert b"Restart=on-failure" in previous
         assert b"--allow-app-launch" not in previous
         assert b'"--cursor-mode" "embedded"' in previous
+        assert installer.verify_runtime(source)["pid"] == 42
+        installed = next((home / ".local/share/lumina/native-cpu/releases").iterdir()) / binary.name
+        installed_bytes = installed.read_bytes()
+        installed.write_bytes(installed_bytes + b"\n# altered installed payload\n")
+        try:
+            try:
+                installer.install(source, "0.0.0.0:4434")
+                raise AssertionError("altered installed payload accepted as the selected source")
+            except installer.InstallationError as error:
+                assert "differs" in str(error)
+        finally:
+            installed.write_bytes(installed_bytes)
+        with patch.dict(os.environ, MISMATCH_RUNTIME="1"):
+            try:
+                installer.install(source, "0.0.0.0:4434")
+                raise AssertionError("stale running executable accepted")
+            except installer.InstallationError as error:
+                assert "differs" in str(error)
+            assert unit.read_bytes() == previous
+            try:
+                installer.verify_runtime(source)
+                raise AssertionError("mismatched acceptance runtime verified")
+            except installer.InstallationError:
+                pass
         installer.install(source, "0.0.0.0:4434", cursor_mode="local")
         assert b'"--cursor-mode" "local"' in unit.read_bytes()
         metadata = json.loads((home / ".local/share/lumina/native-cpu/install-metadata.json").read_text())

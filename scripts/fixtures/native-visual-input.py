@@ -13,6 +13,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
+FIXTURE_LIFETIME_SECONDS = int(os.getenv("LUMINA_VISUAL_DURATION_SECONDS", "600"))
+if not 30 <= FIXTURE_LIFETIME_SECONDS <= 86400:
+    raise ValueError("Fixture duration must be between 30 seconds and one day")
+
 
 class VisualInput(Gtk.Application):
     def do_activate(self):
@@ -56,7 +60,8 @@ class VisualInput(Gtk.Application):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", lambda c, key, code, state: (acknowledge("key", keyval=key), True)[1])
         keys.connect("key-released", lambda c, key, code, state: print(json.dumps(dict(event="key_released", keyval=key)), flush=True))
-        area.add_controller(keys)
+        if os.getenv("LUMINA_VISUAL_WATCH_ONLY") != "1":
+            area.add_controller(keys)
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
         scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll", dx=dx, dy=dy), True)[1])
         area.add_controller(scroll)
@@ -72,7 +77,7 @@ class VisualInput(Gtk.Application):
                 area.queue_draw()
                 return True
             GLib.timeout_add(16, tick)
-        GLib.timeout_add_seconds(600, lambda: (self.quit(), False)[1])
+        GLib.timeout_add_seconds(FIXTURE_LIFETIME_SECONDS, lambda: (self.quit(), False)[1])
 
 
 VisualInput(application_id="com.lumina.visual.acceptance").run([])

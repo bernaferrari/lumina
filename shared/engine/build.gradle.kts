@@ -198,3 +198,30 @@ listOf("podBuildLuminaFfiIosSimulator", "podBuildLuminaFfiIos").forEach { taskNa
         )
     }
 }
+
+abstract class WriteNativeAcceptanceClasspath : DefaultTask() {
+    @get:Classpath
+    abstract val runtimeClasspath: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val destination: RegularFileProperty
+
+    @TaskAction
+    fun writeClasspath() {
+        destination.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(runtimeClasspath.asPath)
+        }
+    }
+}
+
+tasks.register<WriteNativeAcceptanceClasspath>("writeNativeAcceptanceClasspath") {
+    group = "verification"
+    description = "Export the JUnit runtime for long native acceptance runs outside Gradle"
+    dependsOn("desktopTestClasses")
+    val target = kotlin.targets.getByName("desktop")
+    runtimeClasspath.from(target.compilations.getByName("main").output.allOutputs)
+    runtimeClasspath.from(target.compilations.getByName("test").output.allOutputs)
+    runtimeClasspath.from(target.compilations.getByName("test").runtimeDependencyFiles)
+    destination.set(layout.buildDirectory.file("native-acceptance-classpath.txt"))
+}

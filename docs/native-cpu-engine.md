@@ -409,8 +409,7 @@ negotiation with either endpoint lacking receipt support.
 Two CPU 1080p60 full-catalog stress runs acknowledged all 30 inputs each. They
 resumed a fresh picture in 138/149 ms after a seven-second media pause. Loaded
 click/key/scroll medians were 66/74/62 ms and 91/91/97 ms; maxima were 82/157/119
-ms and 99/103/129 ms. A fresh previous-build comparison measured medians of
-91/77/81 ms and a 360 ms loaded key response. The repeat delivered approximately
+ms and 99/103/129 ms. The repeat delivered approximately
 60 decoded FPS during its loaded session. Median performance varied, and both
 new runs still failed the separate 125 ms tail gate. This validates the backlog
 bound and live compatibility, not a consistent latency win, physical Compose
@@ -423,6 +422,66 @@ retry attempts without executing input again, all 306 menu entries retained,
 and 1,659 decoded frames in 37.459 seconds. Its seven-second pause resumed in
 138 ms. This run omitted the latency budget to isolate correctness; it does
 not supersede the two failed stress gates above.
+
+An October 3 deployment audit invalidated the purported previous-build
+comparison: the service executes an immutable installed release. Replacing the
+staging binary and restarting the unit did not switch that release. The
+91/77/81 ms sample therefore is another run of the first installed candidate,
+not a baseline comparison. The later exact-source host assertion also lacked
+running-artifact proof. Those claims are withdrawn; the measured input and
+pause acknowledgements remain observations of that installed candidate.
+
+Install each candidate through `scripts/setup-native-cpu.py`, retaining the
+same installation root and policy flags. Before **each** acceptance/comparison
+run, execute on the Linux host:
+
+```sh
+python3 scripts/setup-native-cpu.py --verify-running --source-dir /path/to/candidate
+```
+
+This read-only check hashes `/proc/<MainPID>/exe` and rejects a running binary
+that differs from the candidate. Installation now applies the same check
+before publishing metadata, and rolls back on mismatch. A listening state,
+version string, staging-file comparison or service restart is insufficient
+runtime evidence.
+
+### Long-duration CPU acceptance
+
+`NativeSoakAcceptanceTest` runs the actual Mac Kotlin/UniFFI viewer against a
+moving 1080p60 fixture without sending input or acquiring a control lease.
+Every sample requires at least 48 decoded FPS, no one-second frame gap and a
+responsive metadata read. After a five-minute warmup it limits viewer RSS
+growth to 128 MiB and native/JVM thread growth to eight threads. The independent
+Linux observer records host CPU/RSS/threads, requires the same process and
+executable throughout, limits warmed host RSS/thread growth, and checks the
+kernel journal for AMD faults/resets. These thresholds are engineering gates,
+not physical-display latency or competitive quality scores.
+
+Export a standalone JUnit classpath so an eight-hour test does not keep a
+Gradle task running or prevent normal Hot Reload builds:
+
+```sh
+./gradlew :shared:engine:writeNativeAcceptanceClasspath
+LUMINA_ACCEPTANCE_HOST=host:4434 \
+LUMINA_ACCEPTANCE_IDENTITY_DIR=/private/verified-identity \
+LUMINA_ACCEPTANCE_SOAK_SECONDS=28800 \
+LUMINA_ACCEPTANCE_SOAK_LOG=build/quality/native-viewer-soak.jsonl \
+java -cp "$(cat shared/engine/build/native-acceptance-classpath.txt)" \
+  org.junit.runner.JUnitCore com.lumina.engine.protocol.NativeSoakAcceptanceTest
+```
+
+Run `scripts/fixtures/native-host-soak.py` on Linux for the same duration with
+`--installer`, `--source-dir` and `--output`. The moving GTK fixture accepts
+`LUMINA_VISUAL_DURATION_SECONDS` (30 seconds–one day) and
+`LUMINA_VISUAL_WATCH_ONLY=1` to leave physical keyboard handling to the desktop.
+Use a bounded transient service and leave a little extra fixture lifetime for
+startup. Preserve both JSONL streams and the JUnit result; a started job or a
+short smoke pass does not establish the eight-hour gate.
+
+The initial 30-second viewer smoke decoded 1,753 frames with 56.6/60.0 FPS
+samples, a 324 ms maximum frame gap, 190–219 MB RSS and 77–78 native/JVM threads.
+The Linux observer's separate idle smoke validated process/hash/resource/kernel
+sampling; it was not a loaded host soak. The full-duration result remains pending.
 
 ## Implementation boundaries
 

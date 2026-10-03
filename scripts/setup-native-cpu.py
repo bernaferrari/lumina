@@ -12,6 +12,7 @@ import tempfile
 import time
 
 SERVICE = "lumina-native-cpu.service"
+PROC_ROOT = Path("/proc")
 
 
 class InstallationError(ValueError):
@@ -28,6 +29,26 @@ def quote(value):
 def ctl(*args, check=True):
     return subprocess.run(["systemctl", "--user", *args], check=check,
                           capture_output=True, timeout=15)
+
+
+def require_running_binary(binary, pid):
+    if pid <= 0:
+        raise InstallationError("Native host has no running process")
+    expected = hashlib.sha256(binary.read_bytes()).hexdigest()
+    try:
+        actual = hashlib.sha256((PROC_ROOT / str(pid) / "exe").read_bytes()).hexdigest()
+    except OSError as error:
+        raise InstallationError("Cannot verify the running native host executable") from error
+    if actual != expected:
+        raise InstallationError("Running native host differs from the selected build; install it before testing")
+    return expected
+
+
+def verify_runtime(source):
+    ctl("is-active", "--quiet", SERVICE)
+    pid = int(ctl("show", SERVICE, "--property=MainPID", "--value").stdout)
+    return {"service": SERVICE, "pid": pid,
+            "binary_sha256": require_running_binary(source / "lumina-host-agent", pid)}
 
 
 def paths():
@@ -143,6 +164,9 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
                 shutil.copy2(file, staged / file.name)
                 (staged / file.name).chmod(0o755)
             staged.rename(release)
+    for supplied in (binary, launcher):
+        if (release / supplied.name).read_bytes() != supplied.read_bytes():
+            raise InstallationError("Installed native CPU payload differs from the selected build")
     # Validate the actual installed launcher, not just the supplied source.
     subprocess.run([str(release / launcher.name), str(release / binary.name), "--version"],
                    check=True, capture_output=True, timeout=15)
@@ -186,8 +210,10 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         final_report = json.loads((state / "sharing.json").read_text())
         if current_pid != pid or final_report.get("pid") != pid or final_report.get("videoState") == "failed":
             raise InstallationError("Native host failed during startup validation")
+        binary_digest = require_running_binary(binary, current_pid)
         atomic_write(root / "install-metadata.json", json.dumps({
             "schema": "lumina.native-cpu/v1", "version": expected, "release_sha256": digest,
+            "binary_sha256": binary_digest, "verified_pid": current_pid,
             "service": SERVICE, "bind": bind, "audio": audio, "cursor_mode": cursor_mode,
             "capture": "wlr-shm", "encoder": "openh264", "state_retained": True,
         }, indent=2).encode() + b"\n")
@@ -229,10 +255,16 @@ def main():
                         help="Allow trusted devices with an app_launch grant to open installed apps")
     parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--verify-running", action="store_true",
+                        help="Read-only: require the current service process to match --source-dir")
     parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
     try:
-        if args.uninstall:
+        if args.verify_running:
+            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+                parser.error("--verify-running requires --source-dir and cannot be combined with installation options")
+            print(json.dumps(verify_runtime(args.source_dir.expanduser().resolve())))
+        elif args.uninstall:
             if args.source_dir or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)

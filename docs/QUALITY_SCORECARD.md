@@ -95,6 +95,13 @@ host queue overflow now waits for a queued keyframe before forwarding dependent
 frames. These are correctness improvements, not evidence of a higher product
 rating or a competitor win.
 
+An October 3 running-executable audit found that staging-file replacement plus
+service restart did not switch the immutable installed CPU release. The claimed
+previous-build comparison is invalid, and the latest-host assertion was not
+proved by those checks. Ratings are unchanged. Subsequent evidence must verify
+the actual `/proc/<MainPID>/exe` hash against each selected candidate before
+testing; the installer now verifies it before accepting an update.
+
 ### Competitive acceptance boundaries
 
 | Category | Evidence required before claiming a win |
