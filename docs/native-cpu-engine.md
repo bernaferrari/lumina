@@ -19,15 +19,28 @@ exclude LAN hints. These addresses are routing hints, not proof of identity.
 Every native attempt verifies the same pinned DER certificate; the winning
 connection still performs the normal credential-authenticated handshake.
 
+On macOS the client browses through the system Bonjour API and cache; other
+platforms use the native multicast backend. Both stop their browse operations
+when the scan completes. System discovery failures are reported as failures,
+not successful empty scans.
+
 The client races at most four QUIC candidates under one connection deadline.
 A silent first address cannot consume the reconnect budget before a working
 address is tried. Losing attempts are cancelled when a winner is selected or
 the session is cancelled. The saved endpoint remains a fallback. VNC, RDP,
 relay and unpaired sessions do not receive native routing hints.
 
-The CPU installer currently disables nearby advertisement (`--no-nearby`).
-Automatic LAN selection therefore requires a host that advertises nearby
-addresses; this client change alone does not discover an unadvertised address.
+The CPU installer keeps nearby advertisement off by default. Pass `--nearby`
+to advertise the retained certificate identity and interface addresses on the
+local network. Authentication, CPU isolation and firewall rules are unchanged.
+The client retains up to three native IPv4 interface hints separately from its
+one-row-per-computer list, with the saved endpoint reserved as a fourth fallback.
+Native advertisements also carry bounded numeric IPv4 hints in TXT metadata,
+so Ethernet can be found through Wi-Fi and IPv6-first DNS resolution does not
+hide an IPv4 listener. Wildcard LAN hints exclude CGNAT/Tailscale addresses;
+explicit listener bindings are preserved. These are not new credentials or
+grants. Hints expire after 60 seconds and are cleared by an unsuccessful native scan;
+they never turn a discovery sighting into authenticated reachability.
 The generic TCP discovery probe is not evidence that a native UDP listener is
 usable. Check the actual authenticated native connection and scoped firewall
 rule when diagnosing LAN access.

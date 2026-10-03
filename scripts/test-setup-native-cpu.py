@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Installer lifecycle tests. Fake launchers do not validate GPU isolation."""
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -80,6 +82,17 @@ path.write_text(json.dumps(state))
         assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
         assert b'"--encoder" "cpu"' in previous
         assert b"Restart=on-failure" in previous
+        assert b"--no-nearby" in previous
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            installer.install(source, "0.0.0.0:4434", nearby=True, dry_run=True)
+        assert json.loads(output.getvalue())["nearby"] is True
+        assert unit.read_bytes() == previous, "Nearby preview must not restart the service"
+        installer.install(source, "0.0.0.0:4434", nearby=True)
+        assert b"--no-nearby" not in unit.read_bytes(), "Nearby opt-in must advertise the retained native identity"
+        metadata = json.loads((home / ".local/share/lumina/native-cpu/install-metadata.json").read_text())
+        assert metadata["nearby"] is True
+        installer.install(source, "0.0.0.0:4434")
+        assert unit.read_bytes() == previous
         assert b"--allow-app-launch" not in previous
         assert b'"--cursor-mode" "embedded"' in previous
         assert installer.verify_runtime(source)["pid"] == 42

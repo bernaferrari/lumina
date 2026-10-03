@@ -9,6 +9,9 @@ import com.lumina.domain.model.TransportType
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Singleton
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 data class RegisteredHost(
     val id: String,
@@ -34,6 +37,23 @@ data class RegisteredHost(
 class HostRegistry {
     private val mutex = Mutex()
     private val hosts = mutableMapOf<String, RegisteredHost>()
+    private var nearbyRoutes = emptyMap<String, List<RegisteredHost>>()
+    private var nearbyObservedAt: TimeMark? = null
+
+    /** A completed native scan, kept separately from the one-row-per-computer address book. */
+    suspend fun replaceNearbyRoutes(entries: List<RegisteredHost>) = mutex.withLock {
+        nearbyRoutes = entries.filter {
+            it.path == ConnectivityPath.MDNS && it.transport == TransportType.QUIC && it.address.isNotBlank()
+        }.groupBy { it.id }.mapValues { (_, routes) ->
+            routes.distinctBy { it.address to it.port }.take(3)
+        }
+        nearbyObservedAt = TimeSource.Monotonic.markNow()
+    }
+
+    /** Discovery is only a short-lived route hint; authentication still happens at the native dial. */
+    suspend fun nearbyRoutesFor(id: String): List<RegisteredHost> = mutex.withLock {
+        if (nearbyObservedAt?.elapsedNow()?.let { it < 60.seconds } == true) nearbyRoutes[id].orEmpty() else emptyList()
+    }
 
     suspend fun upsert(host: RegisteredHost) = mutex.withLock {
         hosts[host.id] = mergeExisting(hosts[host.id], host)
@@ -43,7 +63,10 @@ class HostRegistry {
         entries.forEach { hosts[it.id] = mergeExisting(hosts[it.id], it) }
     }
 
-    suspend fun remove(id: String) = mutex.withLock { hosts.remove(id) }
+    suspend fun remove(id: String) = mutex.withLock {
+        nearbyRoutes = nearbyRoutes - id
+        hosts.remove(id)
+    }
 
     suspend fun get(id: String): RegisteredHost? = mutex.withLock { hosts[id] }
 

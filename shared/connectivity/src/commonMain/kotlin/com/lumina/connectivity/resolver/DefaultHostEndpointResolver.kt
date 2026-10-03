@@ -141,12 +141,11 @@ class DefaultHostEndpointResolver(
                             !(connectivity.tailscaleEnabled && connectivity.preferTailscaleOverLan) &&
                             !isVncTransport(profile) &&
                             !isVncHostId(hostId) &&
-                            !isRdpSession(profile, hostId) &&
-                            registered?.id == hostId &&
-                            registered.path == ConnectivityPath.MDNS &&
-                            registered.transport == com.lumina.domain.model.TransportType.QUIC
+                            !isRdpSession(profile, hostId)
                         ) {
-                            listOf(formatHostPort(registered.address, registered.port), formatHostPort(entry.host, entry.port)).distinct()
+                            hostRegistry.nearbyRoutesFor(hostId).takeIf { it.isNotEmpty() }?.let { routes ->
+                                (routes.map { formatHostPort(it.address, it.port) } + formatHostPort(entry.host, entry.port)).distinct()
+                            }.orEmpty()
                         } else {
                             emptyList()
                         },

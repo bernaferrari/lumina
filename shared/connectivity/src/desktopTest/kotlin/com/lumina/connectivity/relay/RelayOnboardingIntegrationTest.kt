@@ -215,14 +215,27 @@ class RelayOnboardingIntegrationTest {
     fun explicitNearbySearchInvokesDiscoveryWhenAutomaticDiscoveryIsOff() = runBlocking {
         val config = TestConfig(
             LuminaConfig().let {
-                it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = false, tailscaleEnabled = false, relayUrl = null))
+                it.copy(
+                    security = it.security.copy(pairingCertificates = mapOf("nearby" to "pinned-der")),
+                    connectivity = it.connectivity.copy(
+                        mdnsDiscovery = false,
+                        tailscaleEnabled = false,
+                        relayUrl = null,
+                        preconnectHosts = listOf("nearby@100.107.85.3:4434"),
+                    ),
+                )
             },
         )
         var scans = 0
+        var backendUnavailable = false
         val discovery = object : MdnsDiscovery {
             override suspend fun discover(): List<DiscoveredHost> {
                 scans++
-                return listOf(DiscoveredHost("nearby", "Nearby computer", "192.0.2.10", 4433, Platform.LINUX))
+                if (backendUnavailable) error("Native discovery unavailable")
+                return listOf(
+                    DiscoveredHost("nearby", "Nearby computer", "192.0.2.10", 4434, Platform.LINUX),
+                    DiscoveredHost("nearby", "Nearby computer", "192.0.2.11", 4434, Platform.LINUX),
+                )
             }
             override suspend fun advertise(hostId: String, name: String, port: Int) = Unit
             override suspend fun stopAdvertising() = Unit
@@ -243,6 +256,7 @@ class RelayOnboardingIntegrationTest {
                 flow.value = hosts
             }
         }
+        val cache = HostRegistry()
         val connectivity =
             DefaultConnectivityManager(
                 config,
@@ -250,7 +264,7 @@ class RelayOnboardingIntegrationTest {
                 vncDiscovery,
                 KtorRelayClient(config, registry),
                 registry,
-                HostRegistry(),
+                cache,
                 TailscaleProbe(),
                 hosts,
             )
@@ -259,10 +273,19 @@ class RelayOnboardingIntegrationTest {
         val found = connectivity.discoverHosts(forceLocalDiscovery = true)
         assertEquals(1, scans)
         assertTrue(found.any { it.id == "nearby" && it.address == "192.0.2.10" })
+        assertEquals(1, found.count { it.id == "nearby" }, "Interfaces must not duplicate the computer")
+        val resolver = DefaultHostEndpointResolver(config, cache, registry, TailscaleProbe(), WireGuardProbe())
+        val endpoint = resolver.resolve("nearby", ConnectionProfile(id = "paired", name = "Paired", hostId = "nearby")).getOrThrow()
+        assertEquals(listOf("192.0.2.10:4434", "192.0.2.11:4434", "100.107.85.3:4434"), endpoint.hostAddressCandidates)
         assertFalse(
             config.getConfig().connectivity.mdnsDiscovery,
             "One explicit search must not change the saved automatic-discovery preference",
         )
+        backendUnavailable = true
+        assertFailsWith<NearbyDiscoveryException> { connectivity.discoverHosts(forceLocalDiscovery = true) }
+        val cached = resolver.resolve("nearby", ConnectionProfile(id = "paired", name = "Paired", hostId = "nearby")).getOrThrow()
+        assertEquals(emptyList(), cached.hostAddressCandidates, "Failed native discovery clears ephemeral route hints")
+        assertEquals("100.107.85.3:4434", cached.hostAddress, "A failed scan retains the paired fallback")
     }
 
     @Test

@@ -56,7 +56,9 @@ class PairedEndpointResolutionTest {
             ),
         )
         val registry = HostRegistry()
-        registry.upsert(RegisteredHost("cert_test", "Omarchy", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS))
+        registry.replaceNearbyRoutes(
+            listOf(RegisteredHost("cert_test", "Omarchy", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS)),
+        )
         val resolver = DefaultHostEndpointResolver(
             repository,
             registry,
@@ -86,7 +88,9 @@ class PairedEndpointResolutionTest {
                 ),
             )
             val registry = HostRegistry()
-            registry.upsert(RegisteredHost(nearbyId, "cert_test", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS))
+            registry.replaceNearbyRoutes(
+                listOf(RegisteredHost(nearbyId, "cert_test", "192.168.0.169", 4434, Platform.LINUX, ConnectivityPath.MDNS)),
+            )
             val resolver = DefaultHostEndpointResolver(
                 repository,
                 registry,

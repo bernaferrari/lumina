@@ -64,7 +64,7 @@ path.write_text(json.dumps(state))
         assert code == 1 and "administrator" in errors
         assert policy.read_bytes() == original
 
-        for extra in (("--source-dir", str(root)), ("--verify-running",), ("--uninstall",), ("--audio",)):
+        for extra in (("--source-dir", str(root)), ("--verify-running",), ("--uninstall",), ("--audio",), ("--nearby",)):
             assert cli("--configure-lan-from", "192.168.0.209", *extra)[0] == 2
             assert policy.read_bytes() == original
         code, _, errors = cli("--source-dir", str(root))

@@ -73,6 +73,7 @@ class DefaultConnectivityManager(
         connectionState.value = connectionState.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
 
         val discovered = mutableListOf<RegisteredHost>()
+        val localScanRequested = (connectivity.mdnsDiscovery || forceLocalDiscovery || localOnly) && platformSupportsMdnsDiscovery
         var discoveryFailed = false
         var localDiscoveryFailed = (forceLocalDiscovery || localOnly) && !platformSupportsMdnsDiscovery
 
@@ -83,7 +84,7 @@ class DefaultConnectivityManager(
         // preconnect, relay) so registry merges and the tailscale-preference sort
         // keep their previous tie-breaking.
         coroutineScope {
-            val localScan = (connectivity.mdnsDiscovery || forceLocalDiscovery || localOnly) && platformSupportsMdnsDiscovery
+            val localScan = localScanRequested
             val mdnsResult = if (localScan) async { runDiscovery { mdns.discover() } } else null
             val vncResult =
                 if (localScan) {
@@ -241,9 +242,15 @@ class DefaultConnectivityManager(
         // Match actual interface addresses, never names (two computers can share a name).
         // Re-read per scan so switching networks does not hide an unrelated endpoint.
         val localAddresses = localIpv4Addresses()
-        val current = discovered.filterNot {
+        val available = discovered.filterNot {
             it.path == ConnectivityPath.MDNS && it.address in localAddresses
-        }.distinctBy { it.id }
+        }
+        if (localScanRequested) {
+            // A failed scan clears nearby hints without erasing saved endpoints.
+            // Do this before deduplication: all interfaces belong to one computer.
+            hostRegistry.replaceNearbyRoutes(available.filter { it.path == ConnectivityPath.MDNS })
+        }
+        val current = available.distinctBy { it.id }
         hostRegistry.upsertAll(current)
         // A local-only scan makes no claim about relay/tailnet presence.
         val untouchedIds = if (localOnly) {

@@ -108,14 +108,16 @@ def atomic_write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False, cursor_mode="embedded"):
+def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False, cursor_mode="embedded", nearby=False):
     args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
-            "--cursor-mode", cursor_mode, "--bind", bind, "--no-nearby", "--codec", "h264",
+            "--cursor-mode", cursor_mode, "--bind", bind, "--codec", "h264",
             "--encoder", "cpu", "--fps", "60",
             "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
             "--identity-dir", state / "identity", "--trust-store", state / "trust.json",
             "--cert-out", state / "cert.der", "--sharing-state", state / "sharing.json",
             "--on-disconnect", "none", "--host-name", "Lumina Native"]
+    if not nearby:
+        args += ["--no-nearby"]
     if audio:
         args += ["--audio"]
     if allow_app_launch:
@@ -142,7 +144,7 @@ WantedBy=graphical-session.target
 '''
 
 
-def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded"):
+def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded", nearby=False):
     if cursor_mode not in ("embedded", "local"):
         raise InstallationError("Cursor mode must be embedded or local")
     address, port = bind.rsplit(":", 1)
@@ -186,10 +188,10 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         raise InstallationError("Provide --credential-file for first installation, or enroll a viewer in the retained trust store")
     digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
     release = root / "releases" / digest
-    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch, cursor_mode).encode()
+    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch, cursor_mode, nearby).encode()
     if dry_run:
         print(json.dumps({"service": SERVICE, "release": str(release), "state": str(state),
-                          "bind": bind, "audio": audio, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}))
+                          "bind": bind, "audio": audio, "nearby": nearby, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}))
         return
     root.mkdir(parents=True, exist_ok=True)
     root.chmod(0o700)
@@ -252,7 +254,7 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         atomic_write(root / "install-metadata.json", json.dumps({
             "schema": "lumina.native-cpu/v1", "version": expected, "release_sha256": digest,
             "binary_sha256": binary_digest, "verified_pid": current_pid,
-            "service": SERVICE, "bind": bind, "audio": audio, "cursor_mode": cursor_mode,
+            "service": SERVICE, "bind": bind, "audio": audio, "nearby": nearby, "cursor_mode": cursor_mode,
             "capture": "wlr-shm", "encoder": "openh264", "state_retained": True,
         }, indent=2).encode() + b"\n")
     except Exception:
@@ -287,6 +289,8 @@ def main():
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--bind", default="0.0.0.0:4434")
     parser.add_argument("--audio", action="store_true")
+    parser.add_argument("--nearby", action="store_true",
+                        help="Advertise this retained host identity and interface addresses on the local network; viewer authentication remains required")
     parser.add_argument("--cursor-mode", choices=("embedded", "local"), default="embedded",
                         help="Use local for immediate desktop pointing; embedded also shows the host pointer to touch/watch-only viewers")
     parser.add_argument("--allow-app-launch", action="store_true",
@@ -301,21 +305,21 @@ def main():
     args = parser.parse_args()
     try:
         if args.configure_lan_from:
-            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--configure-lan-from is firewall-only and cannot be combined with service installation options")
             configure_lan_firewall(args.bind, args.configure_lan_from, args.dry_run)
         elif args.verify_running:
-            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--verify-running requires --source-dir and cannot be combined with installation options")
             print(json.dumps(verify_runtime(args.source_dir.expanduser().resolve())))
         elif args.uninstall:
-            if args.source_dir or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if args.source_dir or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
             if os.geteuid() == 0:
                 raise InstallationError("Install the user service as your desktop account; sudo is only needed for firewall-only setup")
-            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode)
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode, args.nearby)
         else:
             parser.error("--source-dir is required for installation")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

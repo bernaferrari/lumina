@@ -15,6 +15,24 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class HostRegistryPresenceTest {
+    @Test fun nearbyRoutesAreBoundedAndSeparateFromSavedPresence() = runBlocking {
+        val registry = HostRegistry()
+        val saved = RegisteredHost("paired", "Omarchy", "100.107.85.3", 4434, Platform.LINUX, ConnectivityPath.PRECONNECT)
+        registry.upsert(saved)
+        val routes = (1..5).map { saved.copy(address = "192.168.1.$it", path = ConnectivityPath.MDNS) }
+        registry.replaceNearbyRoutes(
+            routes + routes.first() + saved + saved.copy(id = "vnc", path = ConnectivityPath.MDNS, transport = TransportType.VNC),
+        )
+        assertEquals(routes.take(3), registry.nearbyRoutesFor("paired"))
+        assertTrue(registry.nearbyRoutesFor("vnc").isEmpty())
+        assertEquals(saved, registry.get("paired"), "Route hints must not replace the saved host or claim reachability")
+        registry.replaceNearbyRoutes(emptyList())
+        assertTrue(registry.nearbyRoutesFor("paired").isEmpty())
+        registry.replaceNearbyRoutes(routes)
+        registry.remove("paired")
+        assertTrue(registry.nearbyRoutesFor("paired").isEmpty())
+    }
+
     @Test fun nearbyExcludesThisComputerButPreservesExplicitSelfConnections() = runBlocking {
         val registry = HostRegistry()
         val localAddress = "192.168.1.20"

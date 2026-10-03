@@ -4035,6 +4035,8 @@ dependencies = [
 name = "lumina-discovery"
 version = "0.1.0"
 dependencies = [
+ "if-addrs",
+ "libc",
  "lumina-core",
  "mdns-sd",
  "parking_lot",
