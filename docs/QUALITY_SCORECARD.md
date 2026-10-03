@@ -53,6 +53,44 @@ treated as passing evidence.
 
 ## Controlled competitor procedure
 
+The [current competitor research](research/remote-desktop-competitors.md) records
+published capabilities and platform limits. Vendor documentation establishes
+what a product advertises, not its measured speed, reliability or security.
+Lumina's current overall assessment is approximately 6.5/10 as a broadly usable
+release product, or 7.5/10 on the tested Omarchy/Mac setup. RustDesk's provisional
+product assessment is approximately 8/10 based on its shipping coverage and
+documented deployment options. These are subjective product-readiness judgments,
+not benchmark scores, external audits or entries in the machine-readable gate.
+
+The October 3 native CPU 1080p60 acceptance delivered 90 visual input
+acknowledgements over two connections and 8,715 decoded frames in 149.98 seconds.
+Median desktop metadata refresh was 29 ms; input submission to matching decoded
+pixels was approximately 52–53 ms. Neither measures physical Compose presentation
+or establishes a win over another product. Details and limitations are in
+[the native CPU guide](native-cpu-engine.md).
+
+### Competitive acceptance boundaries
+
+| Category | Evidence required before claiming a win |
+| --- | --- |
+| Setup and daily use | Fresh installation by a new user, permission guidance, verified pairing, reconnect after reboot, and successful updates with recovery; time and failed attempts recorded |
+| Input and cursor | Accurate stationary and moving clicks, double/right/middle click, held drag, trackpad and wheel, physical key chords, IME, focus-loss release, overlay isolation, correct cursor shape and a discoverable exit |
+| Video and responsiveness | Actual input-to-photon and glass-to-glass percentiles, frame pacing, text readability and high-motion quality at equivalent delivered quality, including narrow/resized/high-DPI windows |
+| Recovery | Repeated real sessions through network interruption, lock/unlock, sleep/wake and display changes; no stuck input or silently frozen picture; outage recovery timed after the route becomes available |
+| Stability and efficiency | At least an eight-hour active workload, warm resource baselines and bounds, no host/GPU resets, measured CPU/GPU/RSS/bytes and client thermal behavior at comparable quality |
+| Useful features | Real audio playback, clipboard and file round trips, cancellation/resume, multiple displays, and the advertised host/viewer combinations |
+| Privacy and security | Endpoint identity verification, scoped/revocable grants, credential handling, independent relay threat testing, and security review; algorithm names alone are insufficient |
+| Distribution and platforms | Signed install/update/rollback evidence for each advertised release target, explicit login/unattended/Wayland boundaries, and actual off-site relay acceptance |
+
+Run each product's default configuration as a separate ease-of-use test. For
+matched trials, record versions, settings, acceleration, route (direct or
+relayed), resolution, codec and delivered quality. A forced identical codec
+can disadvantage a product's best path, so also compare equivalent visual
+quality with each product's normal codec selection. Count host plus viewer
+resources and all network traffic; encoded video payload alone is insufficient.
+In-app latency counters can describe different pipeline stages and must not be
+ranked against each other without a shared external measurement.
+
 Use a 10-minute static-workload segment and a 10-minute high-motion segment at
 the same resolution and refresh rate. Record glass-to-glass p50/p95/p99 with a
 high-frame-rate camera, input-to-photon p50/p95/p99, host CPU/GPU, viewer CPU,
@@ -60,6 +98,16 @@ memory, bandwidth, dropped frames, reconnect time after a 5-second outage, and
 battery/thermal change on mobile. Repeat at LAN, 40 ms/1% loss, and 100 ms/3%
 loss. Randomize product order and run at least three trials. A superiority claim
 requires the raw results, not subjective impressions.
+
+The requested next acceptance focus is desktop Compose Hot Reload and the real
+Omarchy host. Android end-to-end testing is outside the user's current scope;
+shared compilation does not establish Android or iOS runtime superiority.
+Remaining implementation work is tracked in Beads: `remote-d76.13` owns the
+comparison, `remote-jxip.51` physical input, `.38`/`.53` cursor fidelity, `.58`
+command response latency, `.36` persistent GPU modes and long soak,
+`remote-tjq4.8` release distribution, and `remote-d76.14` relay-independent
+endpoint authentication. An aggregate rating cannot excuse a failing critical
+interaction, host crash or security boundary.
 
 ## Privacy-safe diagnostics
 
