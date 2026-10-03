@@ -92,7 +92,7 @@ impl QuicServer {
         let connection = incoming
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection))
+        Ok(QuicConnection::new(connection, None))
     }
 }
 
@@ -122,18 +122,24 @@ impl QuicClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection))
+        Ok(QuicConnection::new(connection, Some(self.endpoint.clone())))
     }
 }
 
 #[derive(Clone)]
 pub struct QuicConnection {
     connection: Connection,
+    // Client sessions own their endpoint's reactor drainage. Server sessions
+    // must never wait for all the other viewers sharing the server endpoint.
+    client_endpoint: Option<Endpoint>,
 }
 
 impl QuicConnection {
-    fn new(connection: Connection) -> Self {
-        Self { connection }
+    fn new(connection: Connection, client_endpoint: Option<Endpoint>) -> Self {
+        Self {
+            connection,
+            client_endpoint,
+        }
     }
 
     pub fn remote_address(&self) -> SocketAddr {
@@ -200,6 +206,14 @@ impl QuicConnection {
     /// Gracefully close the connection with an application error code.
     pub fn close(&self, error_code: u32, reason: &[u8]) {
         self.connection.close(error_code.into(), reason);
+    }
+
+    /// Keep a client's endpoint running until its close packets have drained.
+    /// The caller owns the deadline and must keep the reactor alive as well.
+    pub async fn drain_client_endpoint(&self) {
+        if let Some(endpoint) = self.client_endpoint.as_ref() {
+            endpoint.wait_idle().await;
+        }
     }
 }
 

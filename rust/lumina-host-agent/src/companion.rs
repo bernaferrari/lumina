@@ -830,6 +830,10 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
         let active_workspace = ipc_json("activeworkspace").ok();
         let active_window = ipc_json("activewindow").ok();
         let binds = ipc_json("binds").unwrap_or(Value::Array(Vec::new()));
+        // Reuse fresh reads within this one reconciled snapshot. Repeating
+        // compositor roundtrips costs time and can disagree during hotplug.
+        let version = ipc_json("version").ok();
+        let monitors = ipc_json("monitors").ok();
         let active_id = active_workspace
             .as_ref()
             .and_then(|v| v.get("id"))
@@ -849,9 +853,9 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
         if Path::new("/usr/bin/grim").is_file() {
             capabilities.push("focused_preview".to_owned());
         }
-        if ipc_json("version").is_ok_and(|version| {
+        if version.as_ref().is_some_and(|version| {
             companion_remote::advertised(
-                &version,
+                version,
                 active_window.as_ref(),
                 &clients,
                 input_injection::InputInjector::remote_navigation_available(),
@@ -862,7 +866,10 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
                 capabilities.push("paste_text".to_owned());
             }
         }
-        if ipc_json("version").is_ok_and(|version| companion_remote::uses_lua(&version).is_some()) {
+        if version
+            .as_ref()
+            .is_some_and(|version| companion_remote::uses_lua(version).is_some())
+        {
             capabilities.push("reorder_window".to_owned());
             capabilities.push("resize_window".to_owned());
             capabilities.push("window_state".to_owned());
@@ -948,9 +955,9 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             message: None,
             theme: read_theme(),
             workspaces,
-            workspace_viewport: ipc_json("monitors")
-                .ok()
-                .and_then(|monitors| companion_viewport::from_monitors(&monitors, active_id)),
+            workspace_viewport: monitors
+                .as_ref()
+                .and_then(|monitors| companion_viewport::from_monitors(monitors, active_id)),
             windows,
             shortcuts: semantic_shortcuts()
                 .into_iter()
@@ -958,9 +965,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
                 .take(MAX_ITEMS)
                 .collect(),
             keybinds: parse_keybinds(&binds),
-            virtual_display: ipc_json("monitors")
-                .ok()
-                .and_then(|m| find_virtual_display(&m)),
+            virtual_display: monitors.as_ref().and_then(find_virtual_display),
             locked: lock_screen_active(),
             notifications,
             notifications_available,

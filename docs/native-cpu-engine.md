@@ -168,6 +168,43 @@ or physical client audio playback. A static desktop intentionally emits few
 video frames; subscribe before connection instead of treating unchanged
 pixels as a transport failure.
 
+### Visual input and reconnect acceptance
+
+`scripts/fixtures/native-visual-input.py` is a disposable fullscreen GTK4
+application for a dedicated, unlocked test desktop. It acknowledges mouse
+buttons, keys and scrolling with colored counters in the captured picture.
+It exits after ten minutes; stop its transient service when testing ends.
+Start only one instance, confirm it is ready before starting the test, and
+keep it running for the entire measurement. Set `LUMINA_VISUAL_ANIMATE=1`
+on the fixture to exercise continuous video.
+
+```bash
+LUMINA_NATIVE_PROFILE=debug \
+LUMINA_ACCEPTANCE_HOST=host:4434 \
+LUMINA_ACCEPTANCE_IDENTITY_DIR=/private/native-test-identity \
+LUMINA_ACCEPTANCE_VISUAL_INPUT=1 \
+LUMINA_ACCEPTANCE_ANIMATED_VIDEO=1 \
+LUMINA_ACCEPTANCE_FIXED_POINTER=1 \
+./gradlew :shared:engine:desktopTest \
+  --tests '*NativeVisualInputAcceptanceTest' --rerun
+```
+
+The test sends 45 interactions on each of two connections, including left,
+right and middle clicks, Ctrl+A, and horizontal and vertical scrolling. It
+checks the fixture owns unlocked desktop focus before each input and waits
+for the corresponding counter in decoded native pixels. The fixed pointer
+option also exercises the first click at an unchanged cursor position.
+`LUMINA_ACCEPTANCE_ITERATIONS` can shorten a diagnostic run to 1–100 inputs
+per connection. The animation flag requires sufficient decoded frames; use
+it only with the animated fixture.
+
+Reported input timing starts at client input submission and ends at the first
+matching decoded frame, including native pixel read cost, on one client
+monotonic clock. Desktop metadata roundtrips are reported separately. This
+does not measure Compose presentation, physical display latency, drag behavior,
+or another remote desktop product. Observe host memory and restart counts
+alongside the test before making a sustained stability claim.
+
 ### CPU/GPU encoder comparison
 
 The host accepts `--encoder auto|cpu|gpu`. `auto` uses a hardware encoder when

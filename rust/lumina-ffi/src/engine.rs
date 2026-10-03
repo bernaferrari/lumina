@@ -273,6 +273,27 @@ impl EngineState {
         self.pending_companion.clear();
         if let Some(connection) = self.quic_connection.take() {
             connection.close(0, b"viewer session replaced");
+            if let Some(runtime) = self.runtime.take() {
+                // close() queues a packet on the reactor. Dropping the reactor
+                // here can cancel that packet and strand host control ownership
+                // until the idle timeout. Drain outside ENGINE's mutex, with a
+                // bound so an unreachable peer never retains a reactor forever.
+                std::thread::spawn(move || {
+                    runtime.block_on(async {
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_millis(500),
+                            connection.drain_client_endpoint(),
+                        )
+                        .await;
+                    });
+                    drop(connection);
+                    // A blocking helper must not make this retirement worker
+                    // wait indefinitely after the network drainage budget.
+                    if let Ok(runtime) = Arc::try_unwrap(runtime) {
+                        runtime.shutdown_background();
+                    }
+                });
+            }
         }
         self.displays.clear();
         self.latency_ms = 0.0;
@@ -683,6 +704,75 @@ pub(crate) fn session_lease_for_id(session_id: &str) -> Option<SessionLease> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disconnect_reaches_peer_before_retiring_a_busy_reactor() {
+        use lumina_core::control::ControlMessage;
+        use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
+        use std::time::{Duration, Instant};
+
+        let server_runtime = tokio::runtime::Runtime::new().unwrap();
+        let server = {
+            let _entered = server_runtime.enter();
+            QuicServer::new(QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            })
+            .unwrap()
+        };
+        let address = server.local_addr().unwrap();
+        let identity = server.identity().clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        server_runtime.spawn(async move {
+            let connection = server.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            control.recv_message().await.unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(1), control.recv_message()).await;
+            done_tx.send(matches!(result, Ok(Err(_)))).unwrap();
+        });
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let client = {
+            let _entered = runtime.enter();
+            QuicClient::new(QuicConfig::client_for(address), &identity).unwrap()
+        };
+        let connection = runtime.block_on(client.connect(address)).unwrap();
+        let mut control = runtime.block_on(connection.open_control_stream()).unwrap();
+        runtime
+            .block_on(control.send_message(&ControlMessage {
+                kind: lumina_core::control::MSG_CLIPBOARD,
+                payload: Vec::new(),
+            }))
+            .unwrap();
+        // Make a close packet wait behind a busy reactor, as it can under
+        // load. Immediate Runtime::drop cancels the endpoint before that
+        // packet is sent. The UI must not wait for this reactor either.
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            busy_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        });
+        busy_rx.recv().unwrap();
+        let mut state = EngineState::default();
+        state.runtime = Some(runtime);
+        state.quic_connection = Some(connection);
+        let started = Instant::now();
+        state.clear_session_resources();
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "Disconnect must not block the engine mutex on reactor shutdown"
+        );
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "The peer must receive closure before its 30-second idle timeout"
+        );
+        drop(control);
+    }
 
     #[test]
     fn replacing_a_session_invalidates_the_old_lease_and_clears_owned_state() {

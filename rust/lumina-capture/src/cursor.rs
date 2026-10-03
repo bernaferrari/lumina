@@ -38,6 +38,7 @@ struct State {
     height: u32,
     format: Option<wl_shm::Format>,
     constraints: bool,
+    updating_constraints: bool,
     ready: bool,
     failed: bool,
     stopped: bool,
@@ -45,6 +46,34 @@ struct State {
     x: i32,
     y: i32,
     hotspot: (i32, i32),
+}
+impl State {
+    fn begin_constraints(&mut self) {
+        if !self.updating_constraints {
+            self.updating_constraints = true;
+            self.constraints = false;
+            // Each batch replaces the advertised formats. Keeping a format
+            // from the previous image can attach an unsupported SHM buffer.
+            self.format = None;
+            self.width = 0;
+            self.height = 0;
+        }
+    }
+
+    fn capture_health(&self) -> Result<()> {
+        if self.stopped {
+            return Err(error("cursor capture stopped"));
+        }
+        if self.failed {
+            // Reset the optional channel and rebind instead of continuing to
+            // publish the preceding shape after an unsuccessful capture.
+            return Err(error("cursor frame capture failed"));
+        }
+        if self.constraints && self.format.is_none() {
+            return Err(error("cursor has no supported SHM format"));
+        }
+        Ok(())
+    }
 }
 struct Output {
     id: u32,
@@ -176,9 +205,7 @@ impl CursorCapture {
         if self.shape.is_none() && self.opened.elapsed() >= Duration::from_secs(3) {
             return Err(error("compositor delivered no cursor image"));
         }
-        if self.state.stopped {
-            return Err(error("cursor capture stopped"));
-        }
+        self.state.capture_health()?;
         if self.state.ready {
             self.state.ready = false;
             if let Some(p) = self.pending.take() {
@@ -196,10 +223,6 @@ impl CursorCapture {
                 shape.validate()?;
                 self.shape = Some(shape);
             }
-        }
-        if self.state.failed {
-            self.state.failed = false;
-            self.pending = None;
         }
         if self.pending.is_none()
             && self.state.constraints
@@ -511,23 +534,31 @@ impl Dispatch<session::ExtImageCopyCaptureSessionV1, ()> for State {
     ) {
         match e {
             session::Event::BufferSize { width, height } => {
+                s.begin_constraints();
                 s.width = width;
                 s.height = height;
-                s.constraints = false;
             }
-            session::Event::ShmFormat {
-                format: WEnum::Value(f),
-            } if matches!(
-                f,
-                wl_shm::Format::Argb8888
-                    | wl_shm::Format::Abgr8888
-                    | wl_shm::Format::Xrgb8888
-                    | wl_shm::Format::Xbgr8888
-            ) =>
-            {
-                s.format = Some(f)
+            session::Event::ShmFormat { format } => {
+                s.begin_constraints();
+                if let WEnum::Value(f) = format {
+                    if matches!(
+                        f,
+                        wl_shm::Format::Argb8888
+                            | wl_shm::Format::Abgr8888
+                            | wl_shm::Format::Xrgb8888
+                            | wl_shm::Format::Xbgr8888
+                    ) {
+                        s.format = Some(f);
+                    }
+                }
             }
-            session::Event::Done => s.constraints = true,
+            session::Event::DmabufDevice { .. } | session::Event::DmabufFormat { .. } => {
+                s.begin_constraints();
+            }
+            session::Event::Done => {
+                s.updating_constraints = false;
+                s.constraints = true;
+            }
             session::Event::Stopped => s.stopped = true,
             _ => (),
         }
@@ -565,5 +596,42 @@ mod tests {
             straight_rgba(&[32, 64, 128, 128, 0, 0, 0, 0], wl_shm::Format::Argb8888).unwrap(),
             [255, 128, 64, 128, 0, 0, 0, 0]
         );
+    }
+    #[test]
+    fn replacement_constraints_do_not_reuse_previous_shm_format() {
+        let mut state = State {
+            constraints: true,
+            width: 24,
+            height: 24,
+            format: Some(wl_shm::Format::Argb8888),
+            ..State::default()
+        };
+        state.begin_constraints();
+        assert!(!state.constraints);
+        assert!(state.format.is_none());
+        state.format = Some(wl_shm::Format::Abgr8888);
+        // Buffer size can arrive after the format in the same unordered batch.
+        state.begin_constraints();
+        state.width = 32;
+        state.height = 32;
+        assert_eq!(state.format, Some(wl_shm::Format::Abgr8888));
+        state.updating_constraints = false;
+        state.constraints = true;
+        assert!(state.capture_health().is_ok());
+        state.begin_constraints();
+        state.updating_constraints = false;
+        state.constraints = true;
+        assert!(
+            state.capture_health().is_err(),
+            "DMA-BUF-only replacement must reset optional cursor capture"
+        );
+    }
+    #[test]
+    fn unsuccessful_frame_resets_optional_capture() {
+        let state = State {
+            failed: true,
+            ..State::default()
+        };
+        assert!(state.capture_health().is_err());
     }
 }

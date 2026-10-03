@@ -1,0 +1,211 @@
+package com.lumina.engine.protocol
+
+import com.lumina.domain.model.Capability
+import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.Resolution
+import com.lumina.domain.model.SessionRole
+import com.lumina.domain.model.VideoCodec
+import com.lumina.engine.decode.DesktopNativeFrames
+import com.lumina.engine.rust.NativeLibraryLoader
+import com.lumina.engine.rust.RustEngineBridge
+import com.sun.jna.Memory
+import com.sun.jna.Pointer
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/** Explicit opt-in: run scripts/fixtures/native-visual-input.py on the test host first. */
+class NativeVisualInputAcceptanceTest {
+    @Test
+    fun inputsReachLinuxAndAppearInDecodedVideoDuringSustainedSession() = runBlocking {
+        val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
+        val directory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
+        assumeTrue(
+            "Requires the disposable visual input fixture",
+            System.getenv("LUMINA_ACCEPTANCE_VISUAL_INPUT") == "1" && address != null && directory != null,
+        )
+        val identity = Path.of(requireNotNull(directory))
+        NativeLibraryLoader.ensureLoaded()
+        val bridge = RustEngineBridge()
+        val engine = LuminaProtocolEngine(bridge)
+        val caps = Capability(videoCodec = VideoCodec.H264, maxFps = 60, maxResolution = Resolution.HD_1080P)
+        val iterations = System.getenv("LUMINA_ACCEPTANCE_ITERATIONS")?.toInt() ?: 45
+        require(iterations in 1..100)
+        val samples = mutableMapOf<String, MutableList<Long>>()
+        val frames = AtomicInteger()
+        val markerReader = MarkerReader()
+        val frameObserver = launch(start = CoroutineStart.UNDISPATCHED) {
+            engine.observeVideoFrames().collect {
+                frames.incrementAndGet()
+                markerReader.latest = it
+            }
+        }
+        try {
+            repeat(2) { connection ->
+                val initial = async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(15_000) { engine.observeVideoFrames().first { markerReader.read(it) != null } }
+                }
+                engine.connect(
+                    NegotiatedSession(
+                        sessionId = "visual-input-${UUID.randomUUID()}",
+                        role = SessionRole.VIEWER,
+                        hostCapabilities = caps,
+                        clientCapabilities = caps,
+                        agreed = caps,
+                        hostAddress = requireNotNull(address),
+                        certPath = identity.resolve("cert.der").toString(),
+                        e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
+                    ),
+                ).getOrThrow()
+                initial.await()
+                repeat(iterations) { iteration ->
+                    // Never deliver test keys to a personal app if focus was changed.
+                    val snapshotStarted = System.nanoTime()
+                    val snapshot = engine.fetchDesktopCompanion().getOrThrow()
+                    samples.getOrPut("snapshot") { mutableListOf() }.add((System.nanoTime() - snapshotStarted) / 1_000_000)
+                    assertTrue(
+                        !snapshot.locked &&
+                            snapshot.windows.any {
+                                it.focused && it.app == "com.lumina.visual.acceptance"
+                            },
+                        "Disposable fixture must own focus",
+                    )
+                    val kind = when (iteration % 3) {
+                        0 -> "click"
+                        1 -> "key"
+                        else -> "scroll"
+                    }
+                    // The first replayed keyframe may precede the host's fresh
+                    // reconnect keyframe. Use the latest pixels after the
+                    // authoritative focus check, rather than an old counter.
+                    val current = requireNotNull(markerReader.latest?.let(markerReader::read))
+                    val keyboardCase = (iteration / 3) % 5
+                    val modifier = if (kind == "key" && keyboardCase == 4) 0x11 else null
+                    val expected = (current + if (modifier != null) 2 else 1) % 256
+                    val acknowledgement = async(start = CoroutineStart.UNDISPATCHED) {
+                        withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
+                        System.nanoTime()
+                    }
+                    val pointerX = if (System.getenv("LUMINA_ACCEPTANCE_FIXED_POINTER") == "1") 962 else 960 + (iteration % 3)
+                    engine.sendInputEvent(InputEvent.MouseMove(pointerX, 701, 1920, 1080)).getOrThrow()
+                    val started = System.nanoTime()
+                    when (kind) {
+                        "click" -> {
+                            val button = (iteration / 3) % 3
+                            engine.sendInputEvent(InputEvent.MouseButton(button, true)).getOrThrow()
+                            engine.sendInputEvent(InputEvent.MouseButton(button, false)).getOrThrow()
+                        }
+                        "key" -> {
+                            val code = when (keyboardCase) {
+                                0 -> 0x87 // F24
+                                1, 4 -> 0x41 // A, Ctrl+A
+                                2 -> 0x09 // Tab
+                                else -> 0x1B // Escape
+                            }
+                            if (modifier != null) engine.sendInputEvent(InputEvent.Key(modifier, true)).getOrThrow()
+                            engine.sendInputEvent(InputEvent.Key(code, true)).getOrThrow()
+                            engine.sendInputEvent(InputEvent.Key(code, false)).getOrThrow()
+                            if (modifier != null) engine.sendInputEvent(InputEvent.Key(modifier, false)).getOrThrow()
+                        }
+                        else -> {
+                            val scroll = if ((iteration / 3) % 2 == 0) InputEvent.MouseScroll(0, 1) else InputEvent.MouseScroll(1, 0)
+                            engine.sendInputEvent(scroll).getOrThrow()
+                        }
+                    }
+                    val elapsed = (acknowledgement.await() - started) / 1_000_000
+                    samples.getOrPut(kind) { mutableListOf() }.add(elapsed)
+                    assertTrue(engine.isConnected)
+                    delay(1500)
+                }
+                engine.disconnect().getOrThrow()
+                println("native_visual connection=$connection acknowledged=$iterations")
+                report(samples)
+                delay(1000)
+            }
+            println("native_visual decoded_frames=${frames.get()}")
+            if (System.getenv("LUMINA_ACCEPTANCE_ANIMATED_VIDEO") == "1") {
+                assertTrue(frames.get() >= iterations * 20, "Moving fixture must continue delivering video across both sessions")
+            }
+        } finally {
+            frameObserver.cancel()
+            markerReader.close()
+            engine.disconnect().getOrThrow()
+        }
+    }
+
+    private fun report(samples: Map<String, List<Long>>) {
+        samples.forEach { (kind, values) ->
+            val sorted = values.sorted()
+            val p95 = sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.lastIndex)]
+            val claim = if (kind == "snapshot") "desktop_metadata_roundtrip" else "input_send_to_decoded_frame_including_pixel_read"
+            println(
+                "native_visual kind=$kind samples=${sorted.size} p50_ms=${sorted[sorted.size / 2]} " +
+                    "p95_ms=$p95 max_ms=${sorted.last()} claim=$claim",
+            )
+        }
+    }
+
+    private class MarkerReader : AutoCloseable {
+        var latest: VideoFrame? = null
+        private var memory: Memory? = null
+
+        fun read(frame: VideoFrame): Int? {
+            if (frame.width !in 100..7680 || frame.height !in 100..4320 || frame.format != PixelFormat.RGBA) return null
+            val capacity = frame.width.toLong() * frame.height * 4
+            if (memory?.size() != capacity) {
+                memory?.close()
+                memory = Memory(capacity)
+            }
+            val pixels = requireNotNull(memory)
+            if (!DesktopNativeFrames.copy(
+                    frame.nativeSessionGeneration,
+                    frame.width,
+                    frame.height,
+                    frame.timestampUs,
+                    Pointer.nativeValue(pixels),
+                    capacity,
+                )
+            ) {
+                return null
+            }
+            // Use the same native pixel transfer as Compose; sample ten pixels
+            // from reused memory instead of copying full frames through JVM arrays.
+            fun rgb(x: Double): IntArray? {
+                val offset = (frame.height / 2L) * frame.width * 4 + (frame.width * x).toLong() * 4
+                if (offset < 0 || offset + 3 >= capacity) return null
+                return IntArray(3) { pixels.getByte(offset + it).toInt() and 255 }
+            }
+            for (x in listOf(0.1, 0.9)) {
+                val p = rgb(x) ?: return null
+                if (p[1] < 160 || p[0] > 80 || p[2] > 80) return null
+            }
+            var counter = 0
+            repeat(8) { bit ->
+                val p = rgb(0.2 + bit * 0.075) ?: return null
+                if (p[0] > 160 && p[1] < 80 && p[2] < 80) {
+                    counter = counter or (1 shl bit)
+                } else if (!(p[2] > 160 && p[0] < 80 && p[1] < 80)) {
+                    return null
+                }
+            }
+            return counter
+        }
+
+        override fun close() {
+            memory?.close()
+            memory = null
+        }
+    }
+}

@@ -37,6 +37,7 @@ pub struct UInputBackend {
     held_keys: Vec<KeyCode>,
     held_buttons: Vec<KeyCode>,
     text_backend: Option<TextBackend>,
+    has_absolute_position: bool,
 }
 
 impl UInputBackend {
@@ -81,6 +82,7 @@ impl UInputBackend {
             held_keys: Vec::new(),
             held_buttons: Vec::new(),
             text_backend: select_text_backend(),
+            has_absolute_position: false,
         })
     }
 
@@ -93,10 +95,27 @@ impl UInputBackend {
     ) -> io::Result<()> {
         let x = scale_absolute(x, display_width);
         let y = scale_absolute(y, display_height);
+        if !self.has_absolute_position {
+            // A new ABS device starts at zero; the kernel suppresses unchanged
+            // axes, and Hyprland deduplicates motion by floored logical pixels.
+            // Seed one axis across that boundary, then deliver the exact target
+            // in a separate SYN frame before any click. Both reports are sent
+            // together without delaying or changing the final position.
+            self.emit(&[
+                InputEvent::new(
+                    evdev::EventType::ABSOLUTE.0,
+                    AbsoluteAxisCode::ABS_X.0,
+                    initial_absolute_seed(x, display_width),
+                ),
+                InputEvent::new(evdev::EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_Y.0, y),
+            ])?;
+        }
         self.emit(&[
             InputEvent::new(evdev::EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_X.0, x),
             InputEvent::new(evdev::EventType::ABSOLUTE.0, AbsoluteAxisCode::ABS_Y.0, y),
-        ])
+        ])?;
+        self.has_absolute_position = true;
+        Ok(())
     }
 
     pub fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
@@ -504,6 +523,15 @@ pub(crate) fn scale_absolute(value: i32, display_size: u32) -> i32 {
     ((value * ABS_MAX as i64) / (display_size as i64 - 1)) as i32
 }
 
+fn initial_absolute_seed(target: i32, logical_width: u32) -> i32 {
+    let step = (ABS_MAX as u32).div_ceil(logical_width.saturating_sub(1).max(1)) as i32;
+    if target <= ABS_MAX - step {
+        target + step
+    } else {
+        target - step
+    }
+}
+
 fn wheel_delta(enigo_delta: i32) -> i32 {
     enigo_delta.saturating_neg()
 }
@@ -632,6 +660,23 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_motion_crosses_compositor_pixel_deduplication_at_edges_and_center() {
+        for width in [320, 960, 1920, 3840, 7680] {
+            for pixel in [0, width / 2, width - 1] {
+                let target = scale_absolute(pixel as i32, width);
+                let seed = initial_absolute_seed(target, width);
+                assert!((0..=ABS_MAX).contains(&seed));
+                let floored = |value: i32| value as i64 * width as i64 / ABS_MAX as i64;
+                assert_ne!(
+                    floored(seed),
+                    floored(target),
+                    "First motion must refocus even when the target is unchanged"
+                );
+            }
+        }
+    }
     #[test]
     fn alphabet_digits_and_extended_function_keys_use_evdev_positions() {
         // evdev codes follow keyboard positions, not alphabetic/VK order.
