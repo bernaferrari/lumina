@@ -370,8 +370,12 @@ class FineControlLayoutTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(System.nanoTime())
             }
-            val trackpad = scene.nodes().single { it.named("Trackpad mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
-            val touch = scene.nodes().single { it.named("Touch mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
+            assertFalse(scene.nodes().any { it.text("Trackpad mode") }, "Pointer choices stay inside their section")
+            scene.nodes().single { it.text("Pointer") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("overflow-pointer")
+            val trackpad = scene.nodes().single { it.text("Trackpad mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
+            val touch = scene.nodes().single { it.text("Touch mode") && it.config.getOrNull(SemanticsProperties.Selected) != null }
             assertTrue(trackpad.config[SemanticsProperties.Selected])
             assertFalse(touch.config[SemanticsProperties.Selected])
             assertFalse(scene.nodes().any { it.named("Selected") }, "A decorative check must not be exposed as an unrelated row")
@@ -388,9 +392,96 @@ class FineControlLayoutTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(start + frame * 16_000_000L)
             }
-            assertFalse(scene.nodes().any { it.named("Trackpad mode") }, "Escape closes the menu before reaching the remote")
+            assertFalse(scene.nodes().any { it.text("Trackpad mode") }, "Escape returns to the parent menu")
+            assertTrue(scene.nodes().any { it.text("Settings") }, "The parent menu remains open")
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+            repeat(60) { frame ->
+                Snapshot.sendApplyNotifications()
+                scene.render(start + (60 + frame) * 16_000_000L)
+            }
+            assertFalse(scene.nodes().any { it.text("Settings") }, "A second Escape closes the menu before reaching the remote")
             assertTrue(input.isEmpty())
             assertTrue(actions.isEmpty())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun groupedSessionMenuKeepsBrowsingLocalAndRoutesCaptureAndSettings() {
+        val captures = mutableListOf<Boolean>()
+        var settings = 0
+        var fits = 0
+        val actions = mutableListOf<DesktopCompanionAction>()
+        var live by mutableStateOf(true)
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    true, fineControlFixture(), false, null, false,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {}, onInvokeAction = actions::add,
+                    fullScreen = true, sessionInputAvailable = true,
+                    onScreenshot = captures::add, onOpenSettings = { settings++ },
+                    nativeVideo = NativeDeckVideo(
+                        enabled = true, changing = false, live = live, connected = true, error = null,
+                        width = 1280, height = 720, touchMode = false, audioSupported = true, audioEnabled = false,
+                        onEnabledChange = {}, onTouchModeChange = {}, onFit = { fits++ }, onToggleAudio = {}, surface = {},
+                    ),
+                )
+            }
+        }
+        fun activate(label: String) {
+            scene.nodes().single { (it.text(label) || it.named(label)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("session-menu-${label.lowercase().replace(' ', '-')}")
+        }
+        try {
+            scene.draw("session-menu-before")
+            val bounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            activate("More")
+            listOf("View", "Capture & share", "Pointer", "Settings", "Reconnect", "Disconnect").forEach { label ->
+                assertTrue(scene.nodes().any { it.text(label) }, "Root contains $label")
+            }
+            listOf(
+                "Actions",
+                "Menu",
+                "Save screenshot",
+                "Copy screenshot",
+                "Touch mode",
+                "Fullscreen window",
+                "Float window",
+            ).forEach { label ->
+                assertFalse(scene.nodes().any { it.text(label) }, "Root must not be overloaded with $label")
+            }
+            activate("Capture & share")
+            assertTrue(captures.isEmpty())
+            activate("Save screenshot")
+            assertEquals(listOf(false), captures)
+            activate("More")
+            assertFalse(scene.nodes().any { it.text("Copy screenshot") }, "Reopening starts at the root")
+            activate("Capture & share")
+            activate("Copy screenshot")
+            assertEquals(listOf(false, true), captures, "Save and copy remain distinct callbacks")
+            live = false
+            scene.draw("session-menu-video-unavailable")
+            activate("More")
+            activate("Capture & share")
+            val save = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.StateDescription) ==
+                    "Unavailable: Live video is not streaming." &&
+                    it.text("Save screenshot")
+            }
+            assertTrue(save.config.getOrNull(SemanticsProperties.Disabled) != null, "Stalled capture remains disabled")
+            assertTrue(scene.nodes().any { it.text("Live video is not streaming.") }, "The unavailable reason is visible")
+            activate("Capture & share") // The section heading returns to its parent.
+            activate("View")
+            assertFalse(scene.nodes().any { it.text("Full screen") }, "Wide headers already have the full-screen button")
+            activate("Fit desktop")
+            assertEquals(1, fits)
+            activate("More")
+            activate("Settings")
+            assertEquals(1, settings)
+            assertTrue(actions.isEmpty(), "Menu navigation must not send remote commands")
+            assertEquals(bounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
         } finally {
             scene.close()
         }

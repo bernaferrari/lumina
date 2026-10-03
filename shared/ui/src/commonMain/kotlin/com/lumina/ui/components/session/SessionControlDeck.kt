@@ -37,7 +37,6 @@ import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
-import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
@@ -535,211 +534,135 @@ internal fun SessionControlDeck(
                                                     )
                                                 }
                                             }
-                                            var connectionMenu by remember { mutableStateOf(false) }
                                             Box {
-                                                IconButton(onClick = { connectionMenu = true }) {
-                                                    Icon(
-                                                        com.lumina.ui.components.home.OmarchyHomeIcons.More,
-                                                        stringResource(Res.string.ux_more),
-                                                        Modifier.size(20.dp),
-                                                        tint = fg,
-                                                    )
-                                                }
-                                                OmarchyDropdownMenu(connectionMenu, { connectionMenu = false }) {
-                                                    val toolsAvailable = snapshot?.supported == true
-                                                    if (toolsAvailable) {
-                                                        DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
-                                                            connectionMenu =
-                                                                false
-                                                            openToolSection("deck")
-                                                        })
-                                                        DropdownMenuItem(text = {
-                                                            Text(stringResource(Res.string.ux_apps_menu))
-                                                        }, onClick = {
-                                                            connectionMenu =
-                                                                false
-                                                            openToolSection("menu")
-                                                        })
-                                                    }
-                                                    if (canUndo && enabled) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("Undo") },
-                                                            onClick = {
-                                                                connectionMenu = false
-                                                                onUndo()
-                                                            },
-                                                        )
-                                                    }
-                                                    DropdownMenuItem(text = { Text("Settings") }, onClick = {
-                                                        connectionMenu = false
-                                                        onOpenSettings()
-                                                    })
-                                                    // Connection — the session itself, apart from what it shows (RVW-CC).
-                                                    if (toolsAvailable || (canUndo && enabled)) HorizontalDivider()
-                                                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
-                                                        connectionMenu = false
-                                                        onReconnect()
-                                                    })
-                                                    DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
-                                                        connectionMenu = false
-                                                        onDisconnect()
-                                                        onDismiss()
-                                                    })
-                                                    // Picture — what the session shows and captures.
-                                                    HorizontalDivider()
-                                                    DropdownMenuItem(text = { Text("Full screen") }, onClick = {
-                                                        connectionMenu = false
-                                                        immersive = true
-                                                    })
-                                                    DropdownMenuItem(
-                                                        text = { Text("Fit desktop") },
-                                                        onClick = {
+                                                val viewActions = buildList {
+                                                    if (compactHeader) add(SessionMenuAction("Full screen") { immersive = true })
+                                                    add(
+                                                        SessionMenuAction("Fit desktop") {
                                                             if (nativeVideo != null) nativeVideo.onFit() else fitRequest++
-                                                            connectionMenu = false
                                                         },
                                                     )
-                                                    DropdownMenuItem(
-                                                        text = { Text(if (videoEnabled) "Turn video off" else "Turn video on") },
-                                                        enabled = nativeVideo == null || (nativeVideo.connected && !nativeVideo.changing),
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            changeVideo(!videoEnabled)
-                                                        },
+                                                    add(
+                                                        SessionMenuAction(
+                                                            label = if (videoEnabled) "Turn video off" else "Turn video on",
+                                                            enabled = nativeVideo?.let {
+                                                                it.connected && !it.changing
+                                                            } ?: true,
+                                                            onClick = { changeVideo(!videoEnabled) },
+                                                        ),
                                                     )
                                                     if (nativeVideo?.audioSupported == true) {
-                                                        DropdownMenuItem(
-                                                            text = {
-                                                                Text(
-                                                                    if (nativeVideo.audioEnabled) {
-                                                                        "Mute computer audio"
-                                                                    } else {
-                                                                        "Play computer audio"
-                                                                    },
-                                                                )
-                                                            },
-                                                            enabled = nativeVideo.connected && videoEnabled,
-                                                            onClick = {
-                                                                connectionMenu = false
-                                                                nativeVideo.onToggleAudio()
-                                                            },
+                                                        add(
+                                                            SessionMenuAction(
+                                                                label = if (nativeVideo.audioEnabled) {
+                                                                    "Mute computer audio"
+                                                                } else {
+                                                                    "Play computer audio"
+                                                                },
+                                                                enabled = nativeVideo.connected && videoEnabled,
+                                                                onClick = nativeVideo.onToggleAudio,
+                                                            ),
                                                         )
                                                     }
                                                     if (snapshot?.supported == true && enabled && virtualDisplayLab) {
-                                                        // A host screen sized like this device: sharp text, nothing scaled down.
-                                                        if (snapshot.virtualDisplay == null) {
-                                                            DropdownMenuItem(text = { Text("Make a screen for this device") }, onClick = {
-                                                                connectionMenu = false
-                                                                onInvokeAction(virtualDisplayAction(displayTarget).scopedTo(snapshot))
-                                                            })
-                                                        } else {
-                                                            DropdownMenuItem(text = { Text("Back to the computer’s screen") }, onClick = {
-                                                                connectionMenu = false
-                                                                onInvokeAction(virtualDisplayOffAction().scopedTo(snapshot))
-                                                            })
-                                                        }
-                                                    }
-                                                    val captureEnabled = screenshotUnavailableReason == null
-                                                    DropdownMenuItem(
-                                                        text = { Text("Save screenshot") },
-                                                        enabled = captureEnabled,
-                                                        modifier = Modifier.semantics {
-                                                            screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
-                                                        },
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            onScreenshot(false)
-                                                        },
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Copy screenshot") },
-                                                        enabled = captureEnabled,
-                                                        modifier = Modifier.semantics {
-                                                            screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
-                                                        },
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            onScreenshot(true)
-                                                        },
-                                                    )
-                                                    val sendImageReason = when {
-                                                        !fileTransferEnabled ->
-                                                            fileTransferUnavailableReason
-                                                                ?: "File transfer is disabled."
-                                                        !enabled -> controlsUnavailableReason
-                                                        else -> null
-                                                    }
-                                                    DropdownMenuItem(
-                                                        text = { Text("Send image…") },
-                                                        enabled = sendImageReason == null,
-                                                        modifier = Modifier.semantics {
-                                                            sendImageReason?.let { stateDescription = "Unavailable: $it" }
-                                                        },
-                                                        onClick = {
-                                                            connectionMenu = false
-                                                            onSendImage()
-                                                        },
-                                                    )
-                                                    // Pointer — raw input rides the stream, not the companion API.
-                                                    if (literalInputEnabled) {
-                                                        HorizontalDivider()
-                                                        SunshinePointerMode.entries.forEach { mode ->
-                                                            DropdownMenuItem(
-                                                                text = { Text("${mode.name} mode") },
-                                                                modifier = Modifier.semantics {
-                                                                    selected = selectedPointerMode == mode
-                                                                    contentDescription = "${mode.name} mode"
-                                                                },
-                                                                trailingIcon = {
-                                                                    if (selectedPointerMode ==
-                                                                        mode
-                                                                    ) {
-                                                                        Icon(
-                                                                            com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                                                                            null,
-                                                                        )
-                                                                    }
+                                                        add(
+                                                            SessionMenuAction(
+                                                                label = if (snapshot.virtualDisplay ==
+                                                                    null
+                                                                ) {
+                                                                    "Make a screen for this device"
+                                                                } else {
+                                                                    "Back to the computer’s screen"
                                                                 },
                                                                 onClick = {
-                                                                    pointerMode = mode
-                                                                    nativeVideo?.onTouchModeChange?.invoke(
-                                                                        mode == SunshinePointerMode.Touch,
-                                                                    )
-                                                                    connectionMenu = false
-                                                                },
-                                                            )
-                                                        }
-                                                    }
-                                                    // Window state only — move destinations live in the window picker (RVW-CC).
-                                                    if (snapshot != null && enabled) {
-                                                        HorizontalDivider()
-                                                        val focused = snapshot.windows.firstOrNull { it.focused }
-                                                        listOf(
-                                                            "semantic:fullscreen" to "Fullscreen window",
-                                                            "semantic:floating" to if (focused?.floating ==
-                                                                true
-                                                            ) {
-                                                                "Tile window"
-                                                            } else {
-                                                                "Float window"
-                                                            },
-                                                        ).forEach { (id, label) ->
-                                                            DropdownMenuItem(
-                                                                text = { Text(label) },
-                                                                enabled =
-                                                                companionQuickAction(snapshot, enabled, id) != null,
-                                                                modifier = Modifier.semantics {
-                                                                    if (companionQuickAction(snapshot, enabled, id) == null &&
-                                                                        controlsUnavailableReason != null
-                                                                    ) {
-                                                                        stateDescription = "Unavailable: $controlsUnavailableReason"
+                                                                    val action = if (snapshot.virtualDisplay == null) {
+                                                                        virtualDisplayAction(displayTarget)
+                                                                    } else {
+                                                                        virtualDisplayOffAction()
                                                                     }
+                                                                    onInvokeAction(action.scopedTo(snapshot))
                                                                 },
-                                                                onClick = {
-                                                                    connectionMenu = false
-                                                                    companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
-                                                                },
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                                val sendImageReason = when {
+                                                    !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
+                                                    !enabled -> controlsUnavailableReason
+                                                    else -> null
+                                                }
+                                                val captureActions = listOf(
+                                                    SessionMenuAction(
+                                                        "Save screenshot",
+                                                        screenshotUnavailableReason == null,
+                                                        screenshotUnavailableReason,
+                                                        onClick = { onScreenshot(false) },
+                                                    ),
+                                                    SessionMenuAction(
+                                                        "Copy screenshot",
+                                                        screenshotUnavailableReason == null,
+                                                        screenshotUnavailableReason,
+                                                        onClick = { onScreenshot(true) },
+                                                    ),
+                                                    SessionMenuAction(
+                                                        "Send image…",
+                                                        sendImageReason == null,
+                                                        sendImageReason,
+                                                        onClick = onSendImage,
+                                                    ),
+                                                )
+                                                SessionMoreMenu(
+                                                    groups = buildList {
+                                                        add(
+                                                            SessionMenuGroup(
+                                                                "View",
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+                                                                viewActions,
+                                                            ),
+                                                        )
+                                                        add(
+                                                            SessionMenuGroup(
+                                                                "Capture & share",
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Camera,
+                                                                captureActions,
+                                                            ),
+                                                        )
+                                                        if (literalInputEnabled) {
+                                                            add(
+                                                                SessionMenuGroup(
+                                                                    "Pointer",
+                                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Pointer,
+                                                                    SunshinePointerMode.entries.map { mode ->
+                                                                        SessionMenuAction(
+                                                                            "${mode.name} mode",
+                                                                            selected =
+                                                                            selectedPointerMode == mode,
+                                                                        ) {
+                                                                            pointerMode = mode
+                                                                            nativeVideo?.onTouchModeChange?.invoke(
+                                                                                mode == SunshinePointerMode.Touch,
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                ),
                                                             )
                                                         }
+                                                    },
+                                                    undo = if (canUndo && enabled) SessionMenuAction("Undo", onClick = onUndo) else null,
+                                                    onSettings = onOpenSettings,
+                                                    onReconnect = onReconnect,
+                                                    onDisconnect = {
+                                                        onDisconnect()
+                                                        onDismiss()
+                                                    },
+                                                ) { open ->
+                                                    IconButton(onClick = open) {
+                                                        Icon(
+                                                            com.lumina.ui.components.home.OmarchyHomeIcons.More,
+                                                            stringResource(Res.string.ux_more),
+                                                            Modifier.size(20.dp),
+                                                            tint = fg,
+                                                        )
                                                     }
                                                 }
                                             }
