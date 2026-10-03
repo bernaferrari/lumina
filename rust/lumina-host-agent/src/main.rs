@@ -7,6 +7,7 @@ mod clipboard_sync;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod companion;
 mod companion_replay;
+mod companion_snapshots;
 mod control;
 mod direct_viewers;
 mod doctor;

@@ -4,6 +4,8 @@ import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustStreamMetrics
 import com.lumina.engine.rust.RustVideoFrame
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.time.TimeSource
@@ -13,7 +15,10 @@ import kotlin.time.TimeSource
  * Public so viewer-side tests can drive the real emission path.
  */
 class RustStreamChannels(
-    val videoFrames: MutableSharedFlow<VideoFrame> = MutableSharedFlow(extraBufferCapacity = 2),
+    // Decoded notices may be coalesced; encoded reference frames must not be.
+    // A late UI subscriber can show a static desktop immediately, and a slow
+    // subscriber gets the notice matching the native latest-frame store.
+    val videoFrames: MutableSharedFlow<VideoFrame> = MutableSharedFlow(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST),
     val metrics: MutableStateFlow<StreamMetrics> = MutableStateFlow(StreamMetrics()),
     val clipboard: MutableSharedFlow<ClipboardPayload> = MutableSharedFlow(extraBufferCapacity = 4),
     /**
@@ -29,6 +34,9 @@ class RustStreamChannels(
     private val idleObservationLock = QualityLock()
     private var idleObservationSequence = 0L
     private val idleObservationClockOrigin = TimeSource.Monotonic.markNow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun clearVideoFrames() = videoFrames.resetReplayCache()
 
     fun emitClipboardText(text: String) {
         clipboard.tryEmit(ClipboardPayload(text = text))

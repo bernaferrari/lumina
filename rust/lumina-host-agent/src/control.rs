@@ -213,6 +213,7 @@ pub async fn run_control_loop(
     // request restates it (legacy absence = unsubscribed); that session's
     // snapshot responses carry titles/bodies/summaries only while true.
     let mut notification_content_subscribed = false;
+    let mut snapshot_replies = crate::companion_snapshots::SnapshotReplies::default();
 
     // Audio is latency-tolerant bulk traffic on the SAME control stream
     // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
@@ -270,6 +271,18 @@ pub async fn run_control_loop(
     let mut cursor_initial = true;
     loop {
         tokio::select! {
+                response = snapshot_replies.next() => {
+                    if let Some(mut response) = response {
+                        // Consent may have been withdrawn while the read ran.
+                        // Check the connection's current subscription at send time.
+                        if !notification_content_subscribed {
+                            if let Some(snapshot) = response.snapshot.as_mut() {
+                                crate::companion::strip_notification_content(snapshot);
+                            }
+                        }
+                        send_companion_response(&mut stream, &response).await?;
+                    }
+                }
                 _ = cursor_tick.tick(), if cursor_rx.is_some() => {
                     let rx = cursor_rx.as_mut().expect("guarded cursor receiver");
                     if !cursor_initial && !rx.has_changed().unwrap_or(false) { continue; }
@@ -298,6 +311,18 @@ pub async fn run_control_loop(
                             .as_ref()
                             .map(|(media, video_available)| (media, *video_available))
                             .unwrap_or((&fallback_media, false));
+                        if let Some(queued) = snapshot_replies.try_queue(&message,
+                            crate::companion_snapshots::SnapshotContext {
+                                media: media.clone(), permissions, host_policy,
+                                video_available, session_id: session_id.clone(),
+                            }) {
+                            notification_content_subscribed = queued.notification_content;
+                            if let Some(response) = queued.immediate_response {
+                                send_companion_response(&mut stream, &response).await?;
+                            }
+                            release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
+                            continue;
+                        }
                         let response = crate::session_media::handle_companion(
                             &message,
                             media,
@@ -320,11 +345,7 @@ pub async fn run_control_loop(
                                     }) {
                                 last_input.store(now_millis(), Ordering::Relaxed);
                             }
-                            let payload = serde_json::to_vec(&response)
-                                .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
-                            stream.send_message(&ControlMessage {
-                                kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
-                            }).await?;
+                            send_companion_response(&mut stream, &response).await?;
                         }
                         if let Some(event) = take_input_failure_message(&mut input) {
                             stream.send_message(&event).await?;
@@ -487,6 +508,20 @@ pub async fn run_control_loop(
     }
 
     Ok(())
+}
+
+async fn send_companion_response(
+    stream: &mut ControlStream,
+    response: &lumina_core::companion::CompanionResponse,
+) -> Result<()> {
+    let payload = serde_json::to_vec(response)
+        .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
+    stream
+        .send_message(&ControlMessage {
+            kind: lumina_core::control::MSG_COMPANION_RESPONSE,
+            payload,
+        })
+        .await
 }
 
 #[cfg(test)]

@@ -279,6 +279,7 @@ pub struct ControlStream {
     seal: Option<Mutex<Encryptor>>,
     open: Option<Mutex<Decryptor>>,
     recv_buf: Vec<u8>,
+    companion_deflate: bool,
 }
 /// Independently owned outbound half of an authenticated control stream.
 /// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
@@ -286,6 +287,7 @@ pub struct ControlStream {
 pub struct ControlSendHalf {
     send: SendStream,
     seal: Option<Mutex<Encryptor>>,
+    companion_deflate: bool,
 }
 
 /// Independently owned inbound half of an authenticated control stream.
@@ -293,6 +295,7 @@ pub struct ControlRecvHalf {
     recv: RecvStream,
     open: Option<Mutex<Decryptor>>,
     recv_buf: Vec<u8>,
+    companion_deflate: bool,
 }
 
 impl ControlStream {
@@ -304,6 +307,7 @@ impl ControlStream {
             seal: None,
             open: None,
             recv_buf: Vec::new(),
+            companion_deflate: false,
         }
     }
 
@@ -316,6 +320,17 @@ impl ControlStream {
 
     pub fn crypto_enabled(&self) -> bool {
         self.seal.is_some()
+    }
+
+    /// Negotiation must finish before the stream's send ownership is split.
+    pub(crate) fn enable_companion_deflate(&mut self) -> Result<()> {
+        if !self.crypto_enabled() || self.outbound.is_some() {
+            return Err(LuminaError::Auth(
+                "compressed replies require an authenticated unsplit stream".into(),
+            ));
+        }
+        self.companion_deflate = true;
+        Ok(())
     }
 
     /// Split off a priority send handle backed by a single writer task that
@@ -338,6 +353,7 @@ impl ControlStream {
                 .take()
                 .expect("split_sender on a stream with no owned sender"),
             seal: self.seal.take(),
+            companion_deflate: self.companion_deflate,
         };
         let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
         let demoted = DemotedSendQueue {
@@ -372,11 +388,13 @@ impl ControlStream {
                     .send
                     .unwrap_or_else(|| panic!("into_split on a stream with no owned sender")),
                 seal: self.seal.take(),
+                companion_deflate: self.companion_deflate,
             },
             ControlRecvHalf {
                 recv: self.recv,
                 open: self.open,
                 recv_buf: self.recv_buf,
+                companion_deflate: self.companion_deflate,
             },
         )
     }
@@ -640,7 +658,7 @@ impl ControlStream {
             .send
             .as_mut()
             .ok_or_else(|| LuminaError::Transport("control stream has no sender".into()))?;
-        let encoded = message.encode();
+        let encoded = crate::control_compression::encode(message, self.companion_deflate)?;
         if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
             return Err(LuminaError::Transport(format!(
                 "control payload exceeds {} byte limit",
@@ -669,7 +687,13 @@ impl ControlStream {
     }
 
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
-        recv_control_message(&mut self.recv, &mut self.recv_buf, self.open.as_ref()).await
+        recv_control_message(
+            &mut self.recv,
+            &mut self.recv_buf,
+            self.open.as_ref(),
+            self.companion_deflate,
+        )
+        .await
     }
 }
 
@@ -679,6 +703,7 @@ async fn recv_control_message(
     recv: &mut RecvStream,
     recv_buf: &mut Vec<u8>,
     open: Option<&Mutex<Decryptor>>,
+    companion_deflate: bool,
 ) -> Result<ControlMessage> {
     loop {
         let (header_len, record_len) = if open.is_some() {
@@ -713,9 +738,9 @@ async fn recv_control_message(
                 let record: Vec<u8> = recv_buf.drain(..header_len + record_len).collect();
                 if let Some(open) = open {
                     let plaintext = open.lock().decrypt_packet(&record[header_len..])?;
-                    return ControlMessage::decode(&plaintext);
+                    return crate::control_compression::decode(&plaintext, companion_deflate);
                 }
-                return ControlMessage::decode(&record);
+                return crate::control_compression::decode(&record, false);
             }
         }
         let max_buffer = if open.is_some() {
@@ -740,7 +765,7 @@ async fn recv_control_message(
 
 impl ControlSendHalf {
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
-        let encoded = message.encode();
+        let encoded = crate::control_compression::encode(message, self.companion_deflate)?;
         if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
             return Err(LuminaError::Transport(format!(
                 "control payload exceeds {} byte limit",
@@ -776,9 +801,15 @@ impl ControlRecvHalf {
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
         match &self.open {
             Some(open) => {
-                recv_control_message(&mut self.recv, &mut self.recv_buf, Some(open)).await
+                recv_control_message(
+                    &mut self.recv,
+                    &mut self.recv_buf,
+                    Some(open),
+                    self.companion_deflate,
+                )
+                .await
             }
-            None => recv_control_message(&mut self.recv, &mut self.recv_buf, None).await,
+            None => recv_control_message(&mut self.recv, &mut self.recv_buf, None, false).await,
         }
     }
 }

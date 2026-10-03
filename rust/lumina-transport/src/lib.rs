@@ -1,3 +1,4 @@
+mod control_compression;
 pub mod handshake;
 pub mod latest;
 pub mod metrics;

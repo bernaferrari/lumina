@@ -316,6 +316,45 @@ named disposable installed app and enforces a one-second reply limit. Physical
 Compose input remains unverified while the Mac is locked. Tail-latency follow-up
 is tracked in `remote-jxip.60`.
 
+The subsequent full-catalog stress test retained CPU H.264 at 1080p60. Valid
+read-only desktop refreshes now run in a bounded background lane (one active,
+four total), leaving input owned by the control dispatcher. Newer command replies
+take precedence over late refreshes in the client's connection-scoped cache.
+Notification content is checked against current consent again before delivery.
+
+Peers negotiate `companion_deflate_v1` for large companion replies only. The
+compressed record remains authenticated and encrypted; its declared expanded
+length is bounded, and malformed, truncated or trailing compressed data is
+rejected. Input, clipboard, credentials, audio and files are not compressed by
+this feature. A roughly 645 KB decoded JSON reply required about 345–346 KB in
+the encrypted record, reducing full-response round trips from approximately
+650–710 ms to 380–420 ms in this fixture. These are reply bytes, not total network
+consumption; the acceptance log labels the expanded size `decoded_json_bytes`.
+
+Decoded frame notices now replace stale notices when a consumer falls behind,
+retain the latest frame for late subscribers, and clear on session changes.
+Encoded H.264 reference frames are unaffected. Native video metrics are
+registered before receiving workers start; the moving fixture now verifies
+positive decoded FPS before disconnecting rather than accepting zero metrics.
+
+The final 30-interaction stress sample spanned two connections. Unstressed
+click/key/scroll medians were 56/59/54 ms. During full-catalog refreshes they were
+84/108/107 ms, with maxima of 103/113/148 ms. Every interaction produced its
+matching decoded-pixel acknowledgement, but the 125 ms tail budget still failed
+on scroll. The latency issue remains open: this is neither physical Compose
+presentation nor a competitor benchmark. Video prioritization and disabling
+UDP segmentation did not consistently improve the tail and were not retained.
+`LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS=1` enables this workload;
+`LUMINA_ACCEPTANCE_MAX_INPUT_P95_MS=125` makes its unresolved tail a failing gate.
+
+The final-source correctness run combined the command profile and full-snapshot
+stress without the latency override: 26 low-level and semantic inputs were
+acknowledged over two connections, four duplicate retries did not repeat input,
+and all 306 menu entries remained intact. It decoded 1,543 frames in a
+28.343-second test and published approximately 58–60 FPS with a zero-depth
+decoded queue. This smaller run verifies correctness, not the unresolved tail
+budget or physical Compose interaction.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,

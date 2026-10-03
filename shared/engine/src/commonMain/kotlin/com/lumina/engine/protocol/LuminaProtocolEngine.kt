@@ -90,6 +90,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         isConnected = false
         _remoteCursor.value = null
         val generation = connectionGeneration.begin()
+        streams.clearVideoFrames()
         controlLease?.close()
         controlLease = NativeControlLease(
             isCurrent = { isConnected && connectionGeneration.isCurrent(generation) },
@@ -117,7 +118,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 }
             },
         )
-        latestDesktopSnapshot = null
+        desktopSnapshotCache.reset(generation)
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
         // transport verifies, rather than an unrelated default certificate file.
@@ -146,6 +147,14 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
         nativeSessionOpen = true
         try {
+            // Native video workers capture their callback when they start.
+            // Register metrics before receiving begins, including the first
+            // control-only idle heartbeat, for this connection's generation.
+            bridge.startMetricsPump { metrics ->
+                connectionGeneration.publishIfCurrent(generation) {
+                    streams.emitMetrics(metrics, generation)
+                }
+            }
             bridge.startCursorPump { cursor ->
                 connectionGeneration.publishIfCurrent(generation) {
                     _remoteCursor.value = mergeRemoteCursor(_remoteCursor.value, cursor)
@@ -229,14 +238,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                     }
                 }
             }
-            bridge.startMetricsPump { metrics ->
-                connectionGeneration.publishIfCurrent(generation) {
-                    // emitMetrics relays every desktopIdleHealthy heartbeat
-                    // as its own never-conflated event on the side.
-                    streams.emitMetrics(metrics, generation)
-                }
-            }
-
             val displays =
                 runCatching { bridge.fetchDisplays() }
                     .getOrElse { bridge.getDisplays() }
@@ -264,6 +265,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // Retire the token before touching the native bridge. Native callbacks
         // may race with teardown, and must not publish into the next session.
         connectionGeneration.retire()
+        streams.clearVideoFrames()
         _remoteCursor.value = null
         controlLease?.close()
         controlLease = null
@@ -272,7 +274,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         isConnected = false
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
-        latestDesktopSnapshot = null
+        desktopSnapshotCache.reset(connectionGeneration.current())
         runCatching { bridge.stopAudio() }
             .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
         runCatching { bridge.disconnect() }
@@ -309,7 +311,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private val companionJson = Json { ignoreUnknownKeys = true }
-    private var latestDesktopSnapshot: DesktopCompanionSnapshot? = null
+    private val desktopSnapshotCache = CompanionSnapshotCache()
+    private val latestDesktopSnapshot: DesktopCompanionSnapshot? get() = desktopSnapshotCache.current()
 
     /** This session's notification-content subscription (N06 wire gate). */
     private var notificationContentSubscribed = false
@@ -346,6 +349,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 throw UnsupportedProtocolOperation("Native video intent requires direct QUIC")
             }
             requireConnected("Video")
+            val request = desktopSnapshotCache.begin(connectionGeneration.current())
             val action = DesktopCompanionAction(
                 type = "video_intent",
                 target = enabled.toString(),
@@ -357,7 +361,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
             )
             response.requireAppliedVideoIntent()
-            latestDesktopSnapshot = latestDesktopSnapshot?.copy(videoEnabled = enabled)
+            desktopSnapshotCache.setVideoEnabled(request, enabled)
         }
     }.onFailure { error -> if (error is CancellationException) throw error }
 
@@ -367,7 +371,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
         requireConnected("Desktop companion")
         val generation = connectionGeneration.current()
-        val previousSnapshot = latestDesktopSnapshot
+        val request = desktopSnapshotCache.begin(generation)
+        val previousSnapshot = request.previous
         if (action.kind.permission == DesktopCompanionPermission.INPUT ||
             action.kind.permission == DesktopCompanionPermission.INPUT_AND_CLIPBOARD
         ) {
@@ -386,8 +391,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         if (!isConnected || !connectionGeneration.isCurrent(generation)) {
             throw UnavailableProtocolOperation("The session connection is unavailable.")
         }
-        val snapshot = response.requireSupportedSnapshot().restoreCatalogFrom(previousSnapshot)
-        if (!action.isStreamPerformanceRequest) latestDesktopSnapshot = snapshot
+        val returned = response.requireSupportedSnapshot()
+        val snapshot = if (action.isStreamPerformanceRequest) {
+            returned.restoreCatalogFrom(previousSnapshot)
+        } else {
+            desktopSnapshotCache.complete(request, returned)
+        }
         // Keep the host's correlation echo alongside the snapshot so callers
         // can match an acknowledgment to the submission that caused it.
         DesktopCompanionActionResult(snapshot = snapshot, operationId = response.operationId)

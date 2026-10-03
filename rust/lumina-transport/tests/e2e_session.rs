@@ -62,6 +62,74 @@ fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn negotiated_bulk_replies_survive_split_ownership_and_following_records() {
+    install_ring_provider();
+    for negotiated in [true, false] {
+        let server = QuicServer::new(loopback_config()).unwrap();
+        let server_addr = server.local_addr().unwrap();
+        let trusted_cert = server.identity().cert();
+        let expected = ControlMessage {
+            kind: lumina_core::control::MSG_COMPANION_RESPONSE,
+            payload: br#"{"desktop":"large repeated catalog"}"#.repeat(16_000),
+        };
+        let outgoing = expected.clone();
+        let host = tokio::spawn(async move {
+            let conn = server.accept().await.unwrap();
+            let mut control = conn.accept_control_stream().await.unwrap();
+            server_handshake(&mut control, CREDENTIAL).await.unwrap();
+            assert!(!session_intent::server(&mut control).await.unwrap());
+            // Production host audio shares this writer with desktop replies.
+            let sender = control.split_sender();
+            sender.send_message(&outgoing).await.unwrap();
+            sender
+                .send_message(&ControlMessage::chat("after catalog", true))
+                .await
+                .unwrap();
+            control.recv_message().await.unwrap()
+        });
+        let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).unwrap();
+        let conn = client.connect(server_addr).await.unwrap();
+        let mut control = conn.open_control_stream().await.unwrap();
+        client_handshake(&mut control, CREDENTIAL).await.unwrap();
+        if negotiated {
+            session_intent::client_versioned(&mut control, false)
+                .await
+                .unwrap();
+        } else {
+            // A peer that does not advertise the extension gets ordinary records.
+            session_intent::client_with_payload(
+                &mut control,
+                lumina_core::control::SessionOpenPayload::versioned(false),
+            )
+            .await
+            .unwrap();
+        }
+        let (mut sender, mut receiver) = control.into_split();
+        let receive = async {
+            assert_eq!(receiver.recv_message().await.unwrap(), expected);
+            assert_eq!(
+                receiver
+                    .recv_message()
+                    .await
+                    .unwrap()
+                    .parse_chat()
+                    .unwrap()
+                    .text,
+                "after catalog"
+            );
+            sender
+                .send_message(&ControlMessage::chat("ack", false))
+                .await
+                .unwrap();
+            assert_eq!(host.await.unwrap().parse_chat().unwrap().text, "ack");
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), receive)
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
     install_ring_provider();

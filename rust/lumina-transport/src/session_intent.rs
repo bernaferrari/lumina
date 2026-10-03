@@ -3,10 +3,11 @@ use crate::quic::ControlStream;
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
-    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_CONTROL_ONLY,
-    SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO, SESSION_INTENT_MAX_BYTES,
-    SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
-    SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_COMPANION_DEFLATE,
+    SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
+    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
+    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
+    SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -111,14 +112,16 @@ fn intent(
 }
 
 pub async fn client(stream: &mut ControlStream, video: bool) -> Result<()> {
-    // The default path remains the compact legacy payload so an updated viewer
-    // can still connect to a host that only understands `{"video": ...}`.
-    client_with_payload(stream, SessionOpenPayload::legacy(video)).await
+    client_versioned(stream, video).await
 }
 
 /// Send the versioned session-intent shape when both peers support LF-10.
 pub async fn client_versioned(stream: &mut ControlStream, video: bool) -> Result<()> {
-    client_with_payload(stream, SessionOpenPayload::versioned(video)).await
+    let mut payload = SessionOpenPayload::versioned(video);
+    payload
+        .features
+        .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    client_with_payload(stream, payload).await
 }
 
 pub async fn client_with_payload(
@@ -148,6 +151,9 @@ async fn client_with_codec_features(
     cursor: bool,
 ) -> Result<(VideoCodec, bool)> {
     let mut payload = SessionOpenPayload::versioned(true);
+    payload
+        .features
+        .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
     if cursor {
         payload
             .features
@@ -215,6 +221,18 @@ async fn client_with_payload_ack(
         return Err(LuminaError::Transport(
             "host acknowledged a different media mode".into(),
         ));
+    }
+    if requested
+        .payload
+        .features
+        .iter()
+        .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE)
+        && ack
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE)
+    {
+        stream.enable_companion_deflate()?;
     }
     Ok(ack)
 }
@@ -314,12 +332,24 @@ async fn server_with_codec_policy(
     if cursor_enabled {
         ack.features.push(SESSION_FEATURE_REMOTE_CURSOR.to_owned());
     }
+    let companion_deflate = requested
+        .payload
+        .features
+        .iter()
+        .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE);
+    if companion_deflate {
+        ack.features
+            .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    }
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,
             payload: encode_ack(&ack)?,
         })
         .await?;
+    if companion_deflate {
+        stream.enable_companion_deflate()?;
+    }
     Ok((requested.video, cursor_enabled))
 }
 

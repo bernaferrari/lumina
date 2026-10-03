@@ -69,6 +69,14 @@ pixels was approximately 52–53 ms. Neither measures physical Compose presentat
 or establishes a win over another product. Details and limitations are in
 [the native CPU guide](native-cpu-engine.md).
 
+A subsequent full-catalog stress sample acknowledged all 30 inputs across two
+connections. Background refreshes and negotiated reply compression reduced
+loaded click/key/scroll medians to 84/108/107 ms and full replies to approximately
+380–420 ms. One scroll response still reached 148 ms and failed the 125 ms tail
+budget. Fresh decoded-frame delivery and native metric registration now have
+regression coverage. This improves the tested path without changing the
+provisional ratings or establishing physical display or competitive superiority.
+
 ### Competitive acceptance boundaries
 
 | Category | Evidence required before claiming a win |

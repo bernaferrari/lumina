@@ -4,6 +4,7 @@ import com.lumina.domain.model.Capability
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.Resolution
 import com.lumina.domain.model.SessionRole
+import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.decode.DesktopNativeFrames
 import com.lumina.engine.rust.NativeLibraryLoader
@@ -28,6 +29,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -49,7 +51,14 @@ class NativeVisualInputAcceptanceTest {
         val iterations = System.getenv("LUMINA_ACCEPTANCE_ITERATIONS")?.toInt() ?: 45
         require(iterations in 1..100)
         val samples = mutableMapOf<String, MutableList<Long>>()
+        val frameClockOffsets = mutableMapOf<String, MutableList<Long>>()
+        var baselineFrameOffset: Long? = null
+        val companionJson = Json { ignoreUnknownKeys = true }
         val frames = AtomicInteger()
+        val latestMetrics = AtomicReference(StreamMetrics())
+        val metricsObserver = launch(start = CoroutineStart.UNDISPATCHED) {
+            engine.observeMetrics().collect { latestMetrics.set(it) }
+        }
         val markerReader = MarkerReader()
         val frameObserver = launch(start = CoroutineStart.UNDISPATCHED) {
             engine.observeVideoFrames().collect {
@@ -108,11 +117,25 @@ class NativeVisualInputAcceptanceTest {
                     val modifier = if (kind == "key" && keyboardCase == 4) 0x11 else null
                     val expected = (current + if (modifier != null) 2 else 1) % 256
                     val acknowledgement = async(start = CoroutineStart.UNDISPATCHED) {
-                        withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
-                        System.nanoTime()
+                        val frame = withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
+                        val observed = System.nanoTime()
+                        observed to (observed / 1000 - frame.timestampUs) / 1000
                     }
                     val pointerX = if (System.getenv("LUMINA_ACCEPTANCE_FIXED_POINTER") == "1") 962 else 960 + (iteration % 3)
                     engine.sendInputEvent(InputEvent.MouseMove(pointerX, 701, 1920, 1080)).getOrThrow()
+                    val bulk = if (connection == 1 && System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
+                        async(Dispatchers.IO) {
+                            val started = System.nanoTime()
+                            val wire = bridge.desktopCompanionRequest(Json.encodeToString(DesktopCompanionAction("snapshot")))
+                            val response = companionJson.decodeFromString<CompanionWireResponse>(wire)
+                            assertTrue(!response.requireSupportedSnapshot().catalogUnchanged)
+                            println(
+                                "native_bulk decoded_json_bytes=${wire.toByteArray().size} roundtrip_ms=${(System.nanoTime() - started) / 1_000_000}",
+                            )
+                        }.also { delay(20) }
+                    } else {
+                        null
+                    }
                     val started = System.nanoTime()
                     when (kind) {
                         "click" -> {
@@ -137,14 +160,42 @@ class NativeVisualInputAcceptanceTest {
                             engine.sendInputEvent(scroll).getOrThrow()
                         }
                     }
-                    val elapsed = (acknowledgement.await() - started) / 1_000_000
-                    samples.getOrPut(kind) { mutableListOf() }.add(elapsed)
+                    val (acknowledged, frameClockOffset) = acknowledgement.await()
+                    val elapsed = (acknowledged - started) / 1_000_000
+                    val sampleKind = if (bulk != null) "${kind}_bulk" else kind
+                    frameClockOffsets.getOrPut(sampleKind) { mutableListOf() }.add(frameClockOffset)
+                    if (System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
+                        println("native_input kind=$kind bulk=${bulk != null} decoded_ack_ms=$elapsed")
+                        val metrics = latestMetrics.get()
+                        println(
+                            "native_input_metrics queue=${metrics.queueDepth}/${metrics.queueCapacity} decoded_fps=${metrics.decodedFps}",
+                        )
+                    }
+                    samples.getOrPut(sampleKind) { mutableListOf() }.add(elapsed)
+                    bulk?.await()
                     assertTrue(engine.isConnected)
                     delay(1500)
                 }
+                if (System.getenv("LUMINA_ACCEPTANCE_ANIMATED_VIDEO") == "1") {
+                    assertTrue(latestMetrics.get().decodedFps > 0, "Moving native video must publish measured decode metrics")
+                }
                 engine.disconnect().getOrThrow()
                 println("native_visual connection=$connection acknowledged=$iterations")
-                report(samples)
+                if (connection == 0) {
+                    val baseline = frameClockOffsets.values.flatten().sorted()
+                    baselineFrameOffset = baseline[baseline.size / 2]
+                }
+                if (System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
+                    frameClockOffsets.forEach { (kind, offsets) ->
+                        val relative = offsets.map { it - requireNotNull(baselineFrameOffset) }.sorted()
+                        println(
+                            "native_frame_age kind=$kind relative_p50_ms=${relative[relative.size / 2]} " +
+                                "relative_p95_ms=${relative[(relative.size * 95 / 100).coerceAtMost(relative.lastIndex)]} " +
+                                "claim=change_from_unstressed_clock_offset_baseline_including_pixel_read",
+                        )
+                    }
+                }
+                report(samples, enforceBudget = connection == 1)
                 delay(1000)
             }
             println("native_visual decoded_frames=${frames.get()}")
@@ -152,13 +203,15 @@ class NativeVisualInputAcceptanceTest {
                 assertTrue(frames.get() >= iterations * 20, "Moving fixture must continue delivering video across both sessions")
             }
         } finally {
+            metricsObserver.cancel()
             frameObserver.cancel()
             markerReader.close()
             engine.disconnect().getOrThrow()
         }
     }
 
-    private fun report(samples: Map<String, List<Long>>) {
+    private fun report(samples: Map<String, List<Long>>, enforceBudget: Boolean) {
+        val exceeded = mutableListOf<String>()
         samples.forEach { (kind, values) ->
             val sorted = values.sorted()
             val p95 = sorted[(sorted.size * 95 / 100).coerceAtMost(sorted.lastIndex)]
@@ -167,7 +220,11 @@ class NativeVisualInputAcceptanceTest {
                 "native_visual kind=$kind samples=${sorted.size} p50_ms=${sorted[sorted.size / 2]} " +
                     "p95_ms=$p95 max_ms=${sorted.last()} claim=$claim",
             )
+            System.getenv("LUMINA_ACCEPTANCE_MAX_INPUT_P95_MS")?.toLong()?.let { limit ->
+                if (enforceBudget && kind != "snapshot" && p95 > limit) exceeded.add("$kind decoded input p95 $p95 ms exceeded $limit ms")
+            }
         }
+        assertTrue(exceeded.isEmpty(), exceeded.joinToString("; "))
     }
 
     private suspend fun profileCommands(engine: LuminaProtocolEngine, markerReader: MarkerReader) {

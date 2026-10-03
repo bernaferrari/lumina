@@ -91,6 +91,9 @@ pub const MSG_DESKTOP_IDLE: u8 = 52;
 pub const MSG_REQUEST_KEYFRAME: u8 = 53;
 pub const MSG_REMOTE_CURSOR: u8 = 54;
 pub const SESSION_FEATURE_REMOTE_CURSOR: &str = "remote_cursor";
+/// Negotiated, AEAD-protected zlib envelope for a large companion response.
+pub const MSG_COMPANION_RESPONSE_DEFLATE: u8 = 55;
+pub const SESSION_FEATURE_COMPANION_DEFLATE: &str = "companion_deflate_v1";
 
 /// The only session-intent protocol version currently understood on the wire.
 pub const SESSION_PROTOCOL_VERSION: i32 = 1;
