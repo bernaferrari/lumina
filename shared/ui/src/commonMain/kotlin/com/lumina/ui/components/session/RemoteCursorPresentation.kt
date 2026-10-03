@@ -132,3 +132,16 @@ private class DrawPhaseCursorCache(private val render: (VideoFrame) -> androidx.
 /** Missing/transparent compositor images must never make local control invisible. */
 internal fun cursorHasVisiblePixels(shape: RemoteCursorShape): Boolean =
     shape.rgba.indices.step(4).any { shape.rgba[it + 3].toInt() and 255 != 0 }
+
+/** Cache alpha coverage by stable image identity, not by each host position. */
+internal class CursorImageVisibility {
+    private var shape: RemoteCursorShape? = null
+    private var visible = false
+    fun hasVisibleImage(next: RemoteCursorShape?): Boolean {
+        if (shape !== next) {
+            shape = next
+            visible = next?.let(::cursorHasVisiblePixels) == true
+        }
+        return visible
+    }
+}

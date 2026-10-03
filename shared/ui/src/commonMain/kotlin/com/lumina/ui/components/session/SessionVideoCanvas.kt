@@ -423,6 +423,7 @@ private fun VideoFrameCanvas(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberLuminaHaptics()
+    val cursorVisibility = remember { CursorImageVisibility() }
 
     Canvas(
         modifier =
@@ -479,7 +480,11 @@ private fun VideoFrameCanvas(
                 filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
             )
         }
-        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard && remoteCursorFlow.value == null) {
+        if (remoteInputEnabled &&
+            pointerMode == RemotePointerMode.TRACKPAD &&
+            prefersOnScreenKeyboard &&
+            !cursorVisibility.hasVisibleImage(remoteCursorFlow.value?.shape)
+        ) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
             drawCircle(

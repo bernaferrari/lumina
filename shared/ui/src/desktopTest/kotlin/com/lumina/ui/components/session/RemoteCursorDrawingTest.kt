@@ -55,6 +55,16 @@ class RemoteCursorDrawingTest {
         }
     }
 
+    @Test fun trackpadKeepsItsFallbackForMissingAndTransparentHostImages() {
+        val cache = CursorImageVisibility()
+        assertFalse(cache.hasVisibleImage(null))
+        assertFalse(cache.hasVisibleImage(RemoteCursorShape(1, 1, 0, 0, byteArrayOf(0, 0, 0, 0))))
+        val visible = RemoteCursorShape(1, 1, 0, 0, byteArrayOf(0, 0, 0, 1))
+        assertTrue(cache.hasVisibleImage(visible))
+        assertTrue(cache.hasVisibleImage(visible))
+        assertFalse(cache.hasVisibleImage(null))
+    }
+
     @Test fun transparentCompositorImageNeverHidesLocalControl() {
         assertFalse(cursorHasVisiblePixels(RemoteCursorShape(1, 1, 0, 0, byteArrayOf(0, 0, 0, 0))))
         assertTrue(cursorHasVisiblePixels(RemoteCursorShape(1, 1, 0, 0, byteArrayOf(0, 0, 0, 1))))
