@@ -8,15 +8,11 @@
 
 use std::fmt;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use lumina_core::companion::DesktopCompanionViewport;
 use serde_json::Value;
 
 const MAX_OUTPUT_DIMENSION: f64 = 65_536.0;
-#[cfg(target_os = "linux")]
-const MAX_IPC_BYTES: usize = 1_048_576;
-const METADATA_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Rotation {
@@ -452,7 +448,6 @@ impl OutputMapping {
 #[derive(Default)]
 pub(crate) struct MappingState {
     current: Option<OutputMapping>,
-    last_metadata_refresh: Option<Instant>,
 }
 
 impl MappingState {
@@ -490,17 +485,7 @@ impl MappingState {
         {
             self.current = Some(next);
         }
-        self.last_metadata_refresh = Some(Instant::now());
         self.current.clone()
-    }
-
-    pub(crate) fn current(&self) -> Option<OutputMapping> {
-        self.current.clone()
-    }
-
-    fn metadata_refresh_due(&self) -> bool {
-        self.last_metadata_refresh
-            .is_none_or(|last| last.elapsed() >= METADATA_REFRESH_INTERVAL)
     }
 }
 
@@ -509,35 +494,40 @@ fn global_state() -> &'static Mutex<MappingState> {
     STATE.get_or_init(|| Mutex::new(MappingState::default()))
 }
 
-/// Publish the dimensions of the actual encoded capture frame. Metadata is
-/// refreshed periodically so output hotplug/scale/rotation changes advance
-/// the mapping generation without opening an IPC socket for every frame.
+/// Publish raw capture dimensions using the independently discovered catalog.
 pub(crate) fn publish_capture_frame(
     display_index: usize,
     stream_width: u32,
     stream_height: u32,
 ) -> Option<OutputMapping> {
-    let mut state = global_state().lock().ok()?;
-    if !state.metadata_refresh_due()
-        && state
-            .current
-            .as_ref()
-            .is_some_and(|mapping| mapping.stream_dimensions() == (stream_width, stream_height))
-    {
-        return state.current();
-    }
-    let displays = lumina_capture::list_displays().ok()?;
-    let display = displays
+    publish_capture_frame_from(
+        global_state(),
+        &crate::output_metadata::snapshot(),
+        display_index,
+        stream_width,
+        stream_height,
+    )
+}
+
+pub(crate) fn publish_capture_frame_from(
+    state: &Mutex<MappingState>,
+    catalog: &crate::output_metadata::Snapshot,
+    display_index: usize,
+    stream_width: u32,
+    stream_height: u32,
+) -> Option<OutputMapping> {
+    let display = catalog
+        .displays
         .iter()
         .find(|display| display.index == display_index)?;
-    let descriptor = discover_descriptor(&display.name).or_else(|| {
+    let descriptor = discover_descriptor(catalog, &display.name).or_else(|| {
         OutputDescriptor::fallback(
             OutputIdentity::from_display_name(&display.name)?,
             display.width,
             display.height,
         )
     })?;
-    state.publish(
+    state.lock().ok()?.publish(
         descriptor,
         stream_width,
         stream_height,
@@ -559,19 +549,11 @@ pub(crate) fn mapping_for_identity(
     surface_height: u32,
 ) -> Option<OutputMapping> {
     let identity = OutputIdentity::from_display_name(identity)?;
-    let mut state = global_state().lock().ok()?;
-    if let Some(current) = state.current.as_ref() {
-        if current.identity == identity
-            && current.stream_dimensions() == (stream_width, stream_height)
-            && current.surface_dimensions() == (surface_width, surface_height)
-            && !state.metadata_refresh_due()
-        {
-            return Some(current.clone());
-        }
-    }
+    let catalog = crate::output_metadata::snapshot();
     let name = identity.as_str().strip_prefix("name:")?;
-    let descriptor = discover_descriptor(name)
+    let descriptor = discover_descriptor(&catalog, name)
         .or_else(|| OutputDescriptor::fallback(identity, fallback_width, fallback_height))?;
+    let mut state = global_state().lock().ok()?;
     state.publish(
         descriptor,
         stream_width,
@@ -603,58 +585,19 @@ pub(crate) fn legacy_mapping(
     )
 }
 
-fn discover_descriptor(name: &str) -> Option<OutputDescriptor> {
-    let monitors = hyprland_monitors()?;
-    monitors.as_array()?.iter().find_map(|monitor| {
-        let output = OutputDescriptor::from_monitor(monitor)?;
-        (output.identity == OutputIdentity::from_display_name(name)?).then_some(output)
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn hyprland_monitors() -> Option<Value> {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
-    use std::path::PathBuf;
-
-    let signature = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let socket = PathBuf::from(runtime)
-        .join("hypr")
-        .join(signature)
-        .join(".socket.sock");
-    let mut stream = UnixStream::connect(socket).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(150)))
-        .ok()?;
-    stream
-        .set_write_timeout(Some(Duration::from_millis(150)))
-        .ok()?;
-    stream.write_all(b"j/monitors").ok()?;
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    loop {
-        if bytes.len() >= MAX_IPC_BYTES {
-            return None;
-        }
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => bytes.extend_from_slice(&chunk[..count]),
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    || error.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                break;
-            }
-            Err(_) => return None,
-        }
-    }
-    serde_json::from_slice(&bytes).ok()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn hyprland_monitors() -> Option<Value> {
-    None
+fn discover_descriptor(
+    catalog: &crate::output_metadata::Snapshot,
+    name: &str,
+) -> Option<OutputDescriptor> {
+    catalog
+        .monitors
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .find_map(|monitor| {
+            let output = OutputDescriptor::from_monitor(monitor)?;
+            (output.identity == OutputIdentity::from_display_name(name)?).then_some(output)
+        })
 }
 
 pub(crate) fn from_monitors(

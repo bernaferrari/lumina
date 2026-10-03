@@ -20,6 +20,7 @@ mod input_injection;
 mod moq_control;
 mod moq_publish;
 mod output_mapping;
+mod output_metadata;
 mod power_action;
 mod relay_host;
 mod remote_cursor;
@@ -925,6 +926,7 @@ async fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    output_metadata::prewarm();
     // Prepare display metadata independently before the first viewer arrives.
     #[cfg(target_os = "linux")]
     companion::prewarm_menu();

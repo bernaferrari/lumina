@@ -45,6 +45,9 @@ class NativeSoakAcceptanceTest {
         val address = requireNotNull(System.getenv("LUMINA_ACCEPTANCE_HOST"))
         val identity = Path.of(requireNotNull(System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")))
         val output = Path.of(requireNotNull(System.getenv("LUMINA_ACCEPTANCE_SOAK_LOG")))
+        val frameGapLimitMs = System.getenv("LUMINA_ACCEPTANCE_FRAME_GAP_LIMIT_MS")?.toLong()?.also {
+            require(it in 17..1000)
+        } ?: 1000L
         val callbackThreadRateLimit = System.getenv("LUMINA_ACCEPTANCE_CALLBACK_THREAD_RATE_LIMIT")?.toDouble()?.also {
             require(it.isFinite() && it > 0)
         }
@@ -139,9 +142,10 @@ class NativeSoakAcceptanceTest {
                             "Native callbacks started $startedThreads JVM threads in ${elapsed}s",
                         )
                     }
+                    val gapLimitNs = frameGapLimitMs * 1_000_000
                     assertTrue(
-                        (now - lastFrame.get()) < 1_000_000_000 && maxGap.get() < 1_000_000_000,
-                        "Video froze for at least one second",
+                        (now - lastFrame.get()) < gapLimitNs && maxGap.get() < gapLimitNs,
+                        "Video exceeded the ${frameGapLimitMs}ms frame gap budget",
                     )
                     if (elapsed > warmup) {
                         assertTrue(rss <= baselineRss + 128 * 1024 * 1024, "Viewer RSS grew beyond the warmed 128MiB budget")

@@ -188,10 +188,9 @@ async fn handle_message(
         MSG_INPUT if permissions.input => {
             if let Ok(json) = message.parse_input_json() {
                 let (max_w, max_h, _, _, _) = stream_config.snapshot();
-                let displays = list_displays().unwrap_or_default();
                 let index = display_index.load(Ordering::SeqCst);
-                let (dw, dh) = displays
-                    .get(index)
+                let (dw, dh) = crate::output_metadata::display(index)
+                    .as_ref()
                     .map(|d| (d.width, d.height))
                     .unwrap_or((max_w, max_h));
                 let _ = input.inject_input(&json, max_w, max_h, dw, dh);

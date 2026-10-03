@@ -819,15 +819,10 @@ async fn handle_control_message(
             Ok(json) => {
                 let display_idx = display_index.load(Ordering::SeqCst);
                 let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
-                let (display_w, display_h, display_name) = list_displays()
-                    .ok()
-                    .and_then(|displays| {
-                        displays
-                            .into_iter()
-                            .find(|d| d.index == display_idx)
-                            .map(|d| (d.width, d.height, d.name))
-                    })
-                    .unwrap_or((stream_w, stream_h, String::from("legacy")));
+                let (display_w, display_h, display_name) =
+                    crate::output_metadata::display(display_idx)
+                        .map(|d| (d.width, d.height, d.name))
+                        .unwrap_or((stream_w, stream_h, String::from("legacy")));
                 let _ = input.inject_input_for_output(
                     &json,
                     stream_w,
