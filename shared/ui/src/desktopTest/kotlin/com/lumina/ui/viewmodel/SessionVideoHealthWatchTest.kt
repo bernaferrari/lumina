@@ -493,6 +493,7 @@ class SessionVideoHealthWatchTest {
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
             }
+            assertEquals(30, harness.engine.streamConfigs.last().maxFps, "Manual preset changes must also preserve the negotiated FPS lock")
             harness.vm.setQualityPreset(QualityPreset.QUALITY)
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.size < 2) delay(10) }
@@ -503,6 +504,79 @@ class SessionVideoHealthWatchTest {
             assertEquals(Resolution(1280, 720), request.maxResolution)
             assertEquals(30, request.maxFps)
             assertTrue(request.targetBitrateKbps <= agreed.targetBitrateKbps)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun nativeAutoQualityKeepsLockedFrameRateUnderDegradedMetrics() = runTest {
+        val harness = newHarness(native = true, streaming = StreamingSettings(frameRateLock = true))
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            assertEquals(60, harness.engine.negotiated!!.agreed.maxFps)
+            harness.engine.emitMetrics(600.0)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
+            }
+            val request = harness.engine.streamConfigs.last()
+            assertEquals(Resolution(640, 360), request.maxResolution, "AUTO should still reduce picture size")
+            assertEquals(60, request.maxFps, "An FPS lock must survive AUTO network degradation")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun nativeAutoQualityCanReduceUnlockedFrameRateUnderDegradedMetrics() = runTest {
+        val harness = newHarness(native = true, streaming = StreamingSettings(frameRateLock = false))
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.engine.emitMetrics(600.0)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
+            }
+            assertEquals(10, harness.engine.streamConfigs.last().maxFps)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun nativeLockedFrameRateHonorsTargetAndHardCap() = runTest {
+        for ((target, cap, expected) in listOf(
+            Triple(24, FrameRateCap.FPS_30, 24),
+            Triple(60, FrameRateCap.FPS_15, 15),
+        )) {
+            val harness = newHarness(
+                native = true,
+                streaming = StreamingSettings(targetFps = target, frameRateCap = cap, frameRateLock = true),
+            )
+            try {
+                harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+                harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+                assertEquals(expected, harness.engine.negotiated!!.agreed.maxFps)
+                harness.engine.emitMetrics(600.0)
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
+                }
+                assertEquals(expected, harness.engine.streamConfigs.last().maxFps)
+            } finally {
+                harness.close()
+            }
+        }
+    }
+
+    @Test fun nativePresetSelectedBeforeConnectingKeepsLockedFrameRate() = runTest {
+        val harness = newHarness(native = true, streaming = StreamingSettings(targetFps = 24, frameRateLock = true))
+        try {
+            harness.vm.setQualityPreset(QualityPreset.LOW_BANDWIDTH)
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
+            }
+            assertEquals(24, harness.engine.negotiated!!.agreed.maxFps)
+            assertEquals(24, harness.engine.streamConfigs.last().maxFps)
         } finally {
             harness.close()
         }

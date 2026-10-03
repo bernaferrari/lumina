@@ -1362,6 +1362,7 @@ class SessionViewModel(
                     protocolEngine = protocolEngine,
                     ceiling = negotiated.agreed,
                     adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+                    lockFrameRate = streaming.frameRateLock,
                 )
             reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
 
@@ -1469,7 +1470,11 @@ class SessionViewModel(
                                     maxWidth = minOf(level.width, negotiated.agreed.maxResolution.width),
                                     maxHeight = minOf(level.height, negotiated.agreed.maxResolution.height),
                                     bitrateKbps = minOf(level.bitrateKbps, negotiated.agreed.targetBitrateKbps),
-                                    maxFps = minOf(level.maxFps, negotiated.agreed.maxFps),
+                                    maxFps = if (streaming.frameRateLock) {
+                                        negotiated.agreed.maxFps
+                                    } else {
+                                        minOf(level.maxFps, negotiated.agreed.maxFps)
+                                    },
                                     colorSpace = colorSpace,
                                 )
                             }
@@ -1528,7 +1533,12 @@ class SessionViewModel(
      * publishes the level for the UI. Bridge sessions, or sessions with adaptive quality
      * disabled, get no controller and keep the default level.
      */
-    private fun setupAdaptiveQuality(protocolEngine: ProtocolEngine, ceiling: Capability, adaptiveEnabled: Boolean): Boolean {
+    private fun setupAdaptiveQuality(
+        protocolEngine: ProtocolEngine,
+        ceiling: Capability,
+        adaptiveEnabled: Boolean,
+        lockFrameRate: Boolean,
+    ): Boolean {
         adaptiveQualityLevelJob?.cancel()
         adaptiveQuality = null
         if (!adaptiveEnabled) return false
@@ -1541,7 +1551,7 @@ class SessionViewModel(
                             maxWidth = minOf(maxWidth, ceiling.maxResolution.width),
                             maxHeight = minOf(maxHeight, ceiling.maxResolution.height),
                             bitrateKbps = minOf(bitrateKbps, ceiling.targetBitrateKbps),
-                            maxFps = minOf(maxFps, ceiling.maxFps),
+                            maxFps = if (lockFrameRate) ceiling.maxFps else minOf(maxFps, ceiling.maxFps),
                             colorSpace = ceiling.colorSpace.name,
                         )
                     }
