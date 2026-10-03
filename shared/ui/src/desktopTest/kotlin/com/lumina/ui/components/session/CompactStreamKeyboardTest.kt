@@ -3,6 +3,7 @@ package com.lumina.ui.components.session
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -45,11 +46,12 @@ class CompactStreamKeyboardTest {
         draw()
     }
 
-    @Test fun laptopLayoutIsBoundedAndCanMinimizeWithoutLosingInputControls() {
+    @Test fun laptopLayoutIsBoundedAndClosesWithoutLeavingAMinimizedStrip() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
+        var visible by mutableStateOf(true)
         val scene = ImageComposeScene(440, 180, Density(1f)) {
             LuminaTheme(darkTheme = true) {
-                CompanionStreamKeyboard(true, "", {}, {}, {}, onChord = batches::add, targetLabel = "192.168.18.205")
+                CompanionStreamKeyboard(visible, "", {}, { visible = false }, {}, onChord = batches::add, targetLabel = "192.168.18.205")
             }
         }
         try {
@@ -63,12 +65,12 @@ class CompactStreamKeyboardTest {
             scene.activate("Ctrl")
             scene.activate("Arrow right")
             assertEquals(streamKeyChord(0x27, setOf(0xA2)), batches.single())
-            scene.activate("Minimize keyboard")
-            scene.draw("compact-keyboard-minimized")
-            assertFalse(scene.nodes().any { it.named("Arrow up") })
-            val collapsed = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
-            assertTrue(collapsed.width < 200f && collapsed.height <= 52f)
-            scene.activate("Keyboard")
+            assertFalse(scene.nodes().any { it.named("Minimize keyboard") })
+            scene.activate("Close keyboard")
+            scene.draw("compact-keyboard-closed")
+            assertFalse(scene.nodes().any { it.named("Remote keyboard") || it.named("Arrow up") })
+            visible = true
+            scene.draw()
             assertTrue(scene.nodes().any { it.named("Arrow up") })
         } finally {
             scene.close()
@@ -121,7 +123,7 @@ class CompactStreamKeyboardTest {
         }
     }
 
-    @Test fun physicalTypingMinimizesFloatingPanelAndStillSendsMatchingRelease() {
+    @Test fun physicalTypingHidesFloatingPanelAndStillSendsMatchingRelease() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = ImageComposeScene(960, 600, Density(1f)) {
             LuminaTheme(darkTheme = true) {
@@ -155,7 +157,8 @@ class CompactStreamKeyboardTest {
             assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
             assertFalse(scene.nodes().any { it.named("Arrow up") })
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
-            scene.draw("compact-keyboard-floating-minimized")
+            assertFalse(scene.nodes().any { it.named("Remote keyboard") })
+            scene.draw("compact-keyboard-floating-closed")
             scene.activate("Keyboard")
             scene.activate("Send text…")
             assertTrue(

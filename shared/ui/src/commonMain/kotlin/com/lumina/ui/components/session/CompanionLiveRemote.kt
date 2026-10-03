@@ -119,7 +119,7 @@ internal fun CompanionLiveRemote(
     val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: DESKTOP_COMPOSER_TARGET
     val keyboardPanelState = remember(host, snapshot.generation, keyboardTarget) { StreamKeyboardPanelState() }
     fun openKeyboard() {
-        keyboardPanelState.expand()
+        keyboardPanelState.closeComposer()
         keyboard = true
     }
     val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
@@ -166,7 +166,7 @@ internal fun CompanionLiveRemote(
 
     BoxWithConstraints(
         modifier.onPreviewKeyEvent { event ->
-            if (keyboard && keyboardPanelState.expanded && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+            if (keyboard && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                 keyboard = false
                 true
             } else if (immersive && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -185,10 +185,10 @@ internal fun CompanionLiveRemote(
                 videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
+                        if (keyboard && keyboardPanelState.composing) keyboardPanelState.closeComposer()
                     }
                 }.onFocusChanged {
-                    if (it.isFocused && keyboard && keyboardPanelState.composing) keyboardPanelState.minimize()
+                    if (it.isFocused && keyboard && keyboardPanelState.composing) keyboardPanelState.closeComposer()
                 }.sunshineHardwareInput(
                     // The native presenter owns input while showing video;
                     // the deck retains hardware typing when video is paused.
@@ -199,7 +199,8 @@ internal fun CompanionLiveRemote(
                             !prefersOnScreenKeyboard &&
                             (it is SunshineInputEvent.Text || (it is SunshineInputEvent.Key && it.pressed))
                         ) {
-                            keyboardPanelState.minimize()
+                            keyboardPanelState.closeComposer()
+                            keyboard = false
                         }
                         sendLiteral(listOf(it))
                     },
@@ -532,7 +533,7 @@ internal fun CompanionLiveRemote(
                 },
                 targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, it.app, null) },
                 onDismiss = {
-                    keyboardPanelState.minimize()
+                    keyboardPanelState.closeComposer()
                     keyboard = false
                 },
                 onInput = { sendLiteral(listOf(it)) },
