@@ -355,6 +355,33 @@ and all 306 menu entries remained intact. It decoded 1,543 frames in a
 decoded queue. This smaller run verifies correctness, not the unresolved tail
 budget or physical Compose interaction.
 
+The next matched test rejected explicit 16 KiB/1 ms bulk-reply pacing: loaded
+click/key/scroll medians were 102/118/107 ms versus 89/115/105 ms in its fresh
+baseline, and a 147 ms click still failed the tail budget. OS UDP buffer-drop
+counters did not increase in that trial; those system-wide counters do not
+prove the absence of network packet loss. The pacing prototype was removed.
+
+Control renewal also exposed a distinct client stall. Input waited on a renewal
+mutex even while the previous host-confirmed lease remained valid. During a
+pending renewal, input now retains the previous confirmation only within its
+conservative 20-second admission window (30-second TTL with a 10-second margin).
+First acquisition, expiry, denial and disconnect still require confirmation or
+reject input. The host independently checks authorization on every mutation.
+Normal renewal scheduling is unchanged.
+
+`LUMINA_ACCEPTANCE_PENDING_RENEWAL=1` holds the second native renewal confirmation
+locally while testing the actual Linux input/decoded-pixel path. The original
+client timed out at 750 ms waiting for ownership; the fixed client acknowledged
+the click in 149 ms while confirmation was still held. The 23.288-second run
+also acknowledged six ordinary inputs across two connections and decoded 1,241
+frames. This demonstrates removal of renewal blocking, not physical display
+latency or a pass of the separate 125 ms bulk-load budget.
+
+The subsequent 30-interaction full-catalog stress run still failed that budget:
+loaded click/key/scroll medians were 96/107/106 ms, with maxima of 109/134/115 ms.
+All inputs were acknowledged over two connections. This supports retaining the
+renewal fix while leaving the transport-tail investigation open.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,

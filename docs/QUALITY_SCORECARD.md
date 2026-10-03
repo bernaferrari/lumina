@@ -77,6 +77,13 @@ budget. Fresh decoded-frame delivery and native metric registration now have
 regression coverage. This improves the tested path without changing the
 provisional ratings or establishing physical display or competitive superiority.
 
+Control renewal now allows input to use its still-valid previous confirmation
+while a background reply is pending, with a ten-second TTL margin. An exact
+real-host regression changed from a 750 ms timeout to a decoded click at 149 ms
+while confirmation remained held; denial and disconnect stay fail-closed.
+The following bulk-load sample still reached 134 ms for a key response, so the
+125 ms tail gate remains open and the provisional rating is unchanged.
+
 ### Competitive acceptance boundaries
 
 | Category | Evidence required before claiming a win |

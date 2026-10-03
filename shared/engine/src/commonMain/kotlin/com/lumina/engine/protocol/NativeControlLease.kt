@@ -29,18 +29,30 @@ internal class NativeControlLease(
     private val lifecycleLock = QualityLock()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var closed = false
+
+    // Published only while renewal is awaiting a response. Initial ownership
+    // is never speculative, and an old confirmation retains a ten-second margin.
+    private var renewingConfirmedAt: Long? = null
     private var confirmedAt: Long? = null
     private var firstControl = true
     private var failure: Throwable? = null
     private var retryAfter = 0L
     private var renewal: Job? = null
 
-    suspend fun ensure(): Unit = mutex.withLock {
+    suspend fun ensure() {
+        requireCurrent()
+        val renewing = lifecycleLock.withLock { renewingConfirmedAt }
+        if (renewing != null && nowMillis() - renewing in 0 until TTL_MILLIS - RENEW_MILLIS) return
+        confirm()
+    }
+
+    private suspend fun confirm(): Unit = mutex.withLock {
         requireCurrent()
         val now = nowMillis()
         failure?.let { if (now < retryAfter) throw it }
         val confirmed = confirmedAt
         if (confirmed != null && now - confirmed < RENEW_MILLIS) return@withLock
+        lifecycleLock.withLock { renewingConfirmedAt = confirmed }
         try {
             if (confirmed == null || now - confirmed >= TTL_MILLIS - RENEW_MILLIS) {
                 request(DesktopCompanionAction("control_lease_acquire", TTL_TARGET))
@@ -76,6 +88,7 @@ internal class NativeControlLease(
                 }
             }
         } catch (error: Throwable) {
+            lifecycleLock.withLock { renewingConfirmedAt = null }
             confirmedAt = null
             renewal?.cancel()
             renewal = null
@@ -84,11 +97,16 @@ internal class NativeControlLease(
                 retryAfter = nowMillis() + RETRY_MILLIS
             }
             throw error
+        } finally {
+            lifecycleLock.withLock { renewingConfirmedAt = null }
         }
     }
 
     fun close() {
-        lifecycleLock.withLock { closed = true }
+        lifecycleLock.withLock {
+            closed = true
+            renewingConfirmedAt = null
+        }
         scope.cancel()
         // The authenticated host releases this session's lease on transport close.
     }

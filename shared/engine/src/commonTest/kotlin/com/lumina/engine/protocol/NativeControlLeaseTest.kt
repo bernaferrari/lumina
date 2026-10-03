@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -53,6 +54,105 @@ class NativeControlLeaseTest {
             }
             assertEquals(1, fixture.profileApplications)
         } finally {
+            fixture.owner.close()
+        }
+    }
+
+    @Test
+    fun pendingRenewalDoesNotParkInputsWithinTheConfirmedLeaseMargin() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        try {
+            fixture.owner.ensure()
+            fixture.expect("control_lease_acquire", "control_lease_renew")
+            fixture.beforeResponse = {
+                entered.complete(Unit)
+                respond.await()
+            }
+            fixture.now = 10_000
+            fixture.ticks.send(Unit)
+            entered.await()
+            fixture.expect("control_lease_renew")
+            withTimeout(500) {
+                List(20) { async { fixture.owner.ensure() } }.awaitAll()
+            }
+            assertFalse(fixture.calls.tryReceive().isSuccess)
+
+            // Ten seconds of the original TTL remain here. No optimistic
+            // admission is allowed beyond the conservative confirmation margin.
+            fixture.now = 20_000
+            val needsConfirmation = async { fixture.owner.ensure() }
+            yield()
+            assertFalse(needsConfirmation.isCompleted)
+            respond.complete(Unit)
+            withTimeout(2000) { needsConfirmation.await() }
+            assertEquals(1, fixture.profileApplications)
+        } finally {
+            respond.complete(Unit)
+            fixture.owner.close()
+        }
+    }
+
+    @Test
+    fun pendingRenewalDenialImmediatelyRemovesTheConfirmedFastPath() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        val denial = DeniedProtocolOperation("Control was revoked")
+        try {
+            fixture.owner.ensure()
+            fixture.expect("control_lease_acquire", "control_lease_renew")
+            fixture.beforeResponse = {
+                entered.complete(Unit)
+                respond.await()
+            }
+            fixture.now = 10_000
+            val renewal = async {
+                assertSame(denial, assertFailsWith<DeniedProtocolOperation> { fixture.owner.ensure() })
+            }
+            entered.await()
+            withTimeout(500) { fixture.owner.ensure() }
+            fixture.error = denial
+            respond.complete(Unit)
+            renewal.await()
+            assertSame(denial, assertFailsWith<DeniedProtocolOperation> { fixture.owner.ensure() })
+            fixture.expect("control_lease_renew")
+            assertFalse(fixture.calls.tryReceive().isSuccess)
+        } finally {
+            respond.complete(Unit)
+            fixture.owner.close()
+        }
+    }
+
+    @Test
+    fun closingDuringPendingRenewalRejectsInputsBeforeTheReplyArrives() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val respond = CompletableDeferred<Unit>()
+        try {
+            fixture.owner.ensure()
+            fixture.expect("control_lease_acquire", "control_lease_renew")
+            fixture.beforeResponse = {
+                entered.complete(Unit)
+                respond.await()
+            }
+            fixture.now = 10_000
+            val renewal = async {
+                assertFailsWith<UnavailableProtocolOperation> { fixture.owner.ensure() }
+            }
+            entered.await()
+            fixture.expect("control_lease_renew")
+            withTimeout(500) { fixture.owner.ensure() }
+            fixture.owner.close()
+            withTimeout(500) {
+                assertFailsWith<UnavailableProtocolOperation> { fixture.owner.ensure() }
+            }
+            respond.complete(Unit)
+            renewal.await()
+            assertFalse(fixture.calls.tryReceive().isSuccess)
+        } finally {
+            respond.complete(Unit)
             fixture.owner.close()
         }
     }

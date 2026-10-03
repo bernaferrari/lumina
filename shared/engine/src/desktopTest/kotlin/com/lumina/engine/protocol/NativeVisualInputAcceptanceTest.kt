@@ -11,6 +11,7 @@ import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.engine.rust.RustEngineBridge
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -84,6 +85,9 @@ class NativeVisualInputAcceptanceTest {
                     ),
                 ).getOrThrow()
                 initial.await()
+                if (connection == 0 && System.getenv("LUMINA_ACCEPTANCE_PENDING_RENEWAL") == "1") {
+                    verifyPendingRenewal(bridge, engine, markerReader)
+                }
                 if (System.getenv("LUMINA_ACCEPTANCE_SNAPSHOT_PROFILE") == "1") {
                     profileSnapshots(bridge)
                 }
@@ -283,6 +287,63 @@ class NativeVisualInputAcceptanceTest {
         println("native_menu roundtrip_ms=${(returned - started) / 1_000_000} launch_succeeded=true menu=${response.snapshot.menu.size}")
         assertTrue(returned - started < 1_000_000_000, "Installed-app launch must not wait for unrelated menu providers")
     }
+
+    private suspend fun verifyPendingRenewal(bridge: RustEngineBridge, engine: LuminaProtocolEngine, markerReader: MarkerReader) =
+        kotlinx.coroutines.coroutineScope {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var renewals = 0
+            val lease = NativeControlLease(
+                isCurrent = { engine.isConnected },
+                request = { action ->
+                    val response = companionJsonForAcceptance.decodeFromString<CompanionWireResponse>(
+                        withContext(Dispatchers.IO) {
+                            bridge.desktopCompanionRequest(companionJsonForAcceptance.encodeToString(action))
+                        },
+                    )
+                    // Hold the second real confirmation on the client side.
+                    // Input must use the previous confirmed TTL, not its mutex.
+                    if (action.type == "control_lease_renew" && ++renewals == 2) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    response.requireAppliedSessionChange("control request")
+                },
+            )
+            try {
+                lease.ensure()
+                withTimeout(15_000) { entered.await() }
+                val desktop = engine.fetchDesktopCompanion().getOrThrow()
+                assertTrue(!desktop.locked && desktop.windows.any { it.focused && it.app == "com.lumina.visual.acceptance" })
+                val expected = (requireNotNull(markerReader.latest?.let(markerReader::read)) + 1) % 256
+                val pixels = async(start = CoroutineStart.UNDISPATCHED) {
+                    engine.observeVideoFrames().first { markerReader.read(it) == expected }
+                }
+                val started = System.nanoTime()
+                withTimeout(750) {
+                    lease.ensure()
+                    withContext(Dispatchers.IO) {
+                        for (event in listOf(
+                            InputEvent.MouseMove(962, 701, 1920, 1080),
+                            InputEvent.MouseButton(0, true),
+                            InputEvent.MouseButton(0, false),
+                        )) {
+                            bridge.sendInput(bridge.serializeInput(event))
+                        }
+                    }
+                    pixels.await()
+                }
+                println(
+                    "native_pending_renewal decoded_ack_ms=${(System.nanoTime() - started) / 1_000_000} confirmation_still_held=${!release.isCompleted}",
+                )
+                assertTrue(!release.isCompleted)
+            } finally {
+                release.complete(Unit)
+                lease.close()
+            }
+        }
+
+    private val companionJsonForAcceptance = Json { ignoreUnknownKeys = true }
 
     private suspend fun profileWireCommand(bridge: RustEngineBridge, engine: LuminaProtocolEngine, markerReader: MarkerReader) =
         kotlinx.coroutines.coroutineScope {
