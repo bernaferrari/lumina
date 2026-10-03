@@ -40,6 +40,30 @@ previous unit and its activation state. Updates retain identity, credentials,
 and device trust. It installs `lumina-native-cpu.service`, using port 4434 and
 1080p/60 at 12 Mbps. Audio requires `/usr/bin/pactl` and `/usr/bin/parec`.
 
+### Local-network firewall access
+
+The native host uses UDP port 4434. Existing Sunshine firewall rules do not
+permit this port, and a successful Tailscale connection does not prove that a
+direct LAN connection is permitted. An active firewall can block the native
+connection even when the service is listening.
+
+On a Linux host using UFW, preview and then allow one intended LAN client:
+
+```bash
+python3 scripts/setup-native-cpu.py --configure-lan-from 192.168.0.209 \
+  --bind 192.168.0.169:4434 --dry-run
+sudo python3 scripts/setup-native-cpu.py --configure-lan-from 192.168.0.209 \
+  --bind 192.168.0.169:4434
+```
+
+Replace both addresses with the client's and host's LAN addresses. This
+firewall-only command permits one private numeric client address and one UDP
+port. It retains existing rules and the firewall's activation state. It does
+not install a service or change identity and pairing state. Run service
+installation as your desktop account; use `sudo` only for firewall setup.
+For another firewall, configure the equivalent scoped rule yourself. Every
+connection still requires certificate verification and authentication.
+
 For a desktop viewer, add `--cursor-mode local` to the installer or foreground
 host command. Hyprland screencopy then omits the cursor from the video; the
 viewer retains its immediate OS pointer and sends absolute positions. This

@@ -13,10 +13,48 @@ import time
 
 SERVICE = "lumina-native-cpu.service"
 PROC_ROOT = Path("/proc")
+PRIVATE_LAN_NETWORKS = tuple(map(ipaddress.ip_network, (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+)))
 
 
 class InstallationError(ValueError):
     """A safe, actionable installer diagnostic containing no child output."""
+
+
+def lan_firewall_command(bind, client):
+    """One explicitly authorized LAN client, one UDP listener; never a subnet scan."""
+    try:
+        source = ipaddress.ip_address(client)
+        address, raw_port = bind.rsplit(":", 1)
+        listener = ipaddress.ip_address(address.strip("[]"))
+        port = int(raw_port)
+    except ValueError as error:
+        raise InstallationError("Use a numeric LAN client address and a valid listening address") from error
+    if not any(source.version == network.version and source in network for network in PRIVATE_LAN_NETWORKS):
+        raise InstallationError("LAN access requires one private local-network client address")
+    if source.version != listener.version or not 1 <= port <= 65535:
+        raise InstallationError("The LAN client and listener must use the same address family and a valid port")
+    target = "any" if listener.is_unspecified else str(listener)
+    return ["ufw", "allow", "in", "proto", "udp", "from", str(source),
+            "to", target, "port", str(port), "comment", "lumina-native-lan"]
+
+
+def configure_lan_firewall(bind, client, dry_run=False):
+    command = lan_firewall_command(bind, client)
+    if dry_run:
+        print(json.dumps({"action": "allow_lan_client", "command": command}))
+        return
+    if os.geteuid() != 0:
+        raise InstallationError("LAN firewall setup needs administrator access; run this firewall-only command with sudo")
+    executable = shutil.which("ufw")
+    if executable is None:
+        raise InstallationError("UFW is unavailable; configure the computer's firewall to permit this LAN client")
+    command[0] = executable
+    result = subprocess.run(command, capture_output=True, timeout=15)
+    if result.returncode != 0:
+        raise InstallationError("The firewall could not enable local access; its existing rules were retained")
+    print("Local access configured for this client. Firewall activation and existing rules were retained.")
 
 
 def quote(value):
@@ -258,9 +296,15 @@ def main():
     parser.add_argument("--verify-running", action="store_true",
                         help="Read-only: require the current service process to match --source-dir")
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--configure-lan-from", metavar="CLIENT_IP",
+                        help="Firewall-only: explicitly allow one private LAN client; use sudo, or --dry-run to preview")
     args = parser.parse_args()
     try:
-        if args.verify_running:
+        if args.configure_lan_from:
+            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+                parser.error("--configure-lan-from is firewall-only and cannot be combined with service installation options")
+            configure_lan_firewall(args.bind, args.configure_lan_from, args.dry_run)
+        elif args.verify_running:
             if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
                 parser.error("--verify-running requires --source-dir and cannot be combined with installation options")
             print(json.dumps(verify_runtime(args.source_dir.expanduser().resolve())))
@@ -269,12 +313,16 @@ def main():
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
+            if os.geteuid() == 0:
+                raise InstallationError("Install the user service as your desktop account; sudo is only needed for firewall-only setup")
             install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode)
         else:
             parser.error("--source-dir is required for installation")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         # Never echo child output, which could include pairing credentials.
         reason = str(error) if isinstance(error, InstallationError) else type(error).__name__
+        if args.configure_lan_from:
+            parser.exit(1, f"LAN firewall setup failed: {reason}.\n")
         parser.exit(1, f"Native CPU installation failed: {reason}. For service failures, inspect journalctl --user -u {SERVICE}.\n")
 
 
