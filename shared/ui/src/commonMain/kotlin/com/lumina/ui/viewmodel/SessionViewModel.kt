@@ -3130,6 +3130,7 @@ class SessionViewModel(
  * [SessionUiState.errorMessage].
  */
 internal fun classifyConnectionError(error: Throwable): String {
+    if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) return ConnectionErrorMessages.APP_UPDATE_REQUIRED
     (error as? RouteResolutionException)?.detail?.let { return it }
     return when (RustBridgeErrorMapping.classify(error)) {
         ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
@@ -3159,6 +3160,7 @@ internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String
 }
 
 internal object ConnectionErrorMessages {
+    const val APP_UPDATE_REQUIRED = "Update or reinstall Lumina, then try again."
     const val HOST_NOT_FOUND = "Host not found — check the address and try again"
     const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
     const val AUTH_FAILED = "Authentication failed — check your password"

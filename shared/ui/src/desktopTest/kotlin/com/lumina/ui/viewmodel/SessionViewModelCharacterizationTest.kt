@@ -260,6 +260,32 @@ class SessionViewModelCharacterizationTest {
         }
     }
 
+    @Test
+    fun nativeRuntimeMismatchShowsAppRecoveryInsteadOfComputerOffline() = runTest {
+        val mismatch = kotlin.test.assertFailsWith<com.lumina.engine.runtime.RuntimeIdentityGateException> {
+            com.lumina.engine.runtime.RuntimeIdentityGate.initialize(
+                provider = { com.lumina.engine.runtime.RuntimeIdentity("expected", "0.1.0", "uniffi-0.32") },
+                nativeIdentity = {
+                    com.lumina.engine.runtime.RuntimeIdentityContract.encode(
+                        com.lumina.engine.runtime.RuntimeIdentity("stale", "0.1.0", "uniffi-0.32"),
+                    )
+                },
+                initializeNative = { error("Mismatched runtime must never initialize") },
+            )
+        }
+        val harness = newHarness(connectError = mismatch)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            val failed = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals("Update or reinstall Lumina, then try again.", failed.errorMessage)
+            harness.advanceVirtualTime(120_000)
+            harness.settle(300)
+            assertEquals(1, harness.engine.connectCalls.get(), "An app update cannot be repaired by network retries")
+        } finally {
+            harness.close()
+        }
+    }
+
     // ── Scenario 1: disconnect during the reconnect backoff ────────────────────
 
     @Test
