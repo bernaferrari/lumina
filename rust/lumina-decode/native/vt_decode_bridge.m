@@ -32,6 +32,9 @@ struct VtDecodeSession {
     int32_t height;
     dispatch_semaphore_t decode_sem;
     uint8_t *rgba_buffer;
+    // Allocation size can exceed the current picture after an adaptive resize.
+    size_t rgba_capacity;
+    // Only complete pixels for out_width/out_height are returned to the caller.
     size_t rgba_len;
     int32_t out_width;
     int32_t out_height;
@@ -174,14 +177,16 @@ static void vt_decode_output_callback(
     size_t bytes_per_row = CVPixelBufferGetBytesPerRow(image_buffer);
     size_t needed = (size_t)frame_width * (size_t)frame_height * 4;
 
-    if (dec->rgba_buffer == NULL || dec->rgba_len < needed) {
+    if (dec->rgba_buffer == NULL || dec->rgba_capacity < needed) {
         free(dec->rgba_buffer);
         dec->rgba_buffer = (uint8_t *)malloc(needed);
-        dec->rgba_len = dec->rgba_buffer != NULL ? needed : 0;
+        dec->rgba_capacity = dec->rgba_buffer != NULL ? needed : 0;
     }
 
+    dec->rgba_len = 0;
     if (dec->rgba_buffer != NULL) {
         bgra_to_rgba(base, bytes_per_row, dec->rgba_buffer, frame_width, frame_height);
+        dec->rgba_len = needed;
         dec->out_width = frame_width;
         dec->out_height = frame_height;
         if (presentation_time_stamp.timescale > 0) {
