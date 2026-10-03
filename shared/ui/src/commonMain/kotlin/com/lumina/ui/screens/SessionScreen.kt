@@ -329,6 +329,8 @@ fun SessionScreen(
     val nativePictureSize by remember(viewModel) {
         viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
     }.collectAsState(initial = null)
+    var settingsOpen by remember(hostId) { mutableStateOf(false) }
+    var comparisonOpen by remember(hostId) { mutableStateOf(false) }
     var windowsPinned by remember(hostId) { mutableStateOf(false) }
     var windowsDocking by remember(hostId) { mutableStateOf(false) }
     LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned, windowsDocking) {
@@ -441,10 +443,7 @@ fun SessionScreen(
                                 windowsPinned = it
                             },
                             onWindowsDockingTransitionChange = { windowsDocking = it },
-                            performanceComparison = performanceComparison,
-                            onStartPerformanceComparison = viewModel.performanceComparison::start,
-                            onCancelPerformanceComparison = viewModel.performanceComparison::cancel,
-                            onApplyPerformanceMode = viewModel.performanceComparison::apply,
+                            onOpenSettings = { settingsOpen = true },
                             visible = state.companionDeckVisible || state.nativeVideoSession,
                             videoStalled = videoStalled,
                             videoOnly = state.sunshineOnly,
@@ -534,6 +533,35 @@ fun SessionScreen(
                                     .padding(horizontal = 12.dp, vertical = 12.dp)
                             },
                         )
+
+                        if (settingsOpen) {
+                            SessionSettingsDialog(
+                                onDismiss = { settingsOpen = false },
+                                onComparePerformance = {
+                                    settingsOpen = false
+                                    comparisonOpen = true
+                                },
+                                performanceUnavailableReason = when {
+                                    !state.nativeVideoSession -> "Connect with the native engine to compare modes."
+                                    !sessionInputAvailable -> "Control access is needed to compare modes."
+                                    state.companionSnapshot?.streamPerformance == null -> "Update Lumina on your computer to compare modes."
+                                    else -> null
+                                },
+                            )
+                        }
+                        if (comparisonOpen) {
+                            com.lumina.ui.components.session.StreamPerformanceComparisonDialog(
+                                performanceComparison,
+                                state.companionSnapshot?.streamPerformance?.modes.orEmpty(),
+                                viewModel.performanceComparison::start,
+                                viewModel.performanceComparison::cancel,
+                                viewModel.performanceComparison::apply,
+                                onDismiss = {
+                                    comparisonOpen = false
+                                    settingsOpen = true
+                                },
+                            )
+                        }
 
                         WhiteboardOverlay(
                             active = state.annotationMode,

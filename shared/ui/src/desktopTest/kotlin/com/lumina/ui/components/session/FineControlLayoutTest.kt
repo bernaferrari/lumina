@@ -243,6 +243,11 @@ class FineControlLayoutTest {
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-menu")
+            assertTrue(scene.nodes().any { it.named("Back to remote") }, "Tools initially opens Apps & commands")
+            assertFalse(scene.nodes().any { it.text("Performance comparison") }, "Benchmarks belong in Settings")
+            scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-controls-selected")
             val controlPanel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
             assertTrue(controlPanel.boundsInRoot.height < 350f, "Empty Computer controls must wrap content, without a large blank footer")
             assertFalse(
@@ -258,6 +263,23 @@ class FineControlLayoutTest {
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertEquals(1, mounts)
             assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
+            scene.nodes().single { it.text("Done") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-dismissed")
+            scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-reopened")
+            assertTrue(scene.nodes().any { it.named("Back to remote") }, "Tools restores the last selected Apps section")
+            scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-controls-again")
+            scene.nodes().single { it.named("Close deck") }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-controls-dismissed")
+            scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("tools-controls-restored")
+            assertTrue(scene.nodes().any { it.text("Deck") }, "Tools restores Computer controls when it was selected last")
             assertTrue(actions.isEmpty(), "Browsing tools is local")
         } finally {
             scene.close()

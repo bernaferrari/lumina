@@ -70,6 +70,7 @@ internal fun LuminaDialogFrame(
     maxPanelWidth: Dp = 520.dp,
     footer: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     DialogHostConstraints { maxWidth, maxHeight ->
@@ -121,7 +122,7 @@ internal fun LuminaDialogFrame(
                         Modifier.weight(
                             1f,
                             fill = fixedHeight != null,
-                        ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(
+                        ).then(if (scrollContent) Modifier.verticalScroll(key(scrollKey) { rememberScrollState() }) else Modifier).padding(
                             start = 20.dp,
                             end = 20.dp,
                             top = 20.dp,

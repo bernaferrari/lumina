@@ -118,6 +118,8 @@ internal fun SettingsBody(
     onOpenSavedComputers: (() -> Unit)? = null,
     onPageChanged: (SettingsPage) -> Unit = {},
     modifier: Modifier = Modifier,
+    onComparePerformance: (() -> Unit)? = null,
+    performanceUnavailableReason: String? = null,
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
@@ -174,6 +176,8 @@ internal fun SettingsBody(
                 onHighQualityColorChanged = viewModel::setHighQualityColor,
                 onSmoothScalingChanged = viewModel::setSmoothScaling,
                 onOpenSavedComputers = onOpenSavedComputers,
+                onComparePerformance = onComparePerformance,
+                performanceUnavailableReason = performanceUnavailableReason,
             )
 
             SettingsPage.Network -> SettingsNetworkPage(

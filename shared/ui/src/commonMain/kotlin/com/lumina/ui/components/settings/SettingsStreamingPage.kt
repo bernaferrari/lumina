@@ -28,6 +28,8 @@ internal fun SettingsStreamingPage(
     onHighQualityColorChanged: (Boolean) -> Unit,
     onSmoothScalingChanged: (Boolean) -> Unit,
     onOpenSavedComputers: (() -> Unit)? = null,
+    onComparePerformance: (() -> Unit)? = null,
+    performanceUnavailableReason: String? = null,
 ) {
     PictureQualitySettingsGroup(
         settings = settings,
@@ -107,17 +109,24 @@ internal fun SettingsStreamingPage(
         shape = settingsGroupShape(index = 0, count = 1),
     )
     SettingsSectionHeader(title = "Performance comparison", subtitle = "Try the available encoders on your computer.")
-    if (onOpenSavedComputers != null) {
+    if (onComparePerformance != null) {
+        SettingsActionRow(
+            title = "Compare modes",
+            description = performanceUnavailableReason ?: "Try each mode for a few seconds, then choose your favorite.",
+            enabled = performanceUnavailableReason == null,
+            onClick = onComparePerformance,
+        )
+    } else if (onOpenSavedComputers != null) {
         SettingsActionRow(
             title = "Choose a computer",
-            description = "Connect, then open Tools → Computer controls → Performance comparison. Each mode runs for a few seconds.",
+            description = "Connect, then open Settings → Picture & sound to compare modes.",
             onClick = onOpenSavedComputers,
         )
     } else {
         SettingsGroupItem {
             SettingsRowText(
                 title = "Run it during a session",
-                description = "Connect to a computer, then open Tools → Computer controls → Performance comparison.",
+                description = "Connect to a computer, then open Settings → Picture & sound to compare modes.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }

@@ -133,11 +133,7 @@ internal fun SessionControlDeck(
     /** Per-computer consent for reading notification CONTENT (N06); the count and indicator stay either way. */
     notificationContent: Boolean = false,
     onNotificationContentChange: (Boolean) -> Unit = {},
-    performanceComparison: com.lumina.ui.viewmodel.session.StreamPerformanceState =
-        com.lumina.ui.viewmodel.session.StreamPerformanceState(),
-    onStartPerformanceComparison: () -> Unit = {},
-    onCancelPerformanceComparison: () -> Unit = {},
-    onApplyPerformanceMode: (String) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     windowsPinned: Boolean = false,
     onWindowsPinnedChange: (Boolean) -> Unit = {},
     onWindowsDockingTransitionChange: (Boolean) -> Unit = {},
@@ -171,6 +167,11 @@ internal fun SessionControlDeck(
     } ?: pointerMode
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastToolPage by rememberSaveable(hostId) { mutableStateOf("menu") }
+    fun openToolSection(page: String) {
+        lastToolPage = page
+        toolPage = page
+    }
     var sidebarShown by rememberSaveable { mutableStateOf(false) }
     val sidebarVisibility = remember { MutableTransitionState(false) }
     // Picker state keys on the stable computer id + generation, never the
@@ -550,14 +551,14 @@ internal fun SessionControlDeck(
                                                         DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
                                                             connectionMenu =
                                                                 false
-                                                            toolPage = "deck"
+                                                            openToolSection("deck")
                                                         })
                                                         DropdownMenuItem(text = {
                                                             Text(stringResource(Res.string.ux_apps_menu))
                                                         }, onClick = {
                                                             connectionMenu =
                                                                 false
-                                                            toolPage = "menu"
+                                                            openToolSection("menu")
                                                         })
                                                     }
                                                     if (canUndo && enabled) {
@@ -569,6 +570,10 @@ internal fun SessionControlDeck(
                                                             },
                                                         )
                                                     }
+                                                    DropdownMenuItem(text = { Text("Settings") }, onClick = {
+                                                        connectionMenu = false
+                                                        onOpenSettings()
+                                                    })
                                                     // Connection — the session itself, apart from what it shows (RVW-CC).
                                                     if (toolsAvailable || (canUndo && enabled)) HorizontalDivider()
                                                     DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
@@ -830,7 +835,7 @@ internal fun SessionControlDeck(
                                                 onOverview = ::openWindows,
                                                 hideWindowStrip = showSidebar || pinnedWindows || videoOnly,
                                                 videoOnly = videoOnly,
-                                                onTools = { toolPage = "deck" },
+                                                onTools = { toolPage = lastToolPage },
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,
@@ -943,10 +948,10 @@ internal fun SessionControlDeck(
                                             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            OmarchyTextButton(onClick = { toolPage = "menu" }, modifier = Modifier.weight(1f)) {
+                                            OmarchyTextButton(onClick = { openToolSection("menu") }, modifier = Modifier.weight(1f)) {
                                                 Text("Apps & commands", color = if (toolPage == "menu") accent else fg)
                                             }
-                                            OmarchyTextButton(onClick = { toolPage = "deck" }, modifier = Modifier.weight(1f)) {
+                                            OmarchyTextButton(onClick = { openToolSection("deck") }, modifier = Modifier.weight(1f)) {
                                                 Text("Computer controls", color = if (toolPage == "deck") accent else fg)
                                             }
                                         }
@@ -967,20 +972,6 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
-                                        if (toolPage == "deck" && nativeVideo != null) {
-                                            OmarchyTextButton(
-                                                onClick = { toolPage = "performance" },
-                                                enabled = enabled && snapshot.streamPerformance != null,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) { Text("Performance comparison") }
-                                            if (snapshot.streamPerformance == null) {
-                                                Text(
-                                                    "Performance comparison requires an updated native host.",
-                                                    Modifier.padding(horizontal = 16.dp),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                )
-                                            }
-                                        }
                                         Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                                             if (toolPage == "menu") {
                                                 pages.SaveableStateProvider("menu") {
@@ -1032,16 +1023,6 @@ internal fun SessionControlDeck(
                                         )
                                     }
                                 }
-                            }
-                            if (toolPage == "performance") {
-                                StreamPerformanceComparisonDialog(
-                                    performanceComparison,
-                                    snapshot?.streamPerformance?.modes.orEmpty(),
-                                    onStartPerformanceComparison,
-                                    onCancelPerformanceComparison,
-                                    onApplyPerformanceMode,
-                                    onDismiss = { toolPage = null },
-                                )
                             }
                             if (toolPage == "arrange" && snapshot != null) {
                                 FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
