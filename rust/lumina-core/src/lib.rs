@@ -33,3 +33,5 @@ pub use file_transfer::{
 };
 pub use protocol::{VideoPacket, FLAG_KEYFRAME, PACKET_MAGIC};
 pub use session::{SessionConfig, SessionHandle, SessionManager, SessionState};
+
+pub mod remote_cursor;

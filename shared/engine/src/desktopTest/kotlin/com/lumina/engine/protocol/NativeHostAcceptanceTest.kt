@@ -28,6 +28,43 @@ import kotlin.test.assertTrue
 /** Opt-in real app engine acceptance. Credentials stay in a private external directory. */
 class NativeHostAcceptanceTest {
     @Test
+    fun nativeCursorMetadataArrivesIndependentlyAndClearsAcrossReconnect() = runBlocking {
+        val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
+        val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
+        assumeTrue("Requires an explicitly configured cursor-capable native host", address != null && identityDirectory != null)
+        val identity = Path.of(requireNotNull(identityDirectory))
+        NativeLibraryLoader.ensureLoaded()
+        val engine = LuminaProtocolEngine(RustEngineBridge())
+        val caps = Capability(videoCodec = VideoCodec.H264, maxFps = 30, maxResolution = Resolution(1280, 720), targetBitrateKbps = 2000)
+        try {
+            repeat(2) {
+                engine.connect(
+                    NegotiatedSession(
+                        sessionId = "native-cursor-${UUID.randomUUID()}",
+                        role = SessionRole.VIEWER,
+                        hostCapabilities = caps,
+                        clientCapabilities = caps,
+                        agreed = caps,
+                        hostAddress = requireNotNull(address),
+                        certPath = identity.resolve("cert.der").toString(),
+                        e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
+                    ),
+                ).getOrThrow()
+                val cursor = requireNotNull(withTimeout(5000) { engine.observeRemoteCursor().first { it != null } })
+                assertTrue(cursor.x.isFinite() && cursor.y.isFinite())
+                assertTrue(cursor.shape.width in 1..256 && cursor.shape.height in 1..256)
+                assertEquals(cursor.shape.width * cursor.shape.height * 4, cursor.shape.rgba.size)
+                val visiblePixels = cursor.shape.rgba.indices.step(4).count { i -> cursor.shape.rgba[i + 3].toInt() and 255 != 0 }
+                println("native_cursor attempt=$it image=${cursor.shape.width}x${cursor.shape.height} visible_pixels=$visiblePixels")
+                engine.disconnect().getOrThrow()
+                assertEquals(null, engine.observeRemoteCursor().first(), "Disconnect must clear the preceding session image")
+            }
+        } finally {
+            engine.disconnect().getOrThrow()
+        }
+    }
+
+    @Test
     fun nativeKeyboardOwnershipRenewsWithoutInputTraffic() = runBlocking {
         val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
         val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")

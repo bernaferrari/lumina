@@ -102,6 +102,15 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
                               check=True, capture_output=True, timeout=15).stdout.decode().strip()
     if version != f"lumina-host-agent {expected}":
         raise InstallationError("Host version does not match this release")
+    # Prove this artifact can serve this installer's fixed CPU H.264 profile.
+    # This uses synthetic pixels only and runs before any service/state mutation.
+    try:
+        probe = subprocess.run([str(launcher), str(binary), "--probe-cpu-encoder"],
+                               check=True, capture_output=True, timeout=10)
+        if b"lumina-cpu-encoder-ready/v1" not in probe.stdout.splitlines():
+            raise InstallationError("CPU H.264 encoder check did not complete")
+    except (subprocess.SubprocessError, OSError) as error:
+        raise InstallationError("This host build cannot encode CPU H.264; keep the current service and install a CPU-enabled build") from error
     root, unit = paths()
     state = root / "state"
     credential = None

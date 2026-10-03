@@ -89,6 +89,8 @@ pub const MSG_COMPANION_RESPONSE: u8 = 51;
 pub const MSG_DESKTOP_IDLE: u8 = 52;
 /// Viewer → host: recover a discarded decoder reference chain. No payload.
 pub const MSG_REQUEST_KEYFRAME: u8 = 53;
+pub const MSG_REMOTE_CURSOR: u8 = 54;
+pub const SESSION_FEATURE_REMOTE_CURSOR: &str = "remote_cursor";
 
 /// The only session-intent protocol version currently understood on the wire.
 pub const SESSION_PROTOCOL_VERSION: i32 = 1;

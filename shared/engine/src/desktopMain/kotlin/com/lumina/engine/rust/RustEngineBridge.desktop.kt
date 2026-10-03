@@ -74,6 +74,10 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
+    actual fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+        requireViewerSession().startCursorPump(callback)
+    }
+
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         val session = requireViewerSession()
         com.lumina.engine.decode.DesktopNativeFrames.enable(session.generation)

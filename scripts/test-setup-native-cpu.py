@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-native-installer-") as directory
     source.mkdir()
     version = (Path(__file__).resolve().parent.parent / "gradle.properties").read_text().split("lumina.version=", 1)[1].splitlines()[0].removesuffix("-SNAPSHOT")
     binary = source / "lumina-host-agent"
-    binary.write_text(f"#!/bin/sh\necho 'lumina-host-agent {version}'\n")
+    binary.write_text(f"#!/bin/sh\nif [ \"$1\" = \"--probe-cpu-encoder\" ]; then echo lumina-cpu-encoder-ready/v1; else echo 'lumina-host-agent {version}'; fi\n")
     launcher = source / "lumina-cpu-launch"
     launcher.write_text('#!/bin/sh\nexec "$@"\n')
     binary.chmod(0o755)
@@ -127,6 +127,15 @@ path.write_text(json.dumps(state))
             raise AssertionError("public credential accepted")
         except ValueError:
             pass
+        binary.write_text(f"#!/bin/sh\nif [ \"$1\" = \"--probe-cpu-encoder\" ]; then exit 1; else echo 'lumina-host-agent {version}'; fi\n")
+        service_before = (root / "service.json").read_bytes()
+        try:
+            installer.install(source, "0.0.0.0:4434")
+            raise AssertionError("CPU-less host accepted")
+        except installer.InstallationError:
+            pass
+        assert unit.read_bytes() == previous
+        assert (root / "service.json").read_bytes() == service_before
         binary.write_text("#!/bin/sh\necho 'lumina-host-agent 999.0.0'\n")
         try:
             installer.install(source, "0.0.0.0:4434")

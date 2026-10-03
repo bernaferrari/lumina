@@ -710,6 +710,17 @@ pub(crate) fn start_control_pump_for(
                             }
                         }
                     }
+                    lumina_core::control::MSG_REMOTE_CURSOR => {
+                        let callback = ENGINE.lock().with_session(&pump_session, |state| {
+                            if state.cursor_negotiated { state.cursor_callback.clone() } else { None }
+                        }).flatten();
+                        if let Some(callback) = callback {
+                            match lumina_core::remote_cursor::RemoteCursorUpdate::parse(&message) {
+                                Ok(update) => callback.on_remote_cursor(update.into()),
+                                Err(error) => tracing::warn!("rejected cursor metadata: {error}"),
+                            }
+                        }
+                    }
                     MSG_COLLAB_CURSOR => {
                         if let (Some(callback), Ok(payload)) =
                             (collab.clone(), message.parse_collab_cursor())
@@ -826,4 +837,10 @@ pub(crate) fn start_control_pump_for(
         });
     });
     Ok(())
+}
+
+#[uniffi::export]
+pub fn start_cursor_pump(callback: Box<dyn crate::types::CursorCallback>) {
+    let mut registry = ENGINE.lock();
+    registry.cursor_callback = Some(Arc::from(callback));
 }

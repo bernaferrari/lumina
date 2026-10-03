@@ -29,6 +29,8 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun disconnect()
 
+    fun startCursorPump(callback: (RustRemoteCursor) -> Unit)
+
     fun startFramePump(callback: (RustVideoFrame) -> Unit)
 
     fun startMetricsPump(callback: (RustStreamMetrics) -> Unit)
@@ -270,3 +272,16 @@ class RustBridgeSerializer {
         },
     )
 }
+
+data class RustRemoteCursor(
+    val displayIndex: Int,
+    val visible: Boolean,
+    val x: Float,
+    val y: Float,
+    val width: Int,
+    val height: Int,
+    val hotspotX: Int,
+    val hotspotY: Int,
+    val rgba: ByteArray,
+    val reset: Boolean,
+)

@@ -56,6 +56,8 @@ pub(crate) struct EngineState {
     pub(crate) quic_connection: Option<lumina_transport::quic::QuicConnection>,
     pub(crate) displays: Vec<LuminaDisplay>,
     pub(crate) latency_ms: f64,
+    pub(crate) cursor_callback: Option<Arc<dyn crate::types::CursorCallback>>,
+    pub(crate) cursor_negotiated: bool,
     pub(crate) frame_callback: Option<Arc<dyn FrameCallback>>,
     /// Latest decoded frame for screenshots (`Arc` so capture can clone the
     /// handle without copying the RGBA plane again).
@@ -119,6 +121,8 @@ impl Default for EngineState {
             quic_connection: None,
             displays: Vec::new(),
             latency_ms: 0.0,
+            cursor_callback: None,
+            cursor_negotiated: false,
             frame_callback: None,
             last_frame: None,
             native_frame_delivery: false,
@@ -272,6 +276,8 @@ impl EngineState {
         }
         self.displays.clear();
         self.latency_ms = 0.0;
+        self.cursor_callback = None;
+        self.cursor_negotiated = false;
         self.frame_callback = None;
         self.last_frame = None;
         self.native_frame_delivery = false;

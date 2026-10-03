@@ -4,8 +4,8 @@ use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
     MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_CONTROL_ONLY,
-    SESSION_FEATURE_VIDEO, SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES,
-    SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
+    SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO, SESSION_INTENT_MAX_BYTES,
+    SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
     SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
@@ -132,7 +132,27 @@ pub async fn client_with_payload(
 /// A host that cannot report this must be updated before a native video session
 /// can safely select a decoder.
 pub async fn client_with_host_codec(stream: &mut ControlStream) -> Result<VideoCodec> {
+    client_with_codec_features(stream, false)
+        .await
+        .map(|(codec, _)| codec)
+}
+
+pub async fn client_with_cursor_and_codec(
+    stream: &mut ControlStream,
+) -> Result<(VideoCodec, bool)> {
+    client_with_codec_features(stream, true).await
+}
+
+async fn client_with_codec_features(
+    stream: &mut ControlStream,
+    cursor: bool,
+) -> Result<(VideoCodec, bool)> {
     let mut payload = SessionOpenPayload::versioned(true);
+    if cursor {
+        payload
+            .features
+            .push(SESSION_FEATURE_REMOTE_CURSOR.to_owned());
+    }
     payload
         .features
         .push(SESSION_FEATURE_CODEC_REPORT.to_owned());
@@ -146,7 +166,11 @@ pub async fn client_with_host_codec(stream: &mut ControlStream) -> Result<VideoC
             "host does not report its video codec; update the host".into(),
         ));
     }
-    ack.video_codec.ok_or_else(|| {
+    let cursor = ack
+        .features
+        .iter()
+        .any(|f| f == SESSION_FEATURE_REMOTE_CURSOR);
+    ack.video_codec.map(|codec| (codec, cursor)).ok_or_else(|| {
         LuminaError::NegotiationFailed("host omitted its selected video codec".into())
     })
 }
@@ -203,7 +227,9 @@ pub async fn server_with_media_policy(
     stream: &mut ControlStream,
     video_available: bool,
 ) -> Result<bool> {
-    server_with_codec_policy(stream, video_available, None).await
+    server_with_codec_policy(stream, video_available, None, false)
+        .await
+        .map(|(video, _)| video)
 }
 
 /// Report the encoder selected by the host, but only to viewers that opt into
@@ -213,14 +239,26 @@ pub async fn server_with_media_codec(
     video_available: bool,
     codec: VideoCodec,
 ) -> Result<bool> {
-    server_with_codec_policy(stream, video_available, Some(codec)).await
+    server_with_codec_policy(stream, video_available, Some(codec), false)
+        .await
+        .map(|(video, _)| video)
+}
+
+pub async fn server_with_cursor_and_codec(
+    stream: &mut ControlStream,
+    video_available: bool,
+    codec: VideoCodec,
+    cursor_available: bool,
+) -> Result<(bool, bool)> {
+    server_with_codec_policy(stream, video_available, Some(codec), cursor_available).await
 }
 
 async fn server_with_codec_policy(
     stream: &mut ControlStream,
     video_available: bool,
     codec: Option<VideoCodec>,
-) -> Result<bool> {
+    cursor_available: bool,
+) -> Result<(bool, bool)> {
     if !stream.crypto_enabled() {
         return Err(LuminaError::Auth(
             "session intent requires authentication".into(),
@@ -266,13 +304,23 @@ async fn server_with_codec_policy(
             ack.features.push(SESSION_FEATURE_CODEC_REPORT.to_owned());
         }
     }
+    let cursor_enabled = requested.video
+        && cursor_available
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_REMOTE_CURSOR);
+    if cursor_enabled {
+        ack.features.push(SESSION_FEATURE_REMOTE_CURSOR.to_owned());
+    }
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,
             payload: encode_ack(&ack)?,
         })
         .await?;
-    Ok(requested.video)
+    Ok((requested.video, cursor_enabled))
 }
 
 fn encode_payload(payload: &SessionOpenPayload) -> Result<Vec<u8>> {

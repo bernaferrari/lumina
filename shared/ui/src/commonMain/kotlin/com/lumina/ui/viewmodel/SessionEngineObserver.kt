@@ -37,6 +37,7 @@ internal class SessionEngineObserver(
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
     private val onChat: suspend (ChatMessage) -> Unit,
+    private val onRemoteCursor: suspend (com.lumina.engine.protocol.RemoteCursor?) -> Unit = {},
     private val onConnectionEvent: suspend (ConnectionEvent) -> Unit,
 ) {
     private var observationJob: Job? = null
@@ -63,6 +64,9 @@ internal class SessionEngineObserver(
         // The observer owns its collectors on Default: the handed-in VM scope is
         // Main-confined, and frame/metrics collection must not contend with UI work.
         val observationScope = CoroutineScope(parent + Dispatchers.Default)
+        observationScope.launch {
+            protocolEngine.observeRemoteCursor().collect { onRemoteCursor(it) }
+        }
         observationScope.launch {
             protocolEngine.observeMetrics().collectLatest { metrics ->
                 onMetrics(metrics)

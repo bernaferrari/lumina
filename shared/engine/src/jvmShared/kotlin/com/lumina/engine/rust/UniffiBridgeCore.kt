@@ -68,6 +68,14 @@ internal object UniffiBridgeCore {
         )
     }
 
+    fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+        uniffi.lumina_ffi.startCursorPump(object : uniffi.lumina_ffi.CursorCallback {
+            override fun onRemoteCursor(cursor: uniffi.lumina_ffi.LuminaRemoteCursor) {
+                callback(cursor.toRustCursor())
+            }
+        })
+    }
+
     fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
@@ -872,6 +880,14 @@ internal class NativeViewerSessionAdapter private constructor(private val native
         )
     }
 
+    fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+        native.startCursorPump(object : uniffi.lumina_ffi.CursorCallback {
+            override fun onRemoteCursor(cursor: uniffi.lumina_ffi.LuminaRemoteCursor) {
+                callback(cursor.toRustCursor())
+            }
+        })
+    }
+
     fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
@@ -918,3 +934,16 @@ internal class NativeViewerSessionAdapter private constructor(private val native
         )
     }
 }
+
+private fun uniffi.lumina_ffi.LuminaRemoteCursor.toRustCursor() = RustRemoteCursor(
+    displayIndex = displayIndex.toInt(),
+    visible = visible,
+    x = x,
+    y = y,
+    width = width.toInt(),
+    height = height.toInt(),
+    hotspotX = hotspotX.toInt(),
+    hotspotY = hotspotY.toInt(),
+    rgba = rgba,
+    reset = reset,
+)

@@ -98,6 +98,7 @@ internal fun RemoteDesktopCanvas(
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
     collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
+    remoteCursorFlow: StateFlow<com.lumina.engine.protocol.RemoteCursor?> = EmptyRemoteCursorFlow,
     connectionStatus: ConnectionStatus,
     remoteInputEnabled: Boolean = false,
     pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
@@ -209,6 +210,7 @@ internal fun RemoteDesktopCanvas(
                         viewportPanX = viewportPanX,
                         viewportPanY = viewportPanY,
                         collaboratorCursorFlow = collaboratorCursorFlow,
+                        remoteCursorFlow = remoteCursorFlow,
                         remoteInputEnabled = remoteInputEnabled,
                         pointerMode = pointerMode,
                         trackpadCursorX = trackpadCursorX,
@@ -242,6 +244,7 @@ internal fun RemoteDesktopCanvas(
                     viewportPanX = viewportPanX,
                     viewportPanY = viewportPanY,
                     collaboratorCursorFlow = collaboratorCursorFlow,
+                    remoteCursorFlow = remoteCursorFlow,
                     remoteInputEnabled = remoteInputEnabled,
                     pointerMode = pointerMode,
                     trackpadCursorX = trackpadCursorX,
@@ -319,6 +322,7 @@ private fun SessionVideoLayer(
     viewportPanX: Float,
     viewportPanY: Float,
     collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
+    remoteCursorFlow: StateFlow<com.lumina.engine.protocol.RemoteCursor?> = EmptyRemoteCursorFlow,
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
     trackpadCursorX: Float,
@@ -364,6 +368,7 @@ private fun SessionVideoLayer(
             viewportPanX = viewportPanX,
             viewportPanY = viewportPanY,
             collaboratorCursorFlow = collaboratorCursorFlow,
+            remoteCursorFlow = remoteCursorFlow,
             remoteInputEnabled = remoteInputEnabled,
             pointerMode = pointerMode,
             trackpadCursorX = trackpadCursorX,
@@ -397,6 +402,7 @@ private fun VideoFrameCanvas(
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
     collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
+    remoteCursorFlow: StateFlow<com.lumina.engine.protocol.RemoteCursor?> = EmptyRemoteCursorFlow,
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
     trackpadCursorX: Float,
@@ -421,6 +427,7 @@ private fun VideoFrameCanvas(
     Canvas(
         modifier =
         modifier
+            .remoteCursorPresentation(remoteCursorFlow, frameWidth, frameHeight, remoteInputEnabled)
             // The native pointer arbiter must see one-finger movement before the
             // viewport transform detector consumes it as a pan. It cancels
             // without consuming when a second pointer arrives, leaving pinch
@@ -472,7 +479,7 @@ private fun VideoFrameCanvas(
                 filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
             )
         }
-        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard) {
+        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard && remoteCursorFlow.value == null) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
             drawCircle(
@@ -839,6 +846,7 @@ internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewMod
         viewportPanX = state.viewportPanX,
         viewportPanY = state.viewportPanY,
         collaboratorCursorFlow = viewModel.collaboratorCursorFlow,
+        remoteCursorFlow = viewModel.remoteCursorFlow,
         connectionStatus = state.connectionStatus,
         remoteInputEnabled = remoteInputEnabled,
         pointerMode = state.pointerMode,

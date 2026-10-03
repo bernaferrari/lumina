@@ -156,6 +156,9 @@ pub async fn run_control_loop(
     // UNIX-millis stamp of the capture loop's most recent deliberate
     // static-desktop skip, shared with the capture/encode worker (0 = never).
     desktop_idle_signal: Arc<AtomicU64>,
+    mut cursor_rx: Option<
+        tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
+    >,
 ) -> Result<()> {
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
@@ -259,8 +262,28 @@ pub async fn run_control_loop(
     // is in flight a newer poll result is skipped (superseded), never queued.
     let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
 
+    let mut sent_shape = None;
+    let mut sent_display = None;
+    // A watch retains one latest state, including its complete image for late subscribers.
+    let mut cursor_tick = time::interval(Duration::from_millis(16));
+    cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let mut cursor_initial = true;
     loop {
         tokio::select! {
+                _ = cursor_tick.tick(), if cursor_rx.is_some() => {
+                    let rx = cursor_rx.as_mut().expect("guarded cursor receiver");
+                    if !cursor_initial && !rx.has_changed().unwrap_or(false) { continue; }
+                    cursor_initial = false;
+                    let update = rx.borrow_and_update().clone();
+                    let video_subscribed = media_watch.as_ref().is_some_and(|media| *media.borrow());
+                    if !video_subscribed { sent_shape = None; cursor_initial = true; continue; }
+                    let mut update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.load(Ordering::Relaxed) as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
+                    if sent_display != Some(update.display_index) { sent_shape = None; sent_display = Some(update.display_index); }
+                    if update.reset { sent_shape = None; }
+                    else if sent_shape.as_ref() == update.shape.as_ref() { update.shape = None; }
+                    else { sent_shape = update.shape.clone(); }
+                    stream.send_message(&update.message()?).await?;
+                }
                 message_result = stream.recv_message() => {
                     let message = match message_result {
                         Ok(message) => message,

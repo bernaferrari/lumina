@@ -781,6 +781,8 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
      */
     func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback) throws
 
+    func startCursorPump(callback: CursorCallback) throws
+
     /**
      * Register and start the encoded frame pump for this exact session.
      */
@@ -1149,6 +1151,15 @@ open func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: F
         FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
         FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),
         FfiConverterCallbackInterfaceChatCallback_lower(chatCallback),uniffiCallStatus
+    )
+}
+}
+
+open func startCursorPump(callback: CursorCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_cursor_pump(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceCursorCallback_lower(callback),uniffiCallStatus
     )
 }
 }
@@ -2198,6 +2209,92 @@ public func FfiConverterTypeLuminaRdpShareListing_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeLuminaRdpShareListing_lower(_ value: LuminaRdpShareListing) -> RustBuffer {
     return FfiConverterTypeLuminaRdpShareListing.lower(value)
+}
+
+
+public struct LuminaRemoteCursor: Equatable, Hashable {
+    public var displayIndex: UInt32
+    public var visible: Bool
+    public var x: Float
+    public var y: Float
+    public var width: UInt32
+    public var height: UInt32
+    public var hotspotX: UInt32
+    public var hotspotY: UInt32
+    public var rgba: Data
+    public var reset: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(displayIndex: UInt32, visible: Bool, x: Float, y: Float, width: UInt32, height: UInt32, hotspotX: UInt32, hotspotY: UInt32, rgba: Data, reset: Bool) {
+        self.displayIndex = displayIndex
+        self.visible = visible
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.hotspotX = hotspotX
+        self.hotspotY = hotspotY
+        self.rgba = rgba
+        self.reset = reset
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaRemoteCursor: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaRemoteCursor: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRemoteCursor {
+        return
+            try LuminaRemoteCursor(
+                displayIndex: FfiConverterUInt32.read(from: &buf),
+                visible: FfiConverterBool.read(from: &buf),
+                x: FfiConverterFloat.read(from: &buf),
+                y: FfiConverterFloat.read(from: &buf),
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                hotspotX: FfiConverterUInt32.read(from: &buf),
+                hotspotY: FfiConverterUInt32.read(from: &buf),
+                rgba: FfiConverterData.read(from: &buf),
+                reset: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaRemoteCursor, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.displayIndex, into: &buf)
+        FfiConverterBool.write(value.visible, into: &buf)
+        FfiConverterFloat.write(value.x, into: &buf)
+        FfiConverterFloat.write(value.y, into: &buf)
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterUInt32.write(value.hotspotX, into: &buf)
+        FfiConverterUInt32.write(value.hotspotY, into: &buf)
+        FfiConverterData.write(value.rgba, into: &buf)
+        FfiConverterBool.write(value.reset, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaRemoteCursor_lift(_ buf: RustBuffer) throws -> LuminaRemoteCursor {
+    return try FfiConverterTypeLuminaRemoteCursor.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaRemoteCursor_lower(_ value: LuminaRemoteCursor) -> RustBuffer {
+    return FfiConverterTypeLuminaRemoteCursor.lower(value)
 }
 
 
@@ -4479,6 +4576,141 @@ public func FfiConverterCallbackInterfaceCollabCallback_lower(_ v: CollabCallbac
 
 
 
+public protocol CursorCallback: AnyObject, Sendable {
+
+    func onRemoteCursor(cursor: LuminaRemoteCursor)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceCursorCallback {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceCursorCallback = UniffiVTableCallbackInterfaceCursorCallback(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceCursorCallback.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface CursorCallback: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceCursorCallback.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface CursorCallback: handle missing in uniffiClone")
+            }
+        },
+        onRemoteCursor: { (
+            uniffiHandle: UInt64,
+            cursor: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceCursorCallback.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onRemoteCursor(
+                     cursor: try FfiConverterTypeLuminaRemoteCursor_lift(cursor)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceCursorCallback> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceCursorCallback>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitCursorCallback() {
+    uniffi_lumina_ffi_fn_init_callback_vtable_cursorcallback(UniffiCallbackInterfaceCursorCallback.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceCursorCallback {
+    fileprivate static let handleMap = UniffiHandleMap<CursorCallback>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceCursorCallback : FfiConverter {
+    typealias SwiftType = CursorCallback
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceCursorCallback_lift(_ handle: UInt64) throws -> CursorCallback {
+    return try FfiConverterCallbackInterfaceCursorCallback.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceCursorCallback_lower(_ v: CursorCallback) -> UInt64 {
+    return FfiConverterCallbackInterfaceCursorCallback.lower(v)
+}
+
+
+
+
 public protocol EncodedPacketCallback: AnyObject, Sendable {
 
     func onPacket(packet: LuminaEncodedPacket)
@@ -6214,6 +6446,13 @@ public func startControlPump(clipboardCallback: ClipboardCallback, fileCallback:
     )
 }
 }
+public func startCursorPump(callback: CursorCallback)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_start_cursor_pump(
+        FfiConverterCallbackInterfaceCursorCallback_lower(callback),uniffiCallStatus
+    )
+}
+}
 public func startEncodedFramePump(callback: EncodedPacketCallback)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_start_encoded_frame_pump(
@@ -7300,6 +7539,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_start_control_pump() != 34975) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_start_cursor_pump() != 38014) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_start_encoded_frame_pump() != 52596) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7696,6 +7938,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_control_pump() != 43519) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_cursor_pump() != 12844) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_encoded_frame_pump() != 19337) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7786,6 +8031,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_collabcallback_on_participant() != 53861) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_cursorcallback_on_remote_cursor() != 27423) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_encodedpacketcallback_on_packet() != 55251) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7809,6 +8057,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitChatCallback()
     uniffiCallbackInitClipboardCallback()
     uniffiCallbackInitCollabCallback()
+    uniffiCallbackInitCursorCallback()
     uniffiCallbackInitEncodedPacketCallback()
     uniffiCallbackInitFileTransferCallback()
     uniffiCallbackInitFrameCallback()

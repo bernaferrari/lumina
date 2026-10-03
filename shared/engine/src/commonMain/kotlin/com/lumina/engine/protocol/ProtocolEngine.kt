@@ -56,6 +56,8 @@ interface ProtocolEngine {
     /** File transfer progress events. */
     fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
 
+    fun observeRemoteCursor(): Flow<RemoteCursor?> = kotlinx.coroutines.flow.flowOf(null)
+
     /** Remote collaborator cursor positions. */
     fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = emptyFlow()
 

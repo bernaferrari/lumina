@@ -292,6 +292,13 @@ typedef void (*UniffiCallbackInterfaceCollabCallbackMethod1)(uint64_t, RustBuffe
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CURSOR_CALLBACK_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CURSOR_CALLBACK_METHOD0
+typedef void (*UniffiCallbackInterfaceCursorCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull,
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_ENCODED_PACKET_CALLBACK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_ENCODED_PACKET_CALLBACK_METHOD0
 typedef void (*UniffiCallbackInterfaceEncodedPacketCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull,
@@ -379,6 +386,15 @@ typedef struct UniffiVTableCallbackInterfaceCollabCallback {
     UniffiCallbackInterfaceCollabCallbackMethod0 _Nonnull onCursor;
     UniffiCallbackInterfaceCollabCallbackMethod1 _Nonnull onParticipant;
 } UniffiVTableCallbackInterfaceCollabCallback;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CURSOR_CALLBACK
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CURSOR_CALLBACK
+typedef struct UniffiVTableCallbackInterfaceCursorCallback {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceCursorCallbackMethod0 _Nonnull onRemoteCursor;
+} UniffiVTableCallbackInterfaceCursorCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ENCODED_PACKET_CALLBACK
@@ -567,6 +583,11 @@ void uniffi_lumina_ffi_fn_method_nativeviewersession_start_audio(uint64_t ptr, R
 void uniffi_lumina_ffi_fn_method_nativeviewersession_start_control_pump(uint64_t ptr, uint64_t clipboard_callback, uint64_t file_callback, uint64_t collab_callback, uint64_t audio_callback, uint64_t chat_callback, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_START_CURSOR_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_START_CURSOR_PUMP
+void uniffi_lumina_ffi_fn_method_nativeviewersession_start_cursor_pump(uint64_t ptr, uint64_t callback, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_START_ENCODED_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_NATIVEVIEWERSESSION_START_ENCODED_FRAME_PUMP
 void uniffi_lumina_ffi_fn_method_nativeviewersession_start_encoded_frame_pump(uint64_t ptr, uint64_t callback, RustCallStatus *_Nonnull out_status
@@ -710,6 +731,11 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_clipboardcallback(const UniffiVTa
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_COLLABCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_COLLABCALLBACK
 void uniffi_lumina_ffi_fn_init_callback_vtable_collabcallback(const UniffiVTableCallbackInterfaceCollabCallback* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_CURSORCALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_CURSORCALLBACK
+void uniffi_lumina_ffi_fn_init_callback_vtable_cursorcallback(const UniffiVTableCallbackInterfaceCursorCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_ENCODEDPACKETCALLBACK
@@ -988,6 +1014,11 @@ void uniffi_lumina_ffi_fn_func_stop_host(RustCallStatus *_Nonnull out_status
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_CONTROL_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_CONTROL_PUMP
 void uniffi_lumina_ffi_fn_func_start_control_pump(uint64_t clipboard_callback, uint64_t file_callback, uint64_t collab_callback, uint64_t audio_callback, uint64_t chat_callback, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_CURSOR_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_CURSOR_PUMP
+void uniffi_lumina_ffi_fn_func_start_cursor_pump(uint64_t callback, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_ENCODED_FRAME_PUMP
@@ -2115,6 +2146,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_start_control_pump(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_CURSOR_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_CURSOR_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_start_cursor_pump(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_ENCODED_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_ENCODED_FRAME_PUMP
 uint16_t uniffi_lumina_ffi_checksum_func_start_encoded_frame_pump(void
@@ -2907,6 +2944,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_start_control_pum
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_START_CURSOR_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_START_CURSOR_PUMP
+uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_start_cursor_pump(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_START_ENCODED_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEVIEWERSESSION_START_ENCODED_FRAME_PUMP
 uint16_t uniffi_lumina_ffi_checksum_method_nativeviewersession_start_encoded_frame_pump(void
@@ -3084,6 +3127,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_collabcallback_on_cursor(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_COLLABCALLBACK_ON_PARTICIPANT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_COLLABCALLBACK_ON_PARTICIPANT
 uint16_t uniffi_lumina_ffi_checksum_method_collabcallback_on_participant(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_CURSORCALLBACK_ON_REMOTE_CURSOR
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_CURSORCALLBACK_ON_REMOTE_CURSOR
+uint16_t uniffi_lumina_ffi_checksum_method_cursorcallback_on_remote_cursor(void
 
 );
 #endif

@@ -175,6 +175,9 @@ class SessionViewModel(
      * serialized through that queue.
      */
     private val frameSink = MutableStateFlow<VideoFrame?>(null)
+    private val remoteCursorSink = MutableStateFlow<com.lumina.engine.protocol.RemoteCursor?>(null)
+    val remoteCursorFlow = remoteCursorSink.asStateFlow()
+
     val frameFlow: StateFlow<VideoFrame?> = frameSink.asStateFlow()
 
     /**
@@ -619,6 +622,7 @@ class SessionViewModel(
     private val engineObserver =
         SessionEngineObserver(
             scope = scope,
+            onRemoteCursor = { remoteCursorSink.value = it },
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
                 // Idle heartbeats (statement flag set, zeroed measurements)
@@ -1705,6 +1709,7 @@ class SessionViewModel(
             return@intent
         }
         engineObserver.stopObserving()
+        remoteCursorSink.value = null
         val previousEngine = engine
         engine = null
         if (previousEngine != null) {
@@ -1730,6 +1735,7 @@ class SessionViewModel(
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
         engineObserver.stopObserving()
+        remoteCursorSink.value = null
         val previousEngine = engine
         engine = null
         frameSink.value = null
@@ -1786,6 +1792,7 @@ class SessionViewModel(
             autoReconnectJob = null
             autoReconnectAttempts = 0
             engineObserver.stopObserving()
+            remoteCursorSink.value = null
             val wasRecording = sessionMedia.sessionRecordingActive
             val engineToTeardown = engine
             engine = null
@@ -1866,6 +1873,7 @@ class SessionViewModel(
                     intent {
                         if (!closed) return@intent
                         engineObserver.stopObserving()
+                        remoteCursorSink.value = null
                         autoReconnectJob?.cancel()
                         autoReconnectJob = null
                         adaptiveQualityLevelJob?.cancel()

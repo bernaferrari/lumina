@@ -32,6 +32,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         private set
 
     private val streams = RustStreamChannels()
+    private val _remoteCursor = MutableStateFlow<RemoteCursor?>(null)
+    override fun observeRemoteCursor(): Flow<RemoteCursor?> = _remoteCursor.asStateFlow()
+
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val _fileProgress = MutableSharedFlow<FileTransferProgress>(
         extraBufferCapacity = 128,
@@ -85,6 +88,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
         isConnected = false
+        _remoteCursor.value = null
         val generation = connectionGeneration.begin()
         controlLease?.close()
         controlLease = NativeControlLease(
@@ -142,6 +146,11 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
         nativeSessionOpen = true
         try {
+            bridge.startCursorPump { cursor ->
+                connectionGeneration.publishIfCurrent(generation) {
+                    _remoteCursor.value = mergeRemoteCursor(_remoteCursor.value, cursor)
+                }
+            }
             bridge.startControlPump(
                 clipboardTextCallback = { text ->
                     connectionGeneration.publishIfCurrent(generation) {
@@ -255,6 +264,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // Retire the token before touching the native bridge. Native callbacks
         // may race with teardown, and must not publish into the next session.
         connectionGeneration.retire()
+        _remoteCursor.value = null
         controlLease?.close()
         controlLease = null
         // Observable state is cleared FIRST so racing callbacks observe a

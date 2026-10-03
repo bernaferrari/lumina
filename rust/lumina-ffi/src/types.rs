@@ -167,3 +167,41 @@ pub trait AudioCallback: Send + Sync {
 pub trait ChatCallback: Send + Sync {
     fn on_chat(&self, text: String, from_host: bool, timestamp_us: u64);
 }
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRemoteCursor {
+    pub display_index: u32,
+    pub visible: bool,
+    pub x: f32,
+    pub y: f32,
+    pub width: u32,
+    pub height: u32,
+    pub hotspot_x: u32,
+    pub hotspot_y: u32,
+    pub rgba: Vec<u8>,
+    pub reset: bool,
+}
+impl From<lumina_core::remote_cursor::RemoteCursorUpdate> for LuminaRemoteCursor {
+    fn from(u: lumina_core::remote_cursor::RemoteCursorUpdate) -> Self {
+        let (width, height, hotspot_x, hotspot_y, rgba) = u
+            .shape
+            .map(|s| (s.width, s.height, s.hotspot_x, s.hotspot_y, s.rgba))
+            .unwrap_or_default();
+        Self {
+            display_index: u.display_index,
+            visible: u.visible,
+            x: u.x,
+            y: u.y,
+            width,
+            height,
+            hotspot_x,
+            hotspot_y,
+            rgba,
+            reset: u.reset,
+        }
+    }
+}
+#[uniffi::export(callback_interface)]
+pub trait CursorCallback: Send + Sync {
+    fn on_remote_cursor(&self, cursor: LuminaRemoteCursor);
+}

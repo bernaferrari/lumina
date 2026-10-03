@@ -67,6 +67,30 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
+    actual fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+        bridge.startCursorPumpWithDelegate(object : NSObject(), lumina_ffi.LuminaCursorDelegateProtocol {
+            override fun onRemoteCursorWithDisplayIndex(
+                displayIndex: UInt,
+                visible: Boolean,
+                x: Float,
+                y: Float,
+                width: UInt,
+                height: UInt,
+                hotspotX: UInt,
+                hotspotY: UInt,
+                rgba: NSData,
+                reset: Boolean,
+            ) {
+                callback(
+                    RustRemoteCursor(
+                        displayIndex.toInt(), visible, x, y, width.toInt(), height.toInt(),
+                        hotspotX.toInt(), hotspotY.toInt(), rgba.toByteArray(), reset,
+                    ),
+                )
+            }
+        })
+    }
+
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         bridge.startDecodedFramePumpWithDelegate(
             object : NSObject(), LuminaFrameDelegateProtocol {

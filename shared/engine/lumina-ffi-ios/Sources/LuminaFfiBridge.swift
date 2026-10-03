@@ -1,6 +1,10 @@
 import Foundation
 import Security
 
+@objc public protocol LuminaCursorDelegate {
+    func onRemoteCursor(displayIndex: UInt32, visible: Bool, x: Float, y: Float, width: UInt32, height: UInt32, hotspotX: UInt32, hotspotY: UInt32, rgba: Data, reset: Bool)
+}
+
 @objc public protocol LuminaFrameDelegate {
     func onFrame(width: UInt32, height: UInt32, timestampUs: UInt64, rgba: Data, stride: UInt32)
 }
@@ -138,6 +142,10 @@ import Security
 
     @objc public func detachGpuPresentView() {
         LuminaPresentTarget.shared.detach()
+    }
+
+    @objc public func startCursorPump(delegate: LuminaCursorDelegate) {
+        LuminaFfi.startCursorPump(callback: BridgeCursorCallback(delegate: delegate))
     }
 
     @objc public func startDecodedFramePump(delegate: LuminaFrameDelegate) {
@@ -1867,5 +1875,14 @@ private final class BridgeChatCallback: ChatCallback {
 
     func onChat(text: String, fromHost: Bool, timestampUs: UInt64) {
         delegate.onChat(text: text, fromHost: fromHost, timestampUs: timestampUs)
+    }
+}
+
+private final class BridgeCursorCallback: CursorCallback {
+    private let delegate: LuminaCursorDelegate
+    init(delegate: LuminaCursorDelegate) { self.delegate = delegate }
+    func onRemoteCursor(cursor: LuminaRemoteCursor) {
+        delegate.onRemoteCursor(displayIndex: cursor.displayIndex, visible: cursor.visible, x: cursor.x, y: cursor.y,
+            width: cursor.width, height: cursor.height, hotspotX: cursor.hotspotX, hotspotY: cursor.hotspotY, rgba: cursor.rgba, reset: cursor.reset)
     }
 }

@@ -101,6 +101,10 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         UniffiBridgeCore.disconnect()
     }
 
+    actual fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+        UniffiBridgeCore.startCursorPump(callback)
+    }
+
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         uniffi.lumina_ffi.startEncodedFramePump(
             object : EncodedPacketCallback {

@@ -450,3 +450,67 @@ async fn video_client_rejects_hosts_without_a_codec_report() {
     ));
     assert!(host.await.expect("host task"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cursor_channel_is_opt_in_and_authenticated_independently_of_video() {
+    use lumina_core::remote_cursor::{CursorShape, RemoteCursorUpdate};
+    install_ring_provider();
+    for available in [false, true] {
+        let server = QuicServer::new(loopback_config()).unwrap();
+        let address = server.local_addr().unwrap();
+        let cert = server.identity().cert();
+        let update = RemoteCursorUpdate {
+            display_index: 0,
+            visible: true,
+            x: 0.2,
+            y: 0.3,
+            shape: Some(CursorShape {
+                width: 1,
+                height: 1,
+                hotspot_x: 0,
+                hotspot_y: 0,
+                rgba: vec![255, 128, 64, 128],
+            }),
+            reset: false,
+        };
+        let expected = update.clone();
+        let host = tokio::spawn(async move {
+            let connection = server.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            server_handshake(&mut control, CREDENTIAL).await.unwrap();
+            let (video, cursor) = session_intent::server_with_cursor_and_codec(
+                &mut control,
+                true,
+                VideoCodec::H264,
+                available,
+            )
+            .await
+            .unwrap();
+            assert!(video);
+            assert_eq!(cursor, available);
+            if cursor {
+                control
+                    .send_message(&update.message().unwrap())
+                    .await
+                    .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+        let client = QuicClient::with_trusted_cert(loopback_config(), &cert).unwrap();
+        let connection = client.connect(address).await.unwrap();
+        let mut control = connection.open_control_stream().await.unwrap();
+        client_handshake(&mut control, CREDENTIAL).await.unwrap();
+        let (codec, cursor) = session_intent::client_with_cursor_and_codec(&mut control)
+            .await
+            .unwrap();
+        assert_eq!(codec, VideoCodec::H264);
+        assert_eq!(cursor, available);
+        if cursor {
+            assert_eq!(
+                RemoteCursorUpdate::parse(&control.recv_message().await.unwrap()).unwrap(),
+                expected
+            );
+        }
+        host.await.unwrap();
+    }
+}

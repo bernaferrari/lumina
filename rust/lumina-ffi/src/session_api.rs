@@ -419,6 +419,18 @@ impl NativeViewerSession {
         crate::pumps::start_metrics_pump_for(self.lease.clone(), callback)
     }
 
+    pub fn start_cursor_pump(
+        &self,
+        callback: Box<dyn crate::types::CursorCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .with_session_mut(&self.lease, |state| {
+                state.cursor_callback = Some(Arc::from(callback));
+            })
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
     /// Register and start control delivery for this exact session.
     pub fn start_control_pump(
         &self,
@@ -902,18 +914,18 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         .lock()
         .with_session(&session, |session| session.companion_mode)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    let selected_video_codec = if companion_mode {
+    let (selected_video_codec, cursor_negotiated) = if companion_mode {
         runtime.block_on(connection_step(
             deadline,
             &mut cancelled,
             lumina_transport::session_intent::client(&mut control_stream, false),
         ))?;
-        None
+        (None, false)
     } else {
-        let codec = runtime.block_on(connection_step(
+        let (codec, cursor_negotiated) = runtime.block_on(connection_step(
             deadline,
             &mut cancelled,
-            lumina_transport::session_intent::client_with_host_codec(&mut control_stream),
+            lumina_transport::session_intent::client_with_cursor_and_codec(&mut control_stream),
         ))?;
         #[cfg(feature = "software-decode")]
         lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
@@ -921,7 +933,7 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                 "host selected {codec:?}, but this viewer cannot decode it: {error}"
             ))
         })?;
-        Some(codec)
+        (Some(codec), cursor_negotiated)
     };
     let video_stream = if companion_mode {
         None
@@ -982,6 +994,7 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                     .map_err(|_| LuminaFfiError::ConnectionFailed)?;
                 session.runtime = Some(runtime.clone());
                 session.video_stream = video_stream;
+                session.cursor_negotiated = cursor_negotiated;
                 session.control_stream = Some(control);
                 session.control_receiver = Some(control_receiver);
                 let session_lease = session.lease();

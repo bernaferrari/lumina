@@ -19,6 +19,7 @@ mod moq_publish;
 mod output_mapping;
 mod power_action;
 mod relay_host;
+mod remote_cursor;
 mod session_media;
 mod stream_runtime;
 mod trust_store;
@@ -608,6 +609,10 @@ struct Args {
     #[arg(long)]
     doctor: bool,
 
+    /// Verify CPU H.264 with synthetic pixels, without capture, identity or a listener.
+    #[arg(long)]
+    probe_cpu_encoder: bool,
+
     /// Run semantic desktop controls alongside Sunshine, without capture or encoding.
     #[arg(long, conflicts_with_all = ["audio", "moq_relay", "relay"])]
     companion_only: bool,
@@ -831,6 +836,33 @@ struct Args {
     enable_vpn: bool,
 }
 
+/// Installer preflight executes under the same CPU sandbox as the service.
+fn probe_cpu_encoder() -> anyhow::Result<()> {
+    let config = VideoEncoderConfig {
+        codec: VideoCodec::H264,
+        encode_width: 64,
+        encode_height: 64,
+        ..Default::default()
+    };
+    let mut encoder = VideoEncoderBackend::open_with_preference(config, EncoderPreference::Cpu)?;
+    let frame = CapturedFrame::from_cpu_pixels(
+        64,
+        64,
+        64 * 4,
+        0,
+        vec![128; 64 * 64 * 4],
+        lumina_capture::PixelFormat::Rgba,
+    );
+    let packets = encoder.encode(&frame, true, &MotionMetrics::default())?;
+    anyhow::ensure!(
+        packets
+            .iter()
+            .any(|p| p.codec == VideoCodec::H264 && p.is_keyframe && !p.data.is_empty()),
+        "CPU H.264 encoder produced no keyframe"
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // rustls 0.23 requires an explicit process-level CryptoProvider when both
@@ -843,6 +875,11 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let mut args = Args::parse();
+    if args.probe_cpu_encoder {
+        probe_cpu_encoder()?;
+        println!("lumina-cpu-encoder-ready/v1");
+        return Ok(());
+    }
     if let Some(path) = &args.relay_device_token_file {
         args.relay_device_token = Some(read_private_credential(path)?);
     }
@@ -1238,6 +1275,9 @@ async fn main() -> anyhow::Result<()> {
         &args.color_space,
     ));
     let display_index = Arc::new(AtomicUsize::new(args.display));
+    if !args.companion_only && args.cursor_mode == CursorMode::Local {
+        remote_cursor::start(display_index.clone());
+    }
     // Unix-millis stamp of the capture loop's most recent DELIBERATE skip:
     // capture succeeded, the desktop was unchanged, and the encode was
     // skipped on purpose (exact static tile-skip). The
@@ -1673,12 +1713,15 @@ async fn stream_to_client(
         session_id.clone(),
         connection.clone(),
     );
-    let video_enabled = lumina_transport::session_intent::server_with_media_codec(
-        &mut control_stream,
-        video_available && permissions.view,
-        configured_video_codec,
-    )
-    .await?;
+    let cursor_rx = remote_cursor::receiver();
+    let (video_enabled, cursor_enabled) =
+        lumina_transport::session_intent::server_with_cursor_and_codec(
+            &mut control_stream,
+            video_available && permissions.view,
+            configured_video_codec,
+            cursor_rx.is_some(),
+        )
+        .await?;
     let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);
     let mut packet_rx = video_enabled.then(|| packet_tx.subscribe());
     let mut stream = if video_enabled {
@@ -1705,6 +1748,7 @@ async fn stream_to_client(
             host_permissions,
             Some((media_tx, video_available)),
             desktop_idle_signal,
+            cursor_rx.filter(|_| cursor_enabled),
         )
         .await
         {
