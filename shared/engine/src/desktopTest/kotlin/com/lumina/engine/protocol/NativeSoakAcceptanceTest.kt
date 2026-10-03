@@ -4,12 +4,15 @@ import com.lumina.domain.model.Capability
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.Resolution
 import com.lumina.domain.model.SessionRole
+import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.runtime.GeneratedRuntimeIdentity
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.engine.rust.RustEngineBridge
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -26,6 +29,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -51,12 +55,28 @@ class NativeSoakAcceptanceTest {
         val frames = AtomicLong()
         val lastFrame = AtomicLong()
         val maxGap = AtomicLong()
-        val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+        val startedObserving = System.nanoTime()
+        val largestGap = AtomicReference(FrameGap(0, 0, 0))
+        val metrics = AtomicReference(StreamMetrics())
+        val metricsObserver = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            engine.observeMetrics().collect { metrics.set(it) }
+        }
+        // Process sampling must never block this collector: SharedFlow coalesces
+        // notices while its subscriber is parked, fabricating a picture gap.
+        val observer = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            var previousSourceTimestamp = 0L
             engine.observeVideoFrames().collect { frame ->
                 assertTrue(frame.width == 1920 && frame.height == 1080, "Soak requires the agreed 1080p profile")
                 val now = System.nanoTime()
                 val previous = lastFrame.getAndSet(now)
-                if (previous != 0L) maxGap.accumulateAndGet(now - previous, ::max)
+                if (previous != 0L) {
+                    val gap = now - previous
+                    maxGap.accumulateAndGet(gap, ::max)
+                    if (gap > largestGap.get().arrivalGapNs) {
+                        largestGap.set(FrameGap(gap, frame.timestampUs - previousSourceTimestamp, (now - startedObserving) / 1_000_000))
+                    }
+                }
+                previousSourceTimestamp = frame.timestampUs
                 frames.incrementAndGet()
             }
         }
@@ -93,20 +113,26 @@ class NativeSoakAcceptanceTest {
                     val elapsed = (now - started) / 1_000_000_000
                     val count = frames.get()
                     val fps = (count - previousFrames) * 1_000_000_000.0 / (now - previousSample)
-                    val rss = ps("-p", ProcessHandle.current().pid().toString(), "-o", "rss=").trim().toLong() * 1024
-                    val threads = ps("-M", "-p", ProcessHandle.current().pid().toString(), "-o", "pid=").lineSequence().count {
-                        it.isNotBlank()
+                    val (rss, threads) = withContext(Dispatchers.IO) {
+                        val pid = ProcessHandle.current().pid().toString()
+                        val sampledRss = ps("-p", pid, "-o", "rss=").trim().toLong() * 1024
+                        val sampledThreads = ps("-M", "-p", pid, "-o", "pid=").lineSequence().count { it.isNotBlank() }
+                        sampledRss to sampledThreads
                     }
                     if (elapsed <= warmup || baselineRss == 0L) {
                         baselineRss = max(baselineRss, rss)
                         baselineThreads = max(baselineThreads, threads)
                     }
                     val startedThreads = ManagementFactory.getThreadMXBean().totalStartedThreadCount - initialStartedThreads
-                    val sample = Sample(elapsed, count, fps, rss, threads, maxGap.get() / 1_000_000, startedThreads)
+                    val stream = metrics.get()
+                    val sample = Sample(
+                        elapsed, count, fps, rss, threads, maxGap.get() / 1_000_000, startedThreads,
+                        largestGap.get(), stream.deliveredFps, stream.decodedFps, stream.frameAgeMs, stream.queueDepth,
+                    )
                     log.appendLine(Json.encodeToString(sample))
                     log.flush()
                     println("native_soak ${Json.encodeToString(sample)}")
-                    assertTrue(fps >= 48, "Moving 60fps fixture delivered only $fps decoded frames/s")
+                    assertTrue(fps >= 48, "Moving 60fps fixture produced only $fps observed frame notices/s")
                     if (callbackThreadRateLimit != null && elapsed >= 15) {
                         assertTrue(
                             startedThreads.toDouble() / elapsed <= callbackThreadRateLimit,
@@ -128,8 +154,11 @@ class NativeSoakAcceptanceTest {
                     "native_soak passed seconds=$seconds revision=${GeneratedRuntimeIdentity.provider.expectedIdentity()?.sourceRevision} control_acquired=false",
                 )
             } finally {
-                observer.cancel()
-                withContext(NonCancellable) { engine.disconnect().getOrThrow() }
+                withContext(NonCancellable) {
+                    observer.cancelAndJoin()
+                    metricsObserver.cancelAndJoin()
+                    engine.disconnect().getOrThrow()
+                }
             }
         }
     }
@@ -144,11 +173,19 @@ class NativeSoakAcceptanceTest {
     @Serializable
     private data class Sample(
         val elapsedSeconds: Long,
-        val decodedFrames: Long,
-        val fps: Double,
+        val observedFrames: Long,
+        val observedFps: Double,
         val rssBytes: Long,
         val threads: Int,
         val maxFrameGapMs: Long,
         val startedThreads: Long,
+        val largestFrameGap: FrameGap,
+        val deliveredFps: Double,
+        val decodedFps: Double,
+        val frameAgeMs: Double,
+        val queueDepth: Int,
     )
+
+    @Serializable
+    private data class FrameGap(val arrivalGapNs: Long, val sourceTimestampDeltaUs: Long, val elapsedMs: Long)
 }

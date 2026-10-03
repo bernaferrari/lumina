@@ -449,7 +449,7 @@ runtime evidence.
 
 `NativeSoakAcceptanceTest` runs the actual Mac Kotlin/UniFFI viewer against a
 moving 1080p60 fixture without sending input or acquiring a control lease.
-Every sample requires at least 48 decoded FPS, no one-second frame gap and a
+Every sample requires at least 48 observed frame notices/s, no one-second frame gap and a
 responsive metadata read. After a five-minute warmup it limits viewer RSS
 growth to 128 MiB and native/JVM thread growth to eight threads. The independent
 Linux observer records host CPU/RSS/threads, requires the same process and
@@ -481,7 +481,34 @@ short smoke pass does not establish the eight-hour gate.
 The initial 30-second viewer smoke decoded 1,753 frames with 56.6/60.0 FPS
 samples, a 324 ms maximum frame gap, 190–219 MB RSS and 77–78 native/JVM threads.
 The Linux observer's separate idle smoke validated process/hash/resource/kernel
-sampling; it was not a loaded host soak. The full-duration result remains pending.
+sampling; it was not a loaded host soak.
+
+The first isolated `31b7576` eight-hour viewer attempt failed after 2,933 seconds:
+the final interval observed 44.77 FPS and a maximum 1,419 ms arrival gap. The
+verified CPU host stayed running and no AMD reset appeared. That is a failed
+acceptance run, not an eight-hour pass or proof of a GPU fault.
+
+The original test collected frames on the same event loop as blocking external
+process sampling. A controlled check on one real `3f7e7df` stream paused that
+event loop for 500 ms three times: the original collector reported 507–519 ms
+gaps while an independent collector reported 24–31 ms. The observer now runs
+on `Dispatchers.Default`, resource checks use `Dispatchers.IO`, and both observers
+are joined before teardown. JSON samples distinguish observed frame notices
+from native delivery/decode rates and pair the largest arrival gap with its
+source timestamp delta and occurrence time. This corrects measurement
+interference without changing the acceptance thresholds.
+
+A separate two-minute independent observer still recorded eight arrival gaps
+over 100 ms, a 442 ms maximum, and a 34 ms p99. These residual gaps remain under
+investigation. Source timestamp deltas can also reflect skipped frames or
+decoder recovery; they do not identify capture as the cause by themselves.
+The full-duration result remains unverified.
+
+The corrected two-minute smoke against the unchanged verified CPU host observed
+7,195 frame notices, 59.4–60.0 FPS per interval, a 55 ms maximum arrival gap,
+77 live threads and eight JVM thread starts. Metadata remained responsive and
+the viewer acquired no control lease. This is a short smoke pass, not evidence
+that the residual delivery gaps or eight-hour reliability requirement are solved.
 
 ### JVM callback overhead
 
@@ -500,7 +527,8 @@ starts, 77–79 live threads and 55–60 FPS samples; the JVM exited normally af
 This removes
 measured callback attachment overhead; it does not establish physical latency,
 explain every frame gap or prove competitive superiority. The isolated original
-eight-hour runtime remains unchanged while the new callback policy is tested.
+eight-hour runtime was preserved until its failed terminal result; subsequent
+runs must use the corrected independent observer and retain their own evidence.
 
 ## Implementation boundaries
 
