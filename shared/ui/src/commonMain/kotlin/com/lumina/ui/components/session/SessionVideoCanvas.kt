@@ -107,8 +107,8 @@ internal fun RemoteDesktopCanvas(
     onPointerMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onAbsoluteTap: (Float, Float) -> Unit = { _, _ -> },
     onAbsoluteMove: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragStart: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragEnd: () -> Unit = {},
+    onAbsoluteButtonDown: (Float, Float, Int) -> Unit = { _, _, _ -> },
+    onAbsoluteButtonUp: (Int) -> Unit = {},
     onTrackpadTap: () -> Unit = {},
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
@@ -219,8 +219,8 @@ internal fun RemoteDesktopCanvas(
                         onPointerMove = onPointerMove,
                         onAbsoluteTap = onAbsoluteTap,
                         onAbsoluteMove = onAbsoluteMove,
-                        onAbsoluteDragStart = onAbsoluteDragStart,
-                        onAbsoluteDragEnd = onAbsoluteDragEnd,
+                        onAbsoluteButtonDown = onAbsoluteButtonDown,
+                        onAbsoluteButtonUp = onAbsoluteButtonUp,
                         onTrackpadTap = onTrackpadTap,
                         onTrackpadDrag = onTrackpadDrag,
                         onRightClick = onRightClick,
@@ -252,8 +252,8 @@ internal fun RemoteDesktopCanvas(
                     onPointerMove = onPointerMove,
                     onAbsoluteTap = onAbsoluteTap,
                     onAbsoluteMove = onAbsoluteMove,
-                    onAbsoluteDragStart = onAbsoluteDragStart,
-                    onAbsoluteDragEnd = onAbsoluteDragEnd,
+                    onAbsoluteButtonDown = onAbsoluteButtonDown,
+                    onAbsoluteButtonUp = onAbsoluteButtonUp,
                     onTrackpadTap = onTrackpadTap,
                     onTrackpadDrag = onTrackpadDrag,
                     onRightClick = onRightClick,
@@ -329,8 +329,8 @@ private fun SessionVideoLayer(
     onPointerMove: (Float, Float, Boolean) -> Unit,
     onAbsoluteTap: (Float, Float) -> Unit,
     onAbsoluteMove: (Float, Float) -> Unit,
-    onAbsoluteDragStart: (Float, Float) -> Unit,
-    onAbsoluteDragEnd: () -> Unit,
+    onAbsoluteButtonDown: (Float, Float, Int) -> Unit,
+    onAbsoluteButtonUp: (Int) -> Unit,
     onTrackpadTap: () -> Unit,
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit,
     onRightClick: (Float, Float) -> Unit,
@@ -374,8 +374,8 @@ private fun SessionVideoLayer(
             onPointerMove = onPointerMove,
             onAbsoluteTap = onAbsoluteTap,
             onAbsoluteMove = onAbsoluteMove,
-            onAbsoluteDragStart = onAbsoluteDragStart,
-            onAbsoluteDragEnd = onAbsoluteDragEnd,
+            onAbsoluteButtonDown = onAbsoluteButtonDown,
+            onAbsoluteButtonUp = onAbsoluteButtonUp,
             onTrackpadTap = onTrackpadTap,
             onTrackpadDrag = onTrackpadDrag,
             onRightClick = onRightClick,
@@ -407,8 +407,8 @@ private fun VideoFrameCanvas(
     onPointerMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onAbsoluteTap: (Float, Float) -> Unit = { _, _ -> },
     onAbsoluteMove: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragStart: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragEnd: () -> Unit = {},
+    onAbsoluteButtonDown: (Float, Float, Int) -> Unit = { _, _, _ -> },
+    onAbsoluteButtonUp: (Int) -> Unit = {},
     onTrackpadTap: () -> Unit = {},
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
@@ -436,8 +436,8 @@ private fun VideoFrameCanvas(
                 onPointerMove = onPointerMove,
                 onAbsoluteTap = onAbsoluteTap,
                 onAbsoluteMove = onAbsoluteMove,
-                onAbsoluteDragStart = onAbsoluteDragStart,
-                onAbsoluteDragEnd = onAbsoluteDragEnd,
+                onAbsoluteButtonDown = onAbsoluteButtonDown,
+                onAbsoluteButtonUp = onAbsoluteButtonUp,
                 onTrackpadTap = onTrackpadTap,
                 onTrackpadDrag = onTrackpadDrag,
                 onRightClick = onRightClick,
@@ -568,8 +568,8 @@ internal fun Modifier.sessionVideoCanvasGestures(
     onPointerMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
     onAbsoluteTap: (Float, Float) -> Unit = { _, _ -> },
     onAbsoluteMove: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragStart: (Float, Float) -> Unit = { _, _ -> },
-    onAbsoluteDragEnd: () -> Unit = {},
+    onAbsoluteButtonDown: (Float, Float, Int) -> Unit = { _, _, _ -> },
+    onAbsoluteButtonUp: (Int) -> Unit = {},
     onTrackpadTap: () -> Unit = {},
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
@@ -582,8 +582,8 @@ internal fun Modifier.sessionVideoCanvasGestures(
     val currentOnPointerMove by rememberUpdatedState(onPointerMove)
     val currentOnAbsoluteTap by rememberUpdatedState(onAbsoluteTap)
     val currentOnAbsoluteMove by rememberUpdatedState(onAbsoluteMove)
-    val currentOnAbsoluteDragStart by rememberUpdatedState(onAbsoluteDragStart)
-    val currentOnAbsoluteDragEnd by rememberUpdatedState(onAbsoluteDragEnd)
+    val currentOnAbsoluteButtonDown by rememberUpdatedState(onAbsoluteButtonDown)
+    val currentOnAbsoluteButtonUp by rememberUpdatedState(onAbsoluteButtonUp)
     val currentOnTrackpadTap by rememberUpdatedState(onTrackpadTap)
     val currentOnTrackpadDrag by rememberUpdatedState(onTrackpadDrag)
     val currentOnRightClick by rememberUpdatedState(onRightClick)
@@ -594,9 +594,8 @@ internal fun Modifier.sessionVideoCanvasGestures(
         frameHeight,
         remoteInputEnabled,
         currentOnAbsoluteMove,
-        currentOnAbsoluteDragStart,
-        currentOnAbsoluteDragEnd,
-        currentOnRightClick,
+        currentOnAbsoluteButtonDown,
+        currentOnAbsoluteButtonUp,
         onPointerMove = { x, y, active -> if (collaborationPointerEnabled) currentOnPointerMove(x, y, active) },
     ).pointerInput(
         frameWidth,
@@ -628,7 +627,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
         fun releaseActiveInput() {
             if (absoluteDragActive) {
                 absoluteDragActive = false
-                currentOnAbsoluteDragEnd()
+                currentOnAbsoluteButtonUp(0)
             }
             if (collaborationPointerActive) {
                 collaborationPointerActive = false
@@ -645,7 +644,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
                         collaborationPointerActive = true
                         currentOnPointerMove(x, y, true)
                     }
-                    currentOnAbsoluteDragStart(x, y)
+                    currentOnAbsoluteButtonDown(x, y, 0)
                 }
                 SessionCanvasGestureMode.TRACKPAD -> {
                     if (supportsTabletGestures) currentHaptics.perform(LuminaHapticType.EdgePan)
@@ -851,8 +850,8 @@ internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewMod
         onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
         onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },
         onAbsoluteMove = { x, y -> viewModel.sendAbsoluteMove(x, y) },
-        onAbsoluteDragStart = { x, y -> viewModel.sendAbsoluteDragStart(x, y) },
-        onAbsoluteDragEnd = { viewModel.sendAbsoluteDragEnd() },
+        onAbsoluteButtonDown = { x, y, button -> viewModel.sendAbsoluteButtonDown(x, y, button) },
+        onAbsoluteButtonUp = { button -> viewModel.sendAbsoluteButtonUp(button) },
         onTrackpadTap = { viewModel.sendTrackpadTap() },
         onTrackpadDrag = { dx, dy, w, h ->
             viewModel.sendTrackpadDrag(dx, dy, w, h)

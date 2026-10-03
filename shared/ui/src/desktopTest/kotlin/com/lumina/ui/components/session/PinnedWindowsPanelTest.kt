@@ -80,9 +80,8 @@ class PinnedWindowsPanelTest {
                                             1080,
                                             true,
                                             { _, _ -> },
-                                            { x, y -> presses += x to y },
+                                            { x, y, _ -> presses += x to y },
                                             {},
-                                            { _, _ -> },
                                             { _, _, _ -> },
                                         )
                                         .semantics { contentDescription = "Native picture viewport" },

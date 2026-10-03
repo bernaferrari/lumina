@@ -313,6 +313,11 @@ internal class SessionLiteralInputDispatcher(
         ),
     ): LiteralInputDispatch = transaction.withLock { dispatchLocked(events, referenceSize) }
 
+    /** Cleanup is limited to input actually admitted on its original route; it never grants new input. */
+    suspend fun releaseHeld() = transaction.withLock {
+        ledger.pendingCleanupIdentities(exclude = null).forEach { cleanupIdentity(it) }
+    }
+
     private suspend fun dispatchLocked(events: List<SunshineInputEvent>, referenceSize: LiteralInputReferenceSize): LiteralInputDispatch {
         // Re-checked after acquiring the boundary: the viewer may have lost
         // input permission (or the connection) while queued behind a stalled
@@ -617,10 +622,11 @@ class SessionInputActions {
         }
     }
 
-    suspend fun flushModifiers(engine: ProtocolEngine?, permissions: SessionPermissions) {
+    suspend fun flushModifiers(engine: ProtocolEngine?) {
         val releasedModifiers = modifiers.reset()
         val releasedKeys = keyRepeat.reset()
-        if (!permissions.allowsInput()) return
+        // Viewer-side permission changes must still release keys this session
+        // previously pressed. The host independently enforces its current grant.
         val alreadyReleased = releasedModifiers.toHashSet()
         releasedModifiers.forEach { keyCode ->
             engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false, modifiers = 0))

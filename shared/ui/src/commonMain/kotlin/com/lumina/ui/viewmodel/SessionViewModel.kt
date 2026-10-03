@@ -117,6 +117,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -465,6 +467,20 @@ class SessionViewModel(
 
     /** Preserved across reconnects so a companion session never silently becomes video. */
     private var companionSession = false
+
+    init {
+        scope.launch {
+            container.stateFlow
+                .map { it.connectionStatus == ConnectionStatus.CONNECTED && it.permissions.allowsInput() && !it.watchOnlyMode }
+                .distinctUntilChanged()
+                .collect { allowed ->
+                    if (!allowed) {
+                        flushRemoteModifiers().join()
+                        literalInputDispatcher.releaseHeld()
+                    }
+                }
+        }
+    }
 
     /** 0-based count of auto-reconnect attempts used this session. */
     @Volatile
@@ -1911,7 +1927,7 @@ class SessionViewModel(
     }
 
     fun flushRemoteModifiers() = intent {
-        sessionInput.flushModifiers(engine, state.permissions)
+        sessionInput.flushModifiers(engine)
     }
 
     fun sendImeCommit(text: String) = intent {
@@ -2962,23 +2978,35 @@ class SessionViewModel(
         sendVideoPointerBatch(normalizedX, normalizedY)
     }
 
-    fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
-        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(0, true)))
+    fun sendAbsoluteButtonDown(normalizedX: Float, normalizedY: Float, button: Int) = intent {
+        if (button !in 0..2) return@intent
+        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(button, true)))
     }
 
-    fun sendAbsoluteDragEnd() = intent {
+    fun sendAbsoluteButtonUp(button: Int) = intent {
+        if (button !in 0..2) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val reference = frameSink.value?.let { LiteralInputReferenceSize(it.width, it.height) }
-        deliverLiteralInput(listOf(SunshineInputEvent.Button(0, false)), reference)
+        deliverLiteralInput(listOf(SunshineInputEvent.Button(button, false)), reference)
     }
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
         sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)))
     }
 
-    fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || deltaX == 0 && deltaY == 0) return@intent
-        deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX.toFloat(), deltaY.toFloat())))
+    fun sendMouseScroll(deltaX: Int, deltaY: Int) = sendMouseScroll(deltaX.toFloat(), deltaY.toFloat())
+
+    fun sendMouseScroll(deltaX: Float, deltaY: Float) = intent {
+        if (!deltaX.isFinite() ||
+            !deltaY.isFinite() ||
+            state.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.watchOnlyMode ||
+            deltaX == 0f &&
+            deltaY == 0f
+        ) {
+            return@intent
+        }
+        deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)))
     }
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)

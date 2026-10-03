@@ -514,9 +514,14 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
         8 => KeyCode::KEY_BACKSPACE,
         9 => KeyCode::KEY_TAB,
         13 => KeyCode::KEY_ENTER,
-        16 => KeyCode::KEY_LEFTSHIFT,
-        17 => KeyCode::KEY_LEFTCTRL,
-        18 => KeyCode::KEY_LEFTALT,
+        16 | 160 => KeyCode::KEY_LEFTSHIFT,
+        161 => KeyCode::KEY_RIGHTSHIFT,
+        17 | 162 => KeyCode::KEY_LEFTCTRL,
+        163 => KeyCode::KEY_RIGHTCTRL,
+        18 | 164 => KeyCode::KEY_LEFTALT,
+        165 => KeyCode::KEY_RIGHTALT,
+        19 => KeyCode::KEY_PAUSE,
+        20 => KeyCode::KEY_CAPSLOCK,
         27 => KeyCode::KEY_ESC,
         32 => KeyCode::KEY_SPACE,
         33 => KeyCode::KEY_PAGEUP,
@@ -527,11 +532,32 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
         38 => KeyCode::KEY_UP,
         39 => KeyCode::KEY_RIGHT,
         40 => KeyCode::KEY_DOWN,
+        44 => KeyCode::KEY_SYSRQ,
         45 => KeyCode::KEY_INSERT,
         46 => KeyCode::KEY_DELETE,
         91 => KeyCode::KEY_LEFTMETA,
         92 => KeyCode::KEY_RIGHTMETA,
         93 => KeyCode::KEY_MENU,
+        96..=105 => [
+            KeyCode::KEY_KP0,
+            KeyCode::KEY_KP1,
+            KeyCode::KEY_KP2,
+            KeyCode::KEY_KP3,
+            KeyCode::KEY_KP4,
+            KeyCode::KEY_KP5,
+            KeyCode::KEY_KP6,
+            KeyCode::KEY_KP7,
+            KeyCode::KEY_KP8,
+            KeyCode::KEY_KP9,
+        ][(vk - 96) as usize],
+        106 => KeyCode::KEY_KPASTERISK,
+        107 => KeyCode::KEY_KPPLUS,
+        108 => KeyCode::KEY_KPCOMMA,
+        109 => KeyCode::KEY_KPMINUS,
+        110 => KeyCode::KEY_KPDOT,
+        111 => KeyCode::KEY_KPSLASH,
+        144 => KeyCode::KEY_NUMLOCK,
+        145 => KeyCode::KEY_SCROLLLOCK,
         112..=135 => [
             KeyCode::KEY_F1,
             KeyCode::KEY_F2,
@@ -629,6 +655,34 @@ mod tests {
         assert_eq!(map_windows_vk(186), Some(KeyCode::KEY_SEMICOLON));
         assert_eq!(map_windows_vk(999), None);
     }
+    #[test]
+    fn desktop_keypad_locks_and_sided_modifiers_have_physical_evdev_keys() {
+        for (vk, code) in [
+            (19, KeyCode::KEY_PAUSE),
+            (20, KeyCode::KEY_CAPSLOCK),
+            (44, KeyCode::KEY_SYSRQ),
+            (96, KeyCode::KEY_KP0),
+            (97, KeyCode::KEY_KP1),
+            (105, KeyCode::KEY_KP9),
+            (106, KeyCode::KEY_KPASTERISK),
+            (107, KeyCode::KEY_KPPLUS),
+            (108, KeyCode::KEY_KPCOMMA),
+            (109, KeyCode::KEY_KPMINUS),
+            (110, KeyCode::KEY_KPDOT),
+            (111, KeyCode::KEY_KPSLASH),
+            (144, KeyCode::KEY_NUMLOCK),
+            (145, KeyCode::KEY_SCROLLLOCK),
+            (160, KeyCode::KEY_LEFTSHIFT),
+            (161, KeyCode::KEY_RIGHTSHIFT),
+            (162, KeyCode::KEY_LEFTCTRL),
+            (163, KeyCode::KEY_RIGHTCTRL),
+            (164, KeyCode::KEY_LEFTALT),
+            (165, KeyCode::KEY_RIGHTALT),
+        ] {
+            assert_eq!(map_windows_vk(vk), Some(code), "Windows key {vk}");
+        }
+    }
+
     #[test]
     fn scales_and_clamps_display_coordinates() {
         assert_eq!(scale_absolute(0, 1920), 0);

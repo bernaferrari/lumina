@@ -10,7 +10,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalWindowInfo
 import com.lumina.engine.sunshine.SunshineInputEvent
-import java.awt.event.KeyEvent as AwtKeyEvent
 
 /** Keeps physical key ownership separate from text commits and local UI focus. */
 internal class SunshineHardwareKeys(private val send: (SunshineInputEvent) -> Unit) {
@@ -45,26 +44,11 @@ internal class SunshineHardwareKeys(private val send: (SunshineInputEvent) -> Un
     }
 }
 
-internal fun sunshineVirtualKey(native: Int): Int = when (native) {
-    AwtKeyEvent.VK_SHIFT -> 0xA0
-    AwtKeyEvent.VK_CONTROL -> 0xA2
-    AwtKeyEvent.VK_ALT, AwtKeyEvent.VK_ALT_GRAPH -> 0xA4
-    AwtKeyEvent.VK_META, AwtKeyEvent.VK_WINDOWS -> 0x5B
-    AwtKeyEvent.VK_ENTER -> 0x0D
-    AwtKeyEvent.VK_DELETE -> 0x2E
-    AwtKeyEvent.VK_INSERT -> 0x2D
-    AwtKeyEvent.VK_COMMA -> 0xBC
-    AwtKeyEvent.VK_PERIOD -> 0xBE
-    AwtKeyEvent.VK_MINUS -> 0xBD
-    AwtKeyEvent.VK_EQUALS -> 0xBB
-    AwtKeyEvent.VK_SEMICOLON -> 0xBA
-    AwtKeyEvent.VK_SLASH -> 0xBF
-    AwtKeyEvent.VK_BACK_QUOTE -> 0xC0
-    AwtKeyEvent.VK_OPEN_BRACKET -> 0xDB
-    AwtKeyEvent.VK_BACK_SLASH -> 0xDC
-    AwtKeyEvent.VK_CLOSE_BRACKET -> 0xDD
-    AwtKeyEvent.VK_QUOTE -> 0xDE
-    else -> native.takeIf { it in 1..255 } ?: 0
+internal fun sunshineVirtualKey(native: Int): Int = when (val code = desktopVirtualKey(native)) {
+    16 -> 0xA0
+    17 -> 0xA2
+    18 -> 0xA4
+    else -> code
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

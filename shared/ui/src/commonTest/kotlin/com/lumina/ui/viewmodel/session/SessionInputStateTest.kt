@@ -78,4 +78,15 @@ class SessionInputStateTest {
         assertEquals(0.5f, mapped.first)
         assertEquals(0.5f, mapped.second)
     }
+
+    @Test fun sidedModifiersShareFlagsButRetainIndependentReleaseOwnership() {
+        val tracker = SessionModifierTracker()
+        tracker.onKey(18, true)
+        tracker.onKey(165, true)
+        tracker.onKey(18, false)
+        assertEquals(SessionModifierTracker.ALT, tracker.modifiers)
+        assertEquals(listOf(165), tracker.reset())
+        assertEquals(0, tracker.modifiers)
+        assertTrue(SessionModifierTracker.isModifierKey(165))
+    }
 }

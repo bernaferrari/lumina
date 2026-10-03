@@ -426,6 +426,16 @@ class FineControlLayoutTest {
             scene.draw("session-search")
             width = 390
             scene.draw("session-phone")
+            assertEquals(
+                "terminal",
+                scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                    .config[SemanticsProperties.EditableText].text,
+                "Resizing retains the open Windows panel and its search",
+            )
+            // Windows remains open across resize; test closing and reopening it explicitly.
+            scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw("session-phone-picker-closed")
             scene.nodes().single { it.text("Windows") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("session-phone-picker")

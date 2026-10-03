@@ -1,6 +1,8 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -9,6 +11,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.min
@@ -19,28 +22,28 @@ internal fun Modifier.sessionVideoMouseInput(
     frameHeight: Int,
     enabled: Boolean,
     onMove: (Float, Float) -> Unit,
-    onDragStart: (Float, Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onRightClick: (Float, Float) -> Unit,
+    onButtonDown: (Float, Float, Int) -> Unit,
+    onButtonUp: (Int) -> Unit,
     onPointerMove: (Float, Float, Boolean) -> Unit,
 ): Modifier = composed {
     val move by rememberUpdatedState(onMove)
-    val press by rememberUpdatedState(onDragStart)
-    val release by rememberUpdatedState(onDragEnd)
-    val rightClick by rememberUpdatedState(onRightClick)
+    val press by rememberUpdatedState(onButtonDown)
+    val release by rememberUpdatedState(onButtonUp)
     val collaborator by rememberUpdatedState(onPointerMove)
-    val focused = LocalWindowInfo.current.isWindowFocused
-    pointerInput(frameWidth, frameHeight, enabled, focused) {
+    val focused by rememberUpdatedState(LocalWindowInfo.current.isWindowFocused)
+    val held = remember { linkedSetOf<Int>() }
+    fun releaseHeldButtons() {
+        val released = held.toList()
+        held.clear()
+        released.forEach { release(it) }
+        if (released.isNotEmpty()) collaborator(0f, 0f, false)
+    }
+    // Gaining focus belongs to the press that activated the window. Only
+    // losing focus ends ownership; restarting on either change cut that drag short.
+    LaunchedEffect(focused) { if (!focused) releaseHeldButtons() }
+    pointerInput(frameWidth, frameHeight, enabled) {
         if (!enabled || frameWidth <= 0 || frameHeight <= 0) return@pointerInput
-        var held = false
         var lastPosition: Pair<Float, Float>? = null
-        fun releaseHeldButton() {
-            if (held) {
-                held = false
-                release()
-                collaborator(0f, 0f, false)
-            }
-        }
         try {
             awaitPointerEventScope {
                 while (true) {
@@ -50,12 +53,12 @@ internal fun Modifier.sessionVideoMouseInput(
                     // Local overlays are excluded by hit testing; consumed leaf
                     // input still cancels an active button.
                     if (pointer.isConsumed) {
-                        if (event.type != PointerEventType.Scroll) releaseHeldButton()
+                        if (event.type != PointerEventType.Scroll) releaseHeldButtons()
                         continue
                     }
                     // A press may focus the window. Always drain its matching
                     // release; background hover alone must never steer the host.
-                    if (!focused && !held && event.type != PointerEventType.Press) continue
+                    if (!focused && held.isEmpty() && event.type != PointerEventType.Press) continue
                     val scale = min(size.width.toFloat() / frameWidth, size.height.toFloat() / frameHeight)
                     if (scale <= 0f) continue
                     val imageWidth = frameWidth * scale
@@ -63,22 +66,21 @@ internal fun Modifier.sessionVideoMouseInput(
                     val x = (pointer.position.x - (size.width - imageWidth) / 2f) / imageWidth
                     val y = (pointer.position.y - (size.height - imageHeight) / 2f) / imageHeight
                     val inside = x.isFinite() && y.isFinite() && x in 0f..1f && y in 0f..1f
-                    val position = if (inside || held && x.isFinite() && y.isFinite()) x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f) else null
-                    if (event.type == PointerEventType.Press && position != null) {
-                        when {
-                            event.buttons.isSecondaryPressed -> {
-                                lastPosition = position
-                                rightClick(position.first, position.second)
-                            }
-                            event.buttons.isPrimaryPressed && !held -> {
-                                held = true
-                                lastPosition = position
-                                collaborator(position.first, position.second, true)
-                                press(position.first, position.second)
-                            }
-                        }
-                        pointer.consume()
-                    } else if (held) {
+                    val position = if (inside ||
+                        held.isNotEmpty() &&
+                        x.isFinite() &&
+                        y.isFinite()
+                    ) {
+                        x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                    val pressed = setOfNotNull(
+                        0.takeIf { event.buttons.isPrimaryPressed },
+                        1.takeIf { event.buttons.isSecondaryPressed },
+                        2.takeIf { event.buttons.isTertiaryPressed },
+                    )
+                    if (held.isNotEmpty()) {
                         // Release carries the final position even when an event
                         // pump coalesces every intermediate drag motion.
                         if (position != null && position != lastPosition) {
@@ -86,9 +88,23 @@ internal fun Modifier.sessionVideoMouseInput(
                             collaborator(position.first, position.second, true)
                             move(position.first, position.second)
                         }
-                        if (!event.buttons.isPrimaryPressed) releaseHeldButton()
+                        (held - pressed).forEach {
+                            held.remove(it)
+                            release(it)
+                        }
+                        if (held.isEmpty()) collaborator(0f, 0f, false)
                         if (event.type != PointerEventType.Scroll) pointer.consume()
-                    } else if (position != null &&
+                    }
+                    if (event.type == PointerEventType.Press && position != null) {
+                        (pressed - held).forEach {
+                            held.add(it)
+                            lastPosition = position
+                            collaborator(position.first, position.second, true)
+                            press(position.first, position.second, it)
+                        }
+                        pointer.consume()
+                    } else if (held.isEmpty() &&
+                        position != null &&
                         (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) &&
                         !pointer.pressed &&
                         position != lastPosition
@@ -99,7 +115,7 @@ internal fun Modifier.sessionVideoMouseInput(
                 }
             }
         } finally {
-            releaseHeldButton()
+            releaseHeldButtons()
         }
     }
 }

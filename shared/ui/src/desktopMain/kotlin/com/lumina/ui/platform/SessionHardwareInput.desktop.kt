@@ -4,7 +4,9 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -24,17 +26,24 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.lumina.ui.viewmodel.SessionViewModel
-import com.lumina.ui.viewmodel.session.SessionInputMath
-import com.lumina.ui.viewmodel.session.SessionModifierTracker
 import kotlinx.coroutines.delay
 import java.awt.event.KeyEvent as AwtKeyEvent
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolean, viewModel: SessionViewModel): Modifier {
-    LaunchedEffect(enabled) {
-        if (!enabled) {
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val keys = remember(viewModel) {
+        SessionDesktopKeys(
+            sendKey = { code, pressed -> if (pressed) viewModel.sendRemoteKeyDown(code) else viewModel.sendRemoteKeyUp(code) },
+            sendText = { viewModel.sendImeCommit(it) },
+        )
+    }
+    LaunchedEffect(enabled, windowFocused) {
+        if (!enabled || !windowFocused) {
+            keys.releaseAll()
             viewModel.flushRemoteModifiers()
             return@LaunchedEffect
         }
@@ -44,28 +53,33 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
         }
     }
     DisposableEffect(enabled) {
-        onDispose { viewModel.flushRemoteModifiers() }
+        onDispose {
+            keys.releaseAll()
+            viewModel.flushRemoteModifiers()
+        }
     }
-    val imeCommittedKeys = remember { mutableSetOf<Int>() }
     val windowHost = rememberSessionWindowHost()
     if (!enabled) return this
     return this
         .sessionFocusedHardwareInput(onFocusLost = {
-            imeCommittedKeys.clear()
+            keys.releaseAll()
             viewModel.flushRemoteModifiers()
         }) { event ->
             // Local shortcuts, as in VMware and Remote Desktop, never reach the remote computer.
             if (event.isCtrlPressed && event.isAltPressed && !event.isShiftPressed) {
                 when (event.key) {
                     Key.Enter, Key.NumPadEnter -> {
-                        if (event.type == KeyEventType.KeyDown && windowHost.supportsFullscreen) windowHost.toggleFullscreen()
+                        if (event.type == KeyEventType.KeyDown && windowHost.supportsFullscreen) {
+                            keys.releaseAll()
+                            windowHost.toggleFullscreen()
+                        }
                         return@sessionFocusedHardwareInput windowHost.supportsFullscreen
                     }
                     // Ctrl+Alt+End stands in for Ctrl+Alt+Delete, which the local OS keeps for itself.
                     Key.MoveEnd -> {
                         when (event.type) {
-                            KeyEventType.KeyDown -> viewModel.sendRemoteKeyDown(AwtKeyEvent.VK_DELETE)
-                            KeyEventType.KeyUp -> viewModel.sendRemoteKeyUp(AwtKeyEvent.VK_DELETE)
+                            KeyEventType.KeyDown -> keys.press(0x2E, null)
+                            KeyEventType.KeyUp -> keys.release(0x2E)
                         }
                         return@sessionFocusedHardwareInput true
                     }
@@ -74,49 +88,74 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
             val keyCode = composeKeyCode(event.key.nativeKeyCode)
             when (event.type) {
                 KeyEventType.KeyDown -> {
-                    if (SessionModifierTracker.isModifierKey(keyCode)) {
-                        imeCommittedKeys.remove(keyCode)
-                        viewModel.sendRemoteKeyDown(keyCode)
-                        return@sessionFocusedHardwareInput true
-                    }
-                    val typed = event.utf16CodePoint
-                    val typedText = typedCodePointText(typed)
-                    if (typedText != null &&
-                        !event.isCtrlPressed &&
+                    val text = if (!event.isCtrlPressed &&
                         !event.isMetaPressed &&
                         !event.isAltPressed
                     ) {
-                        imeCommittedKeys.add(keyCode)
-                        viewModel.sendImeCommit(typedText)
-                        return@sessionFocusedHardwareInput true
+                        typedCodePointText(event.utf16CodePoint)
+                    } else {
+                        null
                     }
-                    imeCommittedKeys.remove(keyCode)
-                    viewModel.sendRemoteKeyDown(keyCode)
-                    true
+                    keys.press(keyCode, text)
+                    keyCode != 0 || text != null
                 }
                 KeyEventType.KeyUp -> {
-                    if (imeCommittedKeys.remove(keyCode)) {
-                        return@sessionFocusedHardwareInput true
-                    }
-                    viewModel.sendRemoteKeyUp(keyCode)
-                    true
+                    // Drain Ctrl+Alt+End even if its modifiers were released first.
+                    if (event.key == Key.MoveEnd && keys.isHeld(0x2E)) keys.release(0x2E) else keys.release(keyCode)
+                    keyCode != 0
                 }
                 else -> false
             }
-        }.onPointerEvent(PointerEventType.Scroll) { pointerEvent ->
-            val change = pointerEvent.changes.firstOrNull() ?: return@onPointerEvent
-            val (dx, dy) =
-                SessionInputMath.mapScrollDelta(
-                    pixelDeltaX = change.scrollDelta.x,
-                    pixelDeltaY = change.scrollDelta.y,
-                    naturalScroll = reverseScroll,
-                    pixelsPerUnit = 1f,
-                )
-            if (dx != 0 || dy != 0) {
-                viewModel.sendMouseScroll(dx, dy)
-                change.consume()
-            }
+        }.sessionDesktopScrollInput(windowFocused, reverseScroll) { dx, dy -> viewModel.sendMouseScroll(dx, dy) }
+}
+
+/** Own physical keys until release or focus loss; Unicode commits never invent key-up packets. */
+internal class SessionDesktopKeys(private val sendKey: (Int, Boolean) -> Unit, private val sendText: (String) -> Unit) {
+    private val held = linkedSetOf<Int>()
+    private val textKeys = mutableSetOf<Int>()
+
+    fun isHeld(code: Int): Boolean = code in held
+
+    fun press(code: Int, text: String?) {
+        val commit = text != null && (code == 0 || text.length != 1 || text[0] !in ' '..'~')
+        if (commit) {
+            if (held.remove(code)) sendKey(code, false)
+            textKeys.add(code)
+            sendText(requireNotNull(text))
+        } else if (code != 0) {
+            textKeys.remove(code)
+            if (held.add(code)) sendKey(code, true)
         }
+    }
+
+    fun release(code: Int) {
+        if (textKeys.remove(code)) return
+        if (held.remove(code)) sendKey(code, false)
+    }
+
+    fun releaseAll() {
+        val released = held.toList().asReversed()
+        held.clear()
+        textKeys.clear()
+        released.forEach { sendKey(it, false) }
+    }
+}
+
+/** Retain smooth trackpad deltas until the ordered input mapper can accumulate whole wheel ticks. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun Modifier.sessionDesktopScrollInput(
+    windowFocused: Boolean,
+    reverseScroll: Boolean,
+    onScroll: (Float, Float) -> Unit,
+): Modifier = onPointerEvent(PointerEventType.Scroll) { event ->
+    val change = event.changes.firstOrNull() ?: return@onPointerEvent
+    if (!windowFocused || change.isConsumed) return@onPointerEvent
+    val dx = change.scrollDelta.x
+    val dy = if (reverseScroll) -change.scrollDelta.y else change.scrollDelta.y
+    if (dx.isFinite() && dy.isFinite() && (dx != 0f || dy != 0f)) {
+        onScroll(dx, dy)
+        change.consume()
+    }
 }
 
 /**
@@ -135,22 +174,20 @@ internal fun typedCodePointText(codePoint: Int): String? {
     return String(Character.toChars(codePoint))
 }
 
-private fun composeKeyCode(nativeCode: Int): Int = when (nativeCode) {
-    AwtKeyEvent.VK_SHIFT -> 16
-    AwtKeyEvent.VK_CONTROL -> 17
-    AwtKeyEvent.VK_ALT -> 18
-    AwtKeyEvent.VK_META, AwtKeyEvent.VK_WINDOWS -> 91
-    else -> nativeCode
-}
+internal fun composeKeyCode(nativeCode: Int): Int = desktopVirtualKey(nativeCode)
 
 /** Key handlers must wrap the focus target to receive its events. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun Modifier.sessionFocusedHardwareInput(onFocusLost: () -> Unit, onKey: (KeyEvent) -> Boolean): Modifier {
     val focus = remember { FocusRequester() }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val release by rememberUpdatedState(onFocusLost)
+    LaunchedEffect(windowFocused) { if (!windowFocused) release() }
+    DisposableEffect(Unit) { onDispose { release() } }
     return this.focusRequester(focus)
         .onFocusChanged { if (!it.isFocused) onFocusLost() }
         .onPointerEvent(PointerEventType.Press) { focus.requestFocus() }
-        .onPreviewKeyEvent(onKey)
+        .onPreviewKeyEvent { event -> windowFocused && onKey(event) }
         .focusable()
 }

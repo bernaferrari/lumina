@@ -34,6 +34,7 @@ class SessionVideoCanvasGestureTest {
         data class TrackpadMove(val dx: Float, val dy: Float) : Event
         data class Scroll(val dx: Int, val dy: Int) : Event
         data class RightClick(val x: Float, val y: Float) : Event
+        data class Button(val button: Int, val pressed: Boolean) : Event
         data class Collaborator(val x: Float, val y: Float, val active: Boolean) : Event
     }
 
@@ -60,8 +61,19 @@ class SessionVideoCanvasGestureTest {
                         onPointerMove = { x, y, active -> events += Event.Collaborator(x, y, active) },
                         onAbsoluteTap = { x, y -> events += Event.AbsoluteTap(x, y) },
                         onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
-                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
-                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                        onAbsoluteButtonDown = { x, y, button ->
+                            events +=
+                                if (button == 0) Event.AbsoluteDragStart(x, y) else Event.Button(button, true)
+                        },
+                        onAbsoluteButtonUp = { button ->
+                            events += if (button ==
+                                0
+                            ) {
+                                Event.AbsoluteDragEnd
+                            } else {
+                                Event.Button(button, false)
+                            }
+                        },
                         onTrackpadTap = { events += Event.TrackpadTap },
                         onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
                         onRightClick = { x, y -> events += Event.RightClick(x, y) },
@@ -123,9 +135,20 @@ class SessionVideoCanvasGestureTest {
                         remoteInputEnabled = true,
                         collaborationPointerEnabled = false,
                         pointerMode = RemotePointerMode.TRACKPAD,
-                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                        onAbsoluteButtonDown = { x, y, button ->
+                            events +=
+                                if (button == 0) Event.AbsoluteDragStart(x, y) else Event.Button(button, true)
+                        },
                         onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
-                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                        onAbsoluteButtonUp = { button ->
+                            events += if (button ==
+                                0
+                            ) {
+                                Event.AbsoluteDragEnd
+                            } else {
+                                Event.Button(button, false)
+                            }
+                        },
                     ),
                 )
             }
@@ -226,7 +249,7 @@ class SessionVideoCanvasGestureTest {
     fun physicalSecondaryButtonOpensTheContextMenuWithoutALeftClick() = withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
         scene.mouse(PointerEventType.Press, Offset(100f, 150f), 100, secondary = true)
         scene.mouse(PointerEventType.Release, Offset(100f, 150f), 150)
-        assertEquals(listOf<Event>(Event.RightClick(.25f, .25f)), events)
+        assertEquals(listOf<Event>(Event.Button(1, true), Event.Button(1, false)), events)
     }
 
     @Test
@@ -342,8 +365,19 @@ class SessionVideoCanvasGestureTest {
                         pointerMode = mode,
                         haptics = NoOpLuminaHaptics,
                         onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
-                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
-                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                        onAbsoluteButtonDown = { x, y, button ->
+                            events +=
+                                if (button == 0) Event.AbsoluteDragStart(x, y) else Event.Button(button, true)
+                        },
+                        onAbsoluteButtonUp = { button ->
+                            events += if (button ==
+                                0
+                            ) {
+                                Event.AbsoluteDragEnd
+                            } else {
+                                Event.Button(button, false)
+                            }
+                        },
                         onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
                     ),
             )
@@ -367,8 +401,14 @@ class SessionVideoCanvasGestureTest {
                             pointerMode = mode,
                             haptics = NoOpLuminaHaptics,
                             onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
-                            onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
-                            onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                            onAbsoluteButtonDown = { x, y, button ->
+                                events +=
+                                    if (button == 0) Event.AbsoluteDragStart(x, y) else Event.Button(button, true)
+                            },
+                            onAbsoluteButtonUp = { button ->
+                                events +=
+                                    if (button == 0) Event.AbsoluteDragEnd else Event.Button(button, false)
+                            },
                             onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
                         ),
                 )
@@ -398,9 +438,20 @@ class SessionVideoCanvasGestureTest {
                         pointerMode = RemotePointerMode.ABSOLUTE,
                         haptics = NoOpLuminaHaptics,
                         supportsTabletGestures = true,
-                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                        onAbsoluteButtonDown = { x, y, button ->
+                            events +=
+                                if (button == 0) Event.AbsoluteDragStart(x, y) else Event.Button(button, true)
+                        },
                         onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
-                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                        onAbsoluteButtonUp = { button ->
+                            events += if (button ==
+                                0
+                            ) {
+                                Event.AbsoluteDragEnd
+                            } else {
+                                Event.Button(button, false)
+                            }
+                        },
                     ).luminaSpringViewportGestures(
                         enabled = true,
                         initialZoom = 1f,

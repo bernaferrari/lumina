@@ -359,6 +359,60 @@ class SessionLiteralDispatchTest {
         }
     }
 
+    @Test fun rightMiddleAndFractionalScrollKeepTheirWireIdentitiesAndOrdering() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            harness.engine.frames.value = VideoFrame(800, 400, 1L, byteArrayOf(), 3200)
+            harness.awaitFinalState { harness.vm.frameFlow.value != null }
+            harness.vm.sendAbsoluteButtonDown(.25f, .5f, 1).join()
+            harness.vm.sendAbsoluteButtonUp(1).join()
+            harness.vm.sendAbsoluteButtonDown(.75f, .5f, 2).join()
+            harness.vm.sendAbsoluteButtonUp(2).join()
+            repeat(4) { harness.vm.sendMouseScroll(.25f, -.25f).join() }
+            assertEquals(
+                listOf<InputEvent>(
+                    InputEvent.MouseMove(200, 200, 800, 400),
+                    InputEvent.MouseButton(1, true),
+                    InputEvent.MouseButton(1, false),
+                    InputEvent.MouseMove(600, 200, 800, 400),
+                    InputEvent.MouseButton(2, true),
+                    InputEvent.MouseButton(2, false),
+                    InputEvent.MouseScroll(1, -1),
+                ),
+                harness.engine.sent,
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun switchingToWatchOnlyReleasesHeldMouseAndKeyboardWithoutAnotherGesture() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            harness.engine.frames.value = VideoFrame(800, 400, 1L, byteArrayOf(), 3200)
+            harness.awaitFinalState { harness.vm.frameFlow.value != null }
+            harness.vm.sendAbsoluteButtonDown(.25f, .5f, 2).join()
+            harness.vm.sendRemoteKeyDown(17).join()
+            harness.vm.sendRemoteKeyDown(65).join()
+            harness.vm.toggleWatchOnlyMode().join()
+            harness.awaitFinalState { it.watchOnlyMode }
+            harness.awaitFinalState {
+                harness.engine.sent.contains(InputEvent.MouseButton(2, false)) && harness.engine.sent.contains(InputEvent.Key(65, false, 0))
+            }
+            assertTrue(harness.engine.sent.contains(InputEvent.MouseButton(2, false)))
+            assertTrue(harness.engine.sent.contains(InputEvent.Key(17, false, 0)))
+            assertTrue(harness.engine.sent.contains(InputEvent.Key(65, false, 0)))
+            val count = harness.engine.sent.size
+            harness.vm.sendAbsoluteButtonDown(.5f, .5f, 0).join()
+            harness.vm.sendRemoteKeyDown(66).join()
+            assertEquals(count, harness.engine.sent.size, "Watch only must release old input while refusing new presses")
+        } finally {
+            harness.close()
+        }
+    }
+
     @Test fun physicalPointerFailureStopsTheBatchAndReportsTheControlDenial() = runTest {
         val harness = newHarness()
         try {
@@ -367,7 +421,7 @@ class SessionLiteralDispatchTest {
             harness.awaitFinalState { harness.vm.frameFlow.value != null }
             harness.engine.inputError = IllegalStateException("Another viewer currently controls this computer")
 
-            harness.vm.sendAbsoluteDragStart(.25f, .5f).join()
+            harness.vm.sendAbsoluteButtonDown(.25f, .5f, 0).join()
             val notice = harness.vm.container.stateFlow.value.literalInputInterruption
             assertNotNull(notice)
             assertTrue(notice.lastReason.contains("Another viewer"))
@@ -375,8 +429,8 @@ class SessionLiteralDispatchTest {
             assertTrue(harness.engine.sent.isEmpty())
 
             harness.engine.inputError = null
-            harness.vm.sendAbsoluteDragStart(.25f, .5f).join()
-            harness.vm.sendAbsoluteDragEnd().join()
+            harness.vm.sendAbsoluteButtonDown(.25f, .5f, 0).join()
+            harness.vm.sendAbsoluteButtonUp(0).join()
             assertEquals(
                 listOf<InputEvent>(
                     InputEvent.MouseMove(200, 200, 800, 400),

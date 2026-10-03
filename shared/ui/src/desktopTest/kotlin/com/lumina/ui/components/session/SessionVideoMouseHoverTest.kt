@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -48,7 +49,7 @@ class SessionVideoMouseHoverTest {
                                 collaborationPointerEnabled = false,
                                 pointerMode = mode,
                                 onAbsoluteMove = { x, y -> moves += Offset(x, y) },
-                                onAbsoluteDragStart = { x, y -> moves += Offset(x, y) },
+                                onAbsoluteButtonDown = { x, y, button -> if (button == 0) moves += Offset(x, y) },
                             ),
                         )
                         if (toolsOpen) {
@@ -112,6 +113,71 @@ class SessionVideoMouseHoverTest {
                 scene.move(Offset(300f, 250f))
                 assertTrue(moves.isEmpty(), "Remote hover must stop for disabled input, a background window, or modal tools")
             }
+        }
+    }
+
+    @Test fun rightButtonDragKeepsMovingUntilRelease() = withScene { scene, moves ->
+        scene.sendPointerEvent(
+            PointerEventType.Press,
+            Offset(100f, 150f),
+            type = PointerType.Mouse,
+            buttons = PointerButtons(isSecondaryPressed = true),
+        )
+        scene.render()
+        scene.sendPointerEvent(
+            PointerEventType.Move,
+            Offset(300f, 250f),
+            type = PointerType.Mouse,
+            buttons = PointerButtons(isSecondaryPressed = true),
+        )
+        scene.render()
+        assertEquals(listOf(Offset(.75f, .75f)), moves)
+    }
+
+    @Test fun activatingTheWindowDoesNotReleaseTheInitiatingDrag() {
+        val focused = mutableStateOf(false)
+        var releases = 0
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            CompositionLocalProvider(
+                LocalWindowInfo provides object : WindowInfo {
+                    override val isWindowFocused get() = focused.value
+                },
+            ) {
+                Box(
+                    Modifier.fillMaxSize().sessionVideoCanvasGestures(
+                        frameWidth = 800,
+                        frameHeight = 400,
+                        remoteInputEnabled = true,
+                        collaborationPointerEnabled = false,
+                        pointerMode = RemotePointerMode.TRACKPAD,
+                        onAbsoluteButtonUp = { releases++ },
+                    ),
+                )
+            }
+        }
+        fun draw() {
+            repeat(3) {
+                Snapshot.sendApplyNotifications()
+                scene.render()
+            }
+        }
+        try {
+            draw()
+            scene.sendPointerEvent(
+                PointerEventType.Press,
+                Offset(100f, 150f),
+                type = PointerType.Mouse,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            draw()
+            focused.value = true
+            draw()
+            assertEquals(0, releases, "Clicking into the window must keep the remote button down")
+            focused.value = false
+            draw()
+            assertEquals(1, releases, "Leaving the window must release the remote button")
+        } finally {
+            scene.close()
         }
     }
 }

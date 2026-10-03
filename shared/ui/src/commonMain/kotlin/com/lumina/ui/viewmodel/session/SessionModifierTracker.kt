@@ -11,12 +11,13 @@ class SessionModifierTracker {
         const val ALT = 4
         const val META = 8
 
-        fun isModifierKey(keyCode: Int): Boolean = keyCode == 16 || keyCode == 17 || keyCode == 18 || keyCode in 91..93
+        fun isModifierKey(keyCode: Int): Boolean =
+            keyCode == 16 || keyCode == 17 || keyCode == 18 || keyCode in 91..93 || keyCode in 160..165
 
         fun bitForKey(keyCode: Int): Int = when (keyCode) {
-            16 -> SHIFT
-            17 -> CTRL
-            18 -> ALT
+            16, 160, 161 -> SHIFT
+            17, 162, 163 -> CTRL
+            18, 164, 165 -> ALT
             91, 92, 93 -> META
             else -> 0
         }
