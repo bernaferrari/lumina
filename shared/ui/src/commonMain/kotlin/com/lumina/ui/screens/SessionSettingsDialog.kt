@@ -24,7 +24,11 @@ internal fun SessionSettingsDialog(
     LuminaDialogFrame(
         title = { Text(page.title) },
         onDismiss = onDismiss,
-        onBack = if (page == SettingsPage.Overview) null else { { section = SettingsPage.Overview.route } },
+        onBack = if (page == SettingsPage.Overview) {
+            null
+        } else {
+            { section = SettingsPage.Overview.route }
+        },
         maxPanelWidth = 680.dp,
         fixedHeight = 640.dp,
         scrollContent = false,
