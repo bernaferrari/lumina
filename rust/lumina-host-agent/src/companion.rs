@@ -305,6 +305,12 @@ impl CompanionPermissions {
     }
 }
 
+/// Start slow display catalog work before the first viewer arrives.
+#[cfg(target_os = "linux")]
+pub(crate) fn prewarm_menu() {
+    let _ = companion_menu::build();
+}
+
 /// Handle one semantic request without blocking Tokio's reactor.
 pub(crate) async fn handle(
     request: CompanionRequest,
@@ -382,7 +388,18 @@ fn handle_sync(
         {
             performance_snapshot()
         }
-        CompanionActionKind::Snapshot => snapshot(),
+        CompanionActionKind::Snapshot => snapshot().and_then(|mut desktop| {
+            let target = request.action.target.as_deref();
+            if target == Some("catalog")
+                || target.is_some_and(|value| value.starts_with("catalog:"))
+            {
+                let known = target.and_then(|value| value.strip_prefix("catalog:"));
+                desktop
+                    .project_catalog(known)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(desktop)
+        }),
         CompanionActionKind::PerformanceActivity => {
             crate::encoder_runtime::activity(request.action.target.as_deref().unwrap_or(""))
                 .and_then(|()| performance_snapshot())
@@ -747,6 +764,9 @@ fn performance_response(
     report: lumina_core::companion::StreamPerformanceSnapshot,
 ) -> DesktopCompanionSnapshot {
     DesktopCompanionSnapshot {
+        catalog_revision: None,
+        catalog_unchanged: false,
+        menu_loading: false,
         stream_performance: Some(report),
         schema: 1,
         supported: true,
@@ -790,6 +810,9 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             }
             snapshot.generation = desktop_generation();
             snapshot.revision = sync.commit_fingerprint(snapshot_fingerprint(&snapshot));
+            snapshot
+                .project_catalog(None)
+                .map_err(|error| error.to_string())?;
             return Ok(snapshot);
         }
         unreachable!("bounded snapshot reconciliation always returns")
@@ -948,7 +971,11 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             None => (Vec::new(), false),
         };
 
+        let menu = companion_menu::build();
         Ok(DesktopCompanionSnapshot {
+            catalog_revision: None,
+            catalog_unchanged: false,
+            menu_loading: menu.loading,
             stream_performance: crate::encoder_runtime::snapshot(),
             schema: 1,
             supported: true,
@@ -969,7 +996,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             locked: lock_screen_active(),
             notifications,
             notifications_available,
-            menu: companion_menu::build(),
+            menu: menu.rows,
             operation: companion_operation::current(),
             capabilities,
             video_enabled: false,
@@ -2429,6 +2456,9 @@ mod tests {
     #[test]
     fn semantic_success_is_accepted_until_a_snapshot_proves_application() {
         let snapshot = DesktopCompanionSnapshot {
+            catalog_revision: None,
+            catalog_unchanged: false,
+            menu_loading: false,
             stream_performance: None,
             schema: 1,
             supported: true,
@@ -2469,6 +2499,9 @@ mod tests {
         );
 
         let running = DesktopCompanionSnapshot {
+            catalog_revision: None,
+            catalog_unchanged: false,
+            menu_loading: false,
             operation: Some(lumina_core::companion::CompanionOperation {
                 label: "Theme".into(),
                 status: "running".into(),

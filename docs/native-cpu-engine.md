@@ -250,6 +250,37 @@ acceptance run including connection setup and concurrent two-second desktop
 refreshes; 437 actual decoded frames arrived. CPU mean encoding was 8.57 ms/frame
 and GPU H.264 6.62 ms/frame. These are encoder costs, not input/display latency.
 
+Desktop refreshes acknowledge a content revision for the theme, menus, keybinds,
+shortcuts and capabilities. The host still reconciles the complete authoritative
+desktop before deciding whether those catalog sections have changed. An exact
+acknowledgement lets it omit only those sections from the response. The client
+restores them from the complete snapshot captured for that request, retaining
+the new windows, workspaces, lock state, media, notifications and control tokens.
+Catalog revisions include icon content; changed catalogs are sent in full.
+Connection changes discard the cache, and a missing or mismatched catalog fails
+instead of publishing an empty menu. Unacknowledged requests retain full
+responses; performance-only responses retain their separate contract.
+
+The host starts building its menu before accepting viewers. If a viewer arrives
+before that asynchronous work completes, `menu_loading` distinguishes a pending
+catalog from an authoritative empty menu. The shared menu shows a loading state
+and preserves search as entries arrive. Later background refreshes keep existing
+entries available and still revalidate commands at invocation time.
+
+`NativeVisualInputAcceptanceTest` can profile this with
+`LUMINA_ACCEPTANCE_SNAPSHOT_PROFILE=1` alongside its normal visual-input opt-in.
+It reports response bytes, native request roundtrip and client parse time while
+the moving fixture is streaming. These measurements describe metadata delivery,
+not video, mouse-to-display or physical Compose latency.
+
+On Omarchy with CPU H.264 at 1080p60 and the moving fixture, the catalog of 306
+menu entries required 644,900 bytes in a complete response, then 11,303 bytes
+per acknowledged refresh while retaining all entries on the client. A 149.98-second
+run across two connections delivered 8,715 decoded frames and 90 visual input
+acknowledgements. Median desktop refresh was 29 ms (p95 92 ms), compared with
+646 ms (p95 689 ms) in the preceding full-response run. Initial or changed
+catalogs still require a full response; this measures metadata responsiveness.
+
 ## Implementation boundaries
 
 - Capture: `lumina-capture/src/backend/wlr_shm.rs` owns bounded Wayland waits,

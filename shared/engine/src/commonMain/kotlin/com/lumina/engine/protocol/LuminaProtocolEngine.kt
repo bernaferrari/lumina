@@ -366,6 +366,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
         }
         requireConnected("Desktop companion")
+        val generation = connectionGeneration.current()
+        val previousSnapshot = latestDesktopSnapshot
         if (action.kind.permission == DesktopCompanionPermission.INPUT ||
             action.kind.permission == DesktopCompanionPermission.INPUT_AND_CLIPBOARD
         ) {
@@ -374,13 +376,21 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // The notification-content opt-in rides every request, and only
         // when subscribed: the field stays absent otherwise so legacy hosts
         // and unsubscribed sessions see the exact old wire shape.
-        val wireAction = if (notificationContentSubscribed) action.copy(notificationContent = true) else action
+        val catalogAction = if (action.type == "snapshot" && action.target == null) {
+            action.copy(target = previousSnapshot?.catalogRevision?.let { "catalog:$it" } ?: "catalog")
+        } else {
+            action
+        }
+        val wireAction = if (notificationContentSubscribed) catalogAction.copy(notificationContent = true) else catalogAction
         val response = companionJson.decodeFromString<CompanionWireResponse>(
             withContext(Dispatchers.IO) {
                 bridge.desktopCompanionRequest(companionJson.encodeToString(wireAction))
             },
         )
-        val snapshot = response.requireSupportedSnapshot()
+        if (!isConnected || !connectionGeneration.isCurrent(generation)) {
+            throw UnavailableProtocolOperation("The session connection is unavailable.")
+        }
+        val snapshot = response.requireSupportedSnapshot().restoreCatalogFrom(previousSnapshot)
         if (!action.isStreamPerformanceRequest) latestDesktopSnapshot = snapshot
         // Keep the host's correlation echo alongside the snapshot so callers
         // can match an acknowledgment to the submission that caused it.

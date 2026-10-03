@@ -332,6 +332,10 @@ data class DesktopCompanionSnapshot(
     /** Zero means the host did not supply a state revision. */
     val revision: Long = 0L,
     @SerialName("stream_performance") val streamPerformance: DesktopCompanionStreamPerformance? = null,
+    /** Static catalog content identity; desktop control tokens remain independent. */
+    @SerialName("catalog_revision") val catalogRevision: String? = null,
+    @SerialName("catalog_unchanged") val catalogUnchanged: Boolean = false,
+    @SerialName("menu_loading") val menuLoading: Boolean = false,
 ) {
     /** A complete host token; legacy or malformed partial tokens are treated as absent. */
     val revisionToken: DesktopCompanionRevision?

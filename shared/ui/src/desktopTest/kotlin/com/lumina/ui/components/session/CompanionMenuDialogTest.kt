@@ -49,6 +49,43 @@ class CompanionMenuDialogTest {
         settle()
     }
 
+    @Test fun initialMenuLoadingBecomesClickableWithoutClosingOrLosingSearch() {
+        val actions = mutableListOf<DesktopCompanionAction>()
+        var ready by mutableStateOf(false)
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                FineControlToolPanel(1280.dp, 720.dp, {}) {
+                    CompanionMenu(
+                        if (ready) menu else emptyList(),
+                        true,
+                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                        androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                        actions::add,
+                        loading = !ready,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        fun texts() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        try {
+            scene.settle()
+            assertTrue("Loading apps and commands…" in texts())
+            assertFalse(texts().any { it.contains("no menu items") })
+            scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Browser"))
+            scene.settle()
+            ready = true
+            scene.settle()
+            assertFalse("Loading apps and commands…" in texts())
+            assertFalse(scene.nodes().any { it.named("Run Editor") }, "Search survives catalog readiness")
+            scene.click("Run Browser")
+            assertEquals(listOf(browser), actions)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun compactDialogPointerRowsNavigateAndInvokeExactlyOnce() {
         val actions = mutableListOf<DesktopCompanionAction>()
         val scene = ImageComposeScene(1280, 720, Density(1f)) {

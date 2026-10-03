@@ -11,13 +11,18 @@ import com.lumina.engine.rust.RustEngineBridge
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
@@ -70,6 +75,9 @@ class NativeVisualInputAcceptanceTest {
                     ),
                 ).getOrThrow()
                 initial.await()
+                if (System.getenv("LUMINA_ACCEPTANCE_SNAPSHOT_PROFILE") == "1") {
+                    profileSnapshots(bridge)
+                }
                 repeat(iterations) { iteration ->
                     // Never deliver test keys to a personal app if focus was changed.
                     val snapshotStarted = System.nanoTime()
@@ -153,6 +161,34 @@ class NativeVisualInputAcceptanceTest {
             println(
                 "native_visual kind=$kind samples=${sorted.size} p50_ms=${sorted[sorted.size / 2]} " +
                     "p95_ms=$p95 max_ms=${sorted.last()} claim=$claim",
+            )
+        }
+    }
+
+    private suspend fun profileSnapshots(bridge: RustEngineBridge) {
+        val json = Json { ignoreUnknownKeys = true }
+        var previous: DesktopCompanionSnapshot? = null
+        repeat(5) {
+            val started = System.nanoTime()
+            val wire = withContext(Dispatchers.IO) {
+                val target = previous?.catalogRevision?.let { "catalog:$it" } ?: "catalog"
+                bridge.desktopCompanionRequest(json.encodeToString(DesktopCompanionAction(type = "snapshot", target = target)))
+            }
+            val returned = System.nanoTime()
+            val raw = json.decodeFromString<CompanionWireResponse>(wire).requireSupportedSnapshot()
+            val snapshot = raw.restoreCatalogFrom(previous)
+            previous = snapshot
+            val parsed = System.nanoTime()
+            val icons = snapshot.windows.mapNotNull { it.icon } + snapshot.menu.mapNotNull { it.icon }
+            val uniqueIcons = icons.filter { it.hash != null }.distinctBy { it.hash }
+            println(
+                "native_snapshot bytes=${wire.toByteArray().size} " +
+                    "native_roundtrip_ms=${(returned - started) / 1_000_000} " +
+                    "parse_ms=${(parsed - returned) / 1_000_000} " +
+                    "windows=${snapshot.windows.size} menu=${snapshot.menu.size} menu_loading=${snapshot.menuLoading} " +
+                    "icon_bytes=${icons.sumOf { it.dataBase64.length }} " +
+                    "unique_icon_bytes=${uniqueIcons.sumOf { it.dataBase64.length }} " +
+                    "unique_icons=${uniqueIcons.size} reused_catalog=${raw.catalogUnchanged}",
             )
         }
     }

@@ -895,6 +895,9 @@ async fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    // Prepare display metadata independently before the first viewer arrives.
+    #[cfg(target_os = "linux")]
+    companion::prewarm_menu();
     let cert_path = args.identity_dir.join("host-cert.der");
     let key_path = args.identity_dir.join("host-key.der");
     let identity = match (cert_path.exists(), key_path.exists()) {

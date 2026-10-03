@@ -24,7 +24,12 @@ const MAX_PROVIDER_VALUE_CHARS: usize = 256;
 const MAX_PROVIDER_ACTION_CHARS: usize = 1024;
 const MAX_PROVIDER_ICON_CHARS: usize = 256;
 
-pub(crate) fn build() -> Vec<CompanionMenuItem> {
+pub(crate) struct MenuSnapshot {
+    pub rows: Vec<CompanionMenuItem>,
+    pub loading: bool,
+}
+
+pub(crate) fn build() -> MenuSnapshot {
     // Display metadata is independent of authoritative focus/workspace state.
     // Guard processes and icon rasterization may take seconds. Never run them
     // under the snapshot/revision lock. Invocation still revalidates the host
@@ -61,8 +66,8 @@ impl Drop for MenuRefresh {
 fn cached_menu(
     cache: &Arc<Mutex<MenuCache>>,
     load: impl FnOnce() -> Vec<CompanionMenuItem> + Send + 'static,
-) -> Vec<CompanionMenuItem> {
-    let (rows, refresh) = {
+) -> MenuSnapshot {
+    let (rows, loading, refresh) = {
         let mut state = cache.lock().unwrap();
         let refresh = !state.refreshing
             && state
@@ -71,7 +76,7 @@ fn cached_menu(
         if refresh {
             state.refreshing = true;
         }
-        (state.rows.clone(), refresh)
+        (state.rows.clone(), state.refreshed.is_none(), refresh)
     };
     if refresh {
         let guard = MenuRefresh(Arc::clone(cache));
@@ -83,7 +88,7 @@ fn cached_menu(
                 // guard also clears the in-flight flag on unwind or spawn failure.
             });
     }
-    rows
+    MenuSnapshot { rows, loading }
 }
 
 /// Re-read the host source at invocation time; never accept a shell command
@@ -730,11 +735,13 @@ mod tests {
             release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
             fresh
         });
-        assert_eq!(first[0].label, "Old");
+        assert_eq!(first.rows[0].label, "Old");
+        assert!(!first.loading);
         started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         for _ in 0..8 {
             let during = cached_menu(&cache, || panic!("only one refresh may run"));
-            assert_eq!(during[0].label, "Old");
+            assert_eq!(during.rows[0].label, "Old");
+            assert!(!during.loading);
         }
         release_tx.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -743,9 +750,34 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(
-            cached_menu(&cache, || panic!("fresh menu must be reused"))[0].label,
+            cached_menu(&cache, || panic!("fresh menu must be reused")).rows[0].label,
             "New"
         );
+    }
+
+    #[test]
+    fn initial_menu_is_loading_until_the_first_worker_completes_even_for_an_empty_catalog() {
+        let cache = Arc::new(Mutex::new(MenuCache::default()));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let initial = cached_menu(&cache, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            Vec::new()
+        });
+        assert!(initial.rows.is_empty());
+        assert!(initial.loading);
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(cached_menu(&cache, || panic!("no duplicate worker")).loading);
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while cache.lock().unwrap().refreshing {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let completed = cached_menu(&cache, || panic!("fresh empty catalog is authoritative"));
+        assert!(completed.rows.is_empty());
+        assert!(!completed.loading);
     }
 
     #[test]
@@ -758,7 +790,11 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(cache.lock().unwrap().refreshed.is_some());
-        assert!(cached_menu(&cache, || panic!("failed provider must back off")).is_empty());
+        assert!(
+            cached_menu(&cache, || panic!("failed provider must back off"))
+                .rows
+                .is_empty()
+        );
     }
     #[test]
     fn complete_root_menu_preserves_source_order_and_actions() {

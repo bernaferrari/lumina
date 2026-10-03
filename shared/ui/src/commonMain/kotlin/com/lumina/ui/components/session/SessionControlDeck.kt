@@ -987,6 +987,7 @@ internal fun SessionControlDeck(
                                                     CompanionMenu(
                                                         snapshot.menu, enabled, fg, accent, onInvokeAction,
                                                         favorites, onToggleFavorite, operation = snapshot.operation,
+                                                        loading = snapshot.menuLoading,
                                                         onDismiss = { toolPage = null },
                                                     )
                                                 }

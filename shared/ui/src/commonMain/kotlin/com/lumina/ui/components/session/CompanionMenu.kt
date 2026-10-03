@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -61,6 +62,7 @@ internal fun CompanionMenu(
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
     operation: DesktopCompanionOperation? = null,
+    loading: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -172,9 +174,13 @@ internal fun CompanionMenu(
             )
             if (visible.isEmpty()) {
                 Text(
-                    if (query.isNotBlank()) "No menu items match “${query.take(80)}”." else "This host has no menu items available here.",
+                    when {
+                        loading && items.isEmpty() -> "Loading apps and commands…"
+                        query.isNotBlank() -> "No menu items match “${query.take(80)}”."
+                        else -> "This host has no menu items available here."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(16.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
                 )
             }
             LazyColumn(
