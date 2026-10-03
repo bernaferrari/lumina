@@ -51,7 +51,8 @@ def atomic_write(path, data):
 
 def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False, cursor_mode="embedded"):
     args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
-            "--cursor-mode", cursor_mode, "--bind", bind, "--no-nearby", "--codec", "h264", "--fps", "60",
+            "--cursor-mode", cursor_mode, "--bind", bind, "--no-nearby", "--codec", "h264",
+            "--encoder", "cpu", "--fps", "60",
             "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
             "--identity-dir", state / "identity", "--trust-store", state / "trust.json",
             "--cert-out", state / "cert.der", "--sharing-state", state / "sharing.json",

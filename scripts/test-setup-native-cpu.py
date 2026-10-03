@@ -75,6 +75,7 @@ path.write_text(json.dumps(state))
         previous = unit.read_bytes()
         assert b"$$literal %%specifier" in previous
         assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
+        assert b'"--encoder" "cpu"' in previous
         assert b"Restart=on-failure" in previous
         assert b"--allow-app-launch" not in previous
         assert b'"--cursor-mode" "embedded"' in previous
