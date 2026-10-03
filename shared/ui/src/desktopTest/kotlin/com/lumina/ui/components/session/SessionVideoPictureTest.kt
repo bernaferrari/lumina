@@ -5,11 +5,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -21,12 +27,14 @@ import com.lumina.domain.model.RemotePointerMode
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.platform.sessionDesktopScrollInput
+import com.lumina.ui.platform.sessionFocusedHardwareInput
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SessionVideoPictureTest {
     private fun frame(color: Color, timestamp: Long = 1, owner: Long = 1) = VideoFrame(
         width = 4,
@@ -46,6 +54,7 @@ class SessionVideoPictureTest {
 
     private fun withScene(
         pointerMode: RemotePointerMode = RemotePointerMode.ABSOLUTE,
+        hardwareInput: @androidx.compose.runtime.Composable () -> Modifier = { Modifier },
         test: (ImageComposeScene, MutableStateFlow<VideoFrame?>) -> Unit,
     ) {
         val frames = MutableStateFlow<VideoFrame?>(frame(Color.Red))
@@ -64,6 +73,7 @@ class SessionVideoPictureTest {
                         connectionStatus = ConnectionStatus.CONNECTED,
                         remoteInputEnabled = true,
                         pointerMode = pointerMode,
+                        hardwareInput = hardwareInput(),
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -119,5 +129,40 @@ class SessionVideoPictureTest {
 
     @Test fun desktopTrackpadPreferenceDoesNotPaintAFakeCenterCursor() = withScene(RemotePointerMode.TRACKPAD) { scene, _ ->
         assertEquals(Color.Red, scene.pictureColor(100, 100))
+    }
+
+    @Test fun physicalVideoClickFocusesKeyboardAndWheelReachesItsAncestor() {
+        val keys = mutableListOf<Key>()
+        val scrolls = mutableListOf<Pair<Float, Float>>()
+        withScene(hardwareInput = {
+            Modifier.sessionFocusedHardwareInput({}) { event ->
+                if (event.type == KeyEventType.KeyDown) keys += event.key
+                true
+            }.sessionDesktopScrollInput(true, false) { x, y -> scrolls += x to y }
+        }) { scene, _ ->
+            scene.sendPointerEvent(
+                PointerEventType.Press,
+                Offset(100f, 100f),
+                type = PointerType.Mouse,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            scene.sendPointerEvent(
+                PointerEventType.Release,
+                Offset(100f, 100f),
+                type = PointerType.Mouse,
+                buttons = PointerButtons(),
+            )
+            scene.settle()
+            scene.sendKeyEvent(KeyEvent(Key.A, KeyEventType.KeyDown))
+            scene.sendPointerEvent(
+                PointerEventType.Scroll,
+                Offset(100f, 100f),
+                type = PointerType.Mouse,
+                scrollDelta = Offset(0f, 1f),
+            )
+            scene.settle()
+            assertEquals(listOf(Key.A), keys)
+            assertEquals(listOf(0f to 1f), scrolls)
+        }
     }
 }
