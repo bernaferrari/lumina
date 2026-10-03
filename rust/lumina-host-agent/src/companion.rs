@@ -388,18 +388,7 @@ fn handle_sync(
         {
             performance_snapshot()
         }
-        CompanionActionKind::Snapshot => snapshot().and_then(|mut desktop| {
-            let target = request.action.target.as_deref();
-            if target == Some("catalog")
-                || target.is_some_and(|value| value.starts_with("catalog:"))
-            {
-                let known = target.and_then(|value| value.strip_prefix("catalog:"));
-                desktop
-                    .project_catalog(known)
-                    .map_err(|error| error.to_string())?;
-            }
-            Ok(desktop)
-        }),
+        CompanionActionKind::Snapshot => snapshot(),
         CompanionActionKind::PerformanceActivity => {
             crate::encoder_runtime::activity(request.action.target.as_deref().unwrap_or(""))
                 .and_then(|()| performance_snapshot())
@@ -2555,6 +2544,7 @@ mod tests {
                     notification_content: None,
                     expected_target: None,
                     expected_target_generation: None,
+                    known_catalog_revision: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2584,6 +2574,7 @@ mod tests {
                     notification_content: None,
                     expected_target: None,
                     expected_target_generation: None,
+                    known_catalog_revision: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2612,6 +2603,7 @@ mod tests {
                     notification_content: None,
                     expected_target: None,
                     expected_target_generation: None,
+                    known_catalog_revision: None,
                 },
             },
             CompanionPermissions::new(false, false),
@@ -2640,6 +2632,7 @@ mod tests {
                     notification_content: None,
                     expected_target: None,
                     expected_target_generation: None,
+                    known_catalog_revision: None,
                 },
             },
             CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
@@ -2667,6 +2660,7 @@ mod tests {
                     notification_content: None,
                     expected_target: None,
                     expected_target_generation: None,
+                    known_catalog_revision: None,
                 },
             },
             CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
@@ -2707,6 +2701,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let mut input = InputInjector::new();
@@ -2735,6 +2730,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let mut input = InputInjector::new();
@@ -2763,6 +2759,7 @@ mod tests {
                 notification_content: None,
                 expected_target: Some("0xabc".into()),
                 expected_target_generation: Some(7),
+                known_catalog_revision: None,
             },
         };
 
@@ -2828,6 +2825,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         assert_eq!(paste_destination_refusal(&legacy, Some("0xxyz"), 1), None);

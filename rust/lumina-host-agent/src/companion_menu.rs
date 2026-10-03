@@ -110,14 +110,40 @@ pub(crate) fn menu_action_command(id: &str) -> Option<String> {
 /// host-generated and is mapped back to a currently eligible desktop entry;
 /// the phone never supplies a command or desktop filename to the launcher.
 pub(crate) fn menu_app_launch_target(id: &str) -> Option<String> {
-    let data = load_catalog()?;
-    let launch_id = data.get(id)?.get("app_launch_id").and_then(Value::as_str)?;
-    apps::resolve_launch_target(&omarchy_root(), launch_id)
+    let mut data = load_metadata()?;
+    // Fresh application eligibility does not depend on font, power-profile or
+    // other provider commands. Only guards on this row's own path can deny it.
+    add_providers(&mut data, Some("apps"));
+    expand_target_links(&mut data);
+    let launch_id = app_launch_id_in_visible_path(&data, id, evaluate_guards)?;
+    apps::resolve_launch_target(&omarchy_root(), &launch_id)
+}
+
+fn app_launch_id_in_visible_path(
+    data: &Map<String, Value>,
+    id: &str,
+    evaluate: impl FnOnce(&mut Map<String, Value>),
+) -> Option<String> {
+    let launch_id = data.get(id)?.get("app_launch_id")?.as_str()?.to_owned();
+    let mut path = Map::new();
+    let mut current = Some(id.to_owned());
+    while let Some(id) = current {
+        if path.contains_key(&id) || path.len() >= 32 {
+            return None;
+        }
+        let node = data.get(&id)?;
+        current = parent(&id, node);
+        path.insert(id, node.clone());
+    }
+    evaluate(&mut path);
+    path.values()
+        .all(|node| node.get("_visible") != Some(&Value::Bool(false)))
+        .then_some(launch_id)
 }
 
 fn load_catalog() -> Option<Map<String, Value>> {
     let mut data = load_metadata()?;
-    add_providers(&mut data);
+    add_providers(&mut data, None);
     evaluate_guards(&mut data);
     expand_target_links(&mut data);
     Some(data)
@@ -177,6 +203,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             });
             let mut row = item(id, node, action);
             if node.get("_checked") == Some(&Value::Bool(true)) {
@@ -289,7 +316,7 @@ struct ProviderExport {
     providers: BTreeMap<String, Vec<ProviderExportRow>>,
 }
 
-fn add_providers(data: &mut Map<String, Value>) {
+fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
     let exported = read_provider_export().unwrap_or_default();
     struct ProviderRow {
         row_id: String,
@@ -301,7 +328,10 @@ fn add_providers(data: &mut Map<String, Value>) {
 
     let providers: Vec<_> = data
         .iter()
-        .filter(|(_, node)| !text(node, "provider").is_empty())
+        .filter(|(_, node)| {
+            let provider = text(node, "provider");
+            !provider.is_empty() && only.is_none_or(|only| provider == only)
+        })
         .map(|(id, node)| (id.clone(), text(node, "provider").to_owned()))
         .collect();
     for (id, provider) in providers {
@@ -850,7 +880,7 @@ mod tests {
         assert_eq!(row.value.as_deref(), Some("today"));
         let mut data =
             parse_jsonc(r#"{"weather":{"label":"Weather","provider":"weather"}}"#).unwrap();
-        add_providers(&mut data);
+        add_providers(&mut data, None);
         assert!(catalog(&data).iter().all(
             |row| row.action.as_ref().map(|a| a.target.as_deref()) != Some(Some("sh -c 'bad'"))
         ));
@@ -883,6 +913,68 @@ mod tests {
                 .as_ref()
                 .and_then(|action| action.target.as_deref()),
             Some("apps.terminal")
+        );
+    }
+
+    #[test]
+    fn installed_app_validation_evaluates_only_its_own_live_path() {
+        let data = parse_jsonc(r#"{
+            "apps": {"label":"Apps"},
+            "apps.group": {"label":"Group", "parent":"apps"},
+            "apps.group.app": {"parent":"apps.group", "app_launch_id":"app:0123456789abcdef0123456789abcdef"},
+            "unrelated": {"when":"false", "provider":"fonts"}
+        }"#).unwrap();
+        let selected = app_launch_id_in_visible_path(&data, "apps.group.app", |path| {
+            assert_eq!(path.len(), 3);
+            assert!(!path.contains_key("unrelated"));
+        });
+        assert_eq!(
+            selected.as_deref(),
+            Some("app:0123456789abcdef0123456789abcdef")
+        );
+        // Re-evaluating a now-hidden ancestor must reject the same stale row.
+        assert!(
+            app_launch_id_in_visible_path(&data, "apps.group.app", |path| {
+                path["apps"]["_visible"] = Value::Bool(false);
+            })
+            .is_none()
+        );
+        assert!(
+            app_launch_id_in_visible_path(&data, "unrelated", |_| panic!("not an app row"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn installed_app_paths_reject_missing_ancestors_cycles_and_excessive_depth() {
+        for (data, id) in [
+            (
+                r#"{"app":{"parent":"missing","app_launch_id":"app:0123456789abcdef0123456789abcdef"}}"#,
+                "app",
+            ),
+            (
+                r#"{"app":{"parent":"group","app_launch_id":"app:0123456789abcdef0123456789abcdef"},"group":{"parent":"app"}}"#,
+                "app",
+            ),
+        ] {
+            assert!(
+                app_launch_id_in_visible_path(&parse_jsonc(data).unwrap(), id, |_| panic!(
+                    "invalid path"
+                ))
+                .is_none()
+            );
+        }
+        let mut data = Map::new();
+        for index in 0..33 {
+            data.insert(
+                format!("node{index}"),
+                serde_json::json!({"parent":format!("node{}", index+1)}),
+            );
+        }
+        data["node0"]["app_launch_id"] =
+            Value::String("app:0123456789abcdef0123456789abcdef".into());
+        assert!(
+            app_launch_id_in_visible_path(&data, "node0", |_| panic!("unbounded path")).is_none()
         );
     }
     #[test]

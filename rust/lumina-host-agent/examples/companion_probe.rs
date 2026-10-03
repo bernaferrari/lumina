@@ -55,6 +55,7 @@ async fn request(
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         }))
         .await?;

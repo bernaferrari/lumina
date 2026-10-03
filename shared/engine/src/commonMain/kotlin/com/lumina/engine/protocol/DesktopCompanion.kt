@@ -29,6 +29,8 @@ data class DesktopCompanionAction(
     /** Optional host snapshot token; omitted for backward-compatible actions. */
     val generation: Long? = null,
     val revision: Long? = null,
+    /** Content reuse hint, independent of the semantic target and control authority. */
+    @SerialName("known_catalog_revision") val knownCatalogRevision: String? = null,
 ) {
     val kind: DesktopCompanionActionKind
         get() = DesktopCompanionActionKind.fromWire(type)

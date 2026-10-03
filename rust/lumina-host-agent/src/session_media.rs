@@ -67,6 +67,9 @@ pub(crate) async fn handle_companion(
             "invalid companion request correlation id",
         ));
     }
+    if let Err(error) = request.action.validate_wire() {
+        return Some(CompanionResponse::rejected(request.request_id, error));
+    }
     // The subscription travels on every request (legacy-shaped requests
     // carry none and read as unsubscribed), so the session state can never
     // go stale against the client's current consent.
@@ -75,6 +78,7 @@ pub(crate) async fn handle_companion(
     // the client attached to the action, so an acknowledgment can be matched
     // to the exact submission that caused it.
     let operation_id = request.action.action_id.clone();
+    let known_catalog_revision = request.action.known_catalog_revision.clone();
     let mut response = dispatch_companion(
         request,
         media,
@@ -97,8 +101,22 @@ pub(crate) async fn handle_companion(
             crate::companion::strip_notification_content(snapshot);
         }
     }
+    // Project only the outgoing copy, after canonical replay recording. A retry
+    // may acknowledge a different catalog, so cached mutations must stay complete.
+    // Runtime-only replies have no catalog stamp and retain their own wire shape.
+    project_catalog_for_reply(&mut response, known_catalog_revision.as_deref());
     response.operation_id = operation_id;
     Some(response)
+}
+
+fn project_catalog_for_reply(response: &mut CompanionResponse, known_revision: Option<&str>) {
+    if let Some(snapshot) = response.snapshot.as_mut() {
+        if snapshot.catalog_revision.is_some() {
+            if let Err(error) = snapshot.project_catalog(known_revision) {
+                tracing::warn!(%error, "catalog projection failed; sending complete desktop details");
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -389,6 +407,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         }
     }
@@ -404,6 +423,105 @@ mod tests {
             system: true,
             admin: true,
         }
+    }
+
+    #[tokio::test]
+    async fn catalog_projection_is_per_reply_and_retries_keep_the_complete_cached_response() {
+        let session_id = "catalog-replay";
+        let (media, _receiver) = watch::channel(true);
+        let leases = companion_lease::CompanionLeaseRegistry::default();
+        let mut cache = CompanionReplayCache::new(session_id);
+        let mut input = InputInjector::new();
+        let mut subscribed = false;
+        let mut request = request("remote_key");
+        request.action.target = Some("down".into());
+        request.action.action_id = Some("command-1".into());
+        let mut snapshot: lumina_core::companion::DesktopCompanionSnapshot =
+            serde_json::from_value(serde_json::json!({
+                "schema": 1, "supported": true, "workspaces": [], "windows": [],
+                "shortcuts": [], "video_enabled": true, "generation": 7, "revision": 11,
+                "capabilities": ["remote_navigation"],
+                "menu": [{"id": "app", "label": "App"}],
+                "notifications": [{"id": 7, "app": "mail", "summary": "private", "body": "private"}]
+            }))
+            .unwrap();
+        snapshot.project_catalog(None).unwrap();
+        let revision = snapshot.catalog_revision.clone().unwrap();
+        let mut response = CompanionResponse::with_snapshot(&request.request_id, snapshot, None);
+        response.outcome = Some(CompanionActionOutcome::Accepted);
+        cache.record(session_id, &request, &response, crate::now_millis());
+
+        for (known, reused) in [
+            (Some(revision), true),
+            (Some("unknown".into()), false),
+            (None, false),
+        ] {
+            request.action.known_catalog_revision = known;
+            let projected = handle_companion(
+                &ControlMessage::companion_request(&request),
+                &media,
+                permissions(),
+                permissions(),
+                true,
+                session_id,
+                &leases,
+                &mut cache,
+                &mut input,
+                &mut subscribed,
+            )
+            .await
+            .unwrap();
+            assert_eq!(projected.operation_id.as_deref(), Some("command-1"));
+            assert_eq!(projected.outcome, Some(CompanionActionOutcome::Accepted));
+            let snapshot = projected.snapshot.unwrap();
+            assert_eq!(snapshot.catalog_unchanged, reused);
+            assert_eq!(snapshot.menu.is_empty(), reused);
+            assert_eq!(snapshot.capabilities.is_empty(), reused);
+            assert_eq!((snapshot.generation, snapshot.revision), (7, 11));
+            assert!(snapshot.notifications[0].summary.is_empty());
+            assert!(snapshot.notifications[0].body.is_empty());
+        }
+        // Changing only the acknowledgement never changes semantic identity;
+        // the cache retains all catalog data for each retry's actual hint.
+        assert_eq!(
+            cache.lookup(session_id, &request, crate::now_millis()),
+            ReplayDecision::Replay(response)
+        );
+        request.action.known_catalog_revision = Some("x".repeat(129));
+        let rejected = handle_companion(
+            &ControlMessage::companion_request(&request),
+            &media,
+            permissions(),
+            permissions(),
+            true,
+            session_id,
+            &leases,
+            &mut cache,
+            &mut input,
+            &mut subscribed,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rejected.outcome, Some(CompanionActionOutcome::Rejected));
+        assert_eq!(
+            rejected.error.as_deref(),
+            Some("known catalog revision exceeds the bounded limit")
+        );
+        assert!(rejected.snapshot.is_none());
+    }
+
+    #[test]
+    fn runtime_reply_never_becomes_a_desktop_catalog() {
+        let snapshot = serde_json::from_value(serde_json::json!({
+            "schema": 1, "supported": true, "workspaces": [], "windows": [],
+            "shortcuts": [], "video_enabled": true, "capabilities": ["stream_performance"]
+        }))
+        .unwrap();
+        let mut response = CompanionResponse::with_snapshot("runtime-1", snapshot, None);
+        let original = response.clone();
+        project_catalog_for_reply(&mut response, Some("catalog-v1-abc"));
+        assert_eq!(response, original);
+        assert!(response.snapshot.unwrap().catalog_revision.is_none());
     }
 
     #[test]
@@ -454,6 +572,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let message = ControlMessage::companion_request(&request);
@@ -539,6 +658,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized);
@@ -586,6 +706,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let message = ControlMessage::companion_request(&oversized_text);
@@ -637,6 +758,7 @@ mod tests {
                 notification_content: None,
                 expected_target: Some("0x5ta1e".into()),
                 expected_target_generation: Some(7),
+                known_catalog_revision: None,
             },
         };
         let message = ControlMessage::companion_request(&request);

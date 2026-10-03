@@ -78,6 +78,11 @@ class NativeVisualInputAcceptanceTest {
                 if (System.getenv("LUMINA_ACCEPTANCE_SNAPSHOT_PROFILE") == "1") {
                     profileSnapshots(bridge)
                 }
+                if (System.getenv("LUMINA_ACCEPTANCE_COMMAND_PROFILE") == "1") {
+                    if (connection == 0) profileMenuLaunch(engine)
+                    profileCommands(engine, markerReader)
+                    profileWireCommand(bridge, engine, markerReader)
+                }
                 repeat(iterations) { iteration ->
                     // Never deliver test keys to a personal app if focus was changed.
                     val snapshotStarted = System.nanoTime()
@@ -165,14 +170,114 @@ class NativeVisualInputAcceptanceTest {
         }
     }
 
+    private suspend fun profileCommands(engine: LuminaProtocolEngine, markerReader: MarkerReader) {
+        repeat(6) {
+            val before = engine.fetchDesktopCompanion().getOrThrow()
+            assertTrue(!before.locked && before.windows.any { it.focused && it.app == "com.lumina.visual.acceptance" })
+            val expected = (requireNotNull(markerReader.latest?.let(markerReader::read)) + 1) % 256
+            kotlinx.coroutines.coroutineScope {
+                val concurrentRefresh = async { engine.fetchDesktopCompanion().getOrThrow() }
+                val pixels = async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
+                    System.nanoTime()
+                }
+                val started = System.nanoTime()
+                val response = engine.invokeDesktopActionCorrelated(
+                    DesktopCompanionAction(type = "remote_key", target = "down", actionId = UUID.randomUUID().toString()),
+                ).getOrThrow()
+                val returned = System.nanoTime()
+                assertTrue(response.snapshot.menu.isNotEmpty(), "Command replies must retain the complete menu")
+                val visual = pixels.await()
+                assertTrue(concurrentRefresh.await().menu.isNotEmpty())
+                println(
+                    "native_command roundtrip_ms=${(returned - started) / 1_000_000} " +
+                        "decoded_ack_ms=${(visual - started) / 1_000_000} menu=${response.snapshot.menu.size} " +
+                        "catalog_complete=${!response.snapshot.catalogUnchanged} operation_echo=${response.operationId != null}",
+                )
+            }
+            delay(100)
+        }
+    }
+
+    private suspend fun profileMenuLaunch(engine: LuminaProtocolEngine) {
+        val label = System.getenv("LUMINA_ACCEPTANCE_MENU_LABEL") ?: return
+        val snapshot = withTimeout(15_000) {
+            var snapshot = engine.fetchDesktopCompanion().getOrThrow()
+            while (snapshot.menu.none { it.label == label && it.action != null }) {
+                delay(200)
+                snapshot = engine.fetchDesktopCompanion().getOrThrow()
+            }
+            snapshot
+        }
+        val action = requireNotNull(snapshot.menu.single { it.label == label }.action).copy(actionId = UUID.randomUUID().toString())
+        val started = System.nanoTime()
+        val response = engine.invokeDesktopActionCorrelated(action).getOrThrow()
+        val returned = System.nanoTime()
+        assertTrue(response.snapshot.menu.any { it.label == label })
+        assertTrue(response.operationId == action.actionId)
+        withTimeout(5000) {
+            var snapshot = response.snapshot
+            while (snapshot.operation?.status == "running") {
+                delay(100)
+                snapshot = engine.fetchDesktopCompanion().getOrThrow()
+            }
+            assertTrue(snapshot.operation?.status == "succeeded", "Disposable app launch must complete")
+        }
+        println("native_menu roundtrip_ms=${(returned - started) / 1_000_000} launch_succeeded=true menu=${response.snapshot.menu.size}")
+        assertTrue(returned - started < 1_000_000_000, "Installed-app launch must not wait for unrelated menu providers")
+    }
+
+    private suspend fun profileWireCommand(bridge: RustEngineBridge, engine: LuminaProtocolEngine, markerReader: MarkerReader) =
+        kotlinx.coroutines.coroutineScope {
+            val before = engine.fetchDesktopCompanion().getOrThrow()
+            assertTrue(!before.locked && before.windows.any { it.focused && it.app == "com.lumina.visual.acceptance" })
+            val expected = (requireNotNull(markerReader.latest?.let(markerReader::read)) + 1) % 256
+            val pixels = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
+            }
+            val action = DesktopCompanionAction("remote_key", "down", UUID.randomUUID().toString())
+                .scopedTo(before).acknowledgeCatalogFrom(before)
+            val json = Json { ignoreUnknownKeys = true }
+            val started = System.nanoTime()
+            val wire = withContext(Dispatchers.IO) { bridge.desktopCompanionRequest(json.encodeToString(action)) }
+            val returned = System.nanoTime()
+            val response = json.decodeFromString<CompanionWireResponse>(wire)
+            val raw = response.requireSupportedSnapshot()
+            assertTrue(raw.catalogUnchanged, "An acknowledged stable command catalog must be omitted on the wire")
+            assertTrue(raw.menu.isEmpty())
+            assertTrue(raw.restoreCatalogFrom(before).menu == before.menu)
+            assertTrue(response.operationId == action.actionId)
+            pixels.await()
+            println(
+                "native_command_wire bytes=${wire.toByteArray().size} " +
+                    "roundtrip_ms=${(returned - started) / 1_000_000} reused_catalog=true",
+            )
+            // Exercise the actual host replay cache with both complete and
+            // projected retries. Neither retry may send the key a second time.
+            for (hint in listOf(before.catalogRevision, null)) {
+                val replayWire = withContext(Dispatchers.IO) {
+                    bridge.desktopCompanionRequest(json.encodeToString(action.copy(knownCatalogRevision = hint)))
+                }
+                val replay = json.decodeFromString<CompanionWireResponse>(replayWire)
+                val replaySnapshot = replay.requireSupportedSnapshot()
+                assertTrue(replay.operationId == action.actionId)
+                assertTrue(replaySnapshot.catalogUnchanged == (hint != null))
+                assertTrue(replaySnapshot.restoreCatalogFrom(before).menu == before.menu)
+                delay(100)
+                assertTrue(markerReader.latest?.let(markerReader::read) == expected, "A command retry must not execute input twice")
+            }
+            println("native_command_replay attempts=2 executed_again=false complete_and_projected=true")
+        }
+
     private suspend fun profileSnapshots(bridge: RustEngineBridge) {
         val json = Json { ignoreUnknownKeys = true }
         var previous: DesktopCompanionSnapshot? = null
         repeat(5) {
             val started = System.nanoTime()
             val wire = withContext(Dispatchers.IO) {
-                val target = previous?.catalogRevision?.let { "catalog:$it" } ?: "catalog"
-                bridge.desktopCompanionRequest(json.encodeToString(DesktopCompanionAction(type = "snapshot", target = target)))
+                bridge.desktopCompanionRequest(
+                    json.encodeToString(DesktopCompanionAction(type = "snapshot").acknowledgeCatalogFrom(previous)),
+                )
             }
             val returned = System.nanoTime()
             val raw = json.decodeFromString<CompanionWireResponse>(wire).requireSupportedSnapshot()

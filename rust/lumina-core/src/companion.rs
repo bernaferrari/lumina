@@ -418,6 +418,9 @@ pub struct CompanionAction {
         skip_serializing_if = "Option::is_none"
     )]
     pub expected_target_generation: Option<u64>,
+    /// Content reuse hint only; never part of mutation identity or authorization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_catalog_revision: Option<String>,
 }
 
 impl CompanionAction {
@@ -440,6 +443,9 @@ impl CompanionAction {
     pub fn validate_wire(&self) -> Result<(), String> {
         validate_text("companion action type", &self.action_type, 64)?;
         self.validated_action_id()?;
+        if let Some(revision) = self.known_catalog_revision.as_deref() {
+            validate_text("known catalog revision", revision, 128)?;
+        }
         if let Some(target) = self.target.as_deref() {
             if target.len() > MAX_COMPANION_TARGET_BYTES || target.contains('\0') {
                 return Err("companion action target exceeds the bounded limit".to_owned());
@@ -1353,6 +1359,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         let value: serde_json::Value = serde_json::to_value(request).unwrap();
@@ -1603,6 +1610,7 @@ mod tests {
                 notification_content: None,
                 expected_target: None,
                 expected_target_generation: None,
+                known_catalog_revision: None,
             },
         };
         assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
@@ -1620,6 +1628,7 @@ mod tests {
             notification_content: None,
             expected_target: Some("0xdef".into()),
             expected_target_generation: Some(9),
+            known_catalog_revision: None,
         };
         assert_eq!(
             action.fingerprint(),
@@ -1633,6 +1642,28 @@ mod tests {
                 expected_target_generation: Some(9),
             }
         );
+    }
+
+    #[test]
+    fn catalog_hint_is_bounded_optional_and_independent_of_mutation_identity() {
+        let original: CompanionAction = serde_json::from_value(serde_json::json!({
+            "type": "remote_key", "target": "down", "action_id": "command-1",
+            "generation": 7, "revision": 11
+        }))
+        .unwrap();
+        assert!(!serde_json::to_value(&original)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("known_catalog_revision"));
+        let mut acknowledged = original.clone();
+        acknowledged.known_catalog_revision = Some("catalog-v1-abc".into());
+        assert!(acknowledged.validate_wire().is_ok());
+        assert_eq!(original.fingerprint(), acknowledged.fingerprint());
+        for invalid in ["x".repeat(129), "catalog\0revision".into()] {
+            acknowledged.known_catalog_revision = Some(invalid);
+            assert!(acknowledged.validate_wire().is_err());
+        }
     }
 
     #[test]
@@ -1719,6 +1750,7 @@ mod tests {
             notification_content: None,
             expected_target: None,
             expected_target_generation: None,
+            known_catalog_revision: None,
         };
         assert_eq!(
             acquire.control_lease_command().unwrap(),
@@ -1735,6 +1767,7 @@ mod tests {
             notification_content: None,
             expected_target: None,
             expected_target_generation: None,
+            known_catalog_revision: None,
         };
         assert_eq!(
             renew.control_lease_command().unwrap(),
@@ -1752,6 +1785,7 @@ mod tests {
             notification_content: None,
             expected_target: None,
             expected_target_generation: None,
+            known_catalog_revision: None,
         };
         assert_eq!(
             release.control_lease_command().unwrap(),
@@ -1766,6 +1800,7 @@ mod tests {
             notification_content: None,
             expected_target: None,
             expected_target_generation: None,
+            known_catalog_revision: None,
         }
         .control_lease_command()
         .is_err());

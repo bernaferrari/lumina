@@ -376,11 +376,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // The notification-content opt-in rides every request, and only
         // when subscribed: the field stays absent otherwise so legacy hosts
         // and unsubscribed sessions see the exact old wire shape.
-        val catalogAction = if (action.type == "snapshot" && action.target == null) {
-            action.copy(target = previousSnapshot?.catalogRevision?.let { "catalog:$it" } ?: "catalog")
-        } else {
-            action
-        }
+        val catalogAction = action.acknowledgeCatalogFrom(previousSnapshot)
         val wireAction = if (notificationContentSubscribed) catalogAction.copy(notificationContent = true) else catalogAction
         val response = companionJson.decodeFromString<CompanionWireResponse>(
             withContext(Dispatchers.IO) {

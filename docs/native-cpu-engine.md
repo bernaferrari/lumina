@@ -250,7 +250,7 @@ acceptance run including connection setup and concurrent two-second desktop
 refreshes; 437 actual decoded frames arrived. CPU mean encoding was 8.57 ms/frame
 and GPU H.264 6.62 ms/frame. These are encoder costs, not input/display latency.
 
-Desktop refreshes acknowledge a content revision for the theme, menus, keybinds,
+Desktop refreshes and semantic command replies acknowledge a content revision for the theme, menus, keybinds,
 shortcuts and capabilities. The host still reconciles the complete authoritative
 desktop before deciding whether those catalog sections have changed. An exact
 acknowledgement lets it omit only those sections from the response. The client
@@ -260,6 +260,13 @@ Catalog revisions include icon content; changed catalogs are sent in full.
 Connection changes discard the cache, and a missing or mismatched catalog fails
 instead of publishing an empty menu. Unacknowledged requests retain full
 responses; performance-only responses retain their separate contract.
+
+The optional `known_catalog_revision` request field is independent of semantic
+targets, authority tokens, notification consent and mutation identity. The host
+stores complete mutation responses for replay, then projects only the outgoing
+copy for that request's acknowledgement. A retry with a different hint can receive
+a complete catalog without executing the command again. Runtime-only responses
+have no catalog stamp and are never promoted to a desktop catalog.
 
 The host starts building its menu before accepting viewers. If a viewer arrives
 before that asynchronous work completes, `menu_loading` distinguishes a pending
@@ -280,6 +287,34 @@ run across two connections delivered 8,715 decoded frames and 90 visual input
 acknowledgements. Median desktop refresh was 29 ms (p95 92 ms), compared with
 646 ms (p95 689 ms) in the preceding full-response run. Initial or changed
 catalogs still require a full response; this measures metadata responsiveness.
+
+The October 3 command follow-up used the same native CPU 1080p60 path with a
+moving disposable GTK fixture. Twelve navigation commands previously returned
+in 641–766 ms (median 660 ms), although their keys appeared in decoded pixels in
+39–93 ms. Catalog reuse reduced twelve command replies to 67–144 ms (median
+118 ms), while the new run also issued concurrent desktop refreshes. Projected
+command replies were 17,280–17,283 bytes and retained all 307 menu entries after
+client restoration. A complete catalog still required approximately 652 KB and
+676–711 ms; cold loads and changed catalogs are not covered by the reuse speedup.
+
+The real installed-app menu path initially took 3,018–3,049 ms because permission
+classification and dispatch rebuilt unrelated providers and evaluated all menu
+guards. Launch validation now reads fresh application entries and checks only
+the selected row's bounded ancestor path. Hidden ancestors, missing parents,
+cycles and excessive depth are rejected. The disposable installed app then
+launched in 93 ms and produced its host-side acknowledgement.
+
+That final run decoded 2,266 frames across two connections and acknowledged 18
+low-level inputs plus 14 semantic navigation keys. Four actual retries, including
+complete and projected replies, did not execute input again. Median click/key/
+scroll submission-to-decoded-pixel times were 78/51/59 ms, including pixel reads;
+one scroll reached 232 ms under the deliberately heavy full-response retry workload.
+These small samples do not establish input-to-photon latency or competitor
+superiority. `LUMINA_ACCEPTANCE_COMMAND_PROFILE=1` enables command, concurrent
+refresh and replay checks; `LUMINA_ACCEPTANCE_MENU_LABEL` opts into launching a
+named disposable installed app and enforces a one-second reply limit. Physical
+Compose input remains unverified while the Mac is locked. Tail-latency follow-up
+is tracked in `remote-jxip.60`.
 
 ## Implementation boundaries
 

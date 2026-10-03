@@ -1,5 +1,7 @@
 package com.lumina.engine.protocol
 
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,5 +60,36 @@ class CompanionCatalogTest {
         assertSame(complete, complete.restoreCatalogFrom(previous))
         val unversioned = previous.copy(catalogRevision = null)
         assertSame(unversioned, unversioned.restoreCatalogFrom(null))
+    }
+
+    @Test
+    fun commandAcknowledgementPreservesTargetIdentityAuthorityAndConsent() {
+        val action = DesktopCompanionAction(
+            type = "remote_key",
+            target = "down",
+            actionId = "command-1",
+            generation = 7,
+            revision = 11,
+            notificationContent = true,
+            expectedTarget = "0xabc",
+            expectedTargetGeneration = 7,
+        )
+        val wire = action.acknowledgeCatalogFrom(previous)
+        assertEquals(action.copy(knownCatalogRevision = "catalog-one"), wire)
+        assertEquals(wire, Json.decodeFromString<DesktopCompanionAction>(Json.encodeToString(wire)))
+        assertEquals("catalog-one", DesktopCompanionAction("snapshot").acknowledgeCatalogFrom(previous).knownCatalogRevision)
+        assertEquals(null, DesktopCompanionAction("snapshot").acknowledgeCatalogFrom(previous).target)
+    }
+
+    @Test
+    fun incompleteOrAbsentCacheAndRuntimeRepliesNeverAcknowledgeDesktopCatalog() {
+        val action = DesktopCompanionAction("remote_key", "down", knownCatalogRevision = "caller-hint")
+        assertEquals(null, action.acknowledgeCatalogFrom(null).knownCatalogRevision)
+        assertEquals(null, action.acknowledgeCatalogFrom(previous.copy(catalogUnchanged = true)).knownCatalogRevision)
+        listOf(
+            DesktopCompanionAction("snapshot", "stream_performance"),
+            DesktopCompanionAction("encoder_mode", "cpu"),
+            DesktopCompanionAction("performance_activity", "start"),
+        ).forEach { assertEquals(null, it.acknowledgeCatalogFrom(previous).knownCatalogRevision) }
     }
 }

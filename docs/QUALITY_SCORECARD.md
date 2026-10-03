@@ -102,9 +102,10 @@ requires the raw results, not subjective impressions.
 The requested next acceptance focus is desktop Compose Hot Reload and the real
 Omarchy host. Android end-to-end testing is outside the user's current scope;
 shared compilation does not establish Android or iOS runtime superiority.
-Remaining implementation work is tracked in Beads: `remote-d76.13` owns the
-comparison, `remote-jxip.51` physical input, `.38`/`.53` cursor fidelity, `.58`
-command response latency, `.36` persistent GPU modes and long soak,
+Remaining implementation work is tracked in Beads: `remote-d76.15` owns the live
+comparison after the completed `.13` research; `remote-jxip.51` physical input,
+`.38`/`.53` cursor fidelity, `.60` input tail latency during full-response retries,
+`.36` persistent GPU modes and long soak,
 `remote-tjq4.8` release distribution, and `remote-d76.14` relay-independent
 endpoint authentication. An aggregate rating cannot excuse a failing critical
 interaction, host crash or security boundary.
