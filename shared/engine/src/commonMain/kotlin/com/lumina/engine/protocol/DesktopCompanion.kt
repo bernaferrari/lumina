@@ -48,6 +48,12 @@ data class DesktopCompanionAction(
     )
 }
 
+/** Partial runtime replies must not replace desktop state or inherit desktop revision tokens. */
+internal val DesktopCompanionAction.isStreamPerformanceRequest: Boolean
+    get() = kind == DesktopCompanionActionKind.ENCODER_MODE ||
+        kind == DesktopCompanionActionKind.PERFORMANCE_ACTIVITY ||
+        (kind == DesktopCompanionActionKind.SNAPSHOT && target == "stream_performance")
+
 /**
  * Complete host desktop state identity used for optimistic action scoping.
  *
@@ -76,6 +82,8 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     SNAPSHOT("snapshot", DesktopCompanionPermission.VIEW),
     FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.VIEW),
     VIDEO("video", DesktopCompanionPermission.VIEW),
+    ENCODER_MODE("encoder_mode", DesktopCompanionPermission.INPUT),
+    PERFORMANCE_ACTIVITY("performance_activity", DesktopCompanionPermission.INPUT),
     WORKSPACE("workspace", DesktopCompanionPermission.INPUT),
     FOCUS_WINDOW("focus_window", DesktopCompanionPermission.INPUT),
     MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
@@ -323,11 +331,28 @@ data class DesktopCompanionSnapshot(
     val generation: Long = 0L,
     /** Zero means the host did not supply a state revision. */
     val revision: Long = 0L,
+    @SerialName("stream_performance") val streamPerformance: DesktopCompanionStreamPerformance? = null,
 ) {
     /** A complete host token; legacy or malformed partial tokens are treated as absent. */
     val revisionToken: DesktopCompanionRevision?
         get() = DesktopCompanionRevision.fromWire(generation, revision)
 }
+
+@Serializable
+data class DesktopCompanionStreamPerformance(
+    val modes: List<String> = emptyList(),
+    val mode: String,
+    val generation: Long,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    @SerialName("bitrate_kbps") val bitrateKbps: Int,
+    @SerialName("elapsed_us") val elapsedUs: Long,
+    @SerialName("encoded_frames") val encodedFrames: Long,
+    @SerialName("encoded_bytes") val encodedBytes: Long,
+    @SerialName("encode_time_us") val encodeTimeUs: Long,
+    val error: String? = null,
+)
 
 @Serializable
 data class DesktopCompanionViewport(val x: Int, val y: Int, val width: Int, val height: Int)

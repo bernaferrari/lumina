@@ -75,6 +75,52 @@ class CompactStreamKeyboardTest {
         }
     }
 
+    @Test fun navigationKeepsLaptopGeometryAndClickableTouchTargetsAtEveryPanelWidth() {
+        for (width in listOf(320, 390, 428, 440)) {
+            val batches = mutableListOf<List<SunshineInputEvent>>()
+            val scene = ImageComposeScene(width, 280, Density(1f)) {
+                LuminaTheme(darkTheme = true) {
+                    CompanionStreamKeyboard(true, "", {}, {}, {}, onChord = batches::add)
+                }
+            }
+            try {
+                scene.draw("compact-keyboard-$width")
+                val keys = listOf("Arrow up", "Arrow left", "Arrow down", "Arrow right", "Backspace", "Enter")
+                    .associateWith { name -> scene.nodes().single { it.named(name) }.boundsInRoot }
+                val up = keys.getValue("Arrow up")
+                val down = keys.getValue("Arrow down")
+                assertTrue(up.bottom <= down.top, "Up belongs above Down at $width dp")
+                assertEquals(up.center.x, down.center.x, 1f)
+                assertTrue(keys.getValue("Arrow left").right <= down.left)
+                assertTrue(down.right <= keys.getValue("Arrow right").left)
+                assertEquals(down.center.y, keys.getValue("Arrow left").center.y, 1f)
+                assertEquals(down.center.y, keys.getValue("Arrow right").center.y, 1f)
+                assertTrue(keys.getValue("Arrow right").right < keys.getValue("Enter").left)
+                assertTrue(keys.getValue("Backspace").bottom <= keys.getValue("Enter").top)
+                keys.forEach { (name, bounds) ->
+                    assertTrue(bounds.width >= 48f && bounds.height >= 48f, "$name needs a full touch target at $width dp")
+                    assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= 280f, "$name must be visible at $width dp")
+                }
+                for ((name, code) in listOf(
+                    "Arrow up" to 0x26,
+                    "Arrow left" to 0x25,
+                    "Arrow down" to 0x28,
+                    "Arrow right" to 0x27,
+                    "Backspace" to 0x08,
+                    "Enter" to 0x0D,
+                )) {
+                    val point = keys.getValue(name).center
+                    scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
+                    scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
+                    scene.draw()
+                    assertEquals(streamKeyChord(code), batches.last(), "$name must send its key at $width dp")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun physicalTypingMinimizesFloatingPanelAndStillSendsMatchingRelease() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = ImageComposeScene(960, 600, Density(1f)) {

@@ -128,6 +128,13 @@ internal fun SessionControlDeck(
     /** Per-computer consent for reading notification CONTENT (N06); the count and indicator stay either way. */
     notificationContent: Boolean = false,
     onNotificationContentChange: (Boolean) -> Unit = {},
+    performanceComparison: com.lumina.ui.viewmodel.session.StreamPerformanceState =
+        com.lumina.ui.viewmodel.session.StreamPerformanceState(),
+    onStartPerformanceComparison: () -> Unit = {},
+    onCancelPerformanceComparison: () -> Unit = {},
+    onApplyPerformanceMode: (String) -> Unit = {},
+    windowsPinned: Boolean = false,
+    onWindowsPinnedChange: (Boolean) -> Unit = {},
 ) {
     if (!visible) return
     val videoEnabled = nativeVideo?.enabled ?: sunshineVideoEnabled
@@ -270,8 +277,29 @@ internal fun SessionControlDeck(
                     androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
                         val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                         val compactHeader = compactSessionHeader(maxWidth)
-                        val showSidebar = wideWindows && sidebarShown && !immersive && toolPage == null && snapshot?.supported == true
+                        val pinnedWindows = windowsPinned && snapshot?.supported == true
+                        val pinnedWidth = minOf(300.dp, maxWidth / 2)
+                        val showSidebar = sidebarShown &&
+                            !pinnedWindows &&
+                            !immersive &&
+                            toolPage == null &&
+                            snapshot?.supported == true
                         sidebarVisibility.targetState = showSidebar
+                        fun openWindows() {
+                            if (pinnedWindows) {
+                                onWindowsPinnedChange(false)
+                                sidebarShown = false
+                            } else {
+                                val navigation = deckWindowsNavigation(wideWindows || sidebarShown, sidebarShown, toolPage)
+                                sidebarShown = navigation.sidebarShown
+                                toolPage = navigation.toolPage
+                            }
+                        }
+                        fun pinWindows() {
+                            sidebarShown = false
+                            toolPage = null
+                            onWindowsPinnedChange(true)
+                        }
                         // Deck shortcuts are read before the video's keyboard capture, so they never
                         // reach the remote. This box sits inside the layout so the Windows shortcut can
                         // share the same adaptive routing as the Windows button (RVW-F).
@@ -298,9 +326,7 @@ internal fun SessionControlDeck(
                                         true
                                     }
                                     DeckShortcut.Windows -> {
-                                        val navigation = deckWindowsNavigation(wideWindows, sidebarShown, toolPage)
-                                        sidebarShown = navigation.sidebarShown
-                                        toolPage = navigation.toolPage
+                                        openWindows()
                                         true
                                     }
                                 }
@@ -727,6 +753,29 @@ internal fun SessionControlDeck(
                                 }
                                 if (snapshot?.supported == true || (videoOnly && snapshot != null) || nativeVideo != null) {
                                     Row(Modifier.weight(1f).fillMaxWidth()) {
+                                        if (pinnedWindows && snapshot != null) {
+                                            key("pinned-windows") {
+                                                CompanionWindowPicker(
+                                                    snapshot,
+                                                    enabled,
+                                                    onInvokeAction,
+                                                    compact = true,
+                                                    pinned = true,
+                                                    state = windowPickerState,
+                                                    selection = selection,
+                                                    onClose = { onWindowsPinnedChange(false) },
+                                                    onPinToggle = {
+                                                        onWindowsPinnedChange(false)
+                                                        sidebarShown = true
+                                                        toolPage = null
+                                                    },
+                                                    onArrange = { toolPage = "arrange" },
+                                                    modifier = Modifier.width(pinnedWidth).fillMaxHeight()
+                                                        .semantics { contentDescription = "Pinned Windows panel" },
+                                                )
+                                            }
+                                            VerticalDivider(color = scheme.outlineVariant, thickness = Dp.Hairline)
+                                        }
                                         key("live-remote") {
                                             CompanionLiveRemote(
                                                 remoteSnapshot, enabled, onInvokeAction,
@@ -776,12 +825,8 @@ internal fun SessionControlDeck(
                                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                                 mode = pointerMode, fitRequest = fitRequest,
                                                 unavailableReason = controlsUnavailableReason.takeUnless { videoOnly },
-                                                onOverview = {
-                                                    val navigation = deckWindowsNavigation(wideWindows, sidebarShown, toolPage)
-                                                    sidebarShown = navigation.sidebarShown
-                                                    toolPage = navigation.toolPage
-                                                },
-                                                hideWindowStrip = showSidebar || videoOnly,
+                                                onOverview = ::openWindows,
+                                                hideWindowStrip = showSidebar || pinnedWindows || videoOnly,
                                                 videoOnly = videoOnly,
                                                 onTools = { toolPage = "deck" },
                                                 immersive = immersive,
@@ -814,7 +859,10 @@ internal fun SessionControlDeck(
                             val panelMotion = if (reducedMotionRequested()) 0 else 180
                             // Retain Windows through its exit motion, then remove it.
                             // Modal tools own interaction while the sidebar is hidden.
-                            if (toolPage == null && (showSidebar || sidebarVisibility.currentState || sidebarVisibility.targetState)) {
+                            if (!pinnedWindows &&
+                                toolPage == null &&
+                                (showSidebar || sidebarVisibility.currentState || sidebarVisibility.targetState)
+                            ) {
                                 NativeVideoOverlay(Alignment.TopStart) {
                                     AnimatedVisibility(
                                         visibleState = sidebarVisibility,
@@ -831,9 +879,11 @@ internal fun SessionControlDeck(
                                                 state = windowPickerState,
                                                 selection = selection,
                                                 onClose = { sidebarShown = false },
+                                                onPinToggle = ::pinWindows,
                                                 onArrange = { toolPage = "arrange" },
                                                 modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 12.dp)
-                                                    .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp)),
+                                                    .width(300.dp).height((toolHeight - 88.dp).coerceAtLeast(120.dp))
+                                                    .semantics { contentDescription = "Floating Windows panel" },
                                             )
                                         }
                                     }
@@ -893,6 +943,20 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
+                                        if (toolPage == "deck" && nativeVideo != null) {
+                                            OmarchyTextButton(
+                                                onClick = { toolPage = "performance" },
+                                                enabled = enabled && snapshot.streamPerformance != null,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) { Text("Performance comparison") }
+                                            if (snapshot.streamPerformance == null) {
+                                                Text(
+                                                    "Performance comparison requires an updated native host.",
+                                                    Modifier.padding(horizontal = 16.dp),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                            }
+                                        }
                                         Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                                             if (toolPage == "menu") {
                                                 pages.SaveableStateProvider("menu") {
@@ -939,9 +1003,20 @@ internal fun SessionControlDeck(
                                             onClose = { toolPage = null },
                                             onFocused = { toolPage = null },
                                             onArrange = { toolPage = "arrange" },
+                                            onPinToggle = ::pinWindows,
                                         )
                                     }
                                 }
+                            }
+                            if (toolPage == "performance") {
+                                StreamPerformanceComparisonDialog(
+                                    performanceComparison,
+                                    snapshot?.streamPerformance?.modes.orEmpty(),
+                                    onStartPerformanceComparison,
+                                    onCancelPerformanceComparison,
+                                    onApplyPerformanceMode,
+                                    onDismiss = { toolPage = null },
+                                )
                             }
                             if (toolPage == "arrange" && snapshot != null) {
                                 FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {

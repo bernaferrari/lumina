@@ -193,9 +193,11 @@ fn bytes_to_i16_interleaved(
 ) -> Vec<i16> {
     if is_float && bits_per_channel == 32 {
         return data
-            .chunks_exact(4)
-            .map(|chunk| {
-                let bytes: [u8; 4] = chunk.try_into().expect("4-byte chunk");
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| {
+                let bytes = *bytes;
                 let value = if is_big_endian {
                     f32::from_be_bytes(bytes)
                 } else {
@@ -208,9 +210,11 @@ fn bytes_to_i16_interleaved(
 
     if bits_per_channel == 16 {
         return data
-            .chunks_exact(2)
-            .map(|chunk| {
-                let bytes: [u8; 2] = chunk.try_into().expect("2-byte chunk");
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|bytes| {
+                let bytes = *bytes;
                 if is_big_endian {
                     i16::from_be_bytes(bytes)
                 } else {
@@ -222,9 +226,11 @@ fn bytes_to_i16_interleaved(
 
     if is_float && bits_per_channel == 64 {
         return data
-            .chunks_exact(8)
-            .map(|chunk| {
-                let bytes: [u8; 8] = chunk.try_into().expect("8-byte chunk");
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|bytes| {
+                let bytes = *bytes;
                 let value = if is_big_endian {
                     f64::from_be_bytes(bytes)
                 } else {

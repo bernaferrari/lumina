@@ -15,6 +15,8 @@ pub enum CompanionActionKind {
     Snapshot,
     FocusedPreview,
     Video,
+    EncoderMode,
+    PerformanceActivity,
     Workspace,
     FocusWindow,
     MoveWindowToWorkspace,
@@ -55,6 +57,7 @@ pub enum CompanionCapability {
     Snapshot,
     FocusedPreview,
     Video,
+    StreamPerformance,
     WorkspaceControl,
     WindowFocus,
     WindowMove,
@@ -184,6 +187,8 @@ impl CompanionActionKind {
     pub fn from_wire(value: &str) -> Self {
         match value {
             "snapshot" => Self::Snapshot,
+            "encoder_mode" => Self::EncoderMode,
+            "performance_activity" => Self::PerformanceActivity,
             "focused_preview" => Self::FocusedPreview,
             "video" | "video_intent" => Self::Video,
             "workspace" => Self::Workspace,
@@ -231,6 +236,10 @@ impl CompanionActionKind {
             Video => CompanionActionPolicy {
                 capability: CompanionCapability::Video,
                 permission: CompanionPermission::View,
+            },
+            EncoderMode | PerformanceActivity => CompanionActionPolicy {
+                capability: CompanionCapability::StreamPerformance,
+                permission: CompanionPermission::Input,
             },
             Workspace | WorkspaceNext | WorkspacePrevious => CompanionActionPolicy {
                 capability: CompanionCapability::WorkspaceControl,
@@ -655,7 +664,25 @@ pub enum CompanionActionOutcome {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StreamPerformanceSnapshot {
+    pub modes: Vec<String>,
+    pub mode: String,
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+    pub elapsed_us: u64,
+    pub encoded_frames: u64,
+    pub encoded_bytes: u64,
+    pub encode_time_us: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopCompanionSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_performance: Option<StreamPerformanceSnapshot>,
     pub schema: u32,
     pub supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1185,6 +1212,7 @@ mod tests {
         let response = CompanionResponse {
             request_id: "asset-metadata".into(),
             snapshot: Some(DesktopCompanionSnapshot {
+                stream_performance: None,
                 schema: 1,
                 supported: true,
                 message: None,
@@ -1312,6 +1340,7 @@ mod tests {
         let response = CompanionResponse {
             request_id: "r2".into(),
             snapshot: Some(DesktopCompanionSnapshot {
+                stream_performance: None,
                 schema: 1,
                 supported: true,
                 message: None,
@@ -1366,6 +1395,7 @@ mod tests {
         let oversized_asset = CompanionResponse {
             request_id: "r4".into(),
             snapshot: Some(DesktopCompanionSnapshot {
+                stream_performance: None,
                 schema: 1,
                 supported: true,
                 message: None,
@@ -1454,6 +1484,12 @@ mod tests {
 
     #[test]
     fn companion_actions_have_independent_permission_policies() {
+        for wire in ["encoder_mode", "performance_activity"] {
+            let policy = CompanionActionKind::from_wire(wire).policy();
+            assert_eq!(policy.capability, CompanionCapability::StreamPerformance);
+            assert_eq!(policy.permission, CompanionPermission::Input);
+            assert!(policy.permission.requires_input_lease());
+        }
         assert_eq!(
             CompanionActionKind::Snapshot.policy().permission,
             CompanionPermission::View
@@ -1703,6 +1739,7 @@ mod tests {
         let response = CompanionResponse::with_snapshot(
             "notifications-unavailable",
             DesktopCompanionSnapshot {
+                stream_performance: None,
                 schema: 1,
                 supported: true,
                 message: None,
@@ -1736,6 +1773,7 @@ mod tests {
         let mut legacy = serde_json::to_value(CompanionResponse::with_snapshot(
             "legacy-host",
             DesktopCompanionSnapshot {
+                stream_performance: None,
                 schema: 1,
                 supported: true,
                 message: None,

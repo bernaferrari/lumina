@@ -311,11 +311,22 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot")).map { it.snapshot }
 
+    override suspend fun fetchStreamPerformance(): Result<DesktopCompanionStreamPerformance> =
+        invokeDesktopCompanion(DesktopCompanionAction("snapshot", "stream_performance")).mapCatching {
+            it.snapshot.streamPerformance ?: error("This computer does not support performance comparison.")
+        }
+
+    private fun scopeDesktopAction(action: DesktopCompanionAction): DesktopCompanionAction = if (action.isStreamPerformanceRequest) {
+        action.copy(generation = null, revision = null)
+    } else {
+        latestDesktopSnapshot?.let(action::scopedTo) ?: action
+    }
+
     override suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
-        invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action).map { it.snapshot }
+        invokeDesktopCompanion(scopeDesktopAction(action)).map { it.snapshot }
 
     override suspend fun invokeDesktopActionCorrelated(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> =
-        invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action)
+        invokeDesktopCompanion(scopeDesktopAction(action))
 
     override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching<Unit> {
         if (latestDesktopSnapshot?.capabilities?.contains("video_intent") == false) {
@@ -360,7 +371,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             },
         )
         val snapshot = response.requireSupportedSnapshot()
-        snapshot.also { latestDesktopSnapshot = it }
+        if (!action.isStreamPerformanceRequest) latestDesktopSnapshot = snapshot
         // Keep the host's correlation echo alongside the snapshot so callers
         // can match an acknowledgment to the submission that caused it.
         DesktopCompanionActionResult(snapshot = snapshot, operationId = response.operationId)

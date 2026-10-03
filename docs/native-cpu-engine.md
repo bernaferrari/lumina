@@ -131,7 +131,7 @@ measurement ended, so its silence counter cannot establish a transport stall.
 The fixture must outlive the full measurement. Report those conditions rather
 than presenting short-run cadence as universal performance.
 
-`capture_probe` measures bounded capture; `capture_encode_probe` reports CPU
+`capture_probe` measures bounded capture; `capture_encode_probe` reports encoder
 pipeline stage times; `video_bakeoff` reports real encrypted session cadence,
 startup, decoder time, and lease-owned pointer input. Its `--zero-copy` mode
 requires a hardware decoder and avoids the CPU RGBA conversion. The isolated
@@ -167,6 +167,51 @@ virtual Linux input device. Neither test proves actual Compose presentation
 or physical client audio playback. A static desktop intentionally emits few
 video frames; subscribe before connection instead of treating unchanged
 pixels as a transport failure.
+
+### CPU/GPU encoder comparison
+
+The host accepts `--encoder auto|cpu|gpu`. `auto` uses a hardware encoder when
+available and falls back to software for the same codec if initialization fails.
+`cpu` excludes hardware; `gpu` rejects a software backend instead of silently
+mislabeling it. The CPU installer still uses its mandatory DRM-denying launcher.
+Selecting an encoder does not change Linux capture: these trials use compositor
+shared memory, not DMA-BUF GPU capture.
+
+Matched single-capture Omarchy probes on October 2 used 900 frames at
+1920×1080, 60 fps and 12 Mbps. Each probe encoded every captured frame of the
+same static desktop. Reusing VA-API color-conversion buffers gave:
+
+| Encoder | Median encode | p95 encode | Encoded video payload, about 15 seconds |
+| --- | --- | --- | --- |
+| CPU OpenH264 | 8.06 ms | 8.78 ms | 1.09 MB |
+| GPU VA-API H.264 | 6.44 ms | 6.86 ms | 9.80 MB |
+| GPU VA-API HEVC | 8.05 ms | 8.57 ms | 7.16 MB |
+
+H.264 GPU encoding improved from 6.82 ms before buffer reuse. The gain applies
+to the encoder stage, not end-to-end latency. Payload sizes do not establish
+equal visual quality; compositor capture and queue timing remain separate costs.
+
+In a native session, Tools → Performance comparison runs
+one second of warmup and five seconds of measurement for each advertised mode.
+It keeps resolution, fps and bitrate unchanged, waits for an actual encoded
+frame from the new encoder generation, and measures host cumulative counters.
+A small temporary strip animates in streamed pixels so a static desktop can be
+tested without manipulating Linux windows. It never changes the physical
+desktop and stops automatically after 30 seconds if cleanup fails. Cancellation
+and completion restore the original mode before results offer an explicit
+choice. Results are encoded fps, mean encoder time and video payload; they
+exclude audio, transport overhead, retransmission and display latency. Only
+modes available under the host's build and launch policy appear.
+
+The performance read and encoder/activity acknowledgements use runtime-only
+responses. They do not assemble compositor state, menus or icons, and do not
+replace the client's desktop snapshot or its revision token. On the actual
+Kotlin → UniFFI → Omarchy path, the previous full-snapshot response caused a
+false five-second restore timeout even though the host had restored the mode.
+With the runtime response, both modes and restoration completed in a 15.48-second
+acceptance run including connection setup and concurrent two-second desktop
+refreshes; 437 actual decoded frames arrived. CPU mean encoding was 8.57 ms/frame
+and GPU H.264 6.62 ms/frame. These are encoder costs, not input/display latency.
 
 ## Implementation boundaries
 

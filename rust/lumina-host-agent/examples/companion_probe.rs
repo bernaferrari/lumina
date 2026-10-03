@@ -8,7 +8,11 @@ use lumina_transport::{
     quic::{ControlStream, QuicClient, QuicConfig},
     tls,
 };
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 #[derive(Parser)]
 struct Args {
@@ -26,6 +30,12 @@ struct Args {
     /// Require a non-empty host menu with valid parent links.
     #[arg(long)]
     expect_menu: bool,
+    /// Print safe streaming counters without acquiring control or changing the desktop.
+    #[arg(long)]
+    performance: bool,
+    /// Bounded real wire acknowledgment test; reopens only the current encoder mode.
+    #[arg(long)]
+    exercise_performance: bool,
 }
 async fn request(
     control: &mut ControlStream,
@@ -81,16 +91,104 @@ async fn main() -> anyhow::Result<()> {
         let connection = client.connect(args.host).await?;
         let mut control = connection.open_control_stream().await?;
         lumina_transport::client_handshake(&mut control, credential.as_bytes()).await?;
-        lumina_transport::session_intent::client(&mut control, false).await?;
+        lumina_transport::session_intent::client(&mut control, args.exercise_performance).await?;
+        let video_drain = if args.exercise_performance {
+            let mut video = connection.accept_video_stream().await?;
+            Some(tokio::spawn(async move {
+                while video.recv_packet().await.is_ok() {}
+            }))
+        } else {
+            None
+        };
+        let started = Instant::now();
         let reply = request(&mut control, "snapshot", "snapshot", None).await?;
         anyhow::ensure!(reply.error.is_none(), "snapshot failed: {:?}", reply.error);
         let snapshot = reply
             .snapshot
             .ok_or_else(|| anyhow::anyhow!("missing snapshot"))?;
+        if args.performance {
+            let started = Instant::now();
+            let runtime = request(
+                &mut control,
+                "runtime",
+                "snapshot",
+                Some("stream_performance".into()),
+            )
+            .await?;
+            anyhow::ensure!(
+                runtime.error.is_none(),
+                "runtime read failed: {:?}",
+                runtime.error
+            );
+            anyhow::ensure!(
+                runtime
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.stream_performance.as_ref())
+                    .is_some(),
+                "missing runtime counters"
+            );
+            println!("runtime_latency_ms={}", started.elapsed().as_millis());
+        }
+        if args.performance {
+            println!(
+                "snapshot_latency_ms={} performance={:?}",
+                started.elapsed().as_millis(),
+                snapshot.stream_performance
+            );
+        }
         anyhow::ensure!(
-            snapshot.supported && !snapshot.video_enabled,
-            "expected supported video-free companion"
+            snapshot.supported && snapshot.video_enabled == args.exercise_performance,
+            "unexpected companion media state"
         );
+        if args.exercise_performance {
+            let mode = snapshot
+                .stream_performance
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("no performance report"))?
+                .mode
+                .clone();
+            anyhow::ensure!(matches!(mode.as_str(), "cpu" | "gpu"), "encoder not ready");
+            let lease = request(
+                &mut control,
+                "lease",
+                "control_lease_acquire",
+                Some("{\"ttl_millis\":30000}".into()),
+            )
+            .await?;
+            anyhow::ensure!(lease.error.is_none(), "control lease unavailable");
+            let result = async {
+                for (id, kind, target) in [
+                    ("activity", "performance_activity", "start"),
+                    ("mode", "encoder_mode", mode.as_str()),
+                ] {
+                    let started = Instant::now();
+                    let reply = request(&mut control, id, kind, Some(target.into())).await?;
+                    println!(
+                        "action={kind} latency_ms={} error={:?}",
+                        started.elapsed().as_millis(),
+                        reply.error
+                    );
+                    anyhow::ensure!(reply.error.is_none(), "performance action failed");
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            let stopped = request(
+                &mut control,
+                "stop",
+                "performance_activity",
+                Some("stop".into()),
+            )
+            .await;
+            if let Some(drain) = video_drain {
+                drain.abort();
+            }
+            connection.close(0, b"performance probe complete");
+            result?;
+            anyhow::ensure!(stopped?.error.is_none(), "activity cleanup failed");
+            continue;
+        }
         if args.expect_menu {
             anyhow::ensure!(!snapshot.menu.is_empty(), "expected a host menu");
             let ids: std::collections::HashSet<_> =

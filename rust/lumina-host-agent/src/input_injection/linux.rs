@@ -1,4 +1,3 @@
-use super::InputBackend;
 use super::{enigo_platform, uinput::UInputBackend};
 use std::io;
 use tracing::warn;

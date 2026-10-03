@@ -173,6 +173,7 @@ internal fun SettingsBody(
                 onStreamQualityChanged = viewModel::setStreamQualityPreset,
                 onHighQualityColorChanged = viewModel::setHighQualityColor,
                 onSmoothScalingChanged = viewModel::setSmoothScaling,
+                onOpenSavedComputers = onOpenSavedComputers,
             )
 
             SettingsPage.Network -> SettingsNetworkPage(

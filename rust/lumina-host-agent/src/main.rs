@@ -10,6 +10,7 @@ mod companion_replay;
 mod control;
 mod direct_viewers;
 mod doctor;
+mod encoder_runtime;
 mod file_ops;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod input_injection;
@@ -47,7 +48,7 @@ use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
 use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
 use lumina_encode::video::{
-    EncodedVideoFrame, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
+    EncodedVideoFrame, EncoderPreference, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
 };
 use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_transport::quic::{QuicConfig, QuicServer};
@@ -669,6 +670,11 @@ struct Args {
     #[arg(long, value_enum, default_value_t = CursorMode::Embedded)]
     cursor_mode: CursorMode,
 
+    /// Encoder acceleration. Auto tries hardware with same-codec CPU fallback;
+    /// cpu never opens a GPU encoder; gpu reports an error if unavailable.
+    #[arg(long, default_value = "auto", value_parser = ["auto", "cpu", "gpu"])]
+    encoder: String,
+
     /// Camera device index when `--source camera` (0 = default camera).
     #[arg(long, default_value = "0")]
     camera_index: usize,
@@ -1262,6 +1268,16 @@ async fn main() -> anyhow::Result<()> {
         let capture_codec = VideoCodec::from(args.codec);
         let capture_source = args.source;
         let capture_cursor_mode = args.cursor_mode;
+        let capture_encoder = match args.encoder.as_str() {
+            "cpu" => EncoderPreference::Cpu,
+            "gpu" => EncoderPreference::Gpu,
+            _ => EncoderPreference::Auto,
+        };
+        let capture_encoder_runtime = Arc::new(encoder_runtime::EncoderRuntime::new(
+            capture_codec,
+            capture_encoder,
+        ));
+        encoder_runtime::register(capture_encoder_runtime.clone());
         let capture_camera_index = args.camera_index;
         moq_publish::spawn_if_enabled(
             args.moq_relay.as_deref(),
@@ -1288,6 +1304,8 @@ async fn main() -> anyhow::Result<()> {
                         capture_source,
                         capture_camera_index,
                         capture_cursor_mode,
+                        capture_encoder,
+                        capture_encoder_runtime,
                         capture_state.clone(),
                         capture_idle_signal,
                     )
@@ -1903,6 +1921,8 @@ fn run_capture_encode_loop(
     source: Source,
     camera_index: usize,
     cursor_mode: CursorMode,
+    mut encoder_preference: EncoderPreference,
+    encoder_runtime: Arc<encoder_runtime::EncoderRuntime>,
     sharing_state: SharingState,
     desktop_idle_signal: Arc<AtomicU64>,
 ) -> Result<(), String> {
@@ -1932,6 +1952,7 @@ fn run_capture_encode_loop(
         active.max_height,
         active.matrix,
         speed_preset,
+        encoder_preference,
     ) {
         Ok(encoder) => encoder,
         Err(error) => {
@@ -1955,6 +1976,7 @@ fn run_capture_encode_loop(
     // encode failure owes the viewer, and the consecutive-failure streak
     // reported past ENCODE_FAILURE_REPORT_AT (see EncodeRetryState).
     let mut retry = EncodeRetryState::fresh_pipeline();
+    let mut encoder_generation_changed = false;
     let mut next_frame = Instant::now();
     // Tile-based frame differ: detects a static desktop (zero dirty regions)
     // so we can skip encoding entirely, and reports the changed regions for
@@ -2008,6 +2030,7 @@ fn run_capture_encode_loop(
                         max_height,
                         color_matrix,
                         speed_preset,
+                        encoder_preference,
                     )
                     .map(|encoder| (pipeline, encoder))
                     .map_err(|error| error.to_string())
@@ -2052,6 +2075,29 @@ fn run_capture_encode_loop(
             thread::sleep(Duration::from_millis(100));
             continue;
         }
+        if let Some((id, preference)) = encoder_runtime.pending() {
+            match open_encoder(
+                video_codec,
+                active.fps,
+                active.bitrate_kbps,
+                active.max_width,
+                active.max_height,
+                active.matrix,
+                speed_preset,
+                preference,
+            ) {
+                Ok(candidate) if encoder_runtime.acknowledge(id) => {
+                    encoder = candidate;
+                    encoder_preference = preference;
+                    encoder_generation_changed = true;
+                    previous = None;
+                    differ.reset();
+                    retry = EncodeRetryState::fresh_pipeline();
+                }
+                Ok(_) => {} // Superseded while opening; discard this candidate.
+                Err(error) => encoder_runtime.fail(id, error.to_string()),
+            }
+        }
         retry.force_keyframe |= stream_config.take_keyframe_request();
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
         let requested_display = display_index.load(Ordering::SeqCst);
@@ -2084,6 +2130,7 @@ fn run_capture_encode_loop(
                         max_height,
                         color_matrix,
                         speed_preset,
+                        encoder_preference,
                     ) {
                         Ok(new_encoder) => {
                             let requested = ActivePipeline {
@@ -2213,6 +2260,7 @@ fn run_capture_encode_loop(
                 prev.ensure_cpu_pixels();
             }
         }
+        encoder_runtime.paint_activity(&mut raw_frame);
         let Ok(frame) = downscale_for_encode(raw_frame, active.max_width, active.max_height) else {
             continue;
         };
@@ -2329,6 +2377,25 @@ fn run_capture_encode_loop(
         // retry clear.
         retry.note_encode_success();
         let encode_us = encode_started.elapsed().as_micros() as u64;
+        if !packet_buf.is_empty() {
+            encoder_runtime.commit(
+                &encoder,
+                frame.width,
+                frame.height,
+                active.fps,
+                active.bitrate_kbps,
+                encoder_generation_changed,
+            );
+            encoder_generation_changed = false;
+            encoder_runtime.record(
+                packet_buf.len() as u64,
+                packet_buf
+                    .iter()
+                    .map(|packet| packet.data.len() as u64)
+                    .sum(),
+                encode_us,
+            );
+        }
         profiled_frames += 1;
         if profiled_frames.is_multiple_of(60) {
             info!(
@@ -2405,6 +2472,7 @@ fn even_dimension(value: u32) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open_encoder(
     codec: VideoCodec,
     max_fps: u32,
@@ -2413,6 +2481,7 @@ fn open_encoder(
     encode_height: u32,
     color_matrix: lumina_encode::yuv::ColorMatrix,
     speed_preset: u8,
+    preference: EncoderPreference,
 ) -> lumina_core::error::Result<VideoEncoderBackend> {
     let config = VideoEncoderConfig {
         codec,
@@ -2423,7 +2492,7 @@ fn open_encoder(
         color_matrix,
         speed_preset,
     };
-    VideoEncoderBackend::open(config)
+    VideoEncoderBackend::open_with_preference(config, preference)
 }
 
 #[cfg(test)]
@@ -3191,6 +3260,23 @@ mod tests {
         supervisor_b.abort();
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn encoder_modes_are_explicit_and_unknown_modes_are_rejected() {
+        assert_eq!(
+            Args::try_parse_from(["lumina-host-agent"]).unwrap().encoder,
+            "auto"
+        );
+        for mode in ["auto", "cpu", "gpu"] {
+            assert_eq!(
+                Args::try_parse_from(["lumina-host-agent", "--encoder", mode])
+                    .unwrap()
+                    .encoder,
+                mode
+            );
+        }
+        assert!(Args::try_parse_from(["lumina-host-agent", "--encoder", "legacy"]).is_err());
     }
 
     #[test]

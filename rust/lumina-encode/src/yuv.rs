@@ -76,13 +76,47 @@ pub fn rgba_to_nv12_with_matrix_into(
     matrix: ColorMatrix,
     out: &mut Nv12Frame,
 ) -> Result<()> {
+    rgba_to_nv12_with_scratch(frame, matrix, &mut Yuv420Frame::default(), out)
+}
+
+/// Preserve both conversion stages' allocations across hardware encode calls.
+pub(crate) fn rgba_to_nv12_with_scratch(
+    frame: &CapturedFrame,
+    matrix: ColorMatrix,
+    scratch: &mut Yuv420Frame,
+    out: &mut Nv12Frame,
+) -> Result<()> {
     matrix.require_supported()?;
+    let row_bytes = match frame.format {
+        PixelFormat::Rgba | PixelFormat::Bgra => (frame.width as usize)
+            .checked_mul(4)
+            .ok_or_else(|| LuminaError::Codec("conversion row size overflow".into()))?,
+        PixelFormat::Nv12 => frame.width as usize,
+    };
+    let rows = frame.height as usize
+        + if matches!(frame.format, PixelFormat::Nv12) {
+            frame.height as usize / 2
+        } else {
+            0
+        };
+    if frame.width < 2
+        || frame.height < 2
+        || !frame.width.is_multiple_of(2)
+        || !frame.height.is_multiple_of(2)
+        || (frame.stride as usize) < row_bytes
+        || (frame.stride as usize)
+            .checked_mul(rows)
+            .is_none_or(|len| frame.data.len() < len)
+    {
+        return Err(LuminaError::Codec(
+            "invalid or truncated NV12 conversion frame".into(),
+        ));
+    }
     if matches!(frame.format, PixelFormat::Nv12) {
         return captured_nv12_to_frame_into(frame, out);
     }
-    let mut yuv = Yuv420Frame::default();
-    rgba_to_yuv420_into(frame, matrix, &mut yuv)?;
-    yuv420_to_nv12_into(&yuv, out);
+    rgba_to_yuv420_into(frame, matrix, scratch)?;
+    yuv420_to_nv12_into(scratch, out);
     Ok(())
 }
 
@@ -403,6 +437,66 @@ mod tests {
             },
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
+        }
+    }
+
+    #[test]
+    fn nv12_scratch_reuses_all_five_planes_and_updates_every_pixel() {
+        for bgra in [false, true] {
+            let mut yuv = Yuv420Frame::default();
+            let mut nv12 = Nv12Frame::default();
+            let first = paint_frame(8, 4, &[(10, 20, 30)], bgra);
+            rgba_to_nv12_with_scratch(&first, ColorMatrix::Bt709, &mut yuv, &mut nv12).unwrap();
+            let pointers = (
+                yuv.y_plane.as_ptr(),
+                yuv.u_plane.as_ptr(),
+                yuv.v_plane.as_ptr(),
+                nv12.y_plane.as_ptr(),
+                nv12.uv_plane.as_ptr(),
+            );
+            let changed = paint_frame(8, 4, &[(200, 100, 50)], bgra);
+            rgba_to_nv12_with_scratch(&changed, ColorMatrix::Bt709, &mut yuv, &mut nv12).unwrap();
+            assert_eq!(
+                pointers,
+                (
+                    yuv.y_plane.as_ptr(),
+                    yuv.u_plane.as_ptr(),
+                    yuv.v_plane.as_ptr(),
+                    nv12.y_plane.as_ptr(),
+                    nv12.uv_plane.as_ptr()
+                )
+            );
+            assert!(nv12
+                .y_plane
+                .iter()
+                .all(|value| *value == rgb_to_y(200, 100, 50, ColorMatrix::Bt709)));
+            let uv = [
+                rgb_to_u(200, 100, 50, ColorMatrix::Bt709),
+                rgb_to_v(200, 100, 50, ColorMatrix::Bt709),
+            ];
+            assert!(nv12
+                .uv_plane
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| *pair == uv));
+            let smaller = paint_frame(4, 2, &[(80, 80, 80)], bgra);
+            rgba_to_nv12_with_scratch(&smaller, ColorMatrix::Bt709, &mut yuv, &mut nv12).unwrap();
+            assert_eq!(
+                (
+                    nv12.width,
+                    nv12.height,
+                    nv12.y_plane.len(),
+                    nv12.uv_plane.len()
+                ),
+                (4, 2, 8, 4)
+            );
+            let mut truncated = changed.clone();
+            truncated.data.pop();
+            assert!(
+                rgba_to_nv12_with_scratch(&truncated, ColorMatrix::Bt709, &mut yuv, &mut nv12)
+                    .is_err()
+            );
         }
     }
 

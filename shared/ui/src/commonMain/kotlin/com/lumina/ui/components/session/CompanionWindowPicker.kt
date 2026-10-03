@@ -46,6 +46,8 @@ internal fun CompanionWindowPicker(
         WindowPickerState()
     },
     selection: SessionSelectionCoordinator = rememberSessionSelection(),
+    pinned: Boolean = false,
+    onPinToggle: (() -> Unit)? = null,
 ) {
     val fineWindowGone = stringResource(Res.string.fine_window_gone)
     val fineControlsUnavailable = stringResource(Res.string.fine_controls_unavailable)
@@ -102,6 +104,15 @@ internal fun CompanionWindowPicker(
                 style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
             )
             Text(snapshot.windows.distinctBy { it.address }.size.toString(), style = MaterialTheme.typography.labelMedium)
+            if (onPinToggle != null) {
+                IconButton(onClick = onPinToggle) {
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Pin,
+                        if (pinned) "Unpin Windows panel" else "Pin Windows panel to left",
+                        tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
         }
         LuminaSearchField(

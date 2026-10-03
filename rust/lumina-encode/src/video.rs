@@ -427,12 +427,11 @@ fn even_dimension(value: u32) -> u32 {
 /// platform API.
 ///
 /// **Hardware is preferred** whenever its feature is compiled in for the host
-/// platform; rav1e is the software fallback for AV1 only. H.264/HEVC have no
-/// acceptable software encoder for interactive remote desktop, so when no HW
-/// backend is compiled in `open` returns an error rather than silently emitting
-/// AV1 frames under the wrong label. (`open` still falls back to software if a
-/// hardware session cannot be created at runtime — e.g. no suitable GPU — so
-/// the preference is a *first try*, not a hard requirement.)
+/// platform; rav1e is the software fallback for AV1.
+/// H.264 supports the source-built OpenH264 software backend. HEVC requires
+/// hardware in this build. `open_with_preference(Auto)` also handles recoverable
+/// initialization failures using the same codec's CPU backend, if compiled in.
+/// It cannot recover an operating-system GPU hang.
 ///
 /// Variants are intentionally *not* `cfg`-gated: the enum is a pure choice and
 /// `select_backend` is what restricts which one a given build can ever return.
@@ -456,6 +455,16 @@ pub enum BackendChoice {
     H264Software,
     /// Linux VA-API hardware HEVC (Intel/AMD; feature `vaapi-encode`).
     H265Vaapi,
+}
+
+/// Runtime choice independent of compiled features. CPU mode never opens a
+/// hardware encoder; GPU mode never silently substitutes software.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EncoderPreference {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
 }
 
 /// Selects the best available encoder for the host platform and negotiated codec.
@@ -529,7 +538,74 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
 }
 
 impl VideoEncoderBackend {
+    pub fn open_with_preference(
+        config: VideoEncoderConfig,
+        preference: EncoderPreference,
+    ) -> Result<Self> {
+        config.color_matrix.require_supported()?;
+        if preference == EncoderPreference::Cpu {
+            return Self::open_software(config);
+        }
+        let result = Self::open_preferred(config.clone());
+        if preference == EncoderPreference::Gpu {
+            return result.and_then(|backend| {
+                if backend.hardware_accelerated() {
+                    Ok(backend)
+                } else {
+                    Err(LuminaError::Codec(
+                        "requested GPU encoder is unavailable".into(),
+                    ))
+                }
+            });
+        }
+        match result {
+            Ok(backend) => Ok(backend),
+            Err(error) => {
+                tracing::warn!(
+                    "preferred encoder unavailable ({error}); trying CPU for {:?}",
+                    config.codec
+                );
+                Self::open_software(config).map_err(|fallback| {
+                    LuminaError::Codec(format!(
+                        "preferred encoder: {error}; CPU fallback: {fallback}"
+                    ))
+                })
+            }
+        }
+    }
+
+    fn open_software(config: VideoEncoderConfig) -> Result<Self> {
+        match config.codec {
+            #[cfg(feature = "software-h264")]
+            VideoCodec::H264 => Ok(Self::SoftwareH264(Box::new(
+                crate::software_h264::SoftwareH264Encoder::new(config)?,
+            ))),
+            VideoCodec::Av1 => {
+                #[cfg(feature = "svt-av1-encode")]
+                return Ok(Self::Av1Svt(Box::new(crate::svt_av1::SvtAv1Encoder::new(
+                    config.encode_width,
+                    config.encode_height,
+                    config.target_bitrate_kbps,
+                    config.max_fps,
+                )?)));
+                #[cfg(not(feature = "svt-av1-encode"))]
+                Ok(Self::Av1Rav1e(Box::new(VideoEncoder::new(config))))
+            }
+            #[cfg(feature = "vpx")]
+            VideoCodec::Vp8 | VideoCodec::Vp9 => {
+                Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?))
+            }
+            codec => Err(LuminaError::Codec(format!(
+                "CPU {codec:?} encoder is unavailable in this build"
+            ))),
+        }
+    }
+
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
+        Self::open_with_preference(config, EncoderPreference::Auto)
+    }
+
+    fn open_preferred(config: VideoEncoderConfig) -> Result<Self> {
         config.color_matrix.require_supported()?;
         // Single source of truth for the preference: `select_backend`. Each arm
         // instantiates its choice. H.264/HEVC fail with an encoder error if
@@ -783,9 +859,8 @@ impl VideoEncoderBackend {
             }
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
             Self::Vaapi(encoder) => {
-                let nv12 = crate::yuv::rgba_to_nv12_with_matrix(frame, encoder.color_matrix())?;
                 let codec = encoder.codec();
-                for packet in encoder.encode(&nv12, force_keyframe, frame.timestamp_us)? {
+                for packet in encoder.encode_frame(frame, force_keyframe)? {
                     out.push(EncodedVideoFrame {
                         data: packet.data,
                         is_keyframe: packet.is_keyframe,
@@ -880,6 +955,61 @@ impl VideoEncoderBackend {
 mod tests {
     use super::*;
     use lumina_capture::PixelFormat;
+
+    #[cfg(feature = "software-h264")]
+    #[test]
+    fn explicit_cpu_h264_emits_keyframe_even_in_a_hardware_build() {
+        let mut encoder = VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::H264,
+                encode_width: 64,
+                encode_height: 64,
+                ..Default::default()
+            },
+            EncoderPreference::Cpu,
+        )
+        .unwrap();
+        assert_eq!(encoder.runtime_name(), "openh264");
+        assert!(!encoder.hardware_accelerated());
+        let mut packets = Vec::new();
+        encoder
+            .encode_into(
+                &solid_rgba(64, 64, 100, 150, 200),
+                true,
+                &MotionMetrics::default(),
+                &[],
+                &mut packets,
+            )
+            .unwrap();
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].codec, VideoCodec::H264);
+        assert!(packets[0].is_keyframe);
+    }
+
+    #[test]
+    fn cpu_hevc_does_not_substitute_another_codec() {
+        assert!(VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::H265,
+                ..Default::default()
+            },
+            EncoderPreference::Cpu,
+        )
+        .is_err());
+    }
+
+    #[cfg(feature = "vpx")]
+    #[test]
+    fn explicit_gpu_rejects_software_vp9() {
+        assert!(VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::Vp9,
+                ..Default::default()
+            },
+            EncoderPreference::Gpu,
+        )
+        .is_err());
+    }
 
     // --- Backend selection (Issue 1: hardware preferred by default) ---------
 

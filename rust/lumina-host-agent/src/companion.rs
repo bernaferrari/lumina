@@ -377,7 +377,20 @@ fn handle_sync(
         }
     }
     let result = match kind {
+        CompanionActionKind::Snapshot
+            if request.action.target.as_deref() == Some("stream_performance") =>
+        {
+            performance_snapshot()
+        }
         CompanionActionKind::Snapshot => snapshot(),
+        CompanionActionKind::PerformanceActivity => {
+            crate::encoder_runtime::activity(request.action.target.as_deref().unwrap_or(""))
+                .and_then(|()| performance_snapshot())
+        }
+        CompanionActionKind::EncoderMode => {
+            crate::encoder_runtime::request(request.action.target.as_deref().unwrap_or(""))
+                .and_then(|()| performance_snapshot())
+        }
         // The current capture pipeline is intentionally isolated from the
         // companion worker. Keep the request explicit and truthful until a
         // bounded visible-region capture seam is available.
@@ -607,6 +620,11 @@ fn check_live_capability(
     capability: CompanionCapability,
 ) -> Result<(), String> {
     match capability {
+        CompanionCapability::StreamPerformance => {
+            if crate::encoder_runtime::snapshot().is_none() {
+                return Err("encoder comparison is unavailable on this host".into());
+            }
+        }
         CompanionCapability::FocusedPreview => {
             #[cfg(target_os = "linux")]
             if !Path::new("/usr/bin/grim").is_file() {
@@ -715,6 +733,42 @@ fn next_desktop_revision() -> u64 {
             Some(current.saturating_add(1))
         })
         .unwrap_or(u64::MAX)
+}
+
+/// Runtime counters must not wait for compositor IPC, menus or icon loading.
+/// This partial response is never a replacement for the client's desktop cache.
+fn performance_snapshot() -> Result<DesktopCompanionSnapshot, String> {
+    let report = crate::encoder_runtime::snapshot()
+        .ok_or("encoder comparison is unavailable on this host")?;
+    Ok(performance_response(report))
+}
+
+fn performance_response(
+    report: lumina_core::companion::StreamPerformanceSnapshot,
+) -> DesktopCompanionSnapshot {
+    DesktopCompanionSnapshot {
+        stream_performance: Some(report),
+        schema: 1,
+        supported: true,
+        message: None,
+        theme: None,
+        workspaces: Vec::new(),
+        windows: Vec::new(),
+        shortcuts: Vec::new(),
+        keybinds: Vec::new(),
+        virtual_display: None,
+        locked: false,
+        notifications: Vec::new(),
+        notifications_available: false,
+        menu: Vec::new(),
+        operation: None,
+        capabilities: Vec::new(),
+        video_enabled: false,
+        focused_preview: None,
+        workspace_viewport: None,
+        generation: 0,
+        revision: 0,
+    }
 }
 
 fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
@@ -888,6 +942,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
         };
 
         Ok(DesktopCompanionSnapshot {
+            stream_performance: crate::encoder_runtime::snapshot(),
             schema: 1,
             supported: true,
             message: None,
@@ -2143,6 +2198,28 @@ fn as_i32(value: &Value) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn runtime_response_is_supported_without_desktop_queries_or_revision() {
+        let report = lumina_core::companion::StreamPerformanceSnapshot {
+            modes: vec!["cpu".into()],
+            mode: "cpu".into(),
+            generation: 3,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 12000,
+            elapsed_us: 1_000,
+            encoded_frames: 1,
+            encoded_bytes: 100,
+            encode_time_us: 500,
+            error: None,
+        };
+        let response = super::performance_response(report);
+        assert!(response.supported);
+        assert_eq!(response.stream_performance.unwrap().generation, 3);
+        assert!(response.windows.is_empty() && response.menu.is_empty());
+        assert_eq!((response.generation, response.revision), (0, 0));
+    }
+    #[test]
     fn virtual_display_targets_are_bounded_and_build_ipc_commands() {
         let target = parse_display_target("1170x2532@3").unwrap();
         assert_eq!(
@@ -2347,6 +2424,7 @@ mod tests {
     #[test]
     fn semantic_success_is_accepted_until_a_snapshot_proves_application() {
         let snapshot = DesktopCompanionSnapshot {
+            stream_performance: None,
             schema: 1,
             supported: true,
             message: None,

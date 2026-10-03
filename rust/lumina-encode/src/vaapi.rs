@@ -11,7 +11,8 @@ use std::ptr::NonNull;
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::yuv::{ColorMatrix, Nv12Frame};
+use crate::yuv::{rgba_to_nv12_with_scratch, ColorMatrix, Nv12Frame, Yuv420Frame};
+use lumina_capture::CapturedFrame;
 
 const RENDER_NODES: &[&str] = &[
     "/dev/dri/renderD128",
@@ -84,6 +85,8 @@ pub struct VaapiEncoder {
     bitrate_kbps: u32,
     fps: u32,
     color_matrix: ColorMatrix,
+    yuv_scratch: Yuv420Frame,
+    nv12_scratch: Nv12Frame,
 }
 
 // The sole owner is the host capture thread. FFmpeg codec contexts may move
@@ -145,6 +148,8 @@ impl VaapiEncoder {
                     bitrate_kbps,
                     fps,
                     color_matrix,
+                    yuv_scratch: Yuv420Frame::default(),
+                    nv12_scratch: Nv12Frame::default(),
                 });
             }
             last_error = format!("{node}: {}", error_message(&error));
@@ -152,6 +157,21 @@ impl VaapiEncoder {
         Err(LuminaError::Codec(format!(
             "VAAPI {codec:?} unavailable: {last_error}"
         )))
+    }
+
+    /// Keep conversion storage owned by this encoder, separate from packets
+    /// retained by viewers. Size changes may grow it; steady frames reuse it.
+    pub fn encode_frame(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+    ) -> Result<Vec<VaapiPacket>> {
+        let mut nv12 = std::mem::take(&mut self.nv12_scratch);
+        let result =
+            rgba_to_nv12_with_scratch(frame, self.color_matrix, &mut self.yuv_scratch, &mut nv12)
+                .and_then(|()| self.encode(&nv12, force_keyframe, frame.timestamp_us));
+        self.nv12_scratch = nv12;
+        result
     }
 
     pub fn encode(

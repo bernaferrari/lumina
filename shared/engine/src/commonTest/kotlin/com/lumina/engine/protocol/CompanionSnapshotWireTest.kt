@@ -9,6 +9,27 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CompanionSnapshotWireTest {
+    @Test fun runtimeResponsesAreDistinctFromFullDesktopState() {
+        assertTrue(DesktopCompanionAction("snapshot", "stream_performance").isStreamPerformanceRequest)
+        assertTrue(DesktopCompanionAction("encoder_mode", "gpu").isStreamPerformanceRequest)
+        assertTrue(DesktopCompanionAction("performance_activity", "stop").isStreamPerformanceRequest)
+        assertFalse(DesktopCompanionAction("snapshot").isStreamPerformanceRequest)
+        assertFalse(DesktopCompanionAction("workspace", "2").isStreamPerformanceRequest)
+    }
+
+    @Test fun nativePerformanceCountersDecodeWithoutClaimingNetworkDelivery() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":true,"stream_performance":{"modes":["cpu","gpu"],"mode":"gpu","generation":9,"width":1920,"height":1080,"fps":60,"bitrate_kbps":12000,"elapsed_us":10000000,"encoded_frames":600,"encoded_bytes":15000000,"encode_time_us":2400000}}""",
+        )
+        assertEquals(15_000_000L, snapshot.streamPerformance?.encodedBytes)
+        assertEquals(2_400_000L, snapshot.streamPerformance?.encodeTimeUs)
+        assertEquals(10_000_000L, snapshot.streamPerformance?.elapsedUs)
+        assertEquals(DesktopCompanionPermission.INPUT, DesktopCompanionAction("encoder_mode", "gpu").kind.permission)
+        val older = Json.decodeFromString<DesktopCompanionSnapshot>("""{"schema":1,"supported":true,"video_enabled":true}""")
+        assertNull(older.streamPerformance)
+        assertEquals(DesktopCompanionPermission.INPUT, DesktopCompanionAction("performance_activity", "start").kind.permission)
+    }
+
     @Test fun videoIntentRequiresAppliedAcknowledgmentWithoutSnapshot() {
         CompanionWireResponse("video", outcome = DesktopCompanionActionOutcome.APPLIED).requireAppliedVideoIntent()
         for (outcome in listOf(null, DesktopCompanionActionOutcome.ACCEPTED, DesktopCompanionActionOutcome.FAILED)) {

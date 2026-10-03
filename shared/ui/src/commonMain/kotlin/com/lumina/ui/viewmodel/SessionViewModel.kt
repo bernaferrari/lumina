@@ -397,6 +397,19 @@ class SessionViewModel(
     @Volatile
     private var engine: ProtocolEngine? = null
 
+    internal val performanceComparison = com.lumina.ui.viewmodel.session.StreamPerformanceComparison(
+        scope,
+        com.lumina.ui.viewmodel.session.NativeStreamPerformanceBackend(
+            engine = { engine.takeIf { container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED } },
+            inputAllowed = {
+                val state = container.stateFlow.value
+                !state.watchOnlyMode &&
+                    com.lumina.domain.security.SessionPermissionPolicy.checkInput(state.permissions) ==
+                    com.lumina.domain.security.PermissionDecision.Allow
+            },
+        ),
+    )
+
     /** Independent Sunshine surface; semantic companion controls remain usable without it. */
     val sunshineStreamController = SunshineStreamController()
 
@@ -599,7 +612,7 @@ class SessionViewModel(
                 // readings must not poison the adaptive-quality controller
                 // or the metrics surface.
                 if (!metrics.desktopIdleHealthy) {
-                    adaptiveQuality?.updateMetrics(metrics)
+                    if (!performanceComparison.state.value.busy) adaptiveQuality?.updateMetrics(metrics)
                     metricsSink.value = metrics
                     // SessionUiState.metrics still feeds session diagnostics
                     // and the developer metrics panel; mirror it through Orbit
@@ -1694,6 +1707,7 @@ class SessionViewModel(
     }
 
     fun retryConnect() = intent {
+        performanceComparison.stop()
         autoReconnectJob?.cancel()
         autoReconnectJob = null
         autoReconnectAttempts = 0
@@ -1737,6 +1751,7 @@ class SessionViewModel(
         // sits in the serialized queue: cancelling its job cannot recall it.
         reconnectGeneration++
         return intent {
+            performanceComparison.stop()
             // A second back press must not run a second cleanup pass or emit a
             // second Disconnected side effect.
             if (state.connectionStatus == ConnectionStatus.DISCONNECTED && engine == null) {
@@ -1828,6 +1843,7 @@ class SessionViewModel(
         activeConnectJob = null
         sunshineOrchestrator.close()
         teardownScope.launch {
+            performanceComparison.stop()
             var snapshot: ProtocolEngine? = null
             val captured =
                 withTimeoutOrNull(2_000) {

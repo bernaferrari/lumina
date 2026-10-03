@@ -62,7 +62,9 @@ internal fun RemoteKeyAccessory(
     }
     Column(modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 416.dp) {
+            // Four 48 dp modifiers (198), navigation (204), and an 8 dp group gap.
+            // Use the laptop arrangement whenever it actually fits the panel.
+            if (maxWidth >= 410.dp) {
                 // Laptop geometry: modifiers on the bottom row, inverted-T arrows,
                 // and Backspace above Enter. Keycaps keep their own hit area.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -86,28 +88,7 @@ internal fun RemoteKeyAccessory(
                             }
                         }
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        RemoteAccessoryKey("↑", "Arrow up", enabled, modifier = Modifier.width(48.dp), repeatable = {
-                            selection.modifiers.isEmpty()
-                        }, resetKey = resetKey) { send(0x26) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            listOf(
-                                Triple("←", "Arrow left", 0x25),
-                                Triple("↓", "Arrow down", 0x28),
-                                Triple("→", "Arrow right", 0x27),
-                            ).forEach { (label, name, code) ->
-                                RemoteAccessoryKey(label, name, enabled, modifier = Modifier.width(48.dp), repeatable = {
-                                    selection.modifiers.isEmpty()
-                                }, resetKey = resetKey) { send(code) }
-                            }
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        RemoteAccessoryKey("⌫", "Backspace", enabled, modifier = Modifier.width(48.dp), repeatable = {
-                            selection.modifiers.isEmpty()
-                        }, resetKey = resetKey) { send(0x08) }
-                        RemoteAccessoryKey("↵", "Enter", enabled, modifier = Modifier.width(48.dp)) { send(0x0D) }
-                    }
+                    RemoteNavigationKeys(enabled, resetKey, { selection.modifiers.isEmpty() }, ::send)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -127,21 +108,15 @@ internal fun RemoteKeyAccessory(
                         }, resetKey = resetKey) { send(0x09) }
                         RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        listOf(
-                            Triple("←", "Arrow left", 0x25),
-                            Triple("↓", "Arrow down", 0x28),
-                            Triple("↑", "Arrow up", 0x26),
-                            Triple("→", "Arrow right", 0x27),
-                            Triple("⌫", "Backspace", 0x08),
-                            Triple("↵", "Enter", 0x0D),
-                        ).forEach { (label, name, code) ->
-                            RemoteAccessoryKey(label, name, enabled, modifier = Modifier.weight(1f), repeatable = {
-                                code != 0x0D &&
-                                    selection.modifiers.isEmpty()
-                            }, resetKey = resetKey) { send(code) }
-                        }
-                    }
+                    // Navigation keeps the same shape on phones and narrow windows.
+                    // Only the modifiers wrap above it; arrows never become a flat row.
+                    RemoteNavigationKeys(
+                        enabled,
+                        resetKey,
+                        { selection.modifiers.isEmpty() },
+                        ::send,
+                        Modifier.align(Alignment.End).horizontalScroll(rememberScrollState()),
+                    )
                 }
             }
         }
@@ -166,6 +141,47 @@ internal fun RemoteKeyAccessory(
                 }
                 Text(fineModifierHint, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@Composable
+private fun RemoteNavigationKeys(
+    enabled: Boolean,
+    resetKey: Any?,
+    repeatable: () -> Boolean,
+    onKey: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            RemoteAccessoryKey("↑", "Arrow up", enabled, modifier = Modifier.width(48.dp), repeatable = repeatable, resetKey = resetKey) {
+                onKey(0x26)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                listOf(
+                    Triple("←", "Arrow left", 0x25),
+                    Triple("↓", "Arrow down", 0x28),
+                    Triple("→", "Arrow right", 0x27),
+                ).forEach { (label, name, code) ->
+                    RemoteAccessoryKey(
+                        label,
+                        name,
+                        enabled,
+                        modifier = Modifier.width(48.dp),
+                        repeatable = repeatable,
+                        resetKey = resetKey,
+                    ) {
+                        onKey(code)
+                    }
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            RemoteAccessoryKey("⌫", "Backspace", enabled, modifier = Modifier.width(48.dp), repeatable = repeatable, resetKey = resetKey) {
+                onKey(0x08)
+            }
+            RemoteAccessoryKey("↵", "Enter", enabled, modifier = Modifier.width(48.dp)) { onKey(0x0D) }
         }
     }
 }

@@ -24,7 +24,18 @@ internal fun SettingsStreamingPage(
     onStreamQualityChanged: (StreamQualityPreset) -> Unit,
     onHighQualityColorChanged: (Boolean) -> Unit,
     onSmoothScalingChanged: (Boolean) -> Unit,
+    onOpenSavedComputers: (() -> Unit)? = null,
 ) {
+    SettingsSectionHeader(title = "Performance comparison", subtitle = "Try the available encoders on your computer.")
+    if (onOpenSavedComputers != null) {
+        SettingsActionRow(
+            title = "Choose a computer",
+            description = "Connect, then open Tools → Computer controls → Performance comparison. Each mode runs for a few seconds.",
+            onClick = onOpenSavedComputers,
+        )
+    } else {
+        androidx.compose.material3.Text("Connect to a computer, then open Tools → Computer controls → Performance comparison.")
+    }
     PictureQualitySettingsGroup(
         settings = settings,
         expanded = true,

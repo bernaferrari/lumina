@@ -106,6 +106,7 @@ fun SessionScreen(
     viewModel: SessionViewModel = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
+    val performanceComparison by viewModel.performanceComparison.state.collectAsState()
     val sunshineUiState = remember(viewModel.sunshineStreamController) {
         // The screen renders phase and dimensions, not the per-frame counter.
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
@@ -328,8 +329,9 @@ fun SessionScreen(
     val nativePictureSize by remember(viewModel) {
         viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
     }.collectAsState(initial = null)
-    LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize) {
-        if (state.nativeVideoSession && state.viewportPreset.isFull) {
+    var windowsPinned by remember(hostId) { mutableStateOf(false) }
+    LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned) {
+        if (state.nativeVideoSession && state.viewportPreset.isFull && !windowsPinned) {
             nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
         }
     }
@@ -351,7 +353,7 @@ fun SessionScreen(
             },
             onFit = {
                 viewModel.resetViewportTransform()
-                nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+                if (!windowsPinned) nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
             },
             onToggleAudio = viewModel::toggleAudio,
             surface = { SessionVideoRegion(state, viewModel, Modifier.fillMaxSize()) },
@@ -432,6 +434,12 @@ fun SessionScreen(
                         }
 
                         SessionControlDeck(
+                            windowsPinned = windowsPinned,
+                            onWindowsPinnedChange = { windowsPinned = it },
+                            performanceComparison = performanceComparison,
+                            onStartPerformanceComparison = viewModel.performanceComparison::start,
+                            onCancelPerformanceComparison = viewModel.performanceComparison::cancel,
+                            onApplyPerformanceMode = viewModel.performanceComparison::apply,
                             visible = state.companionDeckVisible || state.nativeVideoSession,
                             videoStalled = videoStalled,
                             videoOnly = state.sunshineOnly,

@@ -93,6 +93,11 @@ interface ProtocolEngine {
     suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
+    /** Runtime-only counters; native hosts avoid assembling the desktop for this read. */
+    suspend fun fetchStreamPerformance(): Result<DesktopCompanionStreamPerformance> = fetchDesktopCompanion().mapCatching {
+        it.streamPerformance ?: error("This computer does not support performance comparison.")
+    }
+
     suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 

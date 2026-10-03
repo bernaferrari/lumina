@@ -34,6 +34,7 @@ internal object OmarchyHomeIcons {
 
     // Session tools.
     val Keyboard = svg("OmarchyKeyboard", "M2 5h20v14H2z M5 9h1 M9 9h1 M13 9h1 M17 9h1 M5 13h1 M9 13h1 M13 13h1 M17 13h1 M7 16h10")
+    val Pin = svg("OmarchyPin", "M12 17v5 M5 17h14l-4-5V5l2-3H7l2 3v7z")
     val Paste = svg("OmarchyPaste", "M9 4h6v3H9z M8 5H5v16h14V5h-3 M9 12h6 M9 16h4")
     val Eye = svg("OmarchyEye", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6")
     val Upload = svg("OmarchyUpload", "M12 16V4 M7 9l5-5 5 5 M4 20h16")
