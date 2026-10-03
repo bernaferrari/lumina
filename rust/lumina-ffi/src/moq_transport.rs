@@ -228,12 +228,11 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
             session
                 .install_transport(&guard.session, NativeTransportKind::Moq)
                 .ok_or(LuminaFfiError::ConnectionFailed)?;
-            session.connected = true;
-            session.connecting = false; // published: hand off to disconnect-time teardown
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
             Ok::<(), LuminaFfiError>(())
         })
         .ok_or(LuminaFfiError::ConnectionFailed)??;
-    std::mem::forget(guard);
+    guard.complete();
     tracing::info!(
         "MOQ viewer: video via {} control via QUIC {}",
         relay_url,

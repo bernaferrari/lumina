@@ -1,13 +1,17 @@
 pub mod capabilities;
 pub mod companion;
 pub mod control;
+pub mod encoder_state;
 pub mod error;
 pub mod file_browser;
 pub mod file_transfer;
+pub mod frame_layout;
 pub mod pipeline_latency;
 pub mod protocol;
 pub mod session;
+pub mod stream_settings;
 pub mod tunnel;
+pub mod viewer_lifecycle;
 
 pub use capabilities::{CapabilitySet, NegotiatedCapabilities, TransportKind, VideoCodec};
 pub use control::{

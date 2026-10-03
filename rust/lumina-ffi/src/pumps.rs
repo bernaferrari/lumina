@@ -39,7 +39,7 @@ pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
             thread::sleep(Duration::from_secs(2));
             let stop = {
                 let mut state = ENGINE.lock();
-                if !state.connected {
+                if !state.connection.is_connected() {
                     true
                 } else {
                     let rtt_ms = state
@@ -191,7 +191,7 @@ pub(crate) fn start_encoded_frame_pump_for(
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(&session, |state| {
-                if !state.connected {
+                if !state.connection.is_connected() {
                     return Err(LuminaFfiError::NotInitialized);
                 }
                 let source = if state.moq_active {
@@ -302,7 +302,7 @@ pub(crate) fn start_frame_pump_for(
         registry
             .with_session_mut(&session, |state| {
                 state.frame_callback = Some(Arc::from(callback));
-                if !state.connected {
+                if !state.connection.is_connected() {
                     return Err(LuminaFfiError::NotInitialized);
                 }
                 let negotiated_codec = state.negotiated_caps.video_codec;
@@ -550,7 +550,7 @@ pub(crate) fn start_control_pump_for(
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(&session, |state| {
-                if !state.connected {
+                if !state.connection.is_connected() {
                     return Err(LuminaFfiError::NotInitialized);
                 }
                 let transport_kind = if state.moq_active {

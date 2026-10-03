@@ -1,4 +1,10 @@
 fn main() {
+    // Tests share ScreenCaptureKit through workspace feature unification.
+    // Its Swift runtime lives in the system dyld cache, not a developer library path.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    }
+
     #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
     {
         let libraries = ["libavcodec", "libavutil", "libva", "libva-drm"];

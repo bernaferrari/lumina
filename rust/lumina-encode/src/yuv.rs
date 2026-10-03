@@ -1,6 +1,39 @@
 use lumina_capture::{CapturedFrame, PixelFormat};
 use lumina_core::error::{LuminaError, Result};
+use lumina_core::frame_layout::FrameLayout;
+#[cfg(not(miri))]
 use rayon::prelude::*;
+
+// Miri checks the same row kernels serially. Rayon's global worker/epoch
+// scheduler is checked by native tests, not by disabling Miri's leak or alias checks.
+#[cfg(miri)]
+fn rows_mut(data: &mut [u8], size: usize) -> impl Iterator<Item = (usize, &mut [u8])> {
+    data.chunks_mut(size).enumerate()
+}
+#[cfg(not(miri))]
+fn rows_mut(data: &mut [u8], size: usize) -> impl ParallelIterator<Item = (usize, &mut [u8])> {
+    data.par_chunks_mut(size).enumerate()
+}
+#[cfg(miri)]
+fn paired_rows_mut<'a>(
+    left: &'a mut [u8],
+    right: &'a mut [u8],
+    size: usize,
+) -> impl Iterator<Item = (usize, (&'a mut [u8], &'a mut [u8]))> {
+    left.chunks_mut(size)
+        .zip(right.chunks_mut(size))
+        .enumerate()
+}
+#[cfg(not(miri))]
+fn paired_rows_mut<'a>(
+    left: &'a mut [u8],
+    right: &'a mut [u8],
+    size: usize,
+) -> impl ParallelIterator<Item = (usize, (&'a mut [u8], &'a mut [u8]))> {
+    left.par_chunks_mut(size)
+        .zip(right.par_chunks_mut(size))
+        .enumerate()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMatrix {
@@ -87,26 +120,10 @@ pub(crate) fn rgba_to_nv12_with_scratch(
     out: &mut Nv12Frame,
 ) -> Result<()> {
     matrix.require_supported()?;
-    let row_bytes = match frame.format {
-        PixelFormat::Rgba | PixelFormat::Bgra => (frame.width as usize)
-            .checked_mul(4)
-            .ok_or_else(|| LuminaError::Codec("conversion row size overflow".into()))?,
-        PixelFormat::Nv12 => frame.width as usize,
-    };
-    let rows = frame.height as usize
-        + if matches!(frame.format, PixelFormat::Nv12) {
-            frame.height as usize / 2
-        } else {
-            0
-        };
     if frame.width < 2
         || frame.height < 2
         || !frame.width.is_multiple_of(2)
         || !frame.height.is_multiple_of(2)
-        || (frame.stride as usize) < row_bytes
-        || (frame.stride as usize)
-            .checked_mul(rows)
-            .is_none_or(|len| frame.data.len() < len)
     {
         return Err(LuminaError::Codec(
             "invalid or truncated NV12 conversion frame".into(),
@@ -120,19 +137,28 @@ pub(crate) fn rgba_to_nv12_with_scratch(
     Ok(())
 }
 
-pub fn pack_nv12(nv12: &Nv12Frame) -> Vec<u8> {
+pub fn pack_nv12(nv12: &Nv12Frame) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    pack_nv12_into(nv12, &mut buf);
-    buf
+    pack_nv12_into(nv12, &mut buf)?;
+    Ok(buf)
 }
 
 /// Append the contiguous NV12 byte stream (luma rows then interleaved chroma
-/// rows) into `buf`, reusing its allocation across frames. Clears `buf` first.
-pub fn pack_nv12_into(nv12: &Nv12Frame, buf: &mut Vec<u8>) {
+/// rows) into `buf`, reusing its allocation across frames. Invalid input leaves `buf` intact.
+pub fn pack_nv12_into(nv12: &Nv12Frame, buf: &mut Vec<u8>) -> Result<()> {
+    let layout = FrameLayout::nv12_planes(
+        nv12.width,
+        nv12.height,
+        nv12.y_stride,
+        nv12.y_plane.len(),
+        nv12.uv_stride,
+        nv12.uv_plane.len(),
+    )?;
     let y_rows = usize::try_from(nv12.height).unwrap_or(0);
     let uv_rows = y_rows / 2;
+    let total = layout.total_bytes();
     buf.clear();
-    buf.reserve(nv12.y_stride * y_rows + nv12.uv_stride * uv_rows);
+    buf.reserve(total);
     for row in 0..y_rows {
         let start = row * nv12.y_stride;
         buf.extend_from_slice(&nv12.y_plane[start..start + nv12.y_stride]);
@@ -141,6 +167,7 @@ pub fn pack_nv12_into(nv12: &Nv12Frame, buf: &mut Vec<u8>) {
         let start = row * nv12.uv_stride;
         buf.extend_from_slice(&nv12.uv_plane[start..start + nv12.uv_stride]);
     }
+    Ok(())
 }
 
 pub fn rgba_to_yuv420_with_matrix(
@@ -169,6 +196,8 @@ pub fn rgba_to_yuv420_into(
     if matches!(frame.format, PixelFormat::Nv12) {
         return nv12_to_yuv420_into(frame, out);
     }
+
+    FrameLayout::rgba(frame.width, frame.height, frame.stride, frame.data.len())?;
 
     let width =
         usize::try_from(frame.width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
@@ -210,51 +239,43 @@ pub fn rgba_to_yuv420_into(
     // One bounds check per row, then a tight 4-byte/pixel scan. The old code
     // called `pixel_offset()` (u64 mul + Option + try_from) and re-checked
     // bounds on every pixel; this collapses that to a single slice + zip.
-    // Safe: `data.get(..)` clamps to the buffer, so truncated rows degrade to
-    // the available pixels (zero-filled remainder) instead of indexing OOB.
-    y_plane
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(row, y_row)| {
-            let row_start = row * stride;
-            let src = data.get(row_start..).unwrap_or(&[]);
-            let avail = src.len().min(row_bytes);
-            for (px, y_cell) in src[..avail].as_chunks::<4>().0.iter().zip(y_row.iter_mut()) {
-                let (r, g, b) = if is_bgra {
-                    (px[2], px[1], px[0])
-                } else {
-                    (px[0], px[1], px[2])
-                };
-                *y_cell = rgb_to_y(r, g, b, matrix);
-            }
-        });
+    // Layout validation above guarantees every source row is complete.
+    rows_mut(y_plane, width).for_each(|(row, y_row)| {
+        let row_start = row * stride;
+        let src = data.get(row_start..).unwrap_or(&[]);
+        let avail = src.len().min(row_bytes);
+        for (px, y_cell) in src[..avail].as_chunks::<4>().0.iter().zip(y_row.iter_mut()) {
+            let (r, g, b) = if is_bgra {
+                (px[2], px[1], px[0])
+            } else {
+                (px[0], px[1], px[2])
+            };
+            *y_cell = rgb_to_y(r, g, b, matrix);
+        }
+    });
 
     // --- Chroma (4:2:0) ----------------------------------------------------
     // Sample the top-left pixel of each 2x2 block — identical sampling to the
     // reference loop, now parallelized across chroma rows (the old code did
     // this serially). Color math is unchanged.
-    u_plane
-        .par_chunks_mut(uv_width)
-        .zip(v_plane.par_chunks_mut(uv_width))
-        .enumerate()
-        .for_each(|(crow, (u_row, v_row))| {
-            let row_start = (crow * 2) * stride;
-            for (c, (u_cell, v_cell)) in u_row.iter_mut().zip(v_row.iter_mut()).enumerate() {
-                let px_start = row_start + (c * 2) * 4;
-                // Offsets only increase within a row, so bail once we run past
-                // the buffer (leaves the remaining chroma at the init zero).
-                if data.len() < px_start + 3 {
-                    break;
-                }
-                let (r, g, b) = if is_bgra {
-                    (data[px_start + 2], data[px_start + 1], data[px_start])
-                } else {
-                    (data[px_start], data[px_start + 1], data[px_start + 2])
-                };
-                *u_cell = rgb_to_u(r, g, b, matrix);
-                *v_cell = rgb_to_v(r, g, b, matrix);
+    paired_rows_mut(u_plane, v_plane, uv_width).for_each(|(crow, (u_row, v_row))| {
+        let row_start = (crow * 2) * stride;
+        for (c, (u_cell, v_cell)) in u_row.iter_mut().zip(v_row.iter_mut()).enumerate() {
+            let px_start = row_start + (c * 2) * 4;
+            // Offsets only increase within a row, so bail once we run past
+            // the buffer (leaves the remaining chroma at the init zero).
+            if data.len() < px_start + 3 {
+                break;
             }
-        });
+            let (r, g, b) = if is_bgra {
+                (data[px_start + 2], data[px_start + 1], data[px_start])
+            } else {
+                (data[px_start], data[px_start + 1], data[px_start + 2])
+            };
+            *u_cell = rgb_to_u(r, g, b, matrix);
+            *v_cell = rgb_to_v(r, g, b, matrix);
+        }
+    });
 
     Ok(())
 }
@@ -293,6 +314,12 @@ fn matrix_coefficients(_matrix: ColorMatrix) -> (u32, u32, u32) {
 /// writing into the reusable buffers of `out` (no `.to_vec()`). Used by the
 /// NV12 fast path of [`rgba_to_nv12_with_matrix_into`].
 fn captured_nv12_to_frame_into(frame: &CapturedFrame, out: &mut Nv12Frame) -> Result<()> {
+    FrameLayout::nv12(
+        frame.width,
+        frame.height,
+        frame.stride as usize,
+        frame.data.len(),
+    )?;
     let width = frame.width;
     let height = frame.height;
     let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
@@ -354,6 +381,12 @@ fn yuv420_to_nv12_into(yuv: &Yuv420Frame, out: &mut Nv12Frame) {
 /// [`rgba_to_yuv420_into`] and runs on the rav1e hot path when the capture
 /// backend delivers NV12 directly.
 fn nv12_to_yuv420_into(frame: &CapturedFrame, out: &mut Yuv420Frame) -> Result<()> {
+    FrameLayout::nv12(
+        frame.width,
+        frame.height,
+        frame.stride as usize,
+        frame.data.len(),
+    )?;
     let width = frame.width;
     let height = frame.height;
     let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
@@ -403,6 +436,56 @@ fn nv12_to_yuv420_into(frame: &CapturedFrame, out: &mut Yuv420Frame) -> Result<(
 mod tests {
     use super::*;
     use lumina_capture::{CapturedFrame, PixelFormat};
+
+    #[test]
+    fn malformed_nv12_packing_returns_an_error_without_clearing_output() {
+        let malformed = Nv12Frame {
+            width: 4,
+            height: 4,
+            y_stride: 4,
+            uv_stride: 4,
+            y_plane: vec![0; 15],
+            uv_plane: vec![0; 8],
+        };
+        let mut output = vec![99; 10];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pack_nv12_into(&malformed, &mut output)
+        }));
+        assert!(
+            result.is_ok(),
+            "a truncated NV12 plane must return an error, not panic"
+        );
+        assert!(result.unwrap().is_err());
+        assert_eq!(output, vec![99; 10]);
+    }
+
+    #[test]
+    fn malformed_conversion_preserves_the_last_valid_scratch() {
+        let mut scratch = rgba_to_yuv420(&paint_frame(4, 4, &[(100, 120, 140)], false)).unwrap();
+        let previous = (
+            scratch.y_plane.clone(),
+            scratch.u_plane.clone(),
+            scratch.v_plane.clone(),
+        );
+        for (width, height, stride, length, format) in [
+            (0, 2, 0, 0, PixelFormat::Rgba),
+            (2, 0, 8, 0, PixelFormat::Rgba),
+            (2, 2, 7, 16, PixelFormat::Bgra),
+            (2, 2, 8, 15, PixelFormat::Rgba),
+            (3, 2, 3, 9, PixelFormat::Nv12),
+            (2, 3, 2, 10, PixelFormat::Nv12),
+            (4, 4, 3, 18, PixelFormat::Nv12),
+        ] {
+            let malformed =
+                CapturedFrame::from_cpu_pixels(width, height, stride, 0, vec![0; length], format);
+            assert!(rgba_to_yuv420_into(&malformed, ColorMatrix::Bt709, &mut scratch).is_err(),
+                "malformed {format:?} {width}x{height} stride={stride} length={length} was accepted");
+            assert_eq!(
+                (&scratch.y_plane, &scratch.u_plane, &scratch.v_plane),
+                (&previous.0, &previous.1, &previous.2)
+            );
+        }
+    }
 
     fn paint_frame(width: u32, height: u32, colors: &[(u8, u8, u8)], bgra: bool) -> CapturedFrame {
         let stride = width * 4;

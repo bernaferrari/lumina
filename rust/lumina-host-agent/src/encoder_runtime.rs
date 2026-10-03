@@ -1,5 +1,6 @@
 //! Lease-authorized encoder requests; the capture owner commits only opened
 //! backends. Failed/superseded requests never discard the working encoder.
+use lumina_core::encoder_state::{EncoderConfig, EncoderMode, EncoderState};
 use lumina_core::{capabilities::VideoCodec, companion::StreamPerformanceSnapshot};
 use lumina_encode::video::{EncoderPreference, VideoEncoderBackend};
 use parking_lot::Mutex;
@@ -29,16 +30,13 @@ pub fn activity(action: &str) -> Result<(), String> {
         .activity(action)
 }
 
-struct State {
-    report: StreamPerformanceSnapshot,
-    origin: Instant,
-    activity_until: Option<Instant>,
-    activity_frame: u64,
-    request_id: u64,
-    pending: Option<(u64, EncoderPreference)>,
+struct Activity {
+    until: Option<Instant>,
+    frame: u64,
 }
 pub struct EncoderRuntime {
-    state: Mutex<State>,
+    activity: Mutex<Activity>,
+    encoder: EncoderState,
 }
 impl EncoderRuntime {
     pub fn new(codec: VideoCodec, policy: EncoderPreference) -> Self {
@@ -46,56 +44,40 @@ impl EncoderRuntime {
         let mut modes = Vec::new();
         #[cfg(feature = "linux-software-h264")]
         if codec == VideoCodec::H264 && policy != EncoderPreference::Gpu {
-            modes.push("cpu".into());
+            modes.push(EncoderMode::Cpu);
         }
         #[cfg(all(feature = "linux-vaapi", target_os = "linux"))]
         if matches!(codec, VideoCodec::H264 | VideoCodec::H265)
             && policy != EncoderPreference::Cpu
             && lumina_encode::vaapi::probe()
         {
-            modes.push("gpu".into());
+            modes.push(EncoderMode::Gpu);
         }
         #[cfg(all(feature = "macos-hw", target_os = "macos"))]
         if matches!(codec, VideoCodec::H264 | VideoCodec::H265) && policy != EncoderPreference::Cpu
         {
-            modes.push("gpu".into());
+            modes.push(EncoderMode::Gpu);
         }
         let _ = (codec, policy);
         Self::with_modes(modes)
     }
-    fn with_modes(modes: Vec<String>) -> Self {
+    fn with_modes(modes: Vec<EncoderMode>) -> Self {
         Self {
-            state: Mutex::new(State {
-                report: StreamPerformanceSnapshot {
-                    modes,
-                    mode: "initializing".into(),
-                    generation: 0,
-                    width: 0,
-                    height: 0,
-                    fps: 0,
-                    bitrate_kbps: 0,
-                    elapsed_us: 0,
-                    encoded_frames: 0,
-                    encoded_bytes: 0,
-                    encode_time_us: 0,
-                    error: None,
-                },
-                origin: Instant::now(),
-                activity_until: None,
-                activity_frame: 0,
-                request_id: 0,
-                pending: None,
+            activity: Mutex::new(Activity {
+                until: None,
+                frame: 0,
             }),
+            encoder: EncoderState::new(modes),
         }
     }
     pub fn activity(&self, action: &str) -> Result<(), String> {
-        let mut state = self.state.lock();
+        let mut state = self.activity.lock();
         match action {
             "start" => {
-                state.activity_until = Some(Instant::now() + Duration::from_secs(30));
-                state.activity_frame = 0;
+                state.until = Some(Instant::now() + Duration::from_secs(30));
+                state.frame = 0;
             }
-            "stop" => state.activity_until = None,
+            "stop" => state.until = None,
             _ => return Err("invalid performance activity".into()),
         }
         Ok(())
@@ -105,15 +87,12 @@ impl EncoderRuntime {
     /// otherwise static desktop. Capture, encoding and transmission stay real.
     pub fn paint_activity(&self, frame: &mut lumina_capture::CapturedFrame) {
         let tick = {
-            let mut state = self.state.lock();
-            if !state
-                .activity_until
-                .is_some_and(|until| Instant::now() < until)
-            {
+            let mut state = self.activity.lock();
+            if !state.until.is_some_and(|until| Instant::now() < until) {
                 return;
             }
-            state.activity_frame = state.activity_frame.wrapping_add(1);
-            state.activity_frame
+            state.frame = state.frame.wrapping_add(1);
+            state.frame
         };
         use lumina_capture::PixelFormat;
         if !matches!(frame.format, PixelFormat::Rgba | PixelFormat::Bgra) {
@@ -148,44 +127,27 @@ impl EncoderRuntime {
         }
     }
     pub fn snapshot(&self) -> StreamPerformanceSnapshot {
-        let state = self.state.lock();
-        let mut report = state.report.clone();
-        report.elapsed_us = state.origin.elapsed().as_micros().min(u64::MAX as u128) as u64;
-        report
+        self.encoder.snapshot()
     }
     pub fn request(&self, mode: &str) -> Result<(), String> {
-        let mut state = self.state.lock();
-        if !state.report.modes.iter().any(|value| value == mode) {
-            return Err(format!("{mode} encoder is unavailable on this host"));
-        }
-        let preference = match mode {
-            "cpu" => EncoderPreference::Cpu,
-            "gpu" => EncoderPreference::Gpu,
-            _ => return Err("invalid encoder mode".into()),
-        };
-        state.request_id = state.request_id.saturating_add(1);
-        state.pending = Some((state.request_id, preference));
-        state.report.error = None;
-        Ok(())
+        self.encoder.request(mode)
     }
     pub fn pending(&self) -> Option<(u64, EncoderPreference)> {
-        self.state.lock().pending
+        self.encoder.pending().map(|(id, mode)| {
+            (
+                id,
+                match mode {
+                    EncoderMode::Cpu => EncoderPreference::Cpu,
+                    EncoderMode::Gpu => EncoderPreference::Gpu,
+                },
+            )
+        })
     }
     pub fn acknowledge(&self, id: u64) -> bool {
-        let mut state = self.state.lock();
-        if state.pending.is_some_and(|pending| pending.0 == id) {
-            state.pending = None;
-            true
-        } else {
-            false
-        }
+        self.encoder.acknowledge(id)
     }
     pub fn fail(&self, id: u64, reason: String) {
-        let mut state = self.state.lock();
-        if state.pending.is_some_and(|pending| pending.0 == id) {
-            state.pending = None;
-            state.report.error = Some(reason.chars().take(512).collect());
-        }
+        self.encoder.fail(id, reason);
     }
     pub fn commit(
         &self,
@@ -196,19 +158,23 @@ impl EncoderRuntime {
         bitrate: u32,
         force_generation: bool,
     ) {
-        self.commit_mode(
-            if encoder.hardware_accelerated() {
-                "gpu"
-            } else {
-                "cpu"
+        let mode = if encoder.hardware_accelerated() {
+            EncoderMode::Gpu
+        } else {
+            EncoderMode::Cpu
+        };
+        self.encoder.commit(
+            mode,
+            EncoderConfig {
+                width,
+                height,
+                fps,
+                bitrate_kbps: bitrate,
             },
-            width,
-            height,
-            fps,
-            bitrate,
             force_generation,
         );
     }
+    #[cfg(test)]
     fn commit_mode(
         &self,
         mode: &str,
@@ -218,34 +184,19 @@ impl EncoderRuntime {
         bitrate: u32,
         force_generation: bool,
     ) {
-        let mut state = self.state.lock();
-        let report = &mut state.report;
-        if force_generation
-            || (
-                report.mode.as_str(),
-                report.width,
-                report.height,
-                report.fps,
-                report.bitrate_kbps,
-            ) != (mode, width, height, fps, bitrate)
-        {
-            report.mode = mode.into();
-            report.width = width;
-            report.height = height;
-            report.fps = fps;
-            report.bitrate_kbps = bitrate;
-            report.generation = report.generation.saturating_add(1);
-            report.encoded_frames = 0;
-            report.encoded_bytes = 0;
-            report.encode_time_us = 0;
-            state.origin = Instant::now();
-        }
+        assert!(self.encoder.commit(
+            EncoderMode::parse(mode).unwrap(),
+            EncoderConfig {
+                width,
+                height,
+                fps,
+                bitrate_kbps: bitrate
+            },
+            force_generation
+        ));
     }
     pub fn record(&self, frames: u64, bytes: u64, encode_us: u64) {
-        let mut state = self.state.lock();
-        state.report.encoded_frames = state.report.encoded_frames.saturating_add(frames);
-        state.report.encoded_bytes = state.report.encoded_bytes.saturating_add(bytes);
-        state.report.encode_time_us = state.report.encode_time_us.saturating_add(encode_us);
+        self.encoder.record(frames, bytes, encode_us);
     }
 }
 #[cfg(test)]
@@ -263,7 +214,7 @@ mod tests {
     }
     #[test]
     fn activity_is_bounded_stoppable_and_only_changes_its_stream_strip() {
-        let runtime = EncoderRuntime::with_modes(vec!["cpu".into()]);
+        let runtime = EncoderRuntime::with_modes(vec![EncoderMode::Cpu]);
         let mut frame = activity_frame(lumina_capture::PixelFormat::Rgba);
         let original = frame.data.clone();
         runtime.paint_activity(&mut frame);
@@ -288,14 +239,14 @@ mod tests {
         runtime.paint_activity(&mut frame);
         assert_eq!(frame.data, original);
         runtime.activity("start").unwrap();
-        runtime.state.lock().activity_until = Some(Instant::now() - Duration::from_secs(1));
+        runtime.activity.lock().until = Some(Instant::now() - Duration::from_secs(1));
         runtime.paint_activity(&mut frame);
         assert_eq!(frame.data, original);
     }
     #[test]
     fn activity_respects_channel_order_and_rejects_truncated_pixels() {
-        let rgba = EncoderRuntime::with_modes(vec!["cpu".into()]);
-        let bgra = EncoderRuntime::with_modes(vec!["cpu".into()]);
+        let rgba = EncoderRuntime::with_modes(vec![EncoderMode::Cpu]);
+        let bgra = EncoderRuntime::with_modes(vec![EncoderMode::Cpu]);
         rgba.activity("start").unwrap();
         bgra.activity("start").unwrap();
         let mut a = activity_frame(lumina_capture::PixelFormat::Rgba);
@@ -312,7 +263,7 @@ mod tests {
     }
     #[test]
     fn rejected_and_superseded_requests_do_not_commit() {
-        let runtime = EncoderRuntime::with_modes(vec!["cpu".into(), "gpu".into()]);
+        let runtime = EncoderRuntime::with_modes(vec![EncoderMode::Cpu, EncoderMode::Gpu]);
         runtime.commit_mode("cpu", 1920, 1080, 60, 12000, false);
         assert!(runtime.request("shell").is_err());
         runtime.request("gpu").unwrap();
@@ -325,7 +276,7 @@ mod tests {
     }
     #[test]
     fn failure_preserves_config_and_counters_and_reports_reason() {
-        let runtime = EncoderRuntime::with_modes(vec!["cpu".into(), "gpu".into()]);
+        let runtime = EncoderRuntime::with_modes(vec![EncoderMode::Cpu, EncoderMode::Gpu]);
         runtime.commit_mode("cpu", 1920, 1080, 60, 12000, false);
         runtime.record(2, 400, 1000);
         runtime.request("gpu").unwrap();
@@ -344,7 +295,7 @@ mod tests {
     }
     #[test]
     fn generation_resets_counters_only_on_committed_change() {
-        let runtime = EncoderRuntime::with_modes(vec!["cpu".into(), "gpu".into()]);
+        let runtime = EncoderRuntime::with_modes(vec![EncoderMode::Cpu, EncoderMode::Gpu]);
         runtime.commit_mode("cpu", 1920, 1080, 60, 12000, false);
         runtime.record(3, 500, 1200);
         runtime.commit_mode("cpu", 1920, 1080, 60, 12000, false);

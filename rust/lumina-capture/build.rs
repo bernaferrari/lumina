@@ -1,4 +1,10 @@
 fn main() {
+    // Tests share ScreenCaptureKit through workspace feature unification.
+    // Its Swift runtime lives in the system dyld cache, not a developer library path.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    }
+
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" {
         cc::Build::new()

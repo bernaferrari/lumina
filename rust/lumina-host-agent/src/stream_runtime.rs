@@ -1,14 +1,12 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use lumina_core::stream_settings::{StreamSettings, StreamSettingsStore};
 use lumina_encode::yuv::ColorMatrix;
 
 #[derive(Debug)]
 pub struct StreamRuntimeConfig {
     keyframe_requested: AtomicBool,
-    max_width: AtomicU32,
-    max_height: AtomicU32,
-    bitrate_kbps: AtomicU32,
-    max_fps: AtomicU32,
+    settings: StreamSettingsStore,
 }
 
 impl StreamRuntimeConfig {
@@ -21,10 +19,12 @@ impl StreamRuntimeConfig {
     ) -> Self {
         Self {
             keyframe_requested: AtomicBool::new(true),
-            max_width: AtomicU32::new(max_width),
-            max_height: AtomicU32::new(max_height),
-            bitrate_kbps: AtomicU32::new(bitrate_kbps),
-            max_fps: AtomicU32::new(max_fps),
+            settings: StreamSettingsStore::new(StreamSettings::new(
+                max_width,
+                max_height,
+                bitrate_kbps,
+                max_fps,
+            )),
         }
     }
 
@@ -45,19 +45,21 @@ impl StreamRuntimeConfig {
         max_fps: u32,
         _color_space: &str,
     ) {
-        self.max_width.store(max_width.max(320), Ordering::SeqCst);
-        self.max_height.store(max_height.max(240), Ordering::SeqCst);
-        self.bitrate_kbps
-            .store(bitrate_kbps.max(1_000), Ordering::SeqCst);
-        self.max_fps.store(max_fps.max(1), Ordering::SeqCst);
+        self.settings.apply(StreamSettings::new(
+            max_width,
+            max_height,
+            bitrate_kbps,
+            max_fps,
+        ));
     }
 
     pub fn snapshot(&self) -> (u32, u32, u32, u32, ColorMatrix) {
+        let (width, height, bitrate, fps) = self.settings.snapshot().values();
         (
-            self.max_width.load(Ordering::SeqCst),
-            self.max_height.load(Ordering::SeqCst),
-            self.bitrate_kbps.load(Ordering::SeqCst),
-            self.max_fps.load(Ordering::SeqCst),
+            width,
+            height,
+            bitrate,
+            fps,
             // Runtime updates must not switch to unverified capture primaries.
             ColorMatrix::Bt709,
         )
@@ -74,10 +76,9 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn new_snapshot_reflects_constructor_without_clamping() {
-        // Only `apply` enforces the floors; the constructor stores verbatim.
+    fn new_snapshot_validates_settings_like_apply() {
         let config = StreamRuntimeConfig::new(100, 50, 0, 0, "DISPLAY_P3");
-        assert_eq!(config.snapshot(), (100, 50, 0, 0, ColorMatrix::Bt709));
+        assert_eq!(config.snapshot(), (320, 240, 1000, 1, ColorMatrix::Bt709));
         let config = StreamRuntimeConfig::new(1920, 1080, 8000, 60, "bt709");
         assert_eq!(
             config.snapshot(),
@@ -151,7 +152,7 @@ mod tests {
     /// Invariants after joining: the number of granted keyframes never
     /// exceeds the number of requests plus the initial arm (no phantom
     /// requests), and every snapshot field holds a value some applier wrote
-    /// (per-field atomicity — fields never tear into invalid mixes).
+    /// (a snapshot must be one complete request).
     #[test]
     fn concurrent_request_take_and_apply_stay_consistent() {
         let config = Arc::new(StreamRuntimeConfig::new(1280, 720, 4000, 30, "bt709"));
@@ -223,20 +224,8 @@ mod tests {
         let applied = applied.lock().clone();
         assert!(!applied.is_empty());
         assert!(
-            applied.iter().any(|&(w, _, _, _)| w == width),
-            "snapshot width {width} was never applied"
-        );
-        assert!(
-            applied.iter().any(|&(_, h, _, _)| h == height),
-            "snapshot height {height} was never applied"
-        );
-        assert!(
-            applied.iter().any(|&(_, _, b, _)| b == bitrate),
-            "snapshot bitrate {bitrate} was never applied"
-        );
-        assert!(
-            applied.iter().any(|&(_, _, _, f)| f == fps),
-            "snapshot fps {fps} was never applied"
+            applied.contains(&(width, height, bitrate, fps)),
+            "snapshot combined fields from different requests: {width}x{height}/{bitrate}/{fps}"
         );
     }
 }

@@ -31,6 +31,7 @@ pub extern "C" fn lumina_frames_enable(generation: u64) -> i32 {
 /// # Safety
 /// `destination` must point to a writable allocation of at least `capacity`
 /// bytes that remains alive for this call. No pointer is retained.
+/// The destination must not overlap the session's source pixel allocation.
 #[no_mangle]
 pub unsafe extern "C" fn lumina_frames_copy(
     generation: u64,
@@ -69,16 +70,16 @@ pub unsafe extern "C" fn lumina_frames_copy(
         if frame.width != width
             || frame.height != height
             || frame.timestamp_us < minimum_timestamp_us
-            || frame.stride as usize != width as usize * 4
-            || frame.data.len() != bytes
         {
             return 0;
         }
-        // The Arc keeps the exact source plane alive after unlocking the engine.
-        unsafe {
-            std::ptr::copy_nonoverlapping(frame.data.as_ptr(), destination.cast(), bytes);
-        }
-        1
+        let Ok(pixels) =
+            lumina_core::frame_layout::PackedRgba::new(width, height, frame.stride, &frame.data)
+        else {
+            return 0;
+        };
+        // The Arc keeps the exact checked source plane alive after unlocking the engine.
+        i32::from(unsafe { pixels.copy_to_raw(destination.cast(), capacity) })
     }
     #[cfg(not(feature = "software-decode"))]
     {

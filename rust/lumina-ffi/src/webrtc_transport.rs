@@ -218,12 +218,22 @@ impl WebRtcEngineRegistry {
 /// between the connect gate and publish clears it instead of bricking future
 /// connects with `AlreadyConnected` (mirrors session_api::ConnectGuard).
 struct WebRtcConnectGuard {
+    armed: bool,
     session: crate::engine::SessionLease,
     disconnect_epoch: u64,
 }
 
+impl WebRtcConnectGuard {
+    fn complete(mut self) {
+        self.armed = false;
+    }
+}
+
 impl Drop for WebRtcConnectGuard {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         if let Some(state) = WEBRTC.lock().state_for_mut(&self.session) {
             if state.disconnect_epoch == self.disconnect_epoch {
                 state.connecting = false;
@@ -407,6 +417,7 @@ pub fn webrtc_connect_viewer(
         .unwrap_or_default();
 
     let guard = WebRtcConnectGuard {
+        armed: true,
         session: session.clone(),
         disconnect_epoch: gate_epoch,
     };
@@ -491,7 +502,7 @@ pub fn webrtc_connect_viewer(
         crate::engine::ENGINE.lock().close_transport(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
-    std::mem::forget(guard);
+    guard.complete();
     Ok(())
 }
 
@@ -531,6 +542,7 @@ pub fn webrtc_connect_host(
     let (session, gate_epoch) = begin_connect()?;
 
     let guard = WebRtcConnectGuard {
+        armed: true,
         session: session.clone(),
         disconnect_epoch: gate_epoch,
     };
@@ -610,7 +622,7 @@ pub fn webrtc_connect_host(
         crate::engine::ENGINE.lock().close_transport(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
-    std::mem::forget(guard);
+    guard.complete();
 
     thread::spawn(move || {
         runtime.block_on(run_webrtc_host_control_loop(connection, transport));

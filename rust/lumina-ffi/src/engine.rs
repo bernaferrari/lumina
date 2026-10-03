@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use lumina_core::capabilities::CapabilitySet;
@@ -22,48 +22,8 @@ use crate::types::{
 pub(crate) const DEFAULT_HOST: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 4433);
 
-/// A capability that identifies one native viewer session instance.
-///
-/// Workers retain this lease and must prove that it is still owned by the
-/// session registry before publishing frames or calling back into the host.
-/// Replacing or closing a session flips the lease's cancellation bit; this is
-/// intentionally independent of the lifetime of the Tokio streams it owns.
-#[derive(Clone, Debug)]
-pub(crate) struct SessionLease {
-    generation: u64,
-    active: Arc<AtomicBool>,
-}
-
-impl SessionLease {
-    pub(crate) fn new(generation: u64) -> Self {
-        Self {
-            generation,
-            active: Arc::new(AtomicBool::new(true)),
-        }
-    }
-
-    pub(crate) fn detached(generation: u64) -> Self {
-        let lease = Self::new(generation);
-        lease.invalidate();
-        lease
-    }
-
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub(crate) fn is_active(&self) -> bool {
-        self.active.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn invalidate(&self) {
-        self.active.store(false, Ordering::Release);
-    }
-
-    pub(crate) fn same_identity(&self, other: &Self) -> bool {
-        self.generation == other.generation && Arc::ptr_eq(&self.active, &other.active)
-    }
-}
+use lumina_core::viewer_lifecycle::ConnectionPhase;
+pub(crate) use lumina_core::viewer_lifecycle::SessionLease;
 
 pub(crate) struct EngineState {
     /// The lease for this state.  `EngineState` is now a session-owned value;
@@ -78,7 +38,7 @@ pub(crate) struct EngineState {
     pub(crate) host_addr: Option<SocketAddr>,
     pub(crate) host_endpoint: Option<String>,
     pub(crate) cert_path: PathBuf,
-    pub(crate) connected: bool,
+    pub(crate) connection: ConnectionPhase,
     pub(crate) runtime: Option<Arc<tokio::runtime::Runtime>>,
     pub(crate) video_stream: Option<VideoStream>,
     /// Outbound control half behind the async `SharedControlSender` mutex.
@@ -124,11 +84,6 @@ pub(crate) struct EngineState {
     /// Guards a single RTT poller thread across reconnects (fixes the per-connect
     /// thread leak). The poller exits when `connected` becomes false.
     pub(crate) rtt_poller_alive: Arc<AtomicBool>,
-    /// In-flight connect guard: set synchronously under the ENGINE lock by a
-    /// connect entry point before any network work, cleared on teardown/failure
-    /// (see [`crate::session_api::ConnectGuard`]). Prevents concurrent connects
-    /// from racing past the `connected` check.
-    pub(crate) connecting: bool,
     /// Bumped by every [`disconnect`](crate::session_api::disconnect) so an
     /// in-flight connect can detect that its session was torn down mid-handshake
     /// and refuse to publish stale state.
@@ -152,7 +107,7 @@ impl Default for EngineState {
             host_addr: None,
             host_endpoint: None,
             cert_path: PathBuf::from("config/host-cert.der"),
-            connected: false,
+            connection: ConnectionPhase::Disconnected,
             runtime: None,
             video_stream: None,
             control_stream: None,
@@ -179,7 +134,6 @@ impl Default for EngineState {
             negotiated_caps: CapabilitySet::default(),
             companion_mode: false,
             moq_packet_rx: None,
-            connecting: false,
             disconnect_epoch: 0,
             moq_active: false,
             decryptor: None,
@@ -306,8 +260,7 @@ impl EngineState {
     }
 
     fn clear_session_resources(&mut self) {
-        self.connected = false;
-        self.connecting = false;
+        self.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
         self.video_stream = None;
         self.control_stream = None;
         self.control_receiver = None;
@@ -505,7 +458,7 @@ impl EngineRegistry {
     }
 
     pub(crate) fn arm_empty_connect(&mut self) -> u64 {
-        self.empty_state.connecting = true;
+        self.empty_state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
         self.empty_state.disconnect_epoch
     }
 
@@ -513,7 +466,7 @@ impl EngineRegistry {
         if self
             .with_session_mut(lease, |state| {
                 if state.disconnect_epoch == epoch {
-                    state.connecting = false;
+                    state.connection.cancel_connect();
                 }
             })
             .is_some()
@@ -524,7 +477,7 @@ impl EngineRegistry {
         // connect still arms a compatibility gate on the empty facade, but it
         // must not clear a newly activated session's gate when it drops.
         if !lease.is_active() && self.empty_state.disconnect_epoch == epoch {
-            self.empty_state.connecting = false;
+            self.empty_state.connection.cancel_connect();
         }
     }
 
@@ -826,7 +779,7 @@ mod tests {
         registry
             .with_session_mut(&survivor, |state| {
                 state.viewer_credential = Some(b"survivor".to_vec());
-                state.connected = true;
+                state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
             })
             .unwrap();
 
@@ -836,7 +789,10 @@ mod tests {
         assert!(registry.owns_session(&survivor));
         assert_eq!(
             registry.with_session_mut(&survivor, |state| {
-                (state.viewer_credential.clone(), state.connected)
+                (
+                    state.viewer_credential.clone(),
+                    state.connection.is_connected(),
+                )
             }),
             Some((Some(b"survivor".to_vec()), true))
         );

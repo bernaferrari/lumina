@@ -99,7 +99,7 @@ fn validate_and_queue_request(
     request_id: &str,
     sender: std::sync::mpsc::Sender<String>,
 ) -> Result<(), String> {
-    if !state.connected || state.control_stream.is_none() {
+    if !state.connection.is_connected() || state.control_stream.is_none() {
         return Err("companion session is not connected".into());
     }
     if state.moq_active {

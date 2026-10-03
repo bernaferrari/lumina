@@ -57,7 +57,7 @@ fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson
 #[uniffi::export]
 pub fn negotiated_video_codec() -> Option<String> {
     let state = ENGINE.lock();
-    state.connected.then(|| {
+    state.connection.is_connected().then(|| {
         match state.negotiated_caps.video_codec {
             VideoCodec::Av1 => "AV1",
             VideoCodec::Vp9 => "VP9",
@@ -208,7 +208,7 @@ impl NativeViewerSession {
     pub fn is_connected(&self) -> bool {
         ENGINE
             .lock()
-            .with_session(&self.lease, |state| state.connected)
+            .with_session(&self.lease, |state| state.connection.is_connected())
             .unwrap_or(false)
     }
 
@@ -481,17 +481,27 @@ pub fn pipeline_latency_snapshot_json() -> String {
 
 /// RAII in-flight-connect guard. `connect()` has many `?` early returns between
 /// the gate check and the publish block; dropping this clears
-/// [`EngineState::connecting`] so one failed connect cannot permanently brick
+/// the Connecting phase so one failed connect cannot permanently brick
 /// future connects with `AlreadyConnected`.
 pub(crate) struct ConnectGuard {
+    armed: bool,
     /// Disconnect epoch captured at gate time; if it moved by publish time the
     /// session was torn down mid-handshake and the state must not be published.
     pub(crate) disconnect_epoch: u64,
     pub(crate) session: crate::engine::SessionLease,
 }
 
+impl ConnectGuard {
+    pub(crate) fn complete(mut self) {
+        self.armed = false;
+    }
+}
+
 impl Drop for ConnectGuard {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut state = ENGINE.lock();
         // A disconnect may already have allowed a newer attempt to start.
         // Finishing the old attempt must not clear the newer attempt's gate.
@@ -506,29 +516,31 @@ impl Drop for ConnectGuard {
 pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
     let mut state = ENGINE.lock();
     let Some(session) = state.current_session() else {
-        if state.connected || state.connecting {
+        if state.connection.is_busy() {
             return Err(LuminaFfiError::AlreadyConnected);
         }
         let generation = state.current_generation();
         let disconnect_epoch = state.arm_empty_connect();
         return Ok(ConnectGuard {
+            armed: true,
             disconnect_epoch,
             session: crate::engine::SessionLease::detached(generation),
         });
     };
     let busy = state
-        .with_session(&session, |session| session.connected || session.connecting)
+        .with_session(&session, |session| session.connection.is_busy())
         .unwrap_or(false);
     if busy {
         return Err(LuminaFfiError::AlreadyConnected);
     }
     let disconnect_epoch = state
         .with_session_mut(&session, |session| {
-            session.connecting = true;
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
             session.disconnect_epoch
         })
         .expect("current session must remain registry-owned");
     Ok(ConnectGuard {
+        armed: true,
         disconnect_epoch,
         session,
     })
@@ -542,18 +554,19 @@ pub(crate) fn begin_connect_for(
         return Err(LuminaFfiError::NotInitialized);
     }
     let busy = state
-        .with_session(&session, |session| session.connected || session.connecting)
+        .with_session(&session, |session| session.connection.is_busy())
         .unwrap_or(false);
     if busy {
         return Err(LuminaFfiError::AlreadyConnected);
     }
     let disconnect_epoch = state
         .with_session_mut(&session, |session| {
-            session.connecting = true;
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
             session.disconnect_epoch
         })
         .ok_or(LuminaFfiError::NotInitialized)?;
     Ok(ConnectGuard {
+        armed: true,
         disconnect_epoch,
         session,
     })
@@ -983,12 +996,11 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                 }
                 session.latency_ms = latency_ms;
                 session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
-                session.connected = true;
-                session.connecting = false; // published: hand off to disconnect-time teardown
+                session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
                 Ok(session.rtt_poller_alive.clone())
             })
             .ok_or(LuminaFfiError::ConnectionFailed)??;
-        std::mem::forget(guard);
+        guard.complete();
         rtt_poller_alive
     };
     crate::pumps::spawn_quic_rtt_poller(rtt_poller_alive);
@@ -1482,6 +1494,27 @@ mod tests {
     }
 
     #[test]
+    fn completed_guard_releases_ownership_without_reentering_the_held_registry_lock() {
+        let _serial = lock_engine_tests();
+        let session = ENGINE.lock().create_session();
+        let guard = begin_connect_for(session.clone()).unwrap();
+        let mut registry = ENGINE.lock();
+        registry
+            .with_session_mut(&session, |state| {
+                state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
+            })
+            .unwrap();
+        // Publication holds this lock. Completing must only disarm cleanup and
+        // release the guard's lease, rather than lock the registry again or leak it.
+        guard.complete();
+        assert!(registry
+            .with_session(&session, |state| state.connection.is_connected())
+            .unwrap());
+        assert!(registry.close_session(&session));
+        assert!(!session.is_active());
+    }
+
+    #[test]
     fn old_attempt_cannot_release_new_attempt_gate() {
         let _serial = lock_engine_tests();
         let epoch = ENGINE.lock().disconnect_epoch;
@@ -1489,18 +1522,18 @@ mod tests {
         {
             let mut state = ENGINE.lock();
             state.disconnect_epoch += 1;
-            state.connecting = false;
+            state.connection.cancel_connect();
         }
         let new = begin_connect().unwrap();
         drop(old);
-        assert!(ENGINE.lock().connecting);
+        assert!(ENGINE.lock().connection.is_connecting());
         assert!(matches!(
             begin_connect(),
             Err(LuminaFfiError::AlreadyConnected)
         ));
         drop(new);
         let mut state = ENGINE.lock();
-        assert!(!state.connecting);
+        assert!(!state.connection.is_connecting());
         state.disconnect_epoch = epoch;
     }
 
@@ -1518,11 +1551,11 @@ mod tests {
             let second = registry.create_session();
             assert!(registry.activate_session(&second));
             assert_eq!(
-                registry.with_session(&first, |session| session.connecting),
+                registry.with_session(&first, |session| session.connection.is_connecting()),
                 Some(true)
             );
             assert_eq!(
-                registry.with_session(&second, |session| session.connecting),
+                registry.with_session(&second, |session| session.connection.is_connecting()),
                 Some(false)
             );
 
@@ -1532,7 +1565,7 @@ mod tests {
         {
             let mut registry = ENGINE.lock();
             assert_eq!(
-                registry.with_session(&first, |session| session.connecting),
+                registry.with_session(&first, |session| session.connection.is_connecting()),
                 Some(false)
             );
             assert!(registry.close_session(&first));
@@ -1627,8 +1660,7 @@ mod tests {
         // Pre-set the in-flight flag exactly as a concurrent connect would.
         {
             let mut state = ENGINE.lock();
-            state.connected = false;
-            state.connecting = true;
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
         }
         assert!(matches!(
             begin_connect(),
@@ -1636,8 +1668,7 @@ mod tests {
         ));
         {
             let mut state = ENGINE.lock();
-            state.connecting = false;
-            state.connected = true;
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
         }
         assert!(matches!(
             begin_connect(),
@@ -1645,22 +1676,21 @@ mod tests {
         ));
         // Restore shared engine state so other tests start clean.
         let mut state = ENGINE.lock();
-        state.connected = false;
-        state.connecting = false;
+        state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
     }
 
     #[test]
     fn connect_guard_drop_clears_in_flight_flag() {
         let _guard = lock_engine_tests();
         let guard = begin_connect().expect("gate should arm on a fresh engine");
-        assert!(ENGINE.lock().connecting);
+        assert!(ENGINE.lock().connection.is_connecting());
         drop(guard);
-        assert!(!ENGINE.lock().connecting);
+        assert!(!ENGINE.lock().connection.is_connecting());
         // A failed connect must not brick future connects with AlreadyConnected.
         let _guard = begin_connect().expect("re-arm after drop");
-        assert!(ENGINE.lock().connecting); // re-armed by the second gate
-                                           // Restore shared engine state so other tests start clean.
-        ENGINE.lock().connecting = false;
+        assert!(ENGINE.lock().connection.is_connecting());
+        // Restore shared engine state so other tests start clean.
+        ENGINE.lock().connection.cancel_connect();
     }
 
     #[test]
@@ -1676,14 +1706,14 @@ mod tests {
         {
             let mut state = ENGINE.lock();
             state.disconnect_epoch += 1;
-            state.connecting = false;
+            state.connection.cancel_connect();
         }
         assert_ne!(ENGINE.lock().disconnect_epoch, guard.disconnect_epoch);
         drop(guard);
-        assert!(!ENGINE.lock().connecting);
+        assert!(!ENGINE.lock().connection.is_connecting());
         // Restore shared engine state so other tests start clean.
         let mut state = ENGINE.lock();
         state.disconnect_epoch = epoch_before;
-        state.connecting = false;
+        state.connection.cancel_connect();
     }
 }

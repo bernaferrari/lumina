@@ -128,7 +128,7 @@ mod imp {
             }
 
             let nv12 = rgba_to_nv12_with_matrix(frame, self.config.color_matrix)?;
-            let nv12_bytes = pack_nv12(&nv12);
+            let nv12_bytes = pack_nv12(&nv12)?;
             let pts = i64::try_from(self.frame_count).unwrap_or(i64::MAX);
             self.frame_count = self.frame_count.saturating_add(1);
 
