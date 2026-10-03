@@ -10,13 +10,15 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument("--host-pid", type=int, required=True)
 parser.add_argument("--seconds", type=int, default=40)
+parser.add_argument("--pairs", type=int, default=1)
 args = parser.parse_args()
-if args.host_pid <= 0 or not 1 <= args.seconds <= 60:
+if args.host_pid <= 0 or not 1 <= args.seconds <= 60 or not 1 <= args.pairs <= 8:
     parser.error("invalid host PID or duration")
 deadline = time.monotonic() + args.seconds
 prefix = f"lumina-remote-input-p{args.host_pid}-"
 event = struct.Struct("@llHHi")
 observed = []
+expected = [1, 0] * args.pairs
 fd = None
 try:
     while fd is None and time.monotonic() < deadline:
@@ -45,10 +47,10 @@ try:
             _, _, kind, code, value = event.unpack_from(raw, offset)
             if kind == 1 and code == 194:  # EV_KEY, KEY_F24
                 observed.append(value)
-        if observed == [1, 0]:
-            print("native_keyboard F24 kernel_press_release=verified")
+        if observed == expected:
+            print(f"native_keyboard F24 kernel_press_release=verified pairs={args.pairs}")
             break
-    if observed != [1, 0]:
+    if observed != expected:
         raise RuntimeError("native keyboard did not deliver F24 press and release")
 finally:
     if fd is not None:

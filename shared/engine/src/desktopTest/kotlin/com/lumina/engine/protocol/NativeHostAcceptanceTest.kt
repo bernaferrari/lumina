@@ -28,6 +28,43 @@ import kotlin.test.assertTrue
 /** Opt-in real app engine acceptance. Credentials stay in a private external directory. */
 class NativeHostAcceptanceTest {
     @Test
+    fun nativeKeyboardOwnershipRenewsWithoutInputTraffic() = runBlocking {
+        val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
+        val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
+        assumeTrue("Requires an explicitly configured isolated native host", address != null && identityDirectory != null)
+        val identity = Path.of(requireNotNull(identityDirectory))
+        NativeLibraryLoader.ensureLoaded()
+        val engine = LuminaProtocolEngine(RustEngineBridge())
+        val caps = Capability(videoCodec = VideoCodec.H264, maxFps = 30, maxResolution = Resolution(1280, 720), targetBitrateKbps = 2000)
+        try {
+            engine.connect(
+                NegotiatedSession(
+                    sessionId = "native-keyboard-${UUID.randomUUID()}",
+                    role = SessionRole.VIEWER,
+                    hostCapabilities = caps,
+                    clientCapabilities = caps,
+                    agreed = caps,
+                    hostAddress = requireNotNull(address),
+                    certPath = identity.resolve("cert.der").toString(),
+                    e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
+                ),
+            ).getOrThrow()
+            // F24 is observed on only this host's virtual device by native-input-probe.py.
+            // Do not click or type into whichever personal application is currently focused.
+            engine.sendInputEvent(InputEvent.MouseMove(13, 17, 1280, 720)).getOrThrow()
+            delay(2000)
+            f24(engine)
+            delay(31_000)
+            f24(engine)
+            delay(500)
+            assertTrue(engine.isConnected)
+            println("native_app_engine keyboard=sent_before_and_after_30s_lease_expiry")
+        } finally {
+            engine.disconnect().getOrThrow()
+        }
+    }
+
+    @Test
     fun nativeSnapshotsDoNotBlockOnMenuChecks() = runBlocking {
         val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
         val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
