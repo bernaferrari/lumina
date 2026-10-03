@@ -622,7 +622,11 @@ Skia draw or display scan-out. No glass-to-glass latency claim is established.
 
 ### Bounded native video datagrams
 
-Native codec-reporting QUIC peers negotiate `video_datagrams_fec_v1` after the
+The host must explicitly opt into the development-only
+`--experimental-video-datagrams` flag. Automatic activation remains disabled:
+a live Omarchy candidate failed the 1080p60 cadence and loaded-input gates.
+With that opt-in, native codec-reporting QUIC peers negotiate
+`video_datagrams_fec_v1` after the
 pinned authenticated handshake. This sends the existing encrypted VideoPacket
 in MTU-bounded fragments, with four Reed–Solomon repair shards per sixteen data
 shards. TLS, directional video AEAD and monotonic nonce checks remain intact.
@@ -649,3 +653,13 @@ checks, not evidence of physical-display latency or long-running Omarchy quality
 Live input/video acceptance is still required before claiming the latency issue
 is resolved. Encoded-payload metrics exclude repair packets and QUIC overhead;
 they are not a measurement of total network consumption.
+
+The first real Omarchy candidate decoded 751 observed frames in its initial
+15-second sample (47.46 FPS) and had a 608.59 ms arrival gap, failing the cadence
+and 125 ms gap gates. Ten GTK-confirmed inputs across two connections completed,
+but deliberately concurrent full catalogs produced 136/149/148 ms maximum
+click/key/scroll timings, failing the 120 ms input budget. These short samples
+do not establish a speedup. The prior CPU host was restored after testing; the
+experimental path needs further congestion and recovery diagnosis before it can
+become the default. Sharing metadata publishes the new process PID on restart;
+its changing file hash is expected and is separate from retained trust material.

@@ -655,6 +655,10 @@ struct Args {
     #[arg(long, default_value = "0.0.0.0:4433")]
     bind: SocketAddr,
 
+    /// Opt into the experimental bounded FEC media path for development acceptance.
+    #[arg(long, hide = true)]
+    experimental_video_datagrams: bool,
+
     /// Do not announce this host on the local network. Direct connections still work.
     #[arg(long)]
     no_nearby: bool,
@@ -1248,6 +1252,7 @@ async fn main() -> anyhow::Result<()> {
     let quic_server = QuicServer::new_with_identity(
         QuicConfig {
             bind_addr: args.bind,
+            experimental_video_datagrams: args.experimental_video_datagrams,
             ..Default::default()
         },
         identity,

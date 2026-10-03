@@ -65,7 +65,11 @@ fn install_ring_provider() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_media() {
     install_ring_provider();
-    let server = QuicServer::new(loopback_config()).unwrap();
+    let server = QuicServer::new(QuicConfig {
+        experimental_video_datagrams: true,
+        ..loopback_config()
+    })
+    .unwrap();
     let address = server.local_addr().unwrap();
     let cert = server.identity().cert();
     let host = tokio::spawn(async move {
@@ -153,6 +157,50 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_host_does_not_activate_experimental_datagrams() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).unwrap();
+    let address = server.local_addr().unwrap();
+    let cert = server.identity().cert();
+    let host = tokio::spawn(async move {
+        let connection = server.accept().await.unwrap();
+        let mut control = connection.accept_control_stream().await.unwrap();
+        server_handshake(&mut control, CREDENTIAL).await.unwrap();
+        session_intent::server_with_media_codec(&mut control, true, VideoCodec::H264)
+            .await
+            .unwrap();
+        control.recv_message().await.unwrap();
+    });
+    let client = QuicClient::with_trusted_cert(loopback_config(), &cert).unwrap();
+    let connection = client.connect(address).await.unwrap();
+    let mut control = connection.open_control_stream().await.unwrap();
+    client_handshake(&mut control, CREDENTIAL).await.unwrap();
+    let mut intent = lumina_core::control::SessionOpenPayload::versioned(true);
+    intent
+        .features
+        .push(lumina_core::control::SESSION_FEATURE_VIDEO_DATAGRAMS.into());
+    control
+        .send_message(&ControlMessage {
+            kind: lumina_core::control::MSG_SESSION_OPEN,
+            payload: serde_json::to_vec(&intent).unwrap(),
+        })
+        .await
+        .unwrap();
+    let ack = control.recv_message().await.unwrap();
+    let payload: lumina_core::control::SessionOpenAckPayload =
+        serde_json::from_slice(&ack.payload).unwrap();
+    assert!(!payload
+        .features
+        .iter()
+        .any(|f| f == lumina_core::control::SESSION_FEATURE_VIDEO_DATAGRAMS));
+    control
+        .send_message(&ControlMessage::chat("negotiated default media", false))
+        .await
+        .unwrap();
+    host.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -26,6 +26,8 @@ pub struct QuicConfig {
     pub max_idle_timeout_ms: u64,
     pub enable_bbr: bool,
     pub alpn: String,
+    /// Host opt-in until matched device acceptance proves the datagram mode.
+    pub experimental_video_datagrams: bool,
 }
 
 impl Default for QuicConfig {
@@ -37,6 +39,7 @@ impl Default for QuicConfig {
             // in matched LAN acceptance. BBR remains an explicit option.
             enable_bbr: false,
             alpn: "lumina/1".to_string(),
+            experimental_video_datagrams: false,
         }
     }
 }
@@ -61,6 +64,7 @@ impl QuicConfig {
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
+    video_datagrams: bool,
 }
 
 impl QuicServer {
@@ -74,7 +78,11 @@ impl QuicServer {
         let server_config = tls::server_config_with_transport(&identity, transport)?;
         let endpoint = Endpoint::server(server_config, config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(Self { endpoint, identity })
+        Ok(Self {
+            endpoint,
+            identity,
+            video_datagrams: config.experimental_video_datagrams,
+        })
     }
 
     pub fn local_addr(&self) -> Result<SocketAddr> {
@@ -96,7 +104,7 @@ impl QuicServer {
         let connection = incoming
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection, None))
+        Ok(QuicConnection::new(connection, None, self.video_datagrams))
     }
 }
 
@@ -126,7 +134,11 @@ impl QuicClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection, Some(self.endpoint.clone())))
+        Ok(QuicConnection::new(
+            connection,
+            Some(self.endpoint.clone()),
+            true,
+        ))
     }
 }
 
@@ -137,6 +149,7 @@ pub struct QuicConnection {
     // must never wait for all the other viewers sharing the server endpoint.
     client_endpoint: Option<Endpoint>,
     features: Arc<SessionFeatures>,
+    allow_video_datagrams: bool,
 }
 
 #[derive(Default)]
@@ -147,11 +160,16 @@ struct SessionFeatures {
 }
 
 impl QuicConnection {
-    fn new(connection: Connection, client_endpoint: Option<Endpoint>) -> Self {
+    fn new(
+        connection: Connection,
+        client_endpoint: Option<Endpoint>,
+        allow_video_datagrams: bool,
+    ) -> Self {
         Self {
             connection,
             client_endpoint,
             features: Arc::new(SessionFeatures::default()),
+            allow_video_datagrams,
         }
     }
 
@@ -202,7 +220,8 @@ impl QuicConnection {
             self.features.clone(),
             self.connection
                 .max_datagram_size()
-                .is_some_and(|size| size >= 536),
+                .is_some_and(|size| size >= 536)
+                && self.allow_video_datagrams,
         ))
     }
 
@@ -218,7 +237,8 @@ impl QuicConnection {
             self.features.clone(),
             self.connection
                 .max_datagram_size()
-                .is_some_and(|size| size >= 536),
+                .is_some_and(|size| size >= 536)
+                && self.allow_video_datagrams,
         ))
     }
     /// Open a raw bidirectional QUIC stream, returning the unframed send/recv
