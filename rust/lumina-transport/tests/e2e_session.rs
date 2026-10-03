@@ -63,6 +63,93 @@ fn install_ring_provider() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_media() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).unwrap();
+    let address = server.local_addr().unwrap();
+    let cert = server.identity().cert();
+    let host = tokio::spawn(async move {
+        let connection = server.accept().await.unwrap();
+        let mut control = connection.accept_control_stream().await.unwrap();
+        let secret = server_handshake(&mut control, CREDENTIAL).await.unwrap();
+        session_intent::server_with_media_codec(&mut control, true, VideoCodec::H264)
+            .await
+            .unwrap();
+        let mut video = connection.open_video_stream().await.unwrap();
+        let mut seal = Encryptor::new(&secret.key(LABEL_VIDEO_S2C));
+        let original = (0..100_000).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let packet = VideoPacket {
+            timestamp_us: 7,
+            width: 1920,
+            height: 1080,
+            keyframe: true,
+            encrypted: true,
+            payload: seal.encrypt(&original).unwrap(),
+        };
+        let media = tokio::spawn(async move {
+            assert!(video.send_packet(&packet).await.unwrap());
+            video
+        });
+        control
+            .send_message(&ControlMessage::chat("control while media sends", true))
+            .await
+            .unwrap();
+        assert_eq!(
+            control
+                .recv_message()
+                .await
+                .unwrap()
+                .parse_chat()
+                .unwrap()
+                .text,
+            "media authenticated"
+        );
+        let _video = media.await.unwrap();
+    });
+    let client = QuicClient::with_trusted_cert(loopback_config(), &cert).unwrap();
+    let connection = client.connect(address).await.unwrap();
+    let mut control = connection.open_control_stream().await.unwrap();
+    let secret = client_handshake(&mut control, CREDENTIAL).await.unwrap();
+    let mut payload = lumina_core::control::SessionOpenPayload::versioned(true);
+    payload
+        .features
+        .push(lumina_core::control::SESSION_FEATURE_VIDEO_DATAGRAMS.into());
+    session_intent::client_with_payload(&mut control, payload)
+        .await
+        .unwrap();
+    let mut video = connection.accept_video_stream().await.unwrap();
+    let packet = tokio::time::timeout(std::time::Duration::from_secs(1), video.recv_packet())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(packet.encrypted && packet.keyframe);
+    assert_eq!(
+        Decryptor::new(&secret.key(LABEL_VIDEO_S2C))
+            .decrypt_packet(&packet.payload)
+            .unwrap(),
+        (0..100_000).map(|i| (i % 251) as u8).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        control
+            .recv_message()
+            .await
+            .unwrap()
+            .parse_chat()
+            .unwrap()
+            .text,
+        "control while media sends"
+    );
+    control
+        .send_message(&ControlMessage::chat("media authenticated", false))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), host)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn negotiated_video_waits_for_receipts_without_parking_control() {
     use std::sync::{
         atomic::{AtomicUsize, Ordering},

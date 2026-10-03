@@ -1876,6 +1876,13 @@ async fn stream_to_client(
             }
         }
 
+        if stream
+            .as_ref()
+            .is_some_and(|video| video.take_keyframe_request())
+        {
+            stream_config.request_keyframe();
+            waiting_for_keyframe = true;
+        }
         let encoded = tokio::select! {
             result = &mut control_task => {
                 if let Err(error) = result { warn!("control task ended: {error}"); }
@@ -1950,7 +1957,11 @@ async fn stream_to_client(
             payload,
         };
         if let Some(video) = stream.as_mut() {
-            video.send_packet(&packet).await?;
+            if !video.send_packet(&packet).await? {
+                stream_config.request_keyframe();
+                waiting_for_keyframe = true;
+                continue;
+            }
         }
         frames_sent += 1;
         if frames_sent == 1 {

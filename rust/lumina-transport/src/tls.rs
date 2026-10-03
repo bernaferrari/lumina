@@ -135,6 +135,8 @@ pub fn transport_config(enable_bbr: bool, max_idle_timeout_ms: u64) -> Arc<quinn
             transport.max_idle_timeout(Some(timeout));
         }
     }
+    // A few datagrams, not megabytes of obsolete video, may wait for QUIC pacing.
+    transport.datagram_send_buffer_size(16 * 1024);
     transport.keep_alive_interval(Some(Duration::from_secs(2)));
     Arc::new(transport)
 }

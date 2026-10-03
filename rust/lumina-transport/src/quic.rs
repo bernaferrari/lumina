@@ -142,6 +142,8 @@ pub struct QuicConnection {
 #[derive(Default)]
 struct SessionFeatures {
     video_receipts: AtomicBool,
+    video_datagrams: AtomicBool,
+    datagram_video_owned: AtomicBool,
 }
 
 impl QuicConnection {
@@ -163,7 +165,7 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream::new(send, recv, self))
+        VideoStream::new(send, recv, self, true).await
     }
 
     pub async fn accept_video_stream(&self) -> Result<VideoStream> {
@@ -172,7 +174,7 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream::new(send, recv, self))
+        VideoStream::new(send, recv, self, false).await
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
@@ -185,6 +187,9 @@ impl QuicConnection {
             send,
             recv,
             self.features.clone(),
+            self.connection
+                .max_datagram_size()
+                .is_some_and(|size| size >= 536),
         ))
     }
 
@@ -198,6 +203,9 @@ impl QuicConnection {
             send,
             recv,
             self.features.clone(),
+            self.connection
+                .max_datagram_size()
+                .is_some_and(|size| size >= 536),
         ))
     }
     /// Open a raw bidirectional QUIC stream, returning the unframed send/recv
@@ -236,116 +244,238 @@ impl QuicConnection {
     }
 }
 
+pub enum VideoEvent {
+    Packet(VideoPacket),
+    Discontinuity,
+}
+
+struct DatagramOwner(Arc<SessionFeatures>);
+impl Drop for DatagramOwner {
+    fn drop(&mut self) {
+        self.0.datagram_video_owned.store(false, Ordering::Release);
+    }
+}
+
+enum VideoMedia {
+    Reliable {
+        send: SendStream,
+        recv: RecvStream,
+        feedback: crate::video_receipts::Feedback,
+    },
+    Datagrams {
+        delivery: crate::datagram_video::Delivery,
+        _owner: DatagramOwner,
+    },
+}
+
 pub struct VideoStream {
-    send: SendStream,
-    recv: RecvStream,
+    media: VideoMedia,
     connection: Connection,
-    feedback: crate::video_receipts::Feedback,
     frame_rate: u32,
 }
 
 impl VideoStream {
-    fn new(send: SendStream, recv: RecvStream, connection: &QuicConnection) -> Self {
-        Self {
-            send,
-            recv,
+    async fn new(
+        mut send: SendStream,
+        mut recv: RecvStream,
+        connection: &QuicConnection,
+        sender: bool,
+    ) -> Result<Self> {
+        let media = if connection.features.video_datagrams.load(Ordering::Acquire) {
+            if connection
+                .features
+                .datagram_video_owned
+                .swap(true, Ordering::AcqRel)
+            {
+                return Err(LuminaError::Transport(
+                    "video datagrams already have an owner".into(),
+                ));
+            }
+            let owner = DatagramOwner(connection.features.clone());
+            let delivery = if sender {
+                send.write_all(crate::datagram_video::PREFACE)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                crate::datagram_video::Delivery::Sender(crate::datagram_video::Sender::new(
+                    connection.connection.clone(),
+                    recv,
+                ))
+            } else {
+                let mut preface = [0; 4];
+                recv.read_exact(&mut preface)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                if &preface != crate::datagram_video::PREFACE {
+                    return Err(LuminaError::Transport(
+                        "invalid datagram video preface".into(),
+                    ));
+                }
+                crate::datagram_video::Delivery::Receiver(crate::datagram_video::Receiver::new(
+                    connection.connection.clone(),
+                    send,
+                ))
+            };
+            tracing::info!("native video negotiated bounded FEC datagrams");
+            VideoMedia::Datagrams {
+                delivery,
+                _owner: owner,
+            }
+        } else {
+            VideoMedia::Reliable {
+                send,
+                recv,
+                feedback: if connection.features.video_receipts.load(Ordering::Acquire) {
+                    crate::video_receipts::Feedback::Unbound
+                } else {
+                    crate::video_receipts::Feedback::Disabled
+                },
+            }
+        };
+        Ok(Self {
+            media,
             connection: connection.connection.clone(),
             frame_rate: 60,
-            feedback: if connection.features.video_receipts.load(Ordering::Acquire) {
-                crate::video_receipts::Feedback::Unbound
-            } else {
-                crate::video_receipts::Feedback::Disabled
-            },
-        }
+        })
+    }
+
+    pub fn take_keyframe_request(&self) -> bool {
+        matches!(&self.media, VideoMedia::Datagrams { delivery: crate::datagram_video::Delivery::Sender(sender), .. } if sender.take_recovery_request())
     }
 
     pub fn set_frame_rate(&mut self, fps: u32) {
         self.frame_rate = fps.clamp(1, 240);
     }
 
-    /// A requested media pause is not a stalled viewer. Preserve sequence and
-    /// partial receipt state, but start a fresh wait budget on resume.
+    /// A requested media pause is not a stalled viewer. Start a fresh liveness
+    /// budget on resume while retaining sequence and partial receipt state.
     pub fn pause(&mut self) {
-        if let crate::video_receipts::Feedback::Sending(window) = &mut self.feedback {
-            window.pause();
+        match &mut self.media {
+            VideoMedia::Datagrams {
+                delivery: crate::datagram_video::Delivery::Sender(sender),
+                ..
+            } => sender.pause(),
+            VideoMedia::Reliable {
+                feedback: crate::video_receipts::Feedback::Sending(window),
+                ..
+            } => window.pause(),
+            _ => {}
         }
     }
 
-    /// Wait before selecting the next frame. Cancellation retains partial
-    /// receipt progress; this method never writes a video packet.
+    /// Cancellation retains receipt progress. Datagram media only checks
+    /// liveness; ordered media bounds its outstanding delivery window.
     pub async fn ready_for_packet(&mut self) -> Result<()> {
-        if matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
-            return Ok(());
+        match &mut self.media {
+            VideoMedia::Datagrams {
+                delivery: crate::datagram_video::Delivery::Sender(sender),
+                ..
+            } => sender.ready(),
+            VideoMedia::Datagrams { .. } => {
+                Err(LuminaError::Transport("video stream is a receiver".into()))
+            }
+            VideoMedia::Reliable { recv, feedback, .. } => {
+                if matches!(feedback, crate::video_receipts::Feedback::Disabled) {
+                    return Ok(());
+                }
+                let allowance =
+                    crate::video_receipts::allowance(self.connection.rtt(), self.frame_rate);
+                let result = feedback.sender()?.ready(recv, allowance).await;
+                if result.is_err() {
+                    self.fail_feedback();
+                }
+                result
+            }
         }
-        let allowance = crate::video_receipts::allowance(self.connection.rtt(), self.frame_rate);
-        let result = self
-            .feedback
-            .sender()?
-            .ready(&mut self.recv, allowance)
-            .await;
-        if result.is_err() {
-            self.fail_feedback();
-        }
-        result
     }
 
     fn fail_feedback(&mut self) {
-        self.feedback = crate::video_receipts::Feedback::Failed;
-        let _ = self.send.reset(1u32.into());
-        let _ = self.recv.stop(1u32.into());
+        if let VideoMedia::Reliable {
+            send,
+            recv,
+            feedback,
+        } = &mut self.media
+        {
+            *feedback = crate::video_receipts::Feedback::Failed;
+            let _ = send.reset(1u32.into());
+            let _ = recv.stop(1u32.into());
+        }
     }
 
-    pub async fn send_packet(&mut self, packet: &VideoPacket) -> Result<()> {
+    /// False means a datagram frame expired; recover before sending dependent frames.
+    pub async fn send_packet(&mut self, packet: &VideoPacket) -> Result<bool> {
         self.ready_for_packet().await?;
-        let encoded = packet.encode();
-        self.send
-            .write_all(&encoded)
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
-            self.feedback.sender()?.sent()?;
+        match &mut self.media {
+            VideoMedia::Datagrams {
+                delivery: crate::datagram_video::Delivery::Sender(sender),
+                ..
+            } => sender.send(packet).await,
+            VideoMedia::Datagrams { .. } => {
+                Err(LuminaError::Transport("video stream is a receiver".into()))
+            }
+            VideoMedia::Reliable { send, feedback, .. } => {
+                send.write_all(&packet.encode())
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
+                    feedback.sender()?.sent()?;
+                }
+                Ok(true)
+            }
         }
-        Ok(())
     }
 
+    /// Consumers that do not expose a decoder queue still recover at a
+    /// keyframe internally. FFI pumps use recv_event to invalidate queued work.
     pub async fn recv_packet(&mut self) -> Result<VideoPacket> {
-        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
-            self.feedback.receiver()?;
+        loop {
+            if let VideoEvent::Packet(packet) = self.recv_event().await? {
+                return Ok(packet);
+            }
         }
-        let mut length_buf = [0u8; 25];
-        self.recv
-            .read_exact(&mut length_buf)
+    }
+
+    pub async fn recv_event(&mut self) -> Result<VideoEvent> {
+        let (send, recv, feedback) = match &mut self.media {
+            VideoMedia::Datagrams {
+                delivery: crate::datagram_video::Delivery::Receiver(receiver),
+                ..
+            } => return receiver.receive().await,
+            VideoMedia::Datagrams { .. } => {
+                return Err(LuminaError::Transport("video stream is a sender".into()))
+            }
+            VideoMedia::Reliable {
+                send,
+                recv,
+                feedback,
+            } => (send, recv, feedback),
+        };
+        if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
+            feedback.receiver()?;
+        }
+        let mut header = [0u8; 25];
+        recv.read_exact(&mut header)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let len_bytes: [u8; 4] = length_buf[21..25]
-            .try_into()
-            .map_err(|_| LuminaError::Transport("payload length header truncated".into()))?;
-        let payload_len = usize::try_from(u32::from_le_bytes(len_bytes))
-            .map_err(|_| LuminaError::Transport("payload length overflow".into()))?;
+        let payload_len = u32::from_le_bytes(header[21..25].try_into().unwrap()) as usize;
         if payload_len > lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES {
             return Err(LuminaError::Transport(format!(
                 "video payload exceeds {} byte limit",
                 lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES
             )));
         }
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            self.recv
-                .read_exact(&mut payload)
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        }
         let mut frame = Vec::with_capacity(25 + payload_len);
-        frame.extend_from_slice(&length_buf);
-        frame.extend_from_slice(&payload);
+        frame.extend_from_slice(&header);
+        frame.resize(25 + payload_len, 0);
+        recv.read_exact(&mut frame[25..])
+            .await
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
         let packet = VideoPacket::decode(&frame)?;
-        if !matches!(self.feedback, crate::video_receipts::Feedback::Disabled) {
-            let sequence = self.feedback.receiver()?;
+        if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
+            let sequence = feedback.receiver()?;
             *sequence = sequence
                 .checked_add(1)
                 .ok_or_else(|| LuminaError::Transport("video receipt sequence exhausted".into()))?;
-            if let Err(error) = self
-                .send
+            if let Err(error) = send
                 .write_all(&crate::video_receipts::record(*sequence))
                 .await
             {
@@ -353,7 +483,7 @@ impl VideoStream {
                 return Err(LuminaError::Transport(error.to_string()));
             }
         }
-        Ok(packet)
+        Ok(VideoEvent::Packet(packet))
     }
 }
 
@@ -375,6 +505,7 @@ pub struct ControlStream {
     recv_buf: Vec<u8>,
     companion_deflate: bool,
     features: Option<Arc<SessionFeatures>>,
+    datagram_support: bool,
 }
 /// Independently owned outbound half of an authenticated control stream.
 /// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
@@ -394,9 +525,15 @@ pub struct ControlRecvHalf {
 }
 
 impl ControlStream {
-    fn with_features(send: SendStream, recv: RecvStream, features: Arc<SessionFeatures>) -> Self {
+    fn with_features(
+        send: SendStream,
+        recv: RecvStream,
+        features: Arc<SessionFeatures>,
+        datagram_support: bool,
+    ) -> Self {
         let mut stream = Self::new(send, recv);
         stream.features = Some(features);
+        stream.datagram_support = datagram_support;
         stream
     }
     pub fn new(send: SendStream, recv: RecvStream) -> Self {
@@ -409,6 +546,7 @@ impl ControlStream {
             recv_buf: Vec::new(),
             companion_deflate: false,
             features: None,
+            datagram_support: false,
         }
     }
 
@@ -431,6 +569,24 @@ impl ControlStream {
             ));
         }
         self.companion_deflate = true;
+        Ok(())
+    }
+
+    pub(crate) fn supports_video_datagrams(&self) -> bool {
+        self.datagram_support && self.features.is_some()
+    }
+
+    pub(crate) fn enable_video_datagrams(&mut self) -> Result<()> {
+        if !self.crypto_enabled() || self.outbound.is_some() || !self.supports_video_datagrams() {
+            return Err(LuminaError::Auth(
+                "video datagrams require an authenticated unsplit QUIC stream".into(),
+            ));
+        }
+        self.features
+            .as_ref()
+            .unwrap()
+            .video_datagrams
+            .store(true, Ordering::Release);
         Ok(())
     }
 

@@ -619,3 +619,33 @@ the default; explicit BBR remains configurable. These are local results, not a
 universal network ranking. The current Compose pixel path reports decode and
 callback completion: its Rust capture-to-present metric does **not** include
 Skia draw or display scan-out. No glass-to-glass latency claim is established.
+
+### Bounded native video datagrams
+
+Native codec-reporting QUIC peers negotiate `video_datagrams_fec_v1` after the
+pinned authenticated handshake. This sends the existing encrypted VideoPacket
+in MTU-bounded fragments, with four Reed–Solomon repair shards per sixteen data
+shards. TLS, directional video AEAD and monotonic nonce checks remain intact.
+Peers without this negotiated capability retain their existing framed transport;
+input and companion commands continue on authenticated reliable streams.
+
+The receiver orders complete frames within a four-frame, 16 MiB window. Ordinary
+frames expire after 35 ms; keyframes have a 120 ms budget for reference refreshes
+that span QUIC's startup congestion window. An unrepaired or expired frame
+invalidates queued decoder references and requests a keyframe. Later dependent
+frames cannot bypass that recovery. The QUIC send queue is limited to 16 KiB and
+sends have matching deadlines, so blocked media cannot enqueue megabytes of old
+frames. Cumulative reader receipts run independently of media; they enforce a
+five-second stalled-reader limit without granting per-frame delivery credit.
+Requested media pauses reset that limit on resume.
+
+Regression coverage includes reordered and erased fragments, duplicate and
+malformed records, storage exhaustion, stale complete frames, nonce ordering,
+AEAD rejection of altered repaired data, real QUIC loss injection and missing
+reference recovery, plus pinned authenticated video/control round trips. A real
+100 KB keyframe reproducibly failed the initial blanket 35 ms send budget; the
+separate bounded keyframe budget resolves that startup test. These are transport
+checks, not evidence of physical-display latency or long-running Omarchy quality.
+Live input/video acceptance is still required before claiming the latency issue
+is resolved. Encoded-payload metrics exclude repair packets and QUIC overhead;
+they are not a measurement of total network consumption.

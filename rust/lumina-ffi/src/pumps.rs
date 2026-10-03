@@ -15,7 +15,7 @@ use lumina_core::file_transfer::{
 use lumina_crypto::Decryptor;
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
-use lumina_transport::quic::VideoStream;
+use lumina_transport::quic::{VideoEvent, VideoStream};
 use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
@@ -61,6 +61,37 @@ pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
     });
 }
 
+/// Recovery never blocks the video reader and retains the current session lease.
+fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::time::Instant>) {
+    if last.is_some_and(|time| time.elapsed() < Duration::from_millis(500)) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let session = transport.session();
+    let sender = ENGINE
+        .lock()
+        .with_session(&session, |state| state.control_stream.clone())
+        .flatten();
+    if let Some(sender) = sender {
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_millis(400), async {
+                let mut sender = sender.lock().await;
+                if session.is_active() {
+                    sender
+                        .send_message(&lumina_core::control::ControlMessage {
+                            kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+                            payload: Vec::new(),
+                        })
+                        .await
+                } else {
+                    Ok(())
+                }
+            })
+            .await;
+        });
+    }
+}
+
 fn spawn_packet_pump<F>(
     stream: VideoStream,
     transport: TransportLease,
@@ -73,50 +104,46 @@ fn spawn_packet_pump<F>(
 {
     use lumina_transport::StreamMetricsSampler;
 
-    // Encoded access units are reference chained. A latest-value slot is safe
-    // for decoded presentation frames, but dropping an interframe here leaves
-    // the downstream decoder without a reference. Keep a bounded FIFO instead;
-    // backpressure the network reader when the callback is slower than decode.
-    let (packet_tx, mut packet_rx) =
-        tokio::sync::mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
+    let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
+    let receive_queue = queue.clone();
     let receive_transport = transport.clone();
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            receive_queue.close();
             tracing::error!("failed to create viewer runtime for encoded frame pump");
             return;
         };
         let mut stream = stream;
-        let decryptor = decryptor.clone();
         runtime.block_on(async move {
-            let mut needs_keyframe = true;
+            let mut last_recovery_request = None;
             loop {
-                let mut packet = match stream.recv_packet().await {
-                    Ok(packet) => packet,
+                let mut packet = match stream.recv_event().await {
+                    Ok(VideoEvent::Packet(packet)) => packet,
+                    Ok(VideoEvent::Discontinuity) => {
+                        receive_queue.invalidate();
+                        request_video_recovery(&receive_transport, &mut last_recovery_request);
+                        continue;
+                    }
                     Err(_) => break,
                 };
                 if !crate::engine::transport_is_current(&receive_transport) {
                     break;
                 }
-                if let Some(decryptor) = decryptor.as_ref() {
-                    if !crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
-                        needs_keyframe = true;
-                        continue;
-                    }
-                } else if packet.encrypted {
-                    needs_keyframe = true;
-                    continue;
+                let authenticated = if let Some(decryptor) = decryptor.as_ref() {
+                    crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor)
+                } else {
+                    !packet.encrypted
+                };
+                if !authenticated {
+                    receive_queue.invalidate();
                 }
-                if !lumina_transport::latest::accept_encoded_frame(
-                    &mut needs_keyframe,
-                    packet.keyframe,
-                ) {
-                    continue;
-                }
-                if packet_tx.send(packet).await.is_err() {
-                    break;
+                let keyframe = packet.keyframe;
+                if !(authenticated && receive_queue.push(packet, keyframe)) {
+                    request_video_recovery(&receive_transport, &mut last_recovery_request);
                 }
             }
+            receive_queue.close();
         });
     });
 
@@ -124,14 +151,11 @@ fn spawn_packet_pump<F>(
         let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = None;
 
-        while let Some(packet) = packet_rx.blocking_recv() {
+        while let Some((packet, depth)) = queue.wait_take() {
             if !crate::engine::transport_is_current(&transport) {
                 break;
             }
-            sampler.record_queue_depth(
-                packet_rx.len(),
-                lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
-            );
+            sampler.record_queue_depth(depth, lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
             if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
@@ -416,8 +440,13 @@ pub(crate) fn start_frame_pump_for(
                     if !crate::engine::transport_is_current(&receive_transport) {
                         break;
                     }
-                    let mut packet = match stream.recv_packet().await {
-                        Ok(packet) => packet,
+                    let mut packet = match stream.recv_event().await {
+                        Ok(VideoEvent::Packet(packet)) => packet,
+                        Ok(VideoEvent::Discontinuity) => {
+                            receive_queue.invalidate();
+                            request_video_recovery(&receive_transport, &mut last_recovery_request);
+                            continue;
+                        }
                         Err(_) => break,
                     };
                     if !crate::engine::transport_is_current(&receive_transport) {
@@ -432,37 +461,8 @@ pub(crate) fn start_frame_pump_for(
                         receive_queue.invalidate();
                     }
                     let keyframe = packet.keyframe;
-                    if !(authenticated && receive_queue.push(packet, keyframe))
-                        && last_recovery_request.is_none_or(|last: std::time::Instant| {
-                            last.elapsed() >= Duration::from_millis(500)
-                        })
-                    {
-                        last_recovery_request = Some(std::time::Instant::now());
-                        // Recovery must not block the network reader or call
-                        // Runtime::block_on from inside its async context.
-                        let session = receive_transport.session();
-                        let sender = ENGINE
-                            .lock()
-                            .with_session(&session, |state| state.control_stream.clone())
-                            .flatten();
-                        if let Some(sender) = sender {
-                            tokio::spawn(async move {
-                                let _ = tokio::time::timeout(Duration::from_millis(400), async {
-                                    let mut sender = sender.lock().await;
-                                    if session.is_active() {
-                                        sender
-                                            .send_message(&lumina_core::control::ControlMessage {
-                                                kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
-                                                payload: Vec::new(),
-                                            })
-                                            .await
-                                    } else {
-                                        Ok(())
-                                    }
-                                })
-                                .await;
-                            });
-                        }
+                    if !(authenticated && receive_queue.push(packet, keyframe)) {
+                        request_video_recovery(&receive_transport, &mut last_recovery_request);
                     }
                 }
             });
