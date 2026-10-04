@@ -21,8 +21,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
@@ -242,6 +244,7 @@ private fun DeckPad(
             scaleX = if (pressed) 0.97f else 1f
             scaleY = if (pressed) 0.97f else 1f
         }.semantics {
+            role = Role.Button
             unavailableState?.let { stateDescription = it }
         },
         shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),

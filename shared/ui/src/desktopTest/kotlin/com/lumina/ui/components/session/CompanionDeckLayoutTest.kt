@@ -86,7 +86,12 @@ class CompanionDeckLayoutTest {
         val scene = ImageComposeScene(640, 400, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionActionDeck(
-                    snapshot, emptyList(), enabled = false, onInvoke = {}, onToggle = {}, compactHeight = 400.dp,
+                    snapshot,
+                    emptyList(),
+                    enabled = false,
+                    onInvoke = {},
+                    onToggle = {},
+                    compactHeight = 400.dp,
                     unavailableReason = "Fixture control is unavailable",
                 )
             }
@@ -122,7 +127,12 @@ class CompanionDeckLayoutTest {
         val scene = ImageComposeScene(640, 400, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionActionDeck(
-                    seven, emptyList(), enabled = enabled, onInvoke = { actions += it }, onToggle = {}, compactHeight = 400.dp,
+                    seven,
+                    emptyList(),
+                    enabled = enabled,
+                    onInvoke = { actions += it },
+                    onToggle = {},
+                    compactHeight = 400.dp,
                     unavailableReason = "Fixture control is unavailable",
                 )
             }

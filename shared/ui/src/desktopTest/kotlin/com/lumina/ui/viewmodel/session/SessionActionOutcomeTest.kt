@@ -38,15 +38,13 @@ class SessionActionOutcomeTest {
         // Orbit 12 completes its returned tracking Job regardless of the intent's
         // outcome. Observe the real execution through the public host interface;
         // preserve the original transformer and the actual default container path.
-        override fun intent(
-            registerIdling: Boolean,
-            transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit,
-        ): Job = super.intent(registerIdling) {
-            val execution = IntentExecution(requireNotNull(currentCoroutineContext()[Job]))
-            executions += execution
-            execution.job.invokeOnCompletion { execution.completionCause = it }
-            transformer()
-        }
+        override fun intent(registerIdling: Boolean, transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit): Job =
+            super.intent(registerIdling) {
+                val execution = IntentExecution(requireNotNull(currentCoroutineContext()[Job]))
+                executions += execution
+                execution.job.invokeOnCompletion { execution.completionCause = it }
+                transformer()
+            }
     }
 
     private data class IntentExecution(val job: Job, var completionCause: Throwable? = null)
