@@ -65,7 +65,10 @@ class SettingsSegmentedRowLayoutTest {
                         description = "Frames per second. Auto adjusts up to 60.",
                         options = options,
                         selected = selected.value,
-                        onSelected = { selected.value = it; changes += it },
+                        onSelected = {
+                            selected.value = it
+                            changes += it
+                        },
                     )
                 }
             }
@@ -103,7 +106,10 @@ class SettingsSegmentedRowLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.unmergedRootSemanticsNode) }
     private fun SemanticsNode.hasText(text: String) = config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
-    private fun ImageComposeScene.text(text: String) = nodes().single { it.hasText(text) && it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }
+    private fun ImageComposeScene.text(text: String) = nodes().single {
+        it.hasText(text) &&
+            it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null
+    }
     private fun SemanticsNode.layout(): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
         assertTrue(config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results))

@@ -6,13 +6,20 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CompanionDeckLayout
 import com.lumina.domain.model.CompanionFavorite
 import com.lumina.engine.protocol.*
@@ -49,6 +56,116 @@ class CompanionDeckLayoutTest {
         val file = File("build/outputs/deck-orientation/$name.png")
         file.parentFile.mkdirs()
         file.writeBytes(image.encodeToData()!!.bytes)
+    }
+
+    @Test
+    fun starterCommandsExposeButtonRolesWithTheirVisibleLabels() {
+        val seven = snapshot.copy(shortcuts = snapshot.shortcuts + DesktopCompanionShortcut("semantic:scratchpad", "Toggle scratchpad", ""))
+        val scene = ImageComposeScene(640, 400, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionActionDeck(seven, emptyList(), enabled = true, onInvoke = {}, onToggle = {}, compactHeight = 400.dp)
+            }
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            seven.shortcuts.forEach { shortcut ->
+                val pad = scene.nodes().single {
+                    it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+                assertEquals(Role.Button, pad.config.getOrNull(SemanticsProperties.Role), "${shortcut.label} must be announced as a button")
+                assertTrue(pad.boundsInRoot.width >= 48f && pad.boundsInRoot.height >= 48f)
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun unavailableCommandsRetainButtonRolesAndTheirDisabledExplanation() {
+        val scene = ImageComposeScene(640, 400, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionActionDeck(
+                    snapshot, emptyList(), enabled = false, onInvoke = {}, onToggle = {}, compactHeight = 400.dp,
+                    unavailableReason = "Fixture control is unavailable",
+                )
+            }
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            snapshot.shortcuts.forEach { shortcut ->
+                val pad = scene.nodes().single {
+                    it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+                assertNotNull(pad.config.getOrNull(SemanticsProperties.Disabled))
+                assertTrue(
+                    pad.config.getOrNull(SemanticsProperties.StateDescription)?.contains("Fixture control is unavailable") == true,
+                )
+                assertEquals(
+                    Role.Button,
+                    pad.config.getOrNull(SemanticsProperties.Role),
+                    "Disabled commands remain recognizable as buttons",
+                )
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    @OptIn(InternalComposeUiApi::class)
+    fun commandPadsKeepPointerAndKeyboardActivationAndDisabledPointerGuards() {
+        val seven = snapshot.copy(shortcuts = snapshot.shortcuts + DesktopCompanionShortcut("semantic:scratchpad", "Toggle scratchpad", ""))
+        val actions = mutableListOf<DesktopCompanionAction>()
+        var enabled by mutableStateOf(true)
+        val scene = ImageComposeScene(640, 400, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionActionDeck(
+                    seven, emptyList(), enabled = enabled, onInvoke = { actions += it }, onToggle = {}, compactHeight = 400.dp,
+                    unavailableReason = "Fixture control is unavailable",
+                )
+            }
+        }
+        fun settle() = repeat(3) {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+        }
+        fun pad(shortcut: DesktopCompanionShortcut) = scene.nodes().single {
+            it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+        }
+        fun click(shortcut: DesktopCompanionShortcut) {
+            val center = pad(shortcut).boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            settle()
+        }
+        try {
+            settle()
+            seven.shortcuts.forEach { shortcut ->
+                val bounds = pad(shortcut).boundsInRoot
+                assertTrue(bounds.width >= 48f && bounds.height >= 48f)
+                assertTrue(bounds.left >= 0f && bounds.right <= 640f && bounds.top >= 0f && bounds.bottom <= 400f)
+                click(shortcut)
+                assertEquals(DesktopCompanionAction("shortcut", shortcut.id), actions.last())
+            }
+            assertEquals(seven.shortcuts.map { it.id }, actions.map { it.target })
+            val first = seven.shortcuts.first()
+            assertTrue(pad(first).config[SemanticsActions.RequestFocus].action!!.invoke())
+            settle()
+            scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))
+            settle()
+            assertEquals(seven.shortcuts.size + 1, actions.size)
+            assertEquals(DesktopCompanionAction("shortcut", first.id), actions.last())
+            enabled = false
+            settle()
+            val beforeDisabled = actions.toList()
+            seven.shortcuts.forEach(::click)
+            assertEquals(beforeDisabled, actions, "Disabled command pads must not invoke host actions")
+        } finally {
+            scene.close()
+        }
     }
 
     @Test fun sixStarterButtonsFitPortraitAndLandscapeAndStillInvokeTheirAction() {
@@ -198,8 +315,14 @@ class CompanionDeckLayoutTest {
                 settle()
                 val last = button("Open theme menu")
                 val scrollBounds = scroller.boundsInRoot
-                assertTrue(last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f, "The final control keeps its complete hit target")
-                assertTrue(scrollBounds.bottom - last.boundsInRoot.bottom >= 12f, "The final tile must have breathing room inside the scroller")
+                assertTrue(
+                    last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f,
+                    "The final control keeps its complete hit target",
+                )
+                assertTrue(
+                    scrollBounds.bottom - last.boundsInRoot.bottom >= 12f,
+                    "The final tile must have breathing room inside the scroller",
+                )
                 assertTrue(last.boundsInRoot.top >= 0f && last.boundsInRoot.bottom <= height, "The final control is fully visible")
                 assertTrue(last.config[SemanticsActions.OnClick].action!!.invoke())
                 assertEquals(DesktopCompanionAction("shortcut", "semantic:theme_menu"), invoked)

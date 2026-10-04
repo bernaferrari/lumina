@@ -56,8 +56,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -174,7 +174,7 @@ class HomeNativeSessionRoutingTest {
     fun browserInvitationKeepsItsBrowserProfileAndViewOnlyGrant() = runBlocking {
         val harness = harness()
         try {
-            harness.vm.previewPairing(browserInvitation).join()
+            harness.vm.previewPairing(BROWSER_INVITATION).join()
             harness.vm.confirmPairing().join()
             val route = harness.awaitRoute()
             val profile = harness.sessions.getProfiles().single { it.hostId == route.hostId }
@@ -260,7 +260,10 @@ class HomeNativeSessionRoutingTest {
         val rdp = RdpMachineStore(sessions, sessions)
         val vault = CredentialVault(database)
         val presence = RelayDevicePresence(
-            NoRoutingNetwork, config, RelayHostSessionWatcher(NoRoutingNetwork, config, RustEngineBridge()), scope,
+            NoRoutingNetwork,
+            config,
+            RelayHostSessionWatcher(NoRoutingNetwork, config, RustEngineBridge()),
+            scope,
         )
         val connect = HomeConnectCoordinator(config, hosts, sessions, sessions, book, vault, NoRoutingNetwork, bootstrap, vnc, rdp)
         val vm = HomeViewModel(
@@ -276,7 +279,10 @@ class HomeNativeSessionRoutingTest {
             relayPresence = presence,
             hostPreviewStore = HostPreviewStore(),
             interactionLogger = InteractionLogger(
-                JsonlEventLogWriter("unused-home-route-fixture.jsonl"), config, DefaultPluginEventBus(), scope,
+                JsonlEventLogWriter("unused-home-route-fixture.jsonl"),
+                config,
+                DefaultPluginEventBus(),
+                scope,
             ),
             sessionRepository = sessions,
             rdpMachineStore = rdp,
@@ -303,7 +309,7 @@ class HomeNativeSessionRoutingTest {
             put("version", 1)
             put("name", "Native routing fixture")
             put("address", "fixture.invalid:4433")
-            put("certificate", nativeCertificate)
+            put("certificate", NATIVE_CERTIFICATE)
             put("credential", "public-native-route-fixture")
             put("deviceId", "native-route-device")
             put("permissions", JsonArray(listOf(JsonPrimitive("view"))))
@@ -312,7 +318,9 @@ class HomeNativeSessionRoutingTest {
     }
 }
 
-private class RoutingSessions : SessionRepository, MachineLifecycleRepository {
+private class RoutingSessions :
+    SessionRepository,
+    MachineLifecycleRepository {
     private val profiles = ConcurrentHashMap<String, ConnectionProfile>()
     override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
     override fun observeMetrics(): Flow<StreamMetrics> = MutableStateFlow(StreamMetrics())
@@ -323,12 +331,7 @@ private class RoutingSessions : SessionRepository, MachineLifecycleRepository {
     override suspend fun deleteProfile(id: String) {
         profiles.remove(id)
     }
-    override suspend fun saveMachineAtomic(
-        profile: ConnectionProfile,
-        host: RemoteHost?,
-        vncPassword: String?,
-        sshPassword: String?,
-    ) =
+    override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) =
         saveProfile(profile)
     override suspend fun deleteMachineCascade(hostId: String) {
         profiles.entries.removeIf { it.value.hostId == hostId || it.key == hostId }
@@ -354,11 +357,7 @@ private class RoutingTrust : DeviceTrustRepository {
     override suspend fun delete(hostId: String, deviceId: String) {
         entries.remove(hostId to deviceId)
     }
-    override suspend fun rotate(
-        hostId: String,
-        deviceId: String,
-        credential: String,
-    ): DeviceTrustRecord =
+    override suspend fun rotate(hostId: String, deviceId: String, credential: String): DeviceTrustRecord =
         error("unexpected trust mutation")
     override suspend fun credentialForHost(hostId: String): String? = entries.values.singleOrNull { it.first.hostId == hostId }?.second
     override suspend fun credentialForDevice(hostId: String, deviceId: String): String? = entries[hostId to deviceId]?.second
@@ -380,44 +379,25 @@ private object NoRoutingNetwork : RelayDeviceRegistry {
         platform: String,
         deviceId: String?,
         hostCertB64: String?,
-    ): RelayDeviceRegistration =
-        error("unexpected relay network")
-    override suspend fun connectToDevice(
-        relayUrl: String,
-        deviceId: String,
-        password: String,
-        transport: String?,
-    ): RelayDeviceConnection =
+    ): RelayDeviceRegistration = error("unexpected relay network")
+    override suspend fun connectToDevice(relayUrl: String, deviceId: String, password: String, transport: String?): RelayDeviceConnection =
         error("unexpected relay network")
     override suspend fun rotatePassword(relayUrl: String, deviceId: String, password: String): String = error("unexpected relay network")
     override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection = error("unexpected relay network")
-    override suspend fun createSupportCode(
-        relayUrl: String,
-        deviceId: String,
-        token: String,
-    ): RelaySupportCode =
+    override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode =
         error("unexpected relay network")
     override suspend fun createInvitation(): Result<SessionInvitation> = error("unexpected relay network")
-    override suspend fun setDevicePinned(
-        relayUrl: String,
-        deviceId: String,
-        token: String,
-        pinned: Boolean,
-    ): Unit =
+    override suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean): Unit =
         error("unexpected relay network")
     override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> = error("unexpected relay network")
     override suspend fun heartbeat(relayUrl: String, deviceId: String, token: String): Boolean = error("unexpected relay network")
-    override suspend fun fetchPendingSession(
-        relayUrl: String,
-        deviceId: String,
-        token: String,
-    ): RelayPendingSession? =
+    override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? =
         error("unexpected relay network")
 }
 
 // Public X.509 test certificate reused from PairingImportParserTest. It is never
 // sent to a network or granted authority on a real computer.
-private const val nativeCertificate =
+private const val NATIVE_CERTIFICATE =
     "MIIDDTCCAfWgAwIBAgIUIO2Td/z75HAaY5OGN+1tWr51cg4wDQYJKoZIhvcNAQELBQAwFjEUMBIGA1UEAwwLbHVtaW5hLXRlc3QwHhcNMjYwOT" +
         "E3MDY1ODU5WhcNMjYwOTE5MDY1ODU5WjAWMRQwEgYDVQQDDAtsdW1pbmEtdGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAJmf" +
         "mYCaErDoROyqcYuYqKgfyGNk4zM2KJ4T0otKFci1gh1yNCnt70e2mHZ7BIdDvwNM/Fyv+ZHPc1NRHAC/fbywCWFvdYwHvn1L5izTHQSjKpCOYR" +
@@ -429,6 +409,6 @@ private const val nativeCertificate =
         "2S/+eN894i6L//JbVjgy2w3zv1r25FXkRTB0xCVVSmE8tUCdc0auOxOtjQbZ2OOW0YXstvUM+gR6mT/C6RZdM2IuifkBK2mal3Wzdnz5iYJfsd" +
         "BzruNhTUM+gR6mD+RPutY9HlY+cRHjSf9FgmBqWE0r08uFd9nomlo8dP9dO7Q="
 
-private const val browserInvitation =
+private const val BROWSER_INVITATION =
     "https://viewer.example.test/screen/#code=123456&device=123456789&key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D" +
         "&relay=https%3A%2F%2Frelay.example.test"

@@ -9,7 +9,14 @@ import math
 from pathlib import Path
 
 
-STAGES = frozenset("CapturePublish CreditWait ReceiptRead BroadcastRead KeyframeSkip VideoWrite Pacing VideoHeaderRead VideoBodyRead ReceiptWrite Decrypt RecoveryEnqueue QueueAdmit QueuePop Decode FramePublish ConnectionStats FlowCredit".split())
+STAGES = frozenset((
+    "CapturePublish CreditWait ReceiptRead BroadcastRead KeyframeSkip VideoWrite Pacing "
+    "VideoHeaderRead VideoBodyRead ReceiptWrite Decrypt RecoveryEnqueue QueueAdmit QueuePop "
+    "Decode FramePublish ConnectionStats FlowCredit QuicEndpoint QuicConnection QuicStream "
+    "QuicDriverSchedule QuicHeartbeat QuicPath QuicLoss QuicUdpCounters QuicStreamCounters "
+    "QuicCreditCounters QuicSocketSend QuicSocketRecv QuicSocketWritable QuicStreamPrepared "
+    "QuicStreamIngress ReceiptRange ReceiptReadRange ReceiptPoll"
+).split())
 OUTCOMES = frozenset("Success NoOutput Rejected Error Cancelled".split())
 MAX_EVENTS = 262144
 MAX_BYTES = 128 * 1024 * 1024

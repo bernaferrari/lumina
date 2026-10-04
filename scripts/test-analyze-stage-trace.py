@@ -59,6 +59,28 @@ class TraceAnalysisTest(unittest.TestCase):
         self.write([header(), event("VideoWrite", 1), dict(kind="footer", monotonic_ns=3, written=1, dropped=2, completed_attempts=3)])
         self.assertEqual(trace.summarize(self.path)["final_dropped"], 2)
 
+    def test_quic_diagnostic_stages_preserve_owners_and_final_loss_accounting(self):
+        stages = (
+            "QuicEndpoint", "QuicConnection", "QuicStream", "QuicDriverSchedule",
+            "QuicHeartbeat", "QuicPath", "QuicLoss", "QuicUdpCounters",
+            "QuicStreamCounters", "QuicCreditCounters", "QuicSocketSend",
+            "QuicSocketRecv", "QuicSocketWritable", "QuicStreamPrepared",
+            "QuicStreamIngress", "ReceiptRange", "ReceiptReadRange", "ReceiptPoll",
+        )
+        events = [event(stage, index, pts=0) for index, stage in enumerate(stages, 1)]
+        events.append(event("QuicHeartbeat", 99, owner=2, pts=0))
+        self.write([
+            {**header(), "event_limit": 32}, *events,
+            dict(kind="footer", monotonic_ns=100, written=len(events), dropped=2, completed_attempts=len(events) + 2),
+        ])
+        result = trace.summarize(self.path)
+        self.assertEqual(result["events"], len(events))
+        self.assertEqual({row["stage"] for row in result["stages"]}, set(stages))
+        self.assertEqual({row["owner"] for row in result["stages"] if row["stage"] == "QuicHeartbeat"}, {1, 2})
+        self.assertEqual(result["same_process_queue_wait"], [])
+        self.assertTrue(result["recording_complete"])
+        self.assertEqual(result["final_dropped"], 2)
+
     def test_malformed_and_unbounded_data_fail_before_reporting(self):
         for row in [event("unknown", 1), event([], 1), event("Decode", True), event("Decode", -1), event("Decode", 1, 2**64),
                     {**event("Decode", 1), "payload": "must never be echoed"}]:

@@ -2,8 +2,8 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -99,15 +99,21 @@ class SessionControlDeckFixtureTest {
             fun editorRow() = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Run Editor") == true
             }
-            fun dockButton() = assertNotNull(scene.nodes().singleOrNull {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Tools" } == true &&
-                    it.config.getOrNull(SemanticsActions.OnClick) != null
-            }, "The Tools dock action must be measurable before and after the modal")
+            fun dockButton() = assertNotNull(
+                scene.nodes().singleOrNull {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Tools" } == true &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                },
+                "The Tools dock action must be measurable before and after the modal",
+            )
             fun geometry() = listOf(
                 editorRow().boundsInRoot,
-                assertNotNull(scene.nodes().singleOrNull {
-                    it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools"
-                }, "The active tools panel must expose its measured pane bounds").boundsInRoot,
+                assertNotNull(
+                    scene.nodes().singleOrNull {
+                        it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools"
+                    },
+                    "The active tools panel must expose its measured pane bounds",
+                ).boundsInRoot,
                 assertNotNull(pictureBounds, "The fixture must measure the mounted native picture through actual layout"),
             )
             try {

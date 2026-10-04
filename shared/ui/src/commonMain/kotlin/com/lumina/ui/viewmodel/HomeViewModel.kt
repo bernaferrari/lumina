@@ -29,7 +29,6 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
-import com.lumina.ui.viewmodel.home.HomeConnectionPolicy
 import com.lumina.ui.viewmodel.home.HomeMachinesCoordinator
 import com.lumina.ui.viewmodel.home.HomeSettingsCoordinator
 import com.lumina.ui.viewmodel.home.withDiscoveredHosts
@@ -409,7 +408,6 @@ class HomeViewModel(
     fun connectToSavedHost(host: SavedHost) = intent {
         connectToHost(
             host.hostId,
-            companionMode = HomeConnectionPolicy.companionModeForHost(host.hostId),
             displayNameOverride = host.displayName,
         )
     }
@@ -588,7 +586,7 @@ class HomeViewModel(
             onSuccess = { host ->
                 pendingPairingRaw = null
                 reduce { state.copy(pairingPreview = null, pairingBusy = false) }
-                connectToHost(host.id, companionMode = HomeConnectionPolicy.companionModeForHost(host.id))
+                connectToHost(host.id)
             },
             onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn't import pairing", pairingBusy = false) } },
         )
@@ -729,11 +727,7 @@ class HomeViewModel(
         postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
     }
 
-    fun connectToHost(
-        hostId: String,
-        companionMode: Boolean = HomeConnectionPolicy.companionModeForHost(hostId),
-        displayNameOverride: String? = null,
-    ) = intent {
+    fun connectToHost(hostId: String, companionMode: Boolean = false, displayNameOverride: String? = null) = intent {
         val host = (state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
         val displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: host?.displayName ?: hostId
         interactionLogger.setSessionContext(hostId = hostId)
@@ -773,12 +767,7 @@ class HomeViewModel(
                 statusMessage = "Opening $label…",
             )
         }
-        postSideEffect(
-            HomeSideEffect.NavigateToSession(
-                hostId,
-                companionMode = HomeConnectionPolicy.companionModeForHost(hostId),
-            ),
-        )
+        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
         reduce { state.copy(isAutoConnecting = false) }
     }
 
