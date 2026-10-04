@@ -16,6 +16,8 @@ import uniffi.lumina_ffi.EncodedPacketCallback
 
 @Singleton
 actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
+    actual fun newViewerBridge(): RustEngineBridge = RustEngineBridge(expectedRuntimeIdentityProvider)
+
     private val serializer = RustBridgeSerializer()
 
     /** Guards decoder creation/release against races with pump callbacks and disconnect. */

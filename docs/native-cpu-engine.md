@@ -798,6 +798,21 @@ universal network ranking. The current Compose pixel path reports decode and
 callback completion: its Rust capture-to-present metric does **not** include
 Skia draw or display scan-out. No glass-to-glass latency claim is established.
 
+### CPU H264 analysis benchmark
+
+CPU H264 uses exact whole-frame change detection with a retained immutable
+capture frame. It skips unchanged desktops and avoids copying a second pixel
+baseline or building tile rectangles that this encoder does not consume.
+Other encoders retain their existing tile analysis.
+
+From `rust/`, run `cargo run -p lumina-capture --example frame_analysis_bench -- 128`.
+The bounded old/new/old comparison uses complete 1080p frames allocated before
+timing: distinct frames with identical pixels, a single visible edge pixel,
+a sparse moving marker, and a full change. It verifies detection parity and
+prints JSON with analysis p50/p95 in microseconds. The default uses the existing
+development profile; these results exclude capture, encoding, transport,
+decoding and display latency. They do not establish live streaming performance.
+
 ### Bounded native video datagrams
 
 The host must explicitly opt into the development-only

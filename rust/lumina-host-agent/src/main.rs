@@ -15,6 +15,7 @@ mod direct_viewers;
 mod doctor;
 mod encoder_runtime;
 mod file_ops;
+mod frame_analysis;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod input_injection;
 mod moq_control;
@@ -42,11 +43,12 @@ use std::time::{Duration, Instant, SystemTime};
 use base64::Engine;
 use clap::{Parser, ValueEnum};
 mod sharing_service;
+use frame_analysis::FrameAnalysis;
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
-use lumina_capture::{
-    downscale_cpu_frame, CameraBackend, CameraConfig, CapturedFrame, DirtyRect, FrameDiffer,
-};
+#[cfg(test)]
+use lumina_capture::FrameDiffer;
+use lumina_capture::{downscale_cpu_frame, CameraBackend, CameraConfig, CapturedFrame, DirtyRect};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
@@ -333,7 +335,7 @@ enum StaticCaptureAction {
 
 /// The capture/encode loop's encode-attempt bookkeeping.
 ///
-/// `FrameDiffer::diff` adopts every capture as its comparison baseline
+/// `FrameAnalysis::diff` adopts every capture as its comparison baseline
 /// BEFORE the encode of that capture runs. When an encode then fails, the
 /// baseline describes a frame the viewer never received: if the desktop
 /// stays unchanged from there on, every later capture compares as static,
@@ -377,7 +379,7 @@ impl EncodeRetryState {
         }
     }
 
-    fn note_encode_failure(&mut self, differ: &mut FrameDiffer) {
+    fn note_encode_failure(&mut self, differ: &mut FrameAnalysis) {
         self.failures = self.failures.saturating_add(1);
         differ.reset();
         self.force_keyframe = true;
@@ -2208,10 +2210,9 @@ fn run_encode_loop(
     let mut retry = EncodeRetryState::fresh_pipeline();
     let mut encoder_generation_changed = false;
     let mut next_frame = Instant::now();
-    // Tile-based frame differ: detects a static desktop (zero dirty regions)
-    // so we can skip encoding entirely, and reports the changed regions for
-    // future tile-level encoder optimization.
-    let mut differ = FrameDiffer::new();
+    // Exact static detection skips all encoding work on an unchanged desktop.
+    // CPU H264 retains shared pixels; other encoders keep their tile regions.
+    let mut differ = FrameAnalysis::for_encoder(&encoder);
     // Reusable encode-output buffer: cleared (not reallocated) each frame. The
     // capture loop is single-threaded, but a `parking_lot::Mutex` keeps the
     // pool borrow discipline explicit and costs only ~ns uncontended.
@@ -2268,7 +2269,7 @@ fn run_encode_loop(
                         frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
                         next_frame = Instant::now();
                         previous = None;
-                        differ.reset();
+                        differ = FrameAnalysis::for_encoder(&encoder);
                         retry = EncodeRetryState::fresh_pipeline();
                         frame_failures = 0;
                         video_failed = false;
@@ -2308,7 +2309,7 @@ fn run_encode_loop(
                     encoder_preference = preference;
                     encoder_generation_changed = true;
                     previous = None;
-                    differ.reset();
+                    differ = FrameAnalysis::for_encoder(&encoder);
                     retry = EncodeRetryState::fresh_pipeline();
                 }
                 Ok(_) => {} // Superseded while opening; discard this candidate.
@@ -2357,7 +2358,7 @@ fn run_encode_loop(
                     frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
                     next_frame = Instant::now();
                     previous = None;
-                    differ.reset();
+                    differ = FrameAnalysis::for_encoder(&encoder);
                     retry = EncodeRetryState::fresh_pipeline();
                     video_failed = false;
                     // The new pipeline is unproven until it encodes.
@@ -2460,10 +2461,10 @@ fn run_encode_loop(
         let scale_us = preparation_started.elapsed().as_micros() as u64;
         let analysis_started = Instant::now();
 
-        // --- Tile-based frame differencing (static-desktop skip) -------------
-        // The FrameDiffer compares the frame into 32×32 tiles by exact byte
-        // equality and reports only the tiles that changed since the last
-        // capture. A fully static desktop
+        // --- Exact frame differencing (static-desktop skip) ------------------
+        // CPU H264 only needs exact changed/unchanged detection; it ignores
+        // tile regions. Other encoders retain the exact 32×32 tile comparison.
+        // A fully static desktop
         // yields zero dirty regions → we skip the encode entirely (no YUV
         // conversion, no encoder work, no packet allocation). On a differ error
         // we fall back to "everything dirty" so the frame is still encoded.
@@ -2517,9 +2518,9 @@ fn run_encode_loop(
                 .unwrap_or_default()
         };
         // Motion estimates tune quality; they must never discard visible
-        // changes. The exact tile comparison above already skips unchanged
+        // changes. The exact comparison above already skips unchanged
         // captures. Sampling can miss a cursor, caret or single text edit,
-        // and FrameDiffer has adopted this frame before encoding it.
+        // and FrameAnalysis has adopted this frame before encoding it.
 
         let analysis_us = analysis_started.elapsed().as_micros() as u64;
         // --- Encode into a pooled output buffer ------------------------------
@@ -3020,9 +3021,10 @@ mod tests {
                 changed.data[(y * 1920 + x) * 4..][..3].fill(0);
             }
         }
+        let first = Arc::new(first);
+        let changed = Arc::new(changed);
         let motion = MotionMetrics::from_diff(&compute_motion_diff(&first, &changed));
         assert!(motion.change_percentage < 0.3);
-        let mut differ = FrameDiffer::new();
         let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {
             codec: VideoCodec::Vp9,
             encode_width: 1920,
@@ -3032,6 +3034,8 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        let mut differ = FrameAnalysis::for_encoder(&encoder);
+        assert!(matches!(differ, FrameAnalysis::Tiles(_)));
         let mut packets = Vec::new();
         let dirty = differ.diff(&first).unwrap();
         encoder
@@ -3068,7 +3072,7 @@ mod tests {
         // control loop relays as MSG_DESKTOP_IDLE.
         let first = rgba_frame(0x33);
         let changed = rgba_frame(0x99);
-        let mut differ = FrameDiffer::new();
+        let mut differ = FrameAnalysis::Tiles(FrameDiffer::new());
         let mut retry = EncodeRetryState::fresh_pipeline();
         let idle_signal = Arc::new(AtomicU64::new(0));
         let mut now_ms = 1_000u64;
@@ -3119,6 +3123,147 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "linux-software-h264")]
+    #[test]
+    fn cpu_h264_static_skip_forced_keyframe_and_failed_encode_recovery() {
+        let mut encoder = VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::H264,
+                encode_width: 64,
+                encode_height: 64,
+                ..Default::default()
+            },
+            EncoderPreference::Cpu,
+        )
+        .unwrap();
+        assert!(!encoder.uses_motion_tuning());
+        let mut differ = FrameAnalysis::for_encoder(&encoder);
+        assert!(matches!(differ, FrameAnalysis::FullFrame(_)));
+        let mut retry = EncodeRetryState::fresh_pipeline();
+        let frame = rgba_frame(0x33);
+        let mut packets = Vec::new();
+        let idle = AtomicU64::new(0);
+
+        let dirty = differ.diff(&frame).unwrap();
+        assert_eq!(
+            static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                encoder.pending_output(),
+                retry.owed
+            ),
+            StaticCaptureAction::Encode
+        );
+        encoder
+            .encode_into(
+                &frame,
+                retry.force_keyframe,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets,
+            )
+            .unwrap();
+        assert!(packets[0].is_keyframe);
+        retry.note_encode_success();
+
+        let dirty = differ.diff(&frame).unwrap();
+        assert_eq!(
+            static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                encoder.pending_output(),
+                retry.owed
+            ),
+            StaticCaptureAction::Skip
+        );
+        note_deliberate_capture_skip(&idle, 1_000);
+        assert!(control::should_relay_desktop_idle(
+            true,
+            idle.load(Ordering::Relaxed),
+            1_000
+        ));
+
+        // A keyframe request re-encodes even the same immutable pixels.
+        retry.force_keyframe = true;
+        assert_eq!(
+            static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                encoder.pending_output(),
+                retry.owed
+            ),
+            StaticCaptureAction::Encode
+        );
+        encoder
+            .encode_into(
+                &frame,
+                retry.force_keyframe,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets,
+            )
+            .unwrap();
+        assert!(packets[0].is_keyframe);
+        retry.note_encode_success();
+
+        // The real malformed-frame fallback reaches the codec and fails; it
+        // must not strand the previously valid, subsequently static desktop.
+        let mut invalid = (*frame).clone();
+        invalid.data.pop();
+        let invalid = Arc::new(invalid);
+        assert!(differ.diff(&invalid).is_err());
+        let dirty = vec![DirtyRect {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 64,
+        }];
+        assert!(encoder
+            .encode_into(
+                &invalid,
+                false,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets
+            )
+            .is_err());
+        retry.note_encode_failure(&mut differ);
+        let dirty = differ.diff(&frame).unwrap();
+        assert_eq!(
+            static_capture_action(
+                retry.force_keyframe,
+                dirty.is_empty(),
+                encoder.pending_output(),
+                retry.owed
+            ),
+            StaticCaptureAction::Encode
+        );
+        encoder
+            .encode_into(
+                &frame,
+                retry.force_keyframe,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets,
+            )
+            .unwrap();
+        assert!(packets[0].is_keyframe);
+        retry.note_encode_success();
+        assert_eq!(
+            static_capture_action(
+                retry.force_keyframe,
+                differ.diff(&frame).unwrap().is_empty(),
+                encoder.pending_output(),
+                retry.owed
+            ),
+            StaticCaptureAction::Skip
+        );
+
+        // Pipeline/output replacement invalidates static detection.
+        differ = FrameAnalysis::for_encoder(&encoder);
+        assert!(!differ.diff(&frame).unwrap().is_empty());
+    }
+
     #[test]
     fn owed_encode_retry_is_never_skipped_even_without_a_flush_budget() {
         // A failed encode still owes the viewer its frame. The owed retry
@@ -3146,8 +3291,8 @@ mod tests {
     }
 
     /// Solid RGBA test frame; identical construction implies identical bytes.
-    fn rgba_frame(fill: u8) -> CapturedFrame {
-        CapturedFrame {
+    fn rgba_frame(fill: u8) -> Arc<CapturedFrame> {
+        Arc::new(CapturedFrame {
             width: 64,
             height: 64,
             stride: 64 * 4,
@@ -3156,7 +3301,7 @@ mod tests {
             format: lumina_capture::PixelFormat::Rgba,
             #[cfg(all(feature = "macos-hw", target_os = "macos"))]
             pixel_buffer: None,
-        }
+        })
     }
 
     #[test]
@@ -3167,61 +3312,65 @@ mod tests {
         // loop's real primitives; only the encoder is modeled inline.
         let first = rgba_frame(0x11);
         let changed = rgba_frame(0x77);
-        let mut differ = FrameDiffer::new();
-        let mut retry = EncodeRetryState::fresh_pipeline();
-        let mut encode_calls = 0usize;
-        let mut keyframe_calls = 0usize;
-        let mut delivered = 0usize;
+        for mut differ in [
+            FrameAnalysis::Tiles(FrameDiffer::new()),
+            FrameAnalysis::FullFrame(lumina_capture::SharedFrameDiffer::default()),
+        ] {
+            let mut retry = EncodeRetryState::fresh_pipeline();
+            let mut encode_calls = 0usize;
+            let mut keyframe_calls = 0usize;
+            let mut delivered = 0usize;
 
-        // Frame 1 (baseline) then a CHANGED frame 2 whose encode fails,
-        // then the desktop stays frozen on frame 2's content.
-        for frame in [&first, &changed, &changed, &changed, &changed] {
-            let dirty = differ.diff(frame).expect("grid build");
-            let action = static_capture_action(
-                retry.force_keyframe,
-                dirty.is_empty(),
-                PendingOutput::None,
-                retry.owed,
+            // Frame 1 (baseline) then a CHANGED frame 2 whose encode fails,
+            // then the desktop stays frozen on frame 2's content.
+            for frame in [&first, &changed, &changed, &changed, &changed] {
+                let dirty = differ.diff(frame).expect("grid build");
+                let action = static_capture_action(
+                    retry.force_keyframe,
+                    dirty.is_empty(),
+                    PendingOutput::None,
+                    retry.owed,
+                );
+                if action == StaticCaptureAction::Skip {
+                    continue;
+                }
+                encode_calls += 1;
+                if encode_calls == 2 {
+                    // Inject exactly one encoder failure: the frame was never
+                    // delivered, yet the differ already adopted it.
+                    retry.note_encode_failure(&mut differ);
+                    continue;
+                }
+                if retry.force_keyframe {
+                    keyframe_calls += 1;
+                }
+                retry.note_encode_success();
+                delivered += 1;
+            }
+
+            // The unchanged desktop still got its re-attempt: a third encode
+            // call, as a keyframe, and the frame was delivered afterwards.
+            assert_eq!(
+                encode_calls, 3,
+                "the loop must re-attempt after one failure"
             );
-            if action == StaticCaptureAction::Skip {
-                continue;
-            }
-            encode_calls += 1;
-            if encode_calls == 2 {
-                // Inject exactly one encoder failure: the frame was never
-                // delivered, yet the differ already adopted it.
-                retry.note_encode_failure(&mut differ);
-                continue;
-            }
-            if retry.force_keyframe {
-                keyframe_calls += 1;
-            }
-            retry.note_encode_success();
-            delivered += 1;
+            assert_eq!(keyframe_calls, 2, "the retry must be encoded as a keyframe");
+            assert_eq!(
+                delivered, 2,
+                "the unchanged frame must still be redelivered"
+            );
+            assert!(!retry.owed, "the successful retry clears the obligation");
+            assert_eq!(retry.failures, 0, "the successful retry clears the streak");
+            // Steady state resumed: nothing further is owed and the skip rules
+            // apply again (the fifth, identical frame produced no 4th call).
         }
-
-        // The unchanged desktop still got its re-attempt: a third encode
-        // call, as a keyframe, and the frame was delivered afterwards.
-        assert_eq!(
-            encode_calls, 3,
-            "the loop must re-attempt after one failure"
-        );
-        assert_eq!(keyframe_calls, 2, "the retry must be encoded as a keyframe");
-        assert_eq!(
-            delivered, 2,
-            "the unchanged frame must still be redelivered"
-        );
-        assert!(!retry.owed, "the successful retry clears the obligation");
-        assert_eq!(retry.failures, 0, "the successful retry clears the streak");
-        // Steady state resumed: nothing further is owed and the skip rules
-        // apply again (the fifth, identical frame produced no 4th call).
     }
 
     #[test]
     fn consecutive_encode_failures_still_cross_the_report_threshold() {
         // The retry obligation must not weaken the honest failure bound:
         // repeated failures keep counting and cross ENCODE_FAILURE_REPORT_AT.
-        let mut differ = FrameDiffer::new();
+        let mut differ = FrameAnalysis::Tiles(FrameDiffer::new());
         let mut retry = EncodeRetryState::fresh_pipeline();
         let frame = rgba_frame(0x22);
         for attempt in 1..=ENCODE_FAILURE_REPORT_AT {

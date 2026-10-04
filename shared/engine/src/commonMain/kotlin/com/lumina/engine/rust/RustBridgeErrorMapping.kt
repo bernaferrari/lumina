@@ -54,6 +54,7 @@ object RustBridgeErrorMapping {
     /** Typed codes that always classify without looking at the message. */
     private const val CODE_AUTH_FAILED = "AuthFailed"
     private const val CODE_TIMEOUT = "Timeout"
+    private const val CODE_TRANSPORT = "Transport"
     private const val CODE_NEGOTIATION_FAILED = "NegotiationFailed"
 
     fun classify(error: Throwable): ConnectionFailureKind = classify(error.message, (error as? FfiException)?.code)
@@ -62,6 +63,7 @@ object RustBridgeErrorMapping {
         when (code) {
             CODE_AUTH_FAILED -> return ConnectionFailureKind.Auth
             CODE_TIMEOUT -> return ConnectionFailureKind.Timeout
+            CODE_TRANSPORT -> return ConnectionFailureKind.Transient
             CODE_NEGOTIATION_FAILED -> return ConnectionFailureKind.Negotiation(message?.trim().orEmpty())
         }
         val m = message?.lowercase().orEmpty()

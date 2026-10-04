@@ -78,6 +78,8 @@ import com.lumina.ui.viewmodel.session.SessionLifecyclePolicy
 import com.lumina.ui.viewmodel.session.SessionLiteralInputDispatcher
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionStreamConfig
+import com.lumina.ui.viewmodel.session.SessionStreamConfigDelivery
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
@@ -610,6 +612,9 @@ class SessionViewModel(
     private var activeConnectJob: Job? = null
     private var adaptiveQuality: AdaptiveQualityController? = null
     private var adaptiveQualityLevelJob: Job? = null
+
+    @Volatile
+    private var adaptiveQualityDelivery: SessionStreamConfigDelivery? = null
     private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
 
     /** Current adaptive quality rung (EXCELLENT→CRITICAL), driven by [AdaptiveQualityController]. */
@@ -1334,6 +1339,7 @@ class SessionViewModel(
         qualityProfile: StreamQualityProfile,
     ) = trackConnectJob(
         intent {
+            stopAdaptiveQuality()
             val relayEndpoint = negotiated.relayEndpoint
             if (relayEndpoint != null) {
                 connectivity.connectViaRelay(profile.hostId, relayEndpoint)
@@ -1365,16 +1371,6 @@ class SessionViewModel(
                     companionDeckVisible = companionSession || (!companionSession && negotiated.agreed.transport == TransportType.QUIC),
                 )
             }
-            val colorSpace = negotiated.agreed.colorSpace.name
-            val adaptiveActive =
-                setupAdaptiveQuality(
-                    protocolEngine = protocolEngine,
-                    ceiling = negotiated.agreed,
-                    adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
-                    lockFrameRate = streaming.frameRateLock,
-                )
-            reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
-
             val connectResult =
                 if (companionSession) {
                     protocolEngine.connectDesktopCompanion(negotiated)
@@ -1385,6 +1381,15 @@ class SessionViewModel(
             connectResult
                 .onSuccess {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // The configuration sender captures the authenticated engine
+                    // generation, so bind it only after connect has established it.
+                    val adaptiveActive = setupAdaptiveQuality(
+                        protocolEngine = protocolEngine,
+                        ceiling = negotiated.agreed,
+                        adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+                        lockFrameRate = streaming.frameRateLock,
+                    )
+                    reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
                     val connectedEndpoint = protocolEngine.connectedEndpoint
                     if (state.nativeVideoSession && !state.nativeVideoEnabled) {
                         protocolEngine.setDesktopVideoEnabled(false).getOrThrow()
@@ -1476,26 +1481,6 @@ class SessionViewModel(
                         // UnrecoverableError); media/clipboard flows stay unsubscribed.
                         engineObserver.observeConnectionEvents(protocolEngine)
                     }
-                    // A manual preset freezes the stream at its fixed level; apply it on connect so
-                    // it takes effect immediately. AUTO adapts up/down from the negotiated config.
-                    adaptiveQuality?.let { controller ->
-                        if (controller.currentPreset() != QualityPreset.AUTO) {
-                            val level = controller.level.value
-                            scope.launch {
-                                protocolEngine.sendStreamConfig(
-                                    maxWidth = minOf(level.width, negotiated.agreed.maxResolution.width),
-                                    maxHeight = minOf(level.height, negotiated.agreed.maxResolution.height),
-                                    bitrateKbps = minOf(level.bitrateKbps, negotiated.agreed.targetBitrateKbps),
-                                    maxFps = if (streaming.frameRateLock) {
-                                        negotiated.agreed.maxFps
-                                    } else {
-                                        minOf(level.maxFps, negotiated.agreed.maxFps)
-                                    },
-                                    colorSpace = colorSpace,
-                                )
-                            }
-                        }
-                    }
                 }.onFailure { error ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     if (error is kotlinx.coroutines.CancellationException) throw error
@@ -1555,35 +1540,58 @@ class SessionViewModel(
         adaptiveEnabled: Boolean,
         lockFrameRate: Boolean,
     ): Boolean {
-        adaptiveQualityLevelJob?.cancel()
-        adaptiveQuality = null
+        stopAdaptiveQuality()
         if (!adaptiveEnabled) return false
+        val delivery = SessionStreamConfigDelivery(
+            scope = scope,
+            engine = protocolEngine,
+            isCurrentSession = { !closed && engine === protocolEngine },
+            isPaused = { performanceComparison.state.value.busy },
+        )
+        adaptiveQualityDelivery = delivery
+        val requestConfig: (Int, Int, Int, Int) -> Unit = { bitrateKbps, maxFps, maxWidth, maxHeight ->
+            delivery.request(
+                SessionStreamConfig(
+                    maxWidth = minOf(maxWidth, ceiling.maxResolution.width),
+                    maxHeight = minOf(maxHeight, ceiling.maxResolution.height),
+                    bitrateKbps = minOf(bitrateKbps, ceiling.targetBitrateKbps),
+                    maxFps = if (lockFrameRate) ceiling.maxFps else minOf(maxFps, ceiling.maxFps),
+                    colorSpace = ceiling.colorSpace.name,
+                ),
+            )
+        }
         val controller =
             AdaptiveQualityController(
                 initialPreset = _qualityPreset.value,
-                onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
-                    scope.launch {
-                        protocolEngine.sendStreamConfig(
-                            maxWidth = minOf(maxWidth, ceiling.maxResolution.width),
-                            maxHeight = minOf(maxHeight, ceiling.maxResolution.height),
-                            bitrateKbps = minOf(bitrateKbps, ceiling.targetBitrateKbps),
-                            maxFps = if (lockFrameRate) ceiling.maxFps else minOf(maxFps, ceiling.maxFps),
-                            colorSpace = ceiling.colorSpace.name,
-                        )
-                    }
-                },
+                onConfigChange = requestConfig,
             )
         adaptiveQuality = controller
         adaptiveQualityLevelJob =
             scope.launch {
                 controller.level.collect { level ->
+                    if (closed || adaptiveQuality !== controller) return@collect
                     _adaptiveQualityLevel.value = level
                     intent {
+                        if (closed || adaptiveQuality !== controller) return@intent
                         reduce { state.copy(streamQualityLabel = qualityLabel(controller.currentPreset(), level)) }
                     }
                 }
             }
+        // Initial manual presets use the same owned delivery/retry path as
+        // subsequent changes. AUTO begins at the negotiated configuration.
+        if (controller.currentPreset() != QualityPreset.AUTO) {
+            val level = controller.level.value
+            requestConfig(level.bitrateKbps, level.maxFps, level.width, level.height)
+        }
         return true
+    }
+
+    private fun stopAdaptiveQuality() {
+        adaptiveQualityDelivery?.retire()
+        adaptiveQualityDelivery = null
+        adaptiveQualityLevelJob?.cancel()
+        adaptiveQualityLevelJob = null
+        adaptiveQuality = null
     }
 
     private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): String {
@@ -1689,6 +1697,7 @@ class SessionViewModel(
     /** Runs inside an intent — single-writer alongside the other connection intents. */
     private suspend fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
         autoReconnectAttempts = attempt + 1
+        stopAdaptiveQuality()
         framePublication.retire { frameSink.value = null }
         clearCollaboratorCursors()
         lastFramePresets = null
@@ -1753,43 +1762,48 @@ class SessionViewModel(
         return RustBridgeErrorMapping.classify(error) is ConnectionFailureKind.Auth
     }
 
-    fun retryConnect() = intent {
-        performanceComparison.stop()
-        autoReconnectJob?.cancel()
-        autoReconnectJob = null
-        autoReconnectAttempts = 0
-        val hostId = state.hostId
-        val profile = lastProfile ?: return@intent
-        engineObserver.stopObserving()
-        remoteCursorSink.value = null
-        val previousEngine = engine
-        engine = null
-        framePublication.retire { frameSink.value = null }
-        clearCollaboratorCursors()
-        lastFramePresets = null
-        lastFrameViewport = null
-        resetVideoStallWatch(armNow = false)
-        reduce {
-            state.copy(
-                connectionStatus = if (state.connectionStatus ==
-                    ConnectionStatus.DISCONNECTED
-                ) {
-                    ConnectionStatus.DISCONNECTED
-                } else {
-                    ConnectionStatus.RECONNECTING
-                },
-                errorMessage = null,
-            )
+    fun retryConnect(): Job {
+        adaptiveQualityDelivery?.retire()
+        return intent {
+            stopAdaptiveQuality()
+            performanceComparison.stop()
+            autoReconnectJob?.cancel()
+            autoReconnectJob = null
+            autoReconnectAttempts = 0
+            val hostId = state.hostId
+            val profile = lastProfile ?: return@intent
+            engineObserver.stopObserving()
+            remoteCursorSink.value = null
+            val previousEngine = engine
+            engine = null
+            framePublication.retire { frameSink.value = null }
+            clearCollaboratorCursors()
+            lastFramePresets = null
+            lastFrameViewport = null
+            resetVideoStallWatch(armNow = false)
+            reduce {
+                state.copy(
+                    connectionStatus = if (state.connectionStatus ==
+                        ConnectionStatus.DISCONNECTED
+                    ) {
+                        ConnectionStatus.DISCONNECTED
+                    } else {
+                        ConnectionStatus.RECONNECTING
+                    },
+                    errorMessage = null,
+                )
+            }
+            if (previousEngine != null) {
+                // Native teardown off the intent loop; the engine field is nulled
+                // above, so no later intent can act on the old engine.
+                teardownScope.launch { runCatching { previousEngine.disconnect() } }
+            }
+            trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession, allowFromDisconnected = true))
         }
-        if (previousEngine != null) {
-            // Native teardown off the intent loop; the engine field is nulled
-            // above, so no later intent can act on the old engine.
-            teardownScope.launch { runCatching { previousEngine.disconnect() } }
-        }
-        trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession, allowFromDisconnected = true))
     }
 
     fun disconnect(): Job {
+        adaptiveQualityDelivery?.retire()
         // Cancel before enqueueing cleanup; Orbit serializes intents, so doing
         // this only inside the cleanup intent would allow a slow negotiate to
         // keep running and potentially open a late engine.
@@ -1799,6 +1813,7 @@ class SessionViewModel(
         // sits in the serialized queue: cancelling its job cannot recall it.
         reconnectGeneration++
         return intent {
+            stopAdaptiveQuality()
             performanceComparison.stop()
             // A second back press must not run a second cleanup pass or emit a
             // second Disconnected side effect.
@@ -1822,9 +1837,6 @@ class SessionViewModel(
             val wasRecording = sessionMedia.sessionRecordingActive
             val engineToTeardown = engine
             engine = null
-            adaptiveQualityLevelJob?.cancel()
-            adaptiveQualityLevelJob = null
-            adaptiveQuality = null
             _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
             reduce {
                 state.copy(
@@ -1888,6 +1900,7 @@ class SessionViewModel(
     fun close() {
         if (closed) return
         closed = true
+        stopAdaptiveQuality()
         framePublication.retire()
         activeConnectJob?.cancel()
         activeConnectJob = null

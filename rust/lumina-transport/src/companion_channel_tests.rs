@@ -9,9 +9,36 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         ..QuicConfig::default()
     };
-    let server = QuicServer::new(config.clone()).unwrap();
+    const CREDIT_BYTES: u32 = 32 * 1024;
+    const RECORD_BYTES: usize = 256 * 1024;
+    // Pin test-only credit so a modest record deterministically backpressures
+    // the real writer without spending its deadline preparing a huge payload.
+    let identity = tls::generate_self_signed().unwrap();
+    let mut server_transport = tls::transport_config(false, config.max_idle_timeout_ms);
+    Arc::get_mut(&mut server_transport)
+        .unwrap()
+        .send_window(u64::from(CREDIT_BYTES));
+    let server = QuicServer {
+        endpoint: Endpoint::server(
+            tls::server_config_with_transport(&identity, server_transport).unwrap(),
+            config.bind_addr,
+        )
+        .unwrap(),
+        identity,
+        video_datagrams: false,
+    };
     let address = server.local_addr().unwrap();
-    let client = QuicClient::with_trusted_cert(config, &server.identity().cert()).unwrap();
+    let mut client =
+        QuicClient::with_trusted_cert(config.clone(), &server.identity().cert()).unwrap();
+    let mut client_transport = tls::transport_config(false, config.max_idle_timeout_ms);
+    Arc::get_mut(&mut client_transport)
+        .unwrap()
+        .stream_receive_window(CREDIT_BYTES.into())
+        .receive_window(CREDIT_BYTES.into());
+    client.endpoint.set_default_client_config(
+        tls::client_config_from_cert_with_transport(&server.identity().cert(), client_transport)
+            .unwrap(),
+    );
     let host = tokio::spawn(async move {
         let connection = server.accept().await.unwrap();
         let mut control = connection.accept_control_stream().await.unwrap();
@@ -29,9 +56,9 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
     crate::session_intent::client(&mut incoming, false)
         .await
         .unwrap();
-    let (_server, connection, mut outgoing) = host.await.unwrap();
+    let (_server, _connection, mut outgoing) = host.await.unwrap();
     let mut seed = 0x1234_5678u32;
-    let payload: Vec<u8> = (0..3 * 1024 * 1024)
+    let payload: Vec<u8> = (0..RECORD_BYTES)
         .map(|_| {
             seed ^= seed << 13;
             seed ^= seed >> 17;
@@ -45,15 +72,23 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
     };
     let bulk = outgoing.split_sender();
     let control = outgoing.split_sender();
-    let before = connection.connection.stats().udp_tx.datagrams;
     let transfer = tokio::spawn(async move { bulk.send_message(&reply).await });
-    time::timeout(Duration::from_secs(2), async {
-        while connection.connection.stats().udp_tx.datagrams < before + 50 {
-            time::sleep(Duration::from_millis(1)).await;
-        }
-    })
+    // Observe this encrypted control record, not a global UDP count that also
+    // includes unrelated ACKs/probes and varies with QUIC packetization. Keep
+    // the prefix for recv_message so its final partial-envelope check remains
+    // the actual authenticated receive path. Reading four bytes cannot release
+    // enough credit for the rest of this record to finish.
+    assert!(incoming.recv_buf.is_empty());
+    let mut prefix = [0; 4];
+    time::timeout(
+        Duration::from_secs(2),
+        incoming.recv.read_exact(&mut prefix),
+    )
     .await
-    .expect("large reply must actually start on the wire");
+    .expect("encrypted bulk record must actually start on the stream")
+    .expect("encrypted bulk record prefix");
+    assert!(u32::from_le_bytes(prefix) as usize > RECORD_BYTES);
+    incoming.recv_buf.extend_from_slice(&prefix);
     assert!(
         !transfer.is_finished(),
         "fixture must backpressure the bulk record"

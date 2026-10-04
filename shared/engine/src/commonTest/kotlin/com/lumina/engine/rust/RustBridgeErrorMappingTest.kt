@@ -23,6 +23,7 @@ class RustBridgeErrorMappingTest {
             RustBridgeErrorMapping.classify(FfiException("handshake rejected by host", code = "AuthFailed")),
         )
         assertEquals(ConnectionFailureKind.Timeout, RustBridgeErrorMapping.classify(FfiException("operation aborted", code = "Timeout")))
+        assertEquals(ConnectionFailureKind.Transient, RustBridgeErrorMapping.classify(FfiException("Transport error", code = "Transport")))
         assertEquals(
             ConnectionFailureKind.Negotiation("host selected H264, but this viewer cannot decode it"),
             RustBridgeErrorMapping.classify(

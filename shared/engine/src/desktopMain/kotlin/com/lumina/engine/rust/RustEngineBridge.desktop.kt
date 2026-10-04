@@ -13,6 +13,8 @@ import org.koin.core.annotation.Singleton
 actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
     private val serializer = RustBridgeSerializer()
 
+    actual fun newViewerBridge(): RustEngineBridge = RustEngineBridge(expectedRuntimeIdentityProvider)
+
     /**
      * Desktop QUIC owns a native session handle for its entire initialized
      * lifetime. The legacy free-function facade remains available below only
@@ -21,6 +23,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
      */
     @Volatile
     private var viewerSession: NativeViewerSessionAdapter? = null
+    private var hasOwnedViewer = false
 
     /** Serializes viewer-session swaps so commands never observe a half-swapped handle. */
     private val sessionLock = Any()
@@ -44,6 +47,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                 // is being constructed; the new handle is swapped in only once
                 // fully opened.
                 val previous = synchronized(sessionLock) {
+                    hasOwnedViewer = true
                     val old = viewerSession
                     viewerSession = null
                     old
@@ -111,7 +115,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-        viewerSession?.sendCollabCursor(participantId, name, x, y, active)
+        viewerSessionOrFacade()?.sendCollabCursor(participantId, name, x, y, active)
             ?: UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
     }
 
@@ -120,7 +124,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun setSessionCredential(credential: String?) {
-        viewerSession?.setCredential(credential) ?: UniffiBridgeCore.setSessionCredential(credential)
+        viewerSessionOrFacade()?.setCredential(credential) ?: UniffiBridgeCore.setSessionCredential(credential)
     }
 
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
@@ -152,27 +156,27 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun sendInput(serialized: String) {
-        viewerSession?.sendInput(serialized) ?: UniffiBridgeCore.sendInput(serialized)
+        viewerSessionOrFacade()?.sendInput(serialized) ?: UniffiBridgeCore.sendInput(serialized)
     }
 
     actual fun desktopCompanionRequest(actionJson: String): String =
-        viewerSession?.desktopCompanionRequest(actionJson) ?: UniffiBridgeCore.companionRequest(actionJson)
+        viewerSessionOrFacade()?.desktopCompanionRequest(actionJson) ?: UniffiBridgeCore.companionRequest(actionJson)
 
     actual fun sendPowerAction(action: String) {
-        viewerSession?.sendPowerAction(action) ?: UniffiBridgeCore.sendPowerAction(action)
+        viewerSessionOrFacade()?.sendPowerAction(action) ?: UniffiBridgeCore.sendPowerAction(action)
     }
 
     actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
-        viewerSession?.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        viewerSessionOrFacade()?.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
             ?: UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
     }
 
     actual fun sendClipboard(text: String) {
-        viewerSession?.sendClipboard(text) ?: UniffiBridgeCore.sendClipboard(text)
+        viewerSessionOrFacade()?.sendClipboard(text) ?: UniffiBridgeCore.sendClipboard(text)
     }
 
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
-        viewerSession?.sendClipboardPayload(text, mimeType, imageData)
+        viewerSessionOrFacade()?.sendClipboardPayload(text, mimeType, imageData)
             ?: UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
     }
 
@@ -203,7 +207,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun setReverseScroll(enabled: Boolean) {
-        viewerSession?.setReverseScroll(enabled) ?: UniffiBridgeCore.setReverseScroll(enabled)
+        viewerSessionOrFacade()?.setReverseScroll(enabled) ?: UniffiBridgeCore.setReverseScroll(enabled)
     }
 
     actual fun tcpTunnelOpen(localPort: Int): String = UniffiBridgeCore.tcpTunnelOpen(localPort)
@@ -223,42 +227,49 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun startFileTransfer(path: String, direction: String): String =
-        viewerSession?.startFileTransfer(path, direction, null) ?: UniffiBridgeCore.startFileTransfer(path, direction)
+        viewerSessionOrFacade()?.startFileTransfer(path, direction, null) ?: UniffiBridgeCore.startFileTransfer(path, direction)
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
-        viewerSession?.startFileTransfer(path, direction, remotePath)
+        viewerSessionOrFacade()?.startFileTransfer(path, direction, remotePath)
             ?: UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
 
-    actual fun fetchRemoteDirectory(path: String) = viewerSession?.fetchRemoteDirectory(path) ?: UniffiBridgeCore.fetchRemoteDirectory(path)
+    actual fun fetchRemoteDirectory(path: String) =
+        viewerSessionOrFacade()?.fetchRemoteDirectory(path) ?: UniffiBridgeCore.fetchRemoteDirectory(path)
 
     actual fun requestRemoteFileDownload(path: String): String =
-        viewerSession?.requestRemoteFileDownload(path) ?: UniffiBridgeCore.requestRemoteFileDownload(path)
+        viewerSessionOrFacade()?.requestRemoteFileDownload(path) ?: UniffiBridgeCore.requestRemoteFileDownload(path)
 
-    actual fun getDisplays(): List<RemoteDisplay> = viewerSession?.displays() ?: UniffiBridgeCore.getDisplays()
+    actual fun getDisplays(): List<RemoteDisplay> = viewerSessionOrFacade()?.displays() ?: UniffiBridgeCore.getDisplays()
 
-    actual fun fetchDisplays(): List<RemoteDisplay> = viewerSession?.displays() ?: UniffiBridgeCore.fetchDisplays()
+    actual fun fetchDisplays(): List<RemoteDisplay> = viewerSessionOrFacade()?.displays() ?: UniffiBridgeCore.fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
-        viewerSession?.selectDisplay(index) ?: UniffiBridgeCore.selectDisplay(index)
+        viewerSessionOrFacade()?.selectDisplay(index) ?: UniffiBridgeCore.selectDisplay(index)
     }
 
     actual fun startAudio() {
-        viewerSession?.startAudio() ?: UniffiBridgeCore.startAudio()
+        viewerSessionOrFacade()?.startAudio() ?: UniffiBridgeCore.startAudio()
     }
 
     actual fun stopAudio() {
-        viewerSession?.stopAudio() ?: UniffiBridgeCore.stopAudio()
+        viewerSessionOrFacade()?.stopAudio() ?: UniffiBridgeCore.stopAudio()
     }
 
     actual fun sendAudio(samples: ByteArray) {
-        viewerSession?.sendAudio(samples) ?: UniffiBridgeCore.sendAudio(samples)
+        viewerSessionOrFacade()?.sendAudio(samples) ?: UniffiBridgeCore.sendAudio(samples)
     }
 
     private fun requireViewerSession(): NativeViewerSessionAdapter =
         checkNotNull(viewerSession) { "Desktop QUIC viewer session is not initialized" }
 
+    /** A retired native viewer must never send through another viewer's application facade. */
+    private fun viewerSessionOrFacade(): NativeViewerSessionAdapter? = synchronized(sessionLock) {
+        check(!hasOwnedViewer || viewerSession != null) { "Desktop native viewer session has ended" }
+        viewerSession
+    }
+
     internal fun sendTextInputForDesktop(text: String) {
-        viewerSession?.sendTextInput(text) ?: UniffiBridgeCore.sendTextInput(text)
+        viewerSessionOrFacade()?.sendTextInput(text) ?: UniffiBridgeCore.sendTextInput(text)
     }
 
     actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =

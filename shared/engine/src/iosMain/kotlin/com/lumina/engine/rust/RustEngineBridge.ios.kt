@@ -33,6 +33,8 @@ import platform.posix.memcpy
 @OptIn(ExperimentalForeignApi::class)
 @Singleton
 actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
+    actual fun newViewerBridge(): RustEngineBridge = RustEngineBridge(expectedRuntimeIdentityProvider)
+
     private val serializer = RustBridgeSerializer()
     private val bridge = LuminaFfiBridge.shared()
 

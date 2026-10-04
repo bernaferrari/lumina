@@ -10,6 +10,9 @@ pub struct StreamMetricsSnapshot {
     pub latency_ms: f64,
     pub fps: f64,
     pub bitrate_kbps: f64,
+    /// Packet-loss fraction when observed by a transport. The frame-arrival
+    /// sampler has no inbound packet-loss measurement and reports 0.0 as
+    /// no measured evidence, not proof that the network is loss-free.
     pub packet_loss: f64,
     pub jitter_ms: f64,
     /// Saturating count of frames accepted by the viewer-side delivery stage.
@@ -70,7 +73,12 @@ impl StreamMetricsSnapshot {
     }
 }
 
-/// Rolling viewer-side stream metrics from frame arrivals.
+/// Viewer-side stream metrics from frame arrivals.
+///
+/// A timestamp gap describes sender production cadence, which may change with
+/// configured FPS or intentional unchanged-desktop skips. It cannot establish
+/// whether an incoming network packet was lost, so this sampler reports no
+/// measured packet-loss evidence rather than estimating loss from frame gaps.
 pub struct StreamMetricsSampler {
     started: Instant,
     frames: u64,
@@ -78,9 +86,7 @@ pub struct StreamMetricsSampler {
     last_timestamp_us: u64,
     last_arrival: Option<Instant>,
     jitter_ema_ms: f64,
-    inferred_loss_frames: u64,
     latency_ms: f64,
-    expected_frame_interval_us: u64,
     delivered_frames: u64,
     decoded_frames: u64,
     presented_frames: u64,
@@ -102,9 +108,7 @@ impl StreamMetricsSampler {
             last_timestamp_us: 0,
             last_arrival: None,
             jitter_ema_ms: 0.0,
-            inferred_loss_frames: 0,
             latency_ms: latency_ms.max(0.0),
-            expected_frame_interval_us: 16_667,
             delivered_frames: 0,
             decoded_frames: 0,
             presented_frames: 0,
@@ -139,15 +143,6 @@ impl StreamMetricsSampler {
         } else {
             None
         };
-        if self.last_timestamp_us > 0 && timestamp_us > self.last_timestamp_us {
-            let delta_us = timestamp_us - self.last_timestamp_us;
-            if delta_us >= self.expected_frame_interval_us.saturating_mul(2) {
-                let expected = delta_us / self.expected_frame_interval_us.max(1);
-                self.inferred_loss_frames = self
-                    .inferred_loss_frames
-                    .saturating_add(expected.saturating_sub(1));
-            }
-        }
         if let (Some(previous), Some(sender_gap_ms)) = (self.last_arrival, sender_gap_ms) {
             let arrival_gap_ms = now.duration_since(previous).as_secs_f64() * 1_000.0;
             let variation_ms = (arrival_gap_ms - sender_gap_ms).abs();
@@ -225,14 +220,13 @@ impl StreamMetricsSampler {
             return None;
         }
         let elapsed_secs = self.started.elapsed().as_secs_f64().max(0.001);
-        let expected_frames =
-            (elapsed_secs * 1_000_000.0 / self.expected_frame_interval_us as f64).max(1.0);
-        let loss = (self.inferred_loss_frames as f64 / expected_frames).clamp(0.0, 1.0);
         Some(StreamMetricsSnapshot {
             latency_ms: self.latency_ms,
             fps: self.frames as f64 / elapsed_secs,
             bitrate_kbps: (self.bytes as f64 * 8.0) / elapsed_secs / 1_000.0,
-            packet_loss: loss,
+            // No inbound packet-loss counter is available at this seam. Do not
+            // turn valid variable-rate production into network-loss evidence.
+            packet_loss: 0.0,
             jitter_ms: self.jitter_ema_ms.max(0.0),
             delivered_frames: self.delivered_frames,
             delivered_fps: self.delivered_frames as f64 / elapsed_secs,
@@ -269,13 +263,78 @@ mod tests {
     }
 
     #[test]
-    fn packet_loss_is_reported_as_a_fraction() {
+    fn healthy_30fps_sender_cadence_does_not_report_packet_loss() {
+        let mut sampler = StreamMetricsSampler::new(12.0);
+        for index in 1..=30u64 {
+            sampler.record_frame(index * 33_334, 4_096);
+        }
+        let snapshot = sampler.maybe_snapshot(30).expect("metrics snapshot");
+        assert_eq!(
+            snapshot.packet_loss, 0.0,
+            "delivering every produced 30fps frame is not packet loss"
+        );
+        assert_eq!(snapshot.delivered_frames, 30);
+    }
+
+    #[test]
+    fn sparse_sender_timestamps_do_not_establish_packet_loss() {
         let mut sampler = StreamMetricsSampler::new(0.0);
         sampler.record_frame(16_667, 1_000);
         sampler.record_frame(50_001, 1_000);
         let snapshot = sampler.maybe_snapshot(2).expect("metrics snapshot");
-        assert!(snapshot.packet_loss > 0.0);
-        assert!(snapshot.packet_loss <= 1.0);
+        assert_eq!(snapshot.packet_loss, 0.0);
+    }
+
+    #[test]
+    fn variable_production_cadence_preserves_zero_loss_and_zero_jitter() {
+        let mut sampler = StreamMetricsSampler::new(12.0);
+        let start = Instant::now();
+        // Sender production changes from 60fps to 30fps, 10fps, then 24fps.
+        // Every produced frame arrives with the same timing as it was sent.
+        for offset_us in [0, 16_667, 50_001, 150_001, 191_668] {
+            sampler.record_delivered_at(
+                1_000_000 + offset_us,
+                1_000,
+                start + Duration::from_micros(offset_us),
+            );
+        }
+        let snapshot = sampler.maybe_snapshot(5).expect("metrics snapshot");
+        assert_eq!(snapshot.packet_loss, 0.0);
+        assert!(snapshot.jitter_ms < 0.001);
+        assert_eq!(snapshot.delivered_frames, 5);
+    }
+
+    #[test]
+    fn intentionally_static_desktop_gap_is_not_packet_loss_or_jitter() {
+        let mut sampler = StreamMetricsSampler::new(12.0);
+        let start = Instant::now();
+        sampler.record_delivered_at(1_000_000, 1_000, start);
+        // The host skips unchanged captures; the next produced frame arrives
+        // thirty seconds later. No sixty-fps frames were promised in between.
+        sampler.record_delivered_at(31_000_000, 1_000, start + Duration::from_secs(30));
+        let snapshot = sampler.maybe_snapshot(2).expect("metrics snapshot");
+        assert_eq!(snapshot.packet_loss, 0.0);
+        assert!(snapshot.jitter_ms < 0.001);
+        assert_eq!(snapshot.delivered_frames, 2);
+    }
+
+    #[test]
+    fn healthy_arrivals_do_not_retain_loss_from_prior_slow_production() {
+        let mut sampler = StreamMetricsSampler::new(200.0);
+        for index in 1..=10_000u64 {
+            sampler.record_frame(index * 100_000, 1_000);
+        }
+        sampler.set_latency_ms(8.0);
+        for index in 1..=30u64 {
+            sampler.record_frame(1_000_000_000 + index * 16_667, 1_000);
+        }
+        let snapshot = sampler.maybe_snapshot(1).expect("metrics snapshot");
+        assert_eq!(
+            snapshot.packet_loss, 0.0,
+            "slow production history cannot prevent recovery on healthy arrivals"
+        );
+        assert_eq!(snapshot.latency_ms, 8.0);
+        assert_eq!(snapshot.delivered_frames, 10_030);
     }
 
     #[test]

@@ -30,9 +30,9 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.lumina.engine.rus
     override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
         when (TransportRegistry.engineKind(transport)) {
             TransportRegistry.EngineKind.LUMINA_QUIC ->
-                LuminaProtocolEngine(rustBridge, TransportType.QUIC)
+                LuminaProtocolEngine(rustBridge.newViewerBridge(), TransportType.QUIC)
             TransportRegistry.EngineKind.LUMINA_MOQ ->
-                LuminaProtocolEngine(rustBridge, TransportType.MOQ)
+                LuminaProtocolEngine(rustBridge.newViewerBridge(), TransportType.MOQ)
             TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge)
             TransportRegistry.EngineKind.VNC -> VncProtocolEngine(scope = engineScope)
             TransportRegistry.EngineKind.RDP -> RdpProtocolEngine(engineScope)

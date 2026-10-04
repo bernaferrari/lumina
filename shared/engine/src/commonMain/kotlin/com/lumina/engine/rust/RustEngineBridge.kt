@@ -20,6 +20,9 @@ import org.koin.core.annotation.Singleton
  */
 @Singleton
 expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider) {
+    /** Fresh protocol bridge with the same runtime identity gate. Desktop owns its native viewer handle. */
+    fun newViewerBridge(): RustEngineBridge
+
     /** Serialized native identity; validate it before any ABI-dependent call. */
     fun runtimeIdentity(): String
 

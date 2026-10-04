@@ -10,6 +10,7 @@ pub mod displays;
 pub mod frame;
 pub mod pipeline;
 pub mod scale;
+pub mod shared_diff;
 
 #[cfg(feature = "camera")]
 pub use backend::{CameraBackend, CameraConfig};
@@ -20,6 +21,7 @@ pub use frame::pixel_format_from_cv;
 pub use frame::{CapturedFrame, PixelFormat};
 pub use pipeline::{CaptureConfig, CapturePipeline};
 pub use scale::{downscale_cpu_frame, downscale_for_encode};
+pub use shared_diff::SharedFrameDiffer;
 
 #[cfg(target_os = "linux")]
 pub mod cursor;

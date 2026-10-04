@@ -788,6 +788,17 @@ impl VideoEncoderBackend {
         }
     }
 
+    /// Only CPU H264 uses the copy-free full-frame static detector. It ignores
+    /// dirty rectangles and motion metrics; other backends retain tile analysis.
+    pub fn uses_full_frame_change_detection(&self) -> bool {
+        match self {
+            #[cfg(feature = "software-h264")]
+            Self::SoftwareH264(_) => true,
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
     /// Whether frames will be encoded by a platform hardware session.
     pub fn hardware_accelerated(&self) -> bool {
         match self {

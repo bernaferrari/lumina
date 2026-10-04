@@ -800,13 +800,15 @@ internal class NativeViewerSessionAdapter private constructor(private val native
 
     fun sendPowerAction(action: String) = native.sendPowerAction(action)
 
-    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) = native.sendStreamConfig(
-        maxWidth.toUInt(),
-        maxHeight.toUInt(),
-        bitrateKbps.toUInt(),
-        maxFps.toUInt(),
-        colorSpace,
-    )
+    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) = ffiJvmCall {
+        native.sendStreamConfig(
+            maxWidth.toUInt(),
+            maxHeight.toUInt(),
+            bitrateKbps.toUInt(),
+            maxFps.toUInt(),
+            colorSpace,
+        )
+    }
 
     fun sendClipboard(text: String) = native.sendClipboard(text)
 
