@@ -64,6 +64,7 @@ import com.lumina.ui.platform.supportsPinchZoomViewport
 import com.lumina.ui.platform.supportsTabletViewportGestures
 import com.lumina.ui.platform.usesGpuVideoSurface
 import com.lumina.ui.render.GpuVideoSurface
+import com.lumina.ui.render.RenderedVideoFrame
 import com.lumina.ui.render.VideoFrameRenderer
 import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.luminaSpringViewportGestures
@@ -526,25 +527,36 @@ private fun VideoFrameCanvas(
  * on cursor-only redraws. Failed uploads keep compatible pixels and retry on
  * the next draw, while owner/layout changes discard the previous image.
  */
-internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> ImageBitmap?) {
-    private var cachedKey: FrameRenderKey? = null
+internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> RenderedVideoFrame?) {
+    private var cachedNoticeKey: FrameRenderKey? = null
+    private var cachedPixelKey: FrameRenderKey? = null
     private var cachedBitmap: ImageBitmap? = null
 
     fun bitmapFor(frame: VideoFrame?): ImageBitmap? {
         if (frame == null) {
-            cachedKey = null
+            cachedNoticeKey = null
+            cachedPixelKey = null
             cachedBitmap = null
             return null
         }
         val key = FrameRenderKey(frame.nativeSessionGeneration, frame.width, frame.height, frame.format, frame.stride, frame.timestampUs)
-        if (key == cachedKey) return cachedBitmap
-        if (cachedKey?.compatibleWith(key) == false) {
-            cachedKey = null
+        // Redrawing the same notice needs no upload. A later native notice for
+        // pixels already copied also needs none; lower wall-clock PTS may be a
+        // real new frame and must never be treated as stale merely by ordering.
+        if (key == cachedNoticeKey ||
+            (frame.data.isEmpty() && frame.nativeSessionGeneration > 0 && key == cachedPixelKey)
+        ) {
+            return cachedBitmap
+        }
+        if (cachedPixelKey?.compatibleWith(key) == false) {
+            cachedNoticeKey = null
+            cachedPixelKey = null
             cachedBitmap = null
         }
-        render(frame)?.let { bitmap ->
-            cachedKey = key
-            cachedBitmap = bitmap
+        render(frame)?.let { rendered ->
+            cachedNoticeKey = key
+            cachedPixelKey = key.copy(timestampUs = rendered.timestampUs)
+            cachedBitmap = rendered.bitmap
         }
         return cachedBitmap
     }
@@ -558,7 +570,7 @@ internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> ImageBitm
         val timestampUs: Long,
     ) {
         fun compatibleWith(other: FrameRenderKey) =
-            owner == other.owner && width == other.width && height == other.height && format == other.format
+            owner == other.owner && width == other.width && height == other.height && format == other.format && stride == other.stride
     }
 }
 

@@ -348,8 +348,10 @@ For boundary diagnosis, additionally set `LUMINA_ACCEPTANCE_INPUT_TIMELINE=1`.
 The `native_input_timeline` JSON records identify connection, input index,
 category and expected counter. They retain snapshot, mouse move, each measured
 send, catalog/icon load and acknowledgement times on the **viewer monotonic
-clock**. The acknowledged source timestamp and pixel-read duration come from
-the exact frame whose counter matched. Partial sends and failures are retained;
+clock**. The acknowledged `sourceTimestampUs` comes from the retained pixels
+whose counter matched; `noticeTimestampUs` separately preserves the consumed
+frame notice. Native copies can return newer pixels than that notice. The
+pixel-read duration covers that same copy. Partial sends and failures are retained;
 the existing input budget and both full interaction sequences are unchanged.
 `native_input_stage` records include mouse-move completion, including failure,
 so initial control acquisition can be distinguished from the measured button
@@ -364,6 +366,9 @@ Several events can precede one drawing, so intermediate counters may have no
 draw record. On Omarchy's active WLR capture backend, source timestamps are host
 UNIX microseconds recorded after screenshot capture and RGBA conversion. Match
 the exact counter before comparing same-host event, draw and capture timestamps.
+The copied frame is the first viewer-observed match, not proof of the first
+changed host capture; earlier matching frames may have been delayed or dropped.
+Reports from the former notice-only copy API cannot establish this association.
 
 `native_input_clock` brackets viewer wall-clock reads with monotonic timestamps;
 GTK brackets its own wall-clock reads similarly. These local anchors do not

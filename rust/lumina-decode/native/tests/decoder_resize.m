@@ -31,9 +31,97 @@ static void assert_callback_timestamp(CMTime timestamp, int64_t expected, int ze
     dispatch_release(dec.decode_sem);
 }
 
+static void assert_stale_callback_cannot_wake_current(int zero_copy, int stale_epoch) {
+    struct VtDecodeSession dec = {0};
+    dec.decode_sem = dispatch_semaphore_create(0);
+    dec.zero_copy = zero_copy;
+    dec.epoch = 1;
+    dec.submit_next = 2;
+    dec.submit_seq = 2;
+    dec.submit_live = 1;
+
+    CVPixelBufferRef image = NULL;
+    assert(CVPixelBufferCreate(kCFAllocatorDefault, 16, 16,
+        kCVPixelFormatType_32BGRA, NULL, &image) == kCVReturnSuccess);
+    assert(CVPixelBufferLockBaseAddress(image, 0) == kCVReturnSuccess);
+    uint8_t *base = CVPixelBufferGetBaseAddress(image);
+    const size_t stride = CVPixelBufferGetBytesPerRow(image);
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) {
+            uint8_t *pixel = base + y * stride + x * 4;
+            pixel[0] = 17; pixel[1] = 45; pixel[2] = 200; pixel[3] = 255;
+        }
+    }
+    assert(CVPixelBufferUnlockBaseAddress(image, 0) == kCVReturnSuccess);
+
+    struct VtDecodeFrameContext *current = calloc(1, sizeof(*current));
+    struct VtDecodeFrameContext *stale = calloc(1, sizeof(*stale));
+    assert(current != NULL && stale != NULL);
+    current->dec = &dec;
+    current->epoch = dec.epoch;
+    current->submit_seq = dec.submit_seq;
+    dec.pending_ctx = current;
+    stale->dec = &dec;
+    stale->epoch = stale_epoch ? 0 : dec.epoch;
+    stale->submit_seq = stale_epoch ? dec.submit_seq : 1;
+
+    // B has armed after draining earlier signals. A now completes late;
+    // invoke the actual callback and semaphore used by both decode paths.
+    vt_decode_output_callback(NULL, stale, noErr, 0, image,
+        CMTimeMake(1000, 1000000), kCMTimeInvalid);
+    if (dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) == 0) {
+        fprintf(stderr, "Stale VT %s callback woke the current %s submission\n",
+            stale_epoch ? "epoch" : "sequence", zero_copy ? "zero-copy" : "RGBA");
+        abort();
+    }
+    assert(dec.submit_live && dec.submit_seq == 2 && dec.epoch == 1);
+    assert(dec.pending_ctx == current);
+    assert(!dec.has_frame && dec.retained_pixel_buffer == NULL && dec.rgba_buffer == NULL);
+
+    vt_decode_output_callback(NULL, current, noErr, 0, image,
+        CMTimeMake(2000, 1000000), kCMTimeInvalid);
+    assert(dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) == 0);
+    assert(dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) != 0);
+    assert(!dec.submit_live && dec.pending_ctx == NULL);
+    assert(dec.has_frame && dec.out_pts_us == 2000);
+    assert(dec.out_width == 16 && dec.out_height == 16);
+    assert(dec.retained_pixel_buffer == image);
+    if (!zero_copy) {
+        assert(dec.rgba_len == 16 * 16 * 4);
+        assert(dec.rgba_buffer[0] == 200 && dec.rgba_buffer[1] == 45);
+        assert(dec.rgba_buffer[2] == 17 && dec.rgba_buffer[3] == 255);
+    }
+
+    // Each callback consumes its own context; B clears only B's pending slot.
+    CVBufferRelease(dec.retained_pixel_buffer);
+    CVPixelBufferRelease(image);
+    free(dec.rgba_buffer);
+    dispatch_release(dec.decode_sem);
+}
+
+static void assert_current_failed_callback_wakes_once(void) {
+    struct VtDecodeSession dec = {0};
+    dec.decode_sem = dispatch_semaphore_create(0);
+    struct VtDecodeFrameContext *ctx = calloc(1, sizeof(*ctx));
+    assert(ctx != NULL);
+    ctx->dec = &dec;
+    ctx->submit_seq = ++dec.submit_next;
+    dec.submit_seq = ctx->submit_seq;
+    dec.submit_live = 1;
+    dec.pending_ctx = ctx;
+    vt_decode_output_callback(NULL, ctx, -1, 0, NULL, kCMTimeInvalid, kCMTimeInvalid);
+    assert(dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) == 0);
+    assert(dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) != 0);
+    assert(!dec.has_frame && !dec.submit_live && dec.pending_ctx == NULL);
+    dispatch_release(dec.decode_sem);
+}
+
 int main(void) {
     @autoreleasepool {
+        assert_current_failed_callback_wakes_once();
         for (int zero_copy = 0; zero_copy <= 1; zero_copy++) {
+            assert_stale_callback_cannot_wake_current(zero_copy, 0);
+            assert_stale_callback_cannot_wake_current(zero_copy, 1);
             // Epoch microseconds overflow a signed64 intermediate multiplied by1e6.
             assert_callback_timestamp(CMTimeMake(INT64_C(1791094078472692), 1000000),
                 INT64_C(1791094078472692), zero_copy);

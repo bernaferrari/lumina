@@ -176,7 +176,7 @@ private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = M
                     stride = f.width * 4,
                     format = PixelFormat.RGBA,
                 ),
-            )
+            )?.bitmap
         }
     }
 

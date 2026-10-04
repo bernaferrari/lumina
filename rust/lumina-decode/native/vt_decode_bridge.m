@@ -138,8 +138,8 @@ static void vt_decode_output_callback(
     // has been given it. A callback belongs to the current submission only if
     // its sequence matches the armed one AND its epoch matches (session not
     // recreated since). A stale callback (timed-out caller, session
-    // recreated/destroyed since) must not touch shared out-state; it only
-    // signals so a future wait can drain it.
+    // recreated/destroyed since) must not touch shared out-state or signal a
+    // newer submission's wait. Its only work is releasing its own context.
     int is_current = ctx->submit_seq == dec->submit_seq && ctx->epoch == dec->epoch;
     if (dec->pending_ctx == ctx) {
         dec->pending_ctx = NULL;
@@ -148,7 +148,6 @@ static void vt_decode_output_callback(
     if (is_current) {
         dec->submit_live = 0;
     } else {
-        dispatch_semaphore_signal(dec->decode_sem);
         return;
     }
     if (status != noErr || image_buffer == NULL) {
@@ -206,8 +205,7 @@ static void vt_decode_output_callback(
     dispatch_semaphore_signal(dec->decode_sem);
 }
 
-/// Drains stale semaphore counts left by callbacks whose caller already timed
-/// out, so a late frame cannot satisfy the NEXT decode's wait.
+/// Drains any remaining completion count before arming the next submission.
 static void drain_stale_signals(dispatch_semaphore_t sem) {
     while (dispatch_semaphore_wait(sem, DISPATCH_TIME_NOW) == 0) {
     }

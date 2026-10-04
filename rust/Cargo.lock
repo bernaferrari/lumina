@@ -4117,6 +4117,7 @@ dependencies = [
  "lumina-moq",
  "lumina-transport",
  "parking_lot",
+ "quinn",
  "reqwest 0.13.5",
  "rusqlite",
  "rustls",

@@ -54,3 +54,4 @@ libc = "0.2"
 
 [dev-dependencies]
 lumina-decode = { path = "../lumina-decode", default-features = false, features = ["dav1d", "vpx", "videotoolbox"] }
+quinn = { workspace = true }

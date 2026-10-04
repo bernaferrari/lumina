@@ -42,6 +42,25 @@ pub(crate) struct SnapshotReplies {
 }
 
 impl SnapshotReplies {
+    /// Supply a completed read through the normal production receive branch.
+    /// The barrier lets an authenticated test acquire control before the read
+    /// completes, without compositor work or a second outbound writer.
+    #[cfg(test)]
+    pub(crate) fn completed_for_test(
+        response: CompanionResponse,
+        ready: tokio::sync::oneshot::Receiver<()>,
+    ) -> Self {
+        let mut replies = Self {
+            active_request_id: Some(response.request_id.clone()),
+            ..Self::default()
+        };
+        replies.tasks.spawn(async move {
+            ready.await.ok()?;
+            Some(response)
+        });
+        replies
+    }
+
     /// Only valid, read-only snapshots use this lane. All mutations retain
     /// the session's existing serialized dispatch, replay and input ownership.
     pub fn try_queue(

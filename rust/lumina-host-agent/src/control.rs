@@ -1,3 +1,6 @@
+#[path = "companion_outbound.rs"]
+mod companion_outbound;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
@@ -130,13 +133,13 @@ pub(crate) fn should_relay_desktop_idle(
 
 #[allow(clippy::too_many_arguments)]
 pub async fn run_control_loop(
-    mut stream: ControlStream,
+    stream: ControlStream,
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
     session_id: String,
-    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     // Refreshed on every injected input message so the caller can enforce an
     // idle-timeout policy. Stored as UNIX-epoch milliseconds.
     last_input: Arc<AtomicU64>,
@@ -156,9 +159,54 @@ pub async fn run_control_loop(
     // UNIX-millis stamp of the capture loop's most recent deliberate
     // static-desktop skip, shared with the capture/encode worker (0 = never).
     desktop_idle_signal: Arc<AtomicU64>,
+    cursor_rx: Option<
+        tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
+    >,
+) -> Result<()> {
+    run_control_loop_with_replies(
+        stream,
+        connection,
+        display_index,
+        stream_config,
+        on_disconnect,
+        session_id,
+        audio_rx,
+        last_input,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+        host_policy,
+        companion_media,
+        desktop_idle_signal,
+        cursor_rx,
+        crate::companion_snapshots::SnapshotReplies::default(),
+    )
+    .await
+}
+
+/// Production dispatch with its owned read lane supplied explicitly. Tests
+/// can complete that lane without running compositor queries; input handlers,
+/// authenticated stream ownership and outbound ordering remain the same.
+#[allow(clippy::too_many_arguments)]
+async fn run_control_loop_with_replies(
+    mut stream: ControlStream,
+    connection: lumina_transport::quic::QuicConnection,
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    on_disconnect: DisconnectPowerAction,
+    session_id: String,
+    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    last_input: Arc<AtomicU64>,
+    allow_power_actions: bool,
+    enable_vpn: bool,
+    permissions: HostPermissions,
+    host_policy: HostPermissions,
+    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
+    desktop_idle_signal: Arc<AtomicU64>,
     mut cursor_rx: Option<
         tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
     >,
+    mut snapshot_replies: crate::companion_snapshots::SnapshotReplies,
 ) -> Result<()> {
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
@@ -213,8 +261,11 @@ pub async fn run_control_loop(
     // request restates it (legacy absence = unsubscribed); that session's
     // snapshot responses carry titles/bodies/summaries only while true.
     let mut notification_content_subscribed = false;
-    let mut snapshot_replies = crate::companion_snapshots::SnapshotReplies::default();
-
+    let mut companion_outbound = companion_outbound::CompanionOutbound::new(
+        stream.split_sender(),
+        media_watch.clone(),
+        desktop_idle_signal.clone(),
+    );
     // Audio is latency-tolerant bulk traffic on the SAME control stream
     // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
     // coordinated wire-protocol bump across every consumer: the browser
@@ -263,24 +314,18 @@ pub async fn run_control_loop(
     // is in flight a newer poll result is skipped (superseded), never queued.
     let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
 
-    let mut sent_shape = None;
-    let mut sent_display = None;
     // A watch retains one latest state, including its complete image for late subscribers.
     let mut cursor_tick = time::interval(Duration::from_millis(16));
     cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut cursor_initial = true;
     loop {
         tokio::select! {
+                failure = companion_outbound.failed() => {
+                    failure?;
+                }
                 response = snapshot_replies.next() => {
-                    if let Some(mut response) = response {
-                        // Consent may have been withdrawn while the read ran.
-                        // Check the connection's current subscription at send time.
-                        if !notification_content_subscribed {
-                            if let Some(snapshot) = response.snapshot.as_mut() {
-                                crate::companion::strip_notification_content(snapshot);
-                            }
-                        }
-                        send_companion_response(&mut stream, &response).await?;
+                    if let Some(response) = response {
+                        companion_outbound.enqueue(response)?;
                     }
                 }
                 _ = cursor_tick.tick(), if cursor_rx.is_some() => {
@@ -289,13 +334,9 @@ pub async fn run_control_loop(
                     cursor_initial = false;
                     let update = rx.borrow_and_update().clone();
                     let video_subscribed = media_watch.as_ref().is_some_and(|media| *media.borrow());
-                    if !video_subscribed { sent_shape = None; cursor_initial = true; continue; }
-                    let mut update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.load(Ordering::Relaxed) as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
-                    if sent_display != Some(update.display_index) { sent_shape = None; sent_display = Some(update.display_index); }
-                    if update.reset { sent_shape = None; }
-                    else if sent_shape.as_ref() == update.shape.as_ref() { update.shape = None; }
-                    else { sent_shape = update.shape.clone(); }
-                    stream.send_message(&update.message()?).await?;
+                    if !video_subscribed { cursor_initial = true; continue; }
+                    let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.load(Ordering::Relaxed) as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
+                    companion_outbound.update_cursor(update);
                 }
                 message_result = stream.recv_message() => {
                     let message = match message_result {
@@ -317,8 +358,9 @@ pub async fn run_control_loop(
                                 video_available, session_id: session_id.clone(),
                             }) {
                             notification_content_subscribed = queued.notification_content;
+                            companion_outbound.set_notification_content(notification_content_subscribed);
                             if let Some(response) = queued.immediate_response {
-                                send_companion_response(&mut stream, &response).await?;
+                                companion_outbound.enqueue(response)?;
                             }
                             release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
                             continue;
@@ -336,6 +378,7 @@ pub async fn run_control_loop(
                             &mut notification_content_subscribed,
                         )
                         .await;
+                        companion_outbound.set_notification_content(notification_content_subscribed);
                         if let Some(response) = response {
                             if response.error.is_none() && permissions.input
                                 && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
@@ -345,10 +388,10 @@ pub async fn run_control_loop(
                                     }) {
                                 last_input.store(now_millis(), Ordering::Relaxed);
                             }
-                            send_companion_response(&mut stream, &response).await?;
+                            companion_outbound.enqueue(response)?;
                         }
                         if let Some(event) = take_input_failure_message(&mut input) {
-                            stream.send_message(&event).await?;
+                            companion_outbound.enqueue_message(event)?;
                         }
                         release_input_if_control_lease_lost(
                             &mut input,
@@ -391,8 +434,9 @@ pub async fn run_control_loop(
                             continue;
                         }
                     }
-                    if let Err(error) = handle_control_message(
+                    handle_control_message(
                         &mut stream,
+                        &companion_outbound,
                         message,
                         &display_index,
                         &stream_config,
@@ -405,10 +449,7 @@ pub async fn run_control_loop(
                         &mut vpn,
                         &mut input,
                     )
-                    .await
-                    {
-                        warn!("control handler error: {error}");
-                    }
+                    .await?;
                 }
                 _ = clipboard_poll.tick() => {
                     release_input_if_control_lease_lost(
@@ -417,7 +458,7 @@ pub async fn run_control_loop(
                         &session_id,
                     );
                     if let Some(event) = take_input_failure_message(&mut input) {
-                        stream.send_message(&event).await?;
+                        companion_outbound.enqueue_message(event)?;
                     }
                     if permissions.clipboard {
                         if let Some(text) = read_host_clipboard_text() {
@@ -426,15 +467,9 @@ pub async fn run_control_loop(
                         if !already_synced {
                             let length = text.len();
                             clipboard.last_host_text = Some(text.clone());
-                            if let Err(error) = stream
-                                .send_message(&ControlMessage::clipboard(text))
-                                .await
-                            {
-                                warn!("failed to push host clipboard to viewer: {error}");
-                            } else {
-                                info!("clipboard synced to viewer ({length} chars)");
-                                audit::record_clipboard_sync(&session_id, "to_viewer");
-                            }
+                            companion_outbound.enqueue_message(ControlMessage::clipboard(text))?;
+                            info!("clipboard queued to viewer ({length} chars)");
+                            audit::record_clipboard_sync(&session_id, "to_viewer");
                         }
                     } else if let Some(image_payload) = read_host_clipboard_image() {
                         let image_hash = image_payload
@@ -496,32 +531,13 @@ pub async fn run_control_loop(
                         desktop_idle_signal.load(Ordering::Relaxed),
                         now_millis(),
                     ) {
-                        if let Err(error) = stream
-                            .send_message(&ControlMessage::desktop_idle_healthy())
-                            .await
-                        {
-                            warn!("failed to relay desktop idle signal: {error}");
-                        }
+                        companion_outbound.update_idle_health();
                     }
                 }
         }
     }
 
     Ok(())
-}
-
-async fn send_companion_response(
-    stream: &mut ControlStream,
-    response: &lumina_core::companion::CompanionResponse,
-) -> Result<()> {
-    let payload = serde_json::to_vec(response)
-        .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
-    stream
-        .send_message(&ControlMessage {
-            kind: lumina_core::control::MSG_COMPANION_RESPONSE,
-            payload,
-        })
-        .await
 }
 
 #[cfg(test)]
@@ -599,6 +615,7 @@ pub(crate) fn release_input_if_control_lease_lost(
 #[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
 async fn handle_control_message(
     stream: &mut ControlStream,
+    companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
     display_index: &Arc<AtomicUsize>,
     stream_config: &Arc<StreamRuntimeConfig>,
@@ -614,9 +631,7 @@ async fn handle_control_message(
     match message.kind {
         MSG_LIST_DISPLAYS if permissions.view => {
             let displays = list_displays().unwrap_or_default();
-            stream
-                .send_message(&ControlMessage::display_list(&displays))
-                .await?;
+            companion_outbound.enqueue_message(ControlMessage::display_list(&displays))?;
         }
         MSG_CLIPBOARD if permissions.clipboard => match message.parse_clipboard() {
             Ok(payload) => {
@@ -680,9 +695,7 @@ async fn handle_control_message(
         MSG_LIST_DIR if permissions.files => match message.parse_list_dir() {
             Ok(request) => {
                 let listing = list_directory(&request.path);
-                stream
-                    .send_message(&ControlMessage::dir_list(&listing))
-                    .await?;
+                companion_outbound.enqueue_message(ControlMessage::dir_list(&listing))?;
             }
             Err(error) => warn!("invalid list dir request: {error}"),
         },
@@ -751,9 +764,8 @@ async fn handle_control_message(
                         transfer_written_bytes(&transfer_id).unwrap_or(0)
                     }
                 };
-                stream
-                    .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
-                    .await?;
+                companion_outbound
+                    .enqueue_message(ControlMessage::file_ack(&transfer_id, bytes_received))?;
                 if eof {
                     // finish_transfer refuses (returns None) unless every
                     // byte was durably written, so a truncated transfer is
@@ -774,9 +786,7 @@ async fn handle_control_message(
                     "collab cursor {} ({}, {}) active={}",
                     cursor.name, cursor.x, cursor.y, cursor.active
                 );
-                stream
-                    .send_message(&ControlMessage::collab_cursor(&cursor))
-                    .await?;
+                companion_outbound.enqueue_message(ControlMessage::collab_cursor(&cursor))?;
             }
             Err(error) => warn!("invalid collab cursor: {error}"),
         },
@@ -786,9 +796,8 @@ async fn handle_control_message(
                     "collab participant {} joined={}",
                     participant.name, participant.joined
                 );
-                stream
-                    .send_message(&ControlMessage::collab_participant(&participant))
-                    .await?;
+                companion_outbound
+                    .enqueue_message(ControlMessage::collab_participant(&participant))?;
             }
             Err(error) => warn!("invalid collab participant: {error}"),
         },
@@ -832,7 +841,7 @@ async fn handle_control_message(
                     &display_name,
                 );
                 if let Some(event) = take_input_failure_message(input) {
-                    stream.send_message(&event).await?;
+                    companion_outbound.enqueue_message(event)?;
                 }
                 audit::record_input_injection(session_id, classify_input_kind(&json));
             }
@@ -884,35 +893,23 @@ async fn handle_control_message(
                             false,
                             "denied: power actions disabled",
                         );
-                        let _ = stream
-                                .send_message(&ControlMessage::chat(
+                        companion_outbound.enqueue_message(ControlMessage::chat(
                                     format!(
                                         "Power action '{}' denied — remote power actions are disabled on the host.",
                                         action.as_str()
                                     ),
                                     true,
-                                ))
-                                .await;
+                                ))?;
                     } else {
                         info!("viewer requested power action: {}", action.as_str());
                         // Send the confirmation before executing reboot/shutdown,
                         // which terminate the process before a later send could land.
-                        let _ = stream
-                            .send_message(&ControlMessage::chat(
-                                format!("Executing remote {}…", action.as_str()),
-                                true,
-                            ))
-                            .await;
-                        let outcome = match tokio::task::spawn_blocking(move || {
-                            power_action::execute_remote(action)
-                        })
-                        .await
-                        {
-                            Ok(inner) => inner,
-                            Err(join_error) => {
-                                Err(format!("power action task failed: {join_error}"))
-                            }
-                        };
+                        let outcome = execute_confirmed_power_action(
+                            stream,
+                            action,
+                            power_action::execute_remote,
+                        )
+                        .await?;
                         match outcome {
                             Ok(()) => {
                                 audit::record_power_action(
@@ -930,15 +927,10 @@ async fn handle_control_message(
                                     false,
                                     &error,
                                 );
-                                let _ = stream
-                                    .send_message(&ControlMessage::chat(
-                                        format!(
-                                            "Power action '{}' failed: {error}",
-                                            action.as_str()
-                                        ),
-                                        true,
-                                    ))
-                                    .await;
+                                companion_outbound.enqueue_message(ControlMessage::chat(
+                                    format!("Power action '{}' failed: {error}", action.as_str()),
+                                    true,
+                                ))?;
                             }
                         }
                     }
@@ -980,12 +972,10 @@ async fn handle_control_message(
                 if !enable_vpn {
                     warn!("VPN start requested for {session_id} but --enable-vpn is not set");
                     audit::record_connection_rejected(session_id, "vpn_disabled");
-                    let _ = stream
-                        .send_message(&ControlMessage::chat(
-                            "VPN tunneling is disabled on this host (requires --enable-vpn).",
-                            true,
-                        ))
-                        .await;
+                    companion_outbound.enqueue_message(ControlMessage::chat(
+                        "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                        true,
+                    ))?;
                 } else {
                     #[cfg(feature = "vpn")]
                     {
@@ -999,37 +989,31 @@ async fn handle_control_message(
                             Some(handle) => {
                                 *vpn = Some(handle);
                                 info!("VPN tunnel started for {session_id} on {}", config.subnet);
-                                let _ = stream
-                                    .send_message(&ControlMessage::chat(
-                                        format!(
-                                            "VPN tunnel up on {} (mtu {}).",
-                                            config.subnet, config.mtu
-                                        ),
-                                        true,
-                                    ))
-                                    .await;
+                                companion_outbound.enqueue_message(ControlMessage::chat(
+                                    format!(
+                                        "VPN tunnel up on {} (mtu {}).",
+                                        config.subnet, config.mtu
+                                    ),
+                                    true,
+                                ))?;
                             }
                             None => {
-                                let _ = stream
-                                        .send_message(&ControlMessage::chat(
+                                companion_outbound.enqueue_message(ControlMessage::chat(
                                             "VPN tunnel could not be created — the host needs root/admin privileges and the vpn feature.",
                                             true,
-                                        ))
-                                        .await;
+                                        ))?;
                             }
                         }
                     }
                     #[cfg(not(feature = "vpn"))]
                     {
                         warn!(
-                                "VPN start requested for {session_id} but the vpn feature is not compiled in"
-                            );
-                        let _ = stream
-                            .send_message(&ControlMessage::chat(
-                                "VPN tunneling is not available in this host build.",
-                                true,
-                            ))
-                            .await;
+                            "VPN start requested for {session_id} but the vpn feature is not compiled in"
+                        );
+                        companion_outbound.enqueue_message(ControlMessage::chat(
+                            "VPN tunneling is not available in this host build.",
+                            true,
+                        ))?;
                     }
                 }
             }
@@ -1053,6 +1037,31 @@ async fn handle_control_message(
     Ok(())
 }
 
+/// A failed confirmation must never reach the operating-system executor.
+/// The injected function keeps this safety boundary testable without rebooting
+/// or locking the machine running the authenticated QUIC regression.
+async fn execute_confirmed_power_action<F>(
+    stream: &mut ControlStream,
+    action: RemotePowerAction,
+    execute: F,
+) -> Result<std::result::Result<(), String>>
+where
+    F: FnOnce(RemotePowerAction) -> std::result::Result<(), String> + Send + 'static,
+{
+    stream
+        .send_message(&ControlMessage::chat(
+            format!("Executing remote {}…", action.as_str()),
+            true,
+        ))
+        .await?;
+    Ok(
+        match tokio::task::spawn_blocking(move || execute(action)).await {
+            Ok(outcome) => outcome,
+            Err(error) => Err(format!("power action task failed: {error}")),
+        },
+    )
+}
+
 /// Coarse input category for audit logging: mouse, keyboard, or touch.
 fn classify_input_kind(json: &str) -> &'static str {
     let kind = serde_json::from_str::<serde_json::Value>(json)
@@ -1070,6 +1079,10 @@ fn classify_input_kind(json: &str) -> &'static str {
         _ => "mouse",
     }
 }
+
+#[cfg(test)]
+#[path = "control/outbound_responsiveness_tests.rs"]
+mod outbound_responsiveness_tests;
 
 #[cfg(test)]
 mod lease_tests {

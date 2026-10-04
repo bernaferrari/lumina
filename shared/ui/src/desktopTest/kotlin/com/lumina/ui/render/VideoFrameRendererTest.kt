@@ -25,8 +25,9 @@ class VideoFrameRendererTest {
         val renderer = VideoFrameRenderer()
         val out = renderer.render(rgbaFrame(width = 4, height = 4, timestampUs = 1, r = 255, g = 0, b = 0))
         assertNotNull(out)
-        assertEquals(4, out.width)
-        assertEquals(4, out.height)
+        assertEquals(4, out.bitmap.width)
+        assertEquals(4, out.bitmap.height)
+        assertEquals(1L, out.timestampUs)
     }
 
     @Test
@@ -77,8 +78,8 @@ class VideoFrameRendererTest {
         val renderer = VideoFrameRenderer()
         val out = renderer.render(bgraFrame(width = 4, height = 4, timestampUs = 1, b = 255, g = 0, r = 0))
         assertNotNull(out)
-        assertEquals(4, out.width)
-        assertEquals(4, out.height)
+        assertEquals(4, out.bitmap.width)
+        assertEquals(4, out.bitmap.height)
         // VideoToolbox emits BGRA; the renderer must sample it natively rather than forcing RGBA.
         assertEquals(ColorType.BGRA_8888, renderer.backingColorTypeForTest)
     }

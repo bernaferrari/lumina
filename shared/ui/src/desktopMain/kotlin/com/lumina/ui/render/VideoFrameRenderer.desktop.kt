@@ -1,6 +1,5 @@
 package com.lumina.ui.render
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.lumina.engine.decode.DesktopNativeFrames
 import com.lumina.engine.protocol.PixelFormat
@@ -22,8 +21,9 @@ actual class VideoFrameRenderer {
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
     private var cachedColorType: ColorType = ColorType.RGBA_8888
+    private val nativeReader by lazy { DesktopNativeFrames.reader() }
 
-    actual fun render(frame: VideoFrame): ImageBitmap? {
+    actual fun render(frame: VideoFrame): RenderedVideoFrame? {
         if (frame.format == PixelFormat.NV12) return null
         val width = frame.width
         val height = frame.height
@@ -61,26 +61,25 @@ actual class VideoFrameRenderer {
             }
         }
 
-        if (nativePixels) {
-            skiaBitmap.peekPixels()?.use { pixels ->
-                if (pixels.rowBytes != width * 4 ||
-                    !DesktopNativeFrames.copy(
-                        frame.nativeSessionGeneration,
-                        width,
-                        height,
-                        frame.timestampUs,
-                        pixels.addr,
-                        requiredBytes,
-                    )
-                ) {
-                    return null
-                }
+        val copiedTimestamp = if (nativePixels) {
+            val copied = skiaBitmap.peekPixels()?.use { pixels ->
+                if (pixels.rowBytes != width * 4) return null
+                nativeReader.copy(
+                    frame.nativeSessionGeneration,
+                    width,
+                    height,
+                    frame.timestampUs,
+                    pixels.addr,
+                    requiredBytes,
+                ) ?: return null
             } ?: return null
             skiaBitmap.notifyPixelsChanged()
+            copied.timestampUs
         } else {
             skiaBitmap.installPixels(info, frame.data, frame.stride)
+            frame.timestampUs
         }
-        return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
+        return RenderedVideoFrame(Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap(), copiedTimestamp)
     }
 
     /** Test hook: the instance-owned Skia backing store (distinct per renderer). */

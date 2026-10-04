@@ -1,7 +1,6 @@
 package com.lumina.ui.render
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.lumina.engine.protocol.VideoFrame
 
@@ -26,7 +25,7 @@ actual class VideoFrameRenderer {
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
 
-    actual fun render(frame: VideoFrame): ImageBitmap? {
+    actual fun render(frame: VideoFrame): RenderedVideoFrame? {
         val width = frame.width
         val height = frame.height
         if (width <= 0 || height <= 0 || frame.data.isEmpty()) return null
@@ -69,6 +68,6 @@ actual class VideoFrameRenderer {
             }
         // Native bulk copy of the ARGB ints into the (mutable) bitmap's pixel store.
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-        return bitmap.asImageBitmap()
+        return RenderedVideoFrame(bitmap.asImageBitmap(), frame.timestampUs)
     }
 }

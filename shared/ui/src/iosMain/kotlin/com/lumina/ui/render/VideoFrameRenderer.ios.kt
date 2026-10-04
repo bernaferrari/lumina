@@ -1,6 +1,5 @@
 package com.lumina.ui.render
 
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.lumina.engine.protocol.VideoFrame
 import org.jetbrains.skia.Bitmap
@@ -31,7 +30,7 @@ actual class VideoFrameRenderer {
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
 
-    actual fun render(frame: VideoFrame): ImageBitmap? {
+    actual fun render(frame: VideoFrame): RenderedVideoFrame? {
         val width = frame.width
         val height = frame.height
         if (width <= 0 || height <= 0 || frame.data.isEmpty()) return null
@@ -51,6 +50,6 @@ actual class VideoFrameRenderer {
         }
 
         skiaBitmap.installPixels(info, frame.data, frame.stride)
-        return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
+        return RenderedVideoFrame(Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap(), frame.timestampUs)
     }
 }

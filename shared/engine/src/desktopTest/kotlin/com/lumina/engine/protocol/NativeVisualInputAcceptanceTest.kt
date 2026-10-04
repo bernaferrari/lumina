@@ -150,7 +150,7 @@ class NativeVisualInputAcceptanceTest {
                     val modifier = if (kind == "key" && keyboardCase == 4) 0x11 else null
                     val expected = (current + if (modifier != null) 2 else 1) % 256
                     val acknowledgement = async(start = CoroutineStart.UNDISPATCHED) {
-                        awaitDecodedAcknowledgement(engine.observeVideoFrames(), expected, timelineEnabled, markerReader::read)
+                        awaitDecodedAcknowledgement(engine.observeVideoFrames(), expected, timelineEnabled, markerReader::readPixels)
                     }
                     val pointerX = if (System.getenv("LUMINA_ACCEPTANCE_FIXED_POINTER") == "1") 962 else 960 + (iteration % 3)
                     val mouseMoveStarted = if (timelineEnabled) System.nanoTime() else null
@@ -335,17 +335,19 @@ class NativeVisualInputAcceptanceTest {
         frames: Flow<VideoFrame>,
         expectedCounter: Int,
         timelineEnabled: Boolean,
-        readCounter: (VideoFrame) -> Int?,
+        readPixels: (VideoFrame) -> PixelRead?,
         monotonic: () -> Long = System::nanoTime,
     ): DecodedAcknowledgement {
         var matchedReadStarted: Long? = null
         var matchedReadFinished: Long? = null
+        var matchedPixels: PixelRead? = null
         val frame = withTimeout(3000) {
             frames.first {
                 val started = if (timelineEnabled) monotonic() else null
-                val counter = readCounter(it)
+                val pixels = readPixels(it)
                 val finished = if (timelineEnabled) monotonic() else null
-                if (counter == expectedCounter) {
+                if (pixels?.counter == expectedCounter) {
+                    matchedPixels = pixels
                     matchedReadStarted = started
                     matchedReadFinished = finished
                     true
@@ -356,7 +358,7 @@ class NativeVisualInputAcceptanceTest {
         }
         return DecodedAcknowledgement(
             monotonic(),
-            frame.timestampUs,
+            requireNotNull(matchedPixels).actualPixelSourceTimestampUs,
             expectedCounter,
             matchedReadStarted,
             matchedReadFinished,
@@ -365,6 +367,7 @@ class NativeVisualInputAcceptanceTest {
             } else {
                 null
             },
+            noticeTimestampUs = frame.timestampUs,
         )
     }
 
@@ -401,13 +404,18 @@ class NativeVisualInputAcceptanceTest {
     @Serializable
     private data class DecodedAcknowledgement(
         val observedNs: Long,
+        // Source PTS belongs to the copied decoded pixels, which may be newer
+        // than the notice consumed by the observer when native frames coalesce.
         val sourceTimestampUs: Long,
         val counter: Int,
         // The predicate enters immediately before this exact frame's native pixel read.
         val observerEnteredNs: Long?,
         val pixelReadFinishedNs: Long?,
         val pixelReadDurationNs: Long?,
+        val noticeTimestampUs: Long = sourceTimestampUs,
     )
+
+    private data class PixelRead(val counter: Int, val actualPixelSourceTimestampUs: Long)
 
     @Serializable
     private data class LoadTimeline(val startedNs: Long, val finishedNs: Long)
@@ -482,9 +490,9 @@ class NativeVisualInputAcceptanceTest {
             flowOf(frame(1000), frame(sourceTimestamp), frame(sourceTimestamp + 1)),
             0,
             true,
-            readCounter = {
+            readPixels = {
                 inspected.add(it.timestampUs)
-                if (it.timestampUs == 1000L) null else 0
+                if (it.timestampUs == 1000L) null else PixelRead(0, it.timestampUs)
             },
             monotonic = { clock.next() },
         )
@@ -500,7 +508,7 @@ class NativeVisualInputAcceptanceTest {
             flowOf(frame),
             1,
             false,
-            readCounter = { 1 },
+            readPixels = { PixelRead(1, it.timestampUs) },
             monotonic = {
                 clockReads++
                 100
@@ -508,6 +516,28 @@ class NativeVisualInputAcceptanceTest {
         )
         assertEquals(1, clockReads) // Only the existing acknowledgement endpoint is sampled.
         assertEquals(DecodedAcknowledgement(100, frame.timestampUs, 1, null, null, null), ack)
+    }
+
+    @Test
+    fun decodedAcknowledgementRetainsActualPixelTimestampAndRawNotice() = runBlocking {
+        val notice = VideoFrame(1920, 1080, 41, byteArrayOf(), 7680, nativeSessionGeneration = 1)
+        var reads = 0
+        val ack = awaitDecodedAcknowledgement(
+            flowOf(notice),
+            7,
+            false,
+            readPixels = {
+                assertEquals(41L, it.timestampUs)
+                reads++
+                PixelRead(7, 42)
+            },
+            monotonic = { 100 },
+        )
+        assertEquals(1, reads)
+        assertEquals(42L, ack.sourceTimestampUs)
+        assertEquals(41L, ack.noticeTimestampUs)
+        assertEquals(41L, notice.timestampUs)
+        assertEquals(ack, Json.decodeFromString<DecodedAcknowledgement>(Json.encodeToString(ack)))
     }
 
     @Test
@@ -724,8 +754,11 @@ class NativeVisualInputAcceptanceTest {
     private class MarkerReader : AutoCloseable {
         var latest: VideoFrame? = null
         private var memory: Memory? = null
+        private val nativePixels by lazy { DesktopNativeFrames.reader() }
 
-        fun read(frame: VideoFrame): Int? {
+        fun read(frame: VideoFrame): Int? = readPixels(frame)?.counter
+
+        fun readPixels(frame: VideoFrame): PixelRead? {
             if (frame.width !in 100..7680 || frame.height !in 100..4320 || frame.format != PixelFormat.RGBA) return null
             val capacity = frame.width.toLong() * frame.height * 4
             if (memory?.size() != capacity) {
@@ -733,17 +766,15 @@ class NativeVisualInputAcceptanceTest {
                 memory = Memory(capacity)
             }
             val pixels = requireNotNull(memory)
-            if (!DesktopNativeFrames.copy(
-                    frame.nativeSessionGeneration,
-                    frame.width,
-                    frame.height,
-                    frame.timestampUs,
-                    Pointer.nativeValue(pixels),
-                    capacity,
-                )
-            ) {
-                return null
-            }
+            val copied = nativePixels.copy(
+                frame.nativeSessionGeneration,
+                frame.width,
+                frame.height,
+                frame.timestampUs,
+                Pointer.nativeValue(pixels),
+                capacity,
+            ) ?: return null
+
             // Use the same native pixel transfer as Compose; sample ten pixels
             // from reused memory instead of copying full frames through JVM arrays.
             fun rgb(x: Double): IntArray? {
@@ -764,7 +795,7 @@ class NativeVisualInputAcceptanceTest {
                     return null
                 }
             }
-            return counter
+            return PixelRead(counter, copied.timestampUs)
         }
 
         override fun close() {

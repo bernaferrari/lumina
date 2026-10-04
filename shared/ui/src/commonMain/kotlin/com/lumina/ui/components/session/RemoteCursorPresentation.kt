@@ -50,7 +50,7 @@ internal fun Modifier.remoteCursorPresentation(
     val local = inputEnabled && focused && inside && icon != null
     val enabled by rememberUpdatedState(inputEnabled && focused)
     val renderer = remember { VideoFrameRenderer() }
-    val cache = remember { DrawPhaseCursorCache(renderer::render) }
+    val cache = remember { DrawPhaseCursorCache { renderer.render(it)?.bitmap } }
     this.pointerHoverIcon(if (local) icon else PointerIcon.Default)
         .pointerInput(frameWidth, frameHeight) {
             try {
