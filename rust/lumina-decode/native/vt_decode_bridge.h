@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+/// Use each session from one serialized caller, including resize and destroy.
+/// VideoToolbox callbacks may overlap that caller; the bridge coordinates them.
+/// Returned pixel buffers remain caller-owned until explicitly released.
 typedef struct VtDecodeSession VtDecodeSession;
 
 /// 1 = AV1, 2 = VP9, 3 = H264, 4 = HEVC (H265).
