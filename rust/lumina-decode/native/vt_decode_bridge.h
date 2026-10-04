@@ -18,6 +18,9 @@ int vt_decode_codec_available(int32_t codec);
 /// Creates a decoder handle. Pass 0×0 dimensions to defer session creation until ensure_dimensions.
 VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height);
 void vt_decode_destroy(VtDecodeSession *session);
+/// Reference-chain epoch, including same-size parameter-set replacement.
+/// UINT64_MAX means unknown/exhausted and must never certify recovery.
+uint64_t vt_decode_reference_epoch(VtDecodeSession *session);
 
 /// Recreates the VT session when stream dimensions change. Returns 1 on success.
 int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t height);

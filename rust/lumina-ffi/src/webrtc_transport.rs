@@ -1537,7 +1537,7 @@ pub(crate) fn webrtc_start_frame_pump_for(
                     Ok(packet) => packet,
                     Err(_) => continue,
                 };
-                viewer_pump::process_video_packet(
+                let _ = viewer_pump::process_video_packet(
                     &mut packet,
                     decryptor.as_deref(),
                     &mut decoder,

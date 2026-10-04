@@ -431,6 +431,7 @@ static void assert_actual_synchronous_decode_reentrancy(const char *fixture_path
     struct VtDecodeSession *decoder = vt_decode_create(3, 0, 0);
     assert(decoder != NULL);
     reset_context_releases();
+    const uint64_t initial_reference = vt_decode_reference_epoch(decoder);
     uint8_t *rgba = NULL;
     size_t length = 0;
     int32_t width = 0, height = 0;
@@ -441,11 +442,15 @@ static void assert_actual_synchronous_decode_reentrancy(const char *fixture_path
     assert(vt_decode_frame(decoder, access_unit, (size_t)file_size, 1000000, 1,
         &rgba, &length, &width, &height, &pts_us) == 1);
     assert(rgba != NULL && length == 64 * 64 * 4 && width == 64 && height == 64 && pts_us == 1000000);
+    const uint64_t active_reference = vt_decode_reference_epoch(decoder);
+    assert(active_reference > initial_reference);
+    // Repeated identical parameter sets preserve the actual reference session.
     assert(decoder->pending_ctx == NULL && atomic_load(&context_releases[decoder->submit_next]) == 1);
     void *pixel_buffer = NULL;
     assert(vt_decode_frame_zero_copy(decoder, access_unit, (size_t)file_size, 2000000, 1,
         &pixel_buffer, &width, &height, &pts_us) == 1);
     assert(pixel_buffer != NULL && width == 64 && height == 64 && pts_us == 2000000);
+    assert(vt_decode_reference_epoch(decoder) == active_reference);
     assert(decoder->pending_ctx == NULL && atomic_load(&context_releases[decoder->submit_next]) == 1);
     uint8_t *copied = NULL;
     size_t copied_length = 0;
@@ -454,6 +459,10 @@ static void assert_actual_synchronous_decode_reentrancy(const char *fixture_path
     vt_decode_release_pixel_buffer(pixel_buffer);
     vt_decode_free_buffer(copied);
     vt_decode_free_buffer(rgba);
+    // Retiring an actual session without changing dimensions invalidates proof.
+    retire_session(decoder);
+    assert(vt_decode_reference_epoch(decoder) > active_reference);
+    assert(decoder->width == 0 && decoder->height == 0);
     vt_decode_destroy(decoder);
     alarm(0);
     free(access_unit);
@@ -475,6 +484,17 @@ int main(int argc, const char *argv[]) {
             assert_committed_completion_wins_at_expired_deadline(zero_copy);
         }
         assert_retirement_and_replacement_release_unclaimed_output();
+        struct VtDecodeSession proof_identity = {0};
+        assert(initialize_handoff(&proof_identity));
+        assert(vt_decode_reference_epoch(&proof_identity) == 0);
+        begin_retirement(&proof_identity);
+        assert(vt_decode_reference_epoch(&proof_identity) == 1);
+        proof_identity.reference_epoch = UINT64_MAX - 1;
+        begin_retirement(&proof_identity);
+        assert(vt_decode_reference_epoch(&proof_identity) == UINT64_MAX);
+        begin_retirement(&proof_identity);
+        assert(vt_decode_reference_epoch(&proof_identity) == UINT64_MAX);
+        destroy_handoff(&proof_identity);
         assert(argc == 2);
         assert_actual_synchronous_decode_reentrancy(argv[1]);
         assert_current_failed_callback_wakes_once();
@@ -489,7 +509,7 @@ int main(int argc, const char *argv[]) {
                 INT64_C(1791094078472), zero_copy);
             assert_callback_timestamp(CMTimeMake(1, 60), 16666, zero_copy);
             assert_callback_timestamp(CMTimeMake(0, 1), 0, zero_copy);
-            // Invalid/range errors use a negative sentinel: Rust keeps the submitted PTS.
+            // Invalid/range errors use a negative sentinel: Rust withholds output identity.
             assert_callback_timestamp(kCMTimeInvalid, -1, zero_copy);
             assert_callback_timestamp(kCMTimeIndefinite, -1, zero_copy);
             assert_callback_timestamp(kCMTimePositiveInfinity, -1, zero_copy);

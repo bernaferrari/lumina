@@ -6,7 +6,7 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::frame_layout::FrameLayout;
 use vpx_sys::*;
 
-use crate::yuv::{i420_to_rgba as convert_i420, Matrix, Plane, Range};
+use crate::yuv::{Matrix, Plane, Range, i420_to_rgba as convert_i420};
 
 pub struct VpxDecoder {
     ctx: vpx_codec_ctx_t,
@@ -44,15 +44,15 @@ impl VpxDecoder {
         timestamp_us: u64,
         rgba_buffer: &mut Vec<u8>,
     ) -> Result<Option<super::DecodedFrame>> {
-        let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+        let pts = timestamp_tag(timestamp_us)?;
         let data_len = u32::try_from(payload.len())
             .map_err(|_| LuminaError::Codec("payload length overflow".into()))?;
         call_vpx!(vpx_codec_decode(
             &mut self.ctx,
             payload.as_ptr(),
             data_len,
-            ptr::null_mut(),
             pts,
+            0, // libvpx's deprecated deadline does not carry frame identity.
         ))?;
 
         let mut iter: vpx_codec_iter_t = ptr::null();
@@ -62,6 +62,7 @@ impl VpxDecoder {
         }
 
         let image = unsafe { &*image_ptr };
+        let timestamp_us = timestamp_from_tag(image.user_priv)?;
         let width = image.d_w;
         let height = image.d_h;
         let (strides, lengths, needed) = image_layout(image)?;
@@ -83,6 +84,24 @@ impl Drop for VpxDecoder {
             let _ = vpx_codec_destroy(&mut self.ctx);
         }
     }
+}
+
+fn timestamp_tag(timestamp_us: u64) -> Result<*mut std::ffi::c_void> {
+    let tag = usize::try_from(timestamp_us)
+        .ok()
+        .and_then(|pts| pts.checked_add(1))
+        .ok_or_else(|| LuminaError::Codec("timestamp exceeds libvpx identity range".into()))?;
+    // Opaque label only: libvpx copies user_priv to the matching output image.
+    // Neither endpoint dereferences this address. Checked conversion avoids
+    // truncation on32-bit targets; +1 reserves null while preserving PTS0.
+    Ok(std::ptr::without_provenance_mut(tag))
+}
+
+fn timestamp_from_tag(tag: *mut std::ffi::c_void) -> Result<u64> {
+    tag.addr()
+        .checked_sub(1)
+        .and_then(|pts| u64::try_from(pts).ok())
+        .ok_or_else(|| LuminaError::Codec("libvpx picture has no output timestamp".into()))
 }
 
 fn image_layout(image: &vpx_image_t) -> Result<([usize; 3], [usize; 3], usize)> {
@@ -208,6 +227,60 @@ use call_vpx_ptr;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opaque_timestamp_tags_preserve_zero_and_reject_unrepresentable_values() {
+        for pts in [0, 1, usize::MAX as u64 - 1] {
+            assert_eq!(
+                timestamp_from_tag(timestamp_tag(pts).unwrap()).unwrap(),
+                pts
+            );
+        }
+        assert!(timestamp_from_tag(std::ptr::null_mut()).is_err());
+        assert!(timestamp_tag(usize::MAX as u64).is_err());
+        assert!(timestamp_tag(u64::MAX).is_err());
+    }
+
+    #[test]
+    fn actual_vp8_output_contains_the_original_opaque_timestamp_tag() {
+        use lumina_capture::{CapturedFrame, PixelFormat};
+        use lumina_encode::vpx::VpxEncoder;
+        use lumina_encode::{MotionMetrics, VideoEncoderConfig};
+        let frame = CapturedFrame::from_cpu_pixels(
+            64,
+            64,
+            256,
+            1,
+            vec![128; 64 * 64 * 4],
+            PixelFormat::Rgba,
+        );
+        let mut encoder = VpxEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Vp8,
+            encode_width: 64,
+            encode_height: 64,
+            ..VideoEncoderConfig::default()
+        })
+        .unwrap();
+        let packet = encoder
+            .encode(&frame, true, &MotionMetrics::default())
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut decoder = VpxDecoder::new(VideoCodec::Vp8).unwrap();
+        let mut rgba = Vec::new();
+        for pts in [0, 17, usize::MAX as u64 - 1] {
+            let picture = decoder
+                .decode(&packet.data, pts, &mut rgba)
+                .unwrap()
+                .unwrap();
+            assert_eq!(picture.timestamp_us, pts);
+            assert_eq!(
+                (picture.width, picture.height, picture.rgba.len()),
+                (64, 64, 64 * 64 * 4)
+            );
+        }
+    }
 
     fn image(width: u32, height: u32) -> vpx_image_t {
         let mut image: vpx_image_t = unsafe { MaybeUninit::zeroed().assume_init() };

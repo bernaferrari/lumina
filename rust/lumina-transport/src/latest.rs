@@ -126,7 +126,8 @@ pub struct EncodedQueue<T> {
 }
 
 struct EncodedQueueState<T> {
-    frames: std::collections::VecDeque<T>,
+    frames: std::collections::VecDeque<(T, u64)>,
+    epoch: u64,
     needs_keyframe: bool,
     closed: bool,
 }
@@ -136,6 +137,7 @@ impl<T> Default for EncodedQueue<T> {
         Self {
             state: Mutex::new(EncodedQueueState {
                 frames: std::collections::VecDeque::with_capacity(ENCODED_QUEUE_CAPACITY),
+                epoch: 1,
                 needs_keyframe: true,
                 closed: false,
             }),
@@ -187,17 +189,31 @@ impl<T> EncodedQueue<T> {
         if overflow {
             state.frames.clear();
             state.needs_keyframe = true;
+            if let Some(next) = state.epoch.checked_add(1) {
+                state.epoch = next;
+            } else {
+                state.closed = true;
+            }
         }
-        if !accept_encoded_frame(&mut state.needs_keyframe, keyframe) {
+        if state.closed || !accept_encoded_frame(&mut state.needs_keyframe, keyframe) {
             if let Some(trace) = trace {
                 trace.finish(
                     lumina_core::stage_trace::Outcome::Rejected,
-                    [state.frames.len() as u64, u64::from(overflow), 1, 0],
+                    [
+                        state.frames.len() as u64,
+                        u64::from(overflow),
+                        1,
+                        u64::from(state.closed),
+                    ],
                 );
+            }
+            if state.closed {
+                self.notify.notify_all();
             }
             return false;
         }
-        state.frames.push_back(frame);
+        let epoch = state.epoch;
+        state.frames.push_back((frame, epoch));
         if let Some(trace) = trace {
             trace.finish(
                 lumina_core::stage_trace::Outcome::Success,
@@ -212,8 +228,22 @@ impl<T> EncodedQueue<T> {
     /// Authentication or framing failed: references after that gap are unusable.
     pub fn invalidate(&self) {
         let mut state = self.state.lock();
+        if !state.needs_keyframe {
+            if let Some(next) = state.epoch.checked_add(1) {
+                state.epoch = next;
+            } else {
+                state.closed = true;
+                self.notify.notify_all();
+            }
+        }
         state.frames.clear();
         state.needs_keyframe = true;
+    }
+
+    /// Reference-chain identity survives popping a keyframe while the receiver
+    /// invalidates its queued dependents during that keyframe's decode.
+    pub fn epoch(&self) -> u64 {
+        self.state.lock().epoch
     }
 
     pub fn close(&self) {
@@ -222,11 +252,11 @@ impl<T> EncodedQueue<T> {
     }
 
     /// Return a frame and the remaining bounded queue depth for telemetry.
-    pub fn wait_take(&self) -> Option<(T, usize)> {
+    pub fn wait_take(&self) -> Option<(T, usize, u64)> {
         let mut state = self.state.lock();
         loop {
-            if let Some(frame) = state.frames.pop_front() {
-                return Some((frame, state.frames.len()));
+            if let Some((frame, epoch)) = state.frames.pop_front() {
+                return Some((frame, state.frames.len(), epoch));
             }
             if state.closed {
                 return None;
@@ -251,7 +281,7 @@ pub fn accept_encoded_frame(needs_keyframe: &mut bool, keyframe: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_encoded_frame, EncodedQueue, LatestSlot, ENCODED_QUEUE_CAPACITY};
+    use super::{ENCODED_QUEUE_CAPACITY, EncodedQueue, LatestSlot, accept_encoded_frame};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -268,8 +298,8 @@ mod tests {
         assert!(queue.push(7, true));
         assert!(queue.push(8, false));
         queue.close();
-        assert_eq!(queue.wait_take(), Some((7, 1)));
-        assert_eq!(queue.wait_take(), Some((8, 0)));
+        assert_eq!(queue.wait_take(), Some((7, 1, 2)));
+        assert_eq!(queue.wait_take(), Some((8, 0, 2)));
         assert_eq!(queue.wait_take(), None);
         assert!(!queue.push(9, true));
     }
@@ -281,7 +311,7 @@ mod tests {
             assert!(queue.push(i, i == 0));
         }
         assert!(queue.push(10, true));
-        assert_eq!(queue.wait_take(), Some((10, 0)));
+        assert_eq!(queue.wait_take(), Some((10, 0, 2)));
         assert!(queue.push(11, false));
         queue.invalidate();
         assert!(!queue.push(12, false));
@@ -298,6 +328,23 @@ mod tests {
         queue.close();
         assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), None);
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn popped_keyframe_keeps_its_epoch_when_a_new_chain_breaks() {
+        let queue = EncodedQueue::default();
+        assert!(queue.push(1, true));
+        let popped = queue.wait_take().unwrap();
+        queue.invalidate();
+        let broken = queue.epoch();
+        assert!(broken > popped.2);
+        for _ in 0..256 {
+            assert!(!queue.push(2, false));
+            queue.invalidate();
+        }
+        assert_eq!(queue.epoch(), broken);
+        assert!(queue.push(3, true));
+        assert_eq!(queue.wait_take(), Some((3, 0, broken)));
     }
 
     #[test]

@@ -12,7 +12,7 @@
 
 // Preserve integer microseconds, including epoch PTS. Multiplying CMTime.value
 // in signed64 overflows for contemporary epoch values. A negative sentinel
-// lets the Rust caller retain its submitted PTS when CoreMedia returns no valid time.
+// lets the Rust caller reject unknown output identity without crediting the current input.
 static int64_t vt_decode_timestamp_us(CMTime timestamp) {
     if (!CMTIME_IS_NUMERIC(timestamp) || timestamp.timescale <= 0 || timestamp.value < 0) {
         return -1;
@@ -61,6 +61,9 @@ struct VtDecodeSession {
     /// to an older submission (e.g. still in flight across recreate_session)
     /// must not publish output for the new one.
     uint32_t epoch;
+    /// Recovery proof identity, never wrapped/reused even when callback epochs wrap.
+    /// UINT64_MAX permanently withholds reference proof after exhaustion.
+    uint64_t reference_epoch;
     /// Most recent outstanding context. Earlier timed-out contexts remain
     /// callback-owned; retirement drains all VT callbacks before reclamation.
     struct VtDecodeFrameContext *pending_ctx;
@@ -310,6 +313,7 @@ static int copy_output_rgba(struct VtDecodeSession *dec, const struct VtDecodeOu
 static void begin_retirement(struct VtDecodeSession *dec) {
     pthread_mutex_lock(&dec->handoff_lock);
     dec->epoch += 1;
+    if (dec->reference_epoch < UINT64_MAX) dec->reference_epoch += 1;
     dec->submit_seq = 0;
     dec->completed_seq = 0;
     dec->submit_next += 1;
@@ -472,6 +476,14 @@ VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height) 
     }
 
     return dec;
+}
+
+uint64_t vt_decode_reference_epoch(VtDecodeSession *session) {
+    if (session == NULL) return UINT64_MAX;
+    pthread_mutex_lock(&session->handoff_lock);
+    const uint64_t epoch = session->reference_epoch;
+    pthread_mutex_unlock(&session->handoff_lock);
+    return epoch;
 }
 
 void vt_decode_destroy(VtDecodeSession *session) {

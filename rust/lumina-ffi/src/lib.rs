@@ -20,6 +20,7 @@ mod present_c;
 mod presentation;
 mod pumps;
 mod rdp;
+mod reference_chain;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
 mod runtime_identity;

@@ -13,6 +13,7 @@ mod ffi {
         pub fn vt_decode_codec_available(codec: i32) -> c_int;
         pub fn vt_decode_create(codec: i32, width: i32, height: i32) -> *mut std::ffi::c_void;
         pub fn vt_decode_destroy(session: *mut std::ffi::c_void);
+        pub fn vt_decode_reference_epoch(session: *mut std::ffi::c_void) -> u64;
         pub fn vt_decode_ensure_dimensions(
             session: *mut std::ffi::c_void,
             width: i32,
@@ -125,6 +126,17 @@ impl VideoToolboxDecoder {
         }
     }
 
+    pub(crate) fn reference_epoch(&self) -> Option<u64> {
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
+        {
+            // The serialized caller owns this handle; native callbacks take the same lock.
+            let epoch = unsafe { ffi::vt_decode_reference_epoch(self.handle) };
+            (epoch != u64::MAX).then_some(epoch)
+        }
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
+        None
+    }
+
     pub fn ensure_dimensions(&mut self, width: u32, height: u32) -> Result<()> {
         if width == 0 || height == 0 {
             return Ok(());
@@ -168,7 +180,9 @@ impl VideoToolboxDecoder {
             let mut out_width: i32 = 0;
             let mut out_height: i32 = 0;
             let mut out_pts_us: i64 = 0;
-            let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+            let pts = i64::try_from(timestamp_us).map_err(|_| {
+                LuminaError::Codec("input timestamp exceeds decoder metadata range".into())
+            })?;
             let keyframe_flag = i32::from(keyframe);
 
             let ok = unsafe {
@@ -204,7 +218,7 @@ impl VideoToolboxDecoder {
 
             let width = u32::try_from(out_width).unwrap_or(self.width);
             let height = u32::try_from(out_height).unwrap_or(self.height);
-            let timestamp_us = u64::try_from(out_pts_us).unwrap_or(timestamp_us);
+            let timestamp_us = crate::video::decoder_output_timestamp(Some(out_pts_us))?;
 
             Ok(Some(DecodedFrame {
                 width,
@@ -236,7 +250,9 @@ impl VideoToolboxDecoder {
             let mut out_width: i32 = 0;
             let mut out_height: i32 = 0;
             let mut out_pts_us: i64 = 0;
-            let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+            let pts = i64::try_from(timestamp_us).map_err(|_| {
+                LuminaError::Codec("input timestamp exceeds decoder metadata range".into())
+            })?;
             let keyframe_flag = i32::from(keyframe);
 
             let ok = unsafe {
@@ -263,13 +279,18 @@ impl VideoToolboxDecoder {
 
             let width = u32::try_from(out_width).unwrap_or(self.width);
             let height = u32::try_from(out_height).unwrap_or(self.height);
-            let timestamp_us = u64::try_from(out_pts_us).unwrap_or(timestamp_us);
+            let retained = RetainedPixelBuffer::new(out_pixel_buffer);
+            let Ok(timestamp_us) = crate::video::decoder_output_timestamp(Some(out_pts_us)) else {
+                // AU consumed, identity unknown. Drop its owned buffer without
+                // provoking a second submission through the hardware fallback.
+                return Ok(None);
+            };
 
             Ok(Some(DecodedPixelBuffer::new(
                 width,
                 height,
                 timestamp_us,
-                RetainedPixelBuffer::new(out_pixel_buffer),
+                retained,
             )))
         }
 

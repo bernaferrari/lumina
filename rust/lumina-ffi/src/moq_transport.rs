@@ -435,7 +435,7 @@ pub(crate) fn spawn_moq_frame_pump(
                     if !admit_pump_packet(&mut packet, decryptor.as_deref()) {
                         continue;
                     }
-                    viewer_pump::process_video_packet(
+                    let _ = viewer_pump::process_video_packet(
                         &mut packet,
                         None,
                         &mut decoder,

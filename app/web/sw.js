@@ -1,83 +1,183 @@
-// Service worker for Lumina web viewer.
-//
-// Cache strategy:
-//  - Network-first for the app shell, styles, and source modules
-//    so deploys ship immediately instead of serving stale code.
-//  - Cache-first for everything else (icons and manifest) — these are
-//    static and safe to serve from cache.
-//
-// >>> INVALIDATE ON EVERY DEPLOY: bump CACHE below (e.g. v2 -> v3). <<<
-// The activate handler then purges every older cache, so clients drop stale
-// /src/*.js and index.html on the next load. (There is no build/hashing step,
-// so the version string is the cache-buster.)
-const CACHE = "lumina-web-v4";
+// Only public application resources belong in the offline cache. Live relay
+// state and authorization must always reach the network unchanged.
+const CACHE = "lumina-web-v5";
+const STORAGE_DEADLINE_MS = 2000;
+const PUBLIC_STATIC = new Set([
+  '/',
+  '/index.html',
+  '/install.html',
+  '/vnc.html',
+  '/styles/main.css',
+  '/manifest.webmanifest',
+  '/icons/icon-128.png',
+  '/icons/icon-16.png',
+  '/icons/icon-192.png',
+  '/icons/icon-32.png',
+  '/icons/icon-48.png',
+  '/icons/icon-512.png',
+  '/src/app.js',
+  '/src/audio.js',
+  '/src/canvas.js',
+  '/src/chacha20-poly1305.js',
+  '/src/connect-form.js',
+  '/src/connect.js',
+  '/src/control-records.js',
+  '/src/control.js',
+  '/src/crypto-probe.js',
+  '/src/crypto.js',
+  '/src/decoder.js',
+  '/src/errors.js',
+  '/src/gateway-e2ee.js',
+  '/src/host.js',
+  '/src/keyboard.js',
+  '/src/latest-slot.js',
+  '/src/native-handshake.js',
+  '/src/pairing.js',
+  '/src/protocol.js',
+  '/src/qr.js',
+  '/src/reconnect.js',
+  '/src/relay.js',
+  '/src/session-audio.js',
+  '/src/session-collab.js',
+  '/src/session-control.js',
+  '/src/session-displays.js',
+  '/src/session-files.js',
+  '/src/session-intent.js',
+  '/src/session-key.js',
+  '/src/session-state.js',
+  '/src/sso.js',
+  '/src/vendor/novnc-rfb-bundle.js',
+  '/src/vendor/novnc-rfb.js',
+  '/src/video-fragment.js',
+  '/src/vnc.js',
+  '/src/webrtc.js',
+  '/src/wormhole.js',
+]);
 const PRECACHE = ["/", "/index.html", "/styles/main.css", "/manifest.webmanifest"];
 
-/** App code & shell — must always reflect the latest deploy. */
-function isNetworkFirst(pathname) {
-  return pathname === "/"
-    || pathname.endsWith(".html")
-    || pathname.startsWith("/src/")
-    || pathname.startsWith("/styles/");
+function publicCacheKey(url) {
+  if (url.hash) return null;
+  // These two literal public variants are present in the tracked manifest and
+  // app shell. No other query is normalized or admitted to CacheStorage.
+  if (url.pathname === "/" && url.search === "?source=pwa") return new URL("/", url.origin).href;
+  if (url.pathname === "/styles/main.css" && url.search === "?v=4") return new URL(url.pathname, url.origin).href;
+  if (url.search || !PUBLIC_STATIC.has(url.pathname)) return null;
+  return url.href;
 }
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
-      .then(() => self.skipWaiting()),
-  );
-});
+function reusablePublicResponse(response) {
+  return response?.ok && response.type !== "opaque"
+    && !/(?:^|,)\s*(?:private|no-store)(?:\s*(?:=|,)|\s*$)/i.test(response.headers.get("Cache-Control") || "");
+}
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim()),
-  );
-});
-
-async function networkFirst(request) {
+async function boundedStorage(task) {
+  let timer;
   try {
-    const response = await fetch(request);
-    if (response.ok && response.type !== "opaque") {
-      const copy = response.clone();
-      caches.open(CACHE).then((cache) => cache.put(request, copy));
-    }
-    return response;
+    return await Promise.race([
+      task,
+      new Promise(resolve => { timer = setTimeout(() => resolve(undefined), STORAGE_DEADLINE_MS); }),
+    ]);
   } catch {
-    const cached = await caches.match(request);
-    if (cached) return cached;
-    return new Response("Offline and resource not cached.", {
-      status: 504,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+    // Cache availability/quota must not replace a successful network response.
+    return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function cacheFirst(request) {
-  const cached = await caches.match(request);
+function readPublic(key) {
+  return boundedStorage((async () => {
+    const cache = await caches.open(CACHE);
+    const response = await cache.match(key);
+    if (reusablePublicResponse(response)) return response;
+    if (response) await cache.delete(key);
+    return undefined;
+  })());
+}
+
+function storePublic(key, response) {
+  return boundedStorage((async () => {
+    const cache = await caches.open(CACHE);
+    if (reusablePublicResponse(response)) await cache.put(key, response);
+    else await cache.delete(key);
+  })());
+}
+
+function retainPublicWrite(event, key, response) {
+  // Clone before returning the network body. All storage errors are contained
+  // and the fetch event owns the bounded storage lifetime.
+  event.waitUntil(storePublic(key, response.clone()));
+}
+
+function offlineUnavailable() {
+  return new Response("Offline and public resource not cached.", {
+    status: 504,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
+
+async function networkFirst(event, key) {
+  let response;
+  try {
+    response = await fetch(event.request, { cache: "no-cache" });
+  } catch {
+    return await readPublic(key) || offlineUnavailable();
+  }
+  retainPublicWrite(event, key, response);
+  return response;
+}
+
+async function cacheFirst(event, key) {
+  const cached = await readPublic(key);
   if (cached) return cached;
+  let response;
   try {
-    const response = await fetch(request);
-    if (!response.ok || response.type === "opaque") return response;
-    const copy = response.clone();
-    caches.open(CACHE).then((cache) => cache.put(request, copy));
-    return response;
+    response = await fetch(event.request, { cache: "no-cache" });
   } catch {
-    return new Response("Offline and resource not cached.", {
-      status: 504,
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-    });
+    return offlineUnavailable();
   }
+  retainPublicWrite(event, key, response);
+  return response;
 }
 
-self.addEventListener("fetch", (event) => {
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    // Cache.addAll ignores HTTP private/no-store directives. Inspect each
+    // public response before admission, including initial installation.
+    await Promise.all(PRECACHE.map(async path => {
+      try {
+        const response = await fetch(new URL(path, self.location.origin).href, { cache: "no-cache" });
+        await storePublic(new URL(path, self.location.origin).href, response);
+      } catch { /* An unavailable public asset is never a private cache fallback. */ }
+    }));
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    await boundedStorage((async () => {
+      const names = await caches.keys();
+      await Promise.all(names.filter(name => name.startsWith("lumina-web-") && name !== CACHE)
+        .map(name => caches.delete(name)));
+    })());
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(isNetworkFirst(url.pathname) ? networkFirst(event.request) : cacheFirst(event.request));
+  const key = event.request.headers.has("Authorization") || url.pathname.startsWith("/v1/")
+    ? null : publicCacheKey(url);
+  if (!key) {
+    // Preserve the original request, credentials and cancellation. A failed
+    // authenticated/live request stays failed; neither cache may replay it.
+    event.respondWith(fetch(event.request, { cache: "no-store" }));
+    return;
+  }
+  const staticFirst = url.pathname.startsWith("/icons/") || url.pathname === "/manifest.webmanifest";
+  event.respondWith(staticFirst ? cacheFirst(event, key) : networkFirst(event, key));
 });

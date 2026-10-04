@@ -19,7 +19,7 @@ use lumina_transport::quic::{VideoEvent, VideoStream};
 use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
-use crate::engine::{to_lumina_display, SessionLease, ENGINE};
+use crate::engine::{ENGINE, SessionLease, to_lumina_display};
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{
@@ -27,49 +27,9 @@ use crate::types::{
     FileTransferCallback, FrameCallback, LuminaEncodedPacket, MetricsCallback,
 };
 
-/// Recovery never blocks the video reader and retains the current session lease.
-fn request_video_recovery(
-    transport: &TransportLease,
-    last: &mut Option<std::time::Instant>,
-    trace_owner: u64,
-) {
-    let trace = lumina_core::stage_trace::Span::start(
-        lumina_core::stage_trace::Stage::RecoveryEnqueue,
-        trace_owner,
-        0,
-    );
-    if last.is_some_and(|time| time.elapsed() < Duration::from_millis(500)) {
-        trace.finish(lumina_core::stage_trace::Outcome::Rejected, [1, 0, 0, 0]);
-        return;
-    }
-    *last = Some(std::time::Instant::now());
-    let session = transport.session();
-    let sender = ENGINE
-        .lock()
-        .with_session(&session, |state| state.control_stream.clone())
-        .flatten();
-    if let Some(sender) = sender {
-        trace.finish(lumina_core::stage_trace::Outcome::Success, [0; 4]);
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_millis(400), async {
-                let mut sender = sender.lock().await;
-                if session.is_active() {
-                    sender
-                        .send_message(&lumina_core::control::ControlMessage {
-                            kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
-                            payload: Vec::new(),
-                        })
-                        .await
-                } else {
-                    Ok(())
-                }
-            })
-            .await;
-        });
-    } else {
-        trace.finish(lumina_core::stage_trace::Outcome::Rejected, [2, 0, 0, 0]);
-    }
-}
+#[cfg(all(test, feature = "software-decode"))]
+#[path = "pumps/recovery_tests.rs"]
+mod recovery_tests;
 
 fn spawn_packet_pump<F>(
     stream: VideoStream,
@@ -86,6 +46,7 @@ fn spawn_packet_pump<F>(
     let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
     let receive_queue = queue.clone();
     let receive_transport = transport.clone();
+    let recovery = crate::reference_chain::ChainRecovery::new(transport.clone(), trace_owner);
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
@@ -95,17 +56,12 @@ fn spawn_packet_pump<F>(
         };
         let mut stream = stream;
         runtime.block_on(async move {
-            let mut last_recovery_request = None;
             loop {
                 let mut packet = match stream.recv_event().await {
                     Ok(VideoEvent::Packet(packet)) => packet,
                     Ok(VideoEvent::Discontinuity) => {
                         receive_queue.invalidate();
-                        request_video_recovery(
-                            &receive_transport,
-                            &mut last_recovery_request,
-                            trace_owner,
-                        );
+                        recovery.broken(receive_queue.epoch());
                         continue;
                     }
                     Err(_) => break,
@@ -138,11 +94,7 @@ fn spawn_packet_pump<F>(
                 let pts = packet.timestamp_us;
                 if !(authenticated && receive_queue.push_traced(packet, keyframe, trace_owner, pts))
                 {
-                    request_video_recovery(
-                        &receive_transport,
-                        &mut last_recovery_request,
-                        trace_owner,
-                    );
+                    recovery.broken(receive_queue.epoch());
                 }
             }
             receive_queue.close();
@@ -153,7 +105,7 @@ fn spawn_packet_pump<F>(
         let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = None;
 
-        while let Some((packet, depth)) = queue.wait_take() {
+        while let Some((packet, depth, _)) = queue.wait_take() {
             lumina_core::stage_trace::Span::start(
                 lumina_core::stage_trace::Stage::QueuePop,
                 trace_owner,
@@ -433,6 +385,8 @@ pub(crate) fn start_frame_pump_for(
         let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
         let receive_queue = Arc::clone(&queue);
         let receive_transport = transport.clone();
+        let recovery = crate::reference_chain::ChainRecovery::new(transport.clone(), trace_owner);
+        let receive_recovery = Arc::clone(&recovery);
         thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Runtime::new() else {
                 receive_queue.close();
@@ -441,7 +395,6 @@ pub(crate) fn start_frame_pump_for(
             };
             let mut stream = stream;
             runtime.block_on(async {
-                let mut last_recovery_request = None;
                 loop {
                     if !crate::engine::transport_is_current(&receive_transport) {
                         break;
@@ -450,11 +403,7 @@ pub(crate) fn start_frame_pump_for(
                         Ok(VideoEvent::Packet(packet)) => packet,
                         Ok(VideoEvent::Discontinuity) => {
                             receive_queue.invalidate();
-                            request_video_recovery(
-                                &receive_transport,
-                                &mut last_recovery_request,
-                                trace_owner,
-                            );
+                            receive_recovery.broken(receive_queue.epoch());
                             continue;
                         }
                         Err(_) => break,
@@ -488,11 +437,7 @@ pub(crate) fn start_frame_pump_for(
                     if !(authenticated
                         && receive_queue.push_traced(packet, keyframe, trace_owner, pts))
                     {
-                        request_video_recovery(
-                            &receive_transport,
-                            &mut last_recovery_request,
-                            trace_owner,
-                        );
+                        receive_recovery.broken(receive_queue.epoch());
                     }
                 }
             });
@@ -506,7 +451,7 @@ pub(crate) fn start_frame_pump_for(
             let mut pump_state =
                 crate::viewer_pump::DecodePumpState::for_session(transport.session());
             pump_state.trace_owner = trace_owner;
-            while let Some((mut packet, depth)) = queue.wait_take() {
+            while let Some((mut packet, depth, epoch)) = queue.wait_take() {
                 lumina_core::stage_trace::Span::start(
                     lumina_core::stage_trace::Stage::QueuePop,
                     trace_owner,
@@ -522,14 +467,14 @@ pub(crate) fn start_frame_pump_for(
                 pump_state
                     .sampler
                     .record_queue_depth(depth, lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
-                crate::viewer_pump::process_video_packet(
+                let _ = decode_owned_video_packet(
+                    epoch,
                     &mut packet,
-                    None,
                     &mut decoder,
                     &callback,
                     metrics_callback.as_ref(),
                     &mut pump_state,
-                    None,
+                    &recovery,
                 );
             }
         });
@@ -886,4 +831,32 @@ pub(crate) fn start_control_pump_for(
 pub fn start_cursor_pump(callback: Box<dyn crate::types::CursorCallback>) {
     let mut registry = ENGINE.lock();
     registry.cursor_callback = Some(Arc::from(callback));
+}
+
+#[cfg(feature = "software-decode")]
+fn decode_owned_video_packet(
+    epoch: u64,
+    packet: &mut lumina_core::protocol::VideoPacket,
+    decoder: &mut VideoDecoder,
+    callback: &Arc<dyn FrameCallback>,
+    metrics: Option<&Arc<dyn MetricsCallback>>,
+    pump_state: &mut crate::viewer_pump::DecodePumpState,
+    recovery: &Arc<crate::reference_chain::ChainRecovery>,
+) -> Option<crate::viewer_pump::DecodedPicture> {
+    recovery.synchronize_decoder(decoder.reference_identity());
+    let picture = crate::viewer_pump::process_video_packet(
+        packet, None, decoder, callback, metrics, pump_state, None,
+    );
+    let reference = decoder.reference_identity();
+    recovery.synchronize_decoder(reference);
+    if reference.is_some() && pump_state.submitted_reference == reference {
+        // A stall fallback consumed the AU in the retired hardware backend.
+        // Never register it as an input to the newly installed software decoder.
+        recovery.submitted_input(epoch, packet.timestamp_us, packet.keyframe);
+    }
+    if let Some(picture) = picture.as_ref() {
+        recovery.decoded(picture);
+    }
+    recovery.tick();
+    picture
 }

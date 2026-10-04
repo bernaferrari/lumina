@@ -1,5 +1,5 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{decrypt_video_packet, Decryptor};
+use lumina_crypto::{Decryptor, decrypt_video_packet};
 use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]
@@ -44,6 +44,8 @@ pub(crate) struct DecodePumpState {
     /// Consecutive hardware decodes that yielded no output before the
     /// GPU→software stall fallback engages.
     consecutive_no_output: u32,
+    /// Actual backend that consumed this call's AU, including NoOutput.
+    pub(crate) submitted_reference: Option<lumina_decode::DecoderReferenceIdentity>,
 }
 
 /// Screenshot cache interval (~2 Hz). Readback is off the present hot path.
@@ -55,6 +57,25 @@ const SCREENSHOT_CACHE_MIN_INTERVAL_US: u64 = 500_000;
 #[cfg(feature = "software-decode")]
 const HW_STALL_NO_OUTPUT_LIMIT: u32 = 60;
 
+/// Proof of a valid backend picture, distinct from encoded admission and from
+/// physical presentation. Only this module constructs it after layout checks.
+#[cfg(feature = "software-decode")]
+pub(crate) struct DecodedPicture {
+    timestamp_us: u64,
+    reference: Option<lumina_decode::DecoderReferenceIdentity>,
+}
+
+#[cfg(feature = "software-decode")]
+impl DecodedPicture {
+    pub(crate) fn reference(&self) -> Option<lumina_decode::DecoderReferenceIdentity> {
+        self.reference
+    }
+
+    pub(crate) fn timestamp_us(&self) -> u64 {
+        self.timestamp_us
+    }
+}
+
 #[cfg(feature = "software-decode")]
 impl DecodePumpState {
     pub(crate) fn for_session(session: SessionLease) -> Self {
@@ -64,6 +85,7 @@ impl DecodePumpState {
             trace_owner: lumina_core::stage_trace::owner_id(),
             last_screenshot_store_us: 0,
             consecutive_no_output: 0,
+            submitted_reference: None,
         }
     }
 
@@ -81,11 +103,12 @@ pub(crate) fn process_video_packet(
     metrics_callback: Option<&Arc<dyn MetricsCallback>>,
     state: &mut DecodePumpState,
     transport_latency_ms: Option<f64>,
-) {
+) -> Option<DecodedPicture> {
+    state.submitted_reference = None;
     // A replacement can happen while the old stream still yields packets.
     // Stop at the first boundary before touching its decryptor or callback.
     let Some(latency_ms) = crate::ENGINE.lock().viewer_latency_ms(&state.session) else {
-        return;
+        return None;
     };
     // WebRTC owns its live RTT outside the QUIC session registry. Its pump
     // supplies a fresh sample from the captured connection for this packet.
@@ -93,11 +116,11 @@ pub(crate) fn process_video_packet(
     if let Some(decryptor) = decryptor {
         if !maybe_decrypt_packet(packet, decryptor) {
             tracing::debug!("skipping encrypted frame: decrypt failed");
-            return;
+            return None;
         }
     } else if packet.encrypted {
         tracing::debug!("skipping encrypted frame: no session decryptor");
-        return;
+        return None;
     }
 
     let decode_trace = lumina_core::stage_trace::Span::start(
@@ -113,14 +136,36 @@ pub(crate) fn process_video_packet(
         .sampler
         .record_delivered(packet.timestamp_us, packet.payload.len());
     if let Some(surface) = crate::presentation::surface_for(&state.session) {
-        match decoder.decode_zero_copy(
+        let result = decoder.decode_zero_copy(
             &packet.payload,
             packet.timestamp_us,
             packet.width,
             packet.height,
             packet.keyframe,
-        ) {
+        );
+        if result.is_ok() && decoder.uses_hardware_decode() {
+            state.submitted_reference = decoder.reference_identity();
+        }
+        match result {
             Ok(Some(decoded)) => {
+                let valid_geometry = decoded
+                    .width
+                    .checked_mul(4)
+                    .and_then(|stride| {
+                        let bytes = (stride as usize).checked_mul(decoded.height as usize)?;
+                        lumina_core::frame_layout::FrameLayout::rgba(
+                            decoded.width,
+                            decoded.height,
+                            stride,
+                            bytes,
+                        )
+                        .ok()
+                    })
+                    .is_some();
+                if !valid_geometry || !state.session_is_current() {
+                    decode_trace.finish(lumina_core::stage_trace::Outcome::Rejected, [0; 4]);
+                    return None;
+                }
                 decode_trace.finish(
                     lumina_core::stage_trace::Outcome::Success,
                     [decoded.timestamp_us, 1, 0, 0],
@@ -167,7 +212,10 @@ pub(crate) fn process_video_packet(
                     lumina_decode::release_pixel_buffer(pixel_buffer);
                 }
                 // VT already consumed this AU — never call decode() on the same packet.
-                return;
+                return state.session_is_current().then_some(DecodedPicture {
+                    timestamp_us,
+                    reference: decoder.reference_identity(),
+                });
             }
             Ok(None) if decoder.uses_hardware_decode() => {
                 decode_trace.finish(lumina_core::stage_trace::Outcome::NoOutput, [0, 1, 0, 0]);
@@ -185,7 +233,7 @@ pub(crate) fn process_video_packet(
                     state.consecutive_no_output = 0;
                 }
                 // AU submitted; no output this tick.
-                return;
+                return None;
             }
             Err(error) if decoder.uses_hardware_decode() => {
                 // The AU was never submitted (backend (re)creation failed before any
@@ -207,6 +255,9 @@ pub(crate) fn process_video_packet(
         packet.height,
         packet.keyframe,
     );
+    if result.is_ok() {
+        state.submitted_reference = decoder.reference_identity();
+    }
     let decoded = match result {
         Ok(Some(decoded)) => {
             decode_trace.finish(
@@ -217,11 +268,11 @@ pub(crate) fn process_video_packet(
         }
         Ok(None) => {
             decode_trace.finish(lumina_core::stage_trace::Outcome::NoOutput, [0; 4]);
-            return;
+            return None;
         }
         Err(_) => {
             decode_trace.finish(lumina_core::stage_trace::Outcome::Error, [0; 4]);
-            return;
+            return None;
         }
     };
     let decode_us = decode_started.elapsed().as_micros() as u64;
@@ -232,9 +283,23 @@ pub(crate) fn process_video_packet(
             decoded.width,
             decoded.height
         );
-        return;
+        return None;
     };
 
+    if lumina_core::frame_layout::FrameLayout::rgba(
+        decoded.width,
+        decoded.height,
+        stride,
+        decoded.rgba.len(),
+    )
+    .is_err()
+    {
+        return None;
+    }
+    let picture = DecodedPicture {
+        timestamp_us: decoded.timestamp_us,
+        reference: decoder.reference_identity(),
+    };
     state.sampler.record_decoded();
     let frame = LuminaVideoFrame {
         width: decoded.width,
@@ -244,7 +309,7 @@ pub(crate) fn process_video_packet(
         stride,
     };
     if !state.session_is_current() {
-        return;
+        return None;
     }
     let native_frame_delivery = crate::ENGINE
         .lock()
@@ -259,7 +324,7 @@ pub(crate) fn process_video_packet(
             stride: frame.stride,
         };
         if !crate::ENGINE.lock().publish_frame(&state.session, frame) {
-            return;
+            return None;
         }
         metadata
     } else {
@@ -292,20 +357,21 @@ pub(crate) fn process_video_packet(
         [0; 4],
     );
     if !published {
-        return;
+        return None;
     }
     state.sampler.record_presented();
 
     let Some(metrics_callback) = metrics_callback else {
-        return;
+        return Some(picture);
     };
     let Some(snapshot) = state.sampler.maybe_snapshot(15) else {
-        return;
+        return Some(picture);
     };
     if !state.session_is_current() {
-        return;
+        return None;
     }
     metrics_callback.on_metrics(snapshot.into());
+    Some(picture)
 }
 
 #[cfg(feature = "software-decode")]
@@ -576,7 +642,7 @@ mod tests {
         // dav1d's workers may yield the picture on a later input. Keep supplying
         // valid independent keyframes instead of replacing the decoder with a mock.
         for _ in 0..30 {
-            process_video_packet(
+            let _ = process_video_packet(
                 packet,
                 None,
                 decoder,
@@ -630,7 +696,7 @@ mod tests {
         assert_eq!(state.sampler.maybe_snapshot(1).unwrap().latency_ms, 39.0);
         assert_eq!(recording.0.lock().unwrap().len(), 2);
         crate::ENGINE.lock().close_session(&first);
-        process_video_packet(
+        let _ = process_video_packet(
             &mut packet,
             None,
             &mut decoder,
@@ -686,7 +752,7 @@ mod tests {
         assert_eq!(state.sampler.maybe_snapshot(1).unwrap().latency_ms, 39.0);
         assert_eq!(recording.0.lock().unwrap().len(), 2);
         crate::ENGINE.lock().close_session(&first);
-        process_video_packet(
+        let _ = process_video_packet(
             &mut packet,
             None,
             &mut decoder,

@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use lumina_capture::{CapturedFrame, PixelFormat};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
@@ -110,7 +112,19 @@ enum DecoderBackend {
     Vpx(VpxDecoder),
 }
 
+/// Identifies reference pictures belonging to one decoder instance and reset.
+/// Replacement never reuses another decoder's identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecoderReferenceIdentity {
+    instance: u64,
+    reset: u64,
+    native_reset: u64,
+}
+
+static NEXT_DECODER_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 pub struct VideoDecoder {
+    reference_identity: DecoderReferenceIdentity,
     codec: VideoCodec,
     backend: Option<DecoderBackend>,
     rgba_buffer: Vec<u8>,
@@ -129,12 +143,44 @@ impl VideoDecoder {
             VideoCodec::H265 => Self::try_h265_backend()?,
         };
 
+        let instance = NEXT_DECODER_INSTANCE
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| LuminaError::Codec("decoder identity exhausted".into()))?;
         Ok(Self {
+            reference_identity: DecoderReferenceIdentity {
+                instance,
+                reset: 0,
+                native_reset: 0,
+            },
             codec,
             backend,
             rgba_buffer: Vec::new(),
             vt_dimensions: None,
         })
+    }
+
+    pub fn reference_identity(&self) -> Option<DecoderReferenceIdentity> {
+        let identity = self.reference_identity;
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
+        if let Some(DecoderBackend::VideoToolbox(decoder)) = &self.backend {
+            return decoder
+                .reference_epoch()
+                .map(|native_reset| DecoderReferenceIdentity {
+                    native_reset,
+                    ..identity
+                });
+        }
+        Some(identity)
+    }
+
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
+    fn retire_reference_pictures(&mut self) -> Result<()> {
+        self.reference_identity.reset = self
+            .reference_identity
+            .reset
+            .checked_add(1)
+            .ok_or_else(|| LuminaError::Codec("decoder reset identity exhausted".into()))?;
+        Ok(())
     }
 
     pub fn codec(&self) -> VideoCodec {
@@ -171,7 +217,9 @@ impl VideoDecoder {
                         "VideoToolbox {:?} decode failed on keyframe; falling back to software",
                         self.codec
                     );
-                    self.backend = Self::software_backend_for(self.codec)?;
+                    let replacement = Self::software_backend_for(self.codec)?;
+                    self.retire_reference_pictures()?;
+                    self.backend = replacement;
                     self.vt_dimensions = None;
                 }
                 None => return Ok(None),
@@ -259,7 +307,10 @@ impl VideoDecoder {
         if !self.uses_hardware_decode() {
             return Ok(());
         }
-        self.backend = Self::software_backend_for(self.codec)?;
+        let replacement = Self::software_backend_for(self.codec)?;
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
+        self.retire_reference_pictures()?;
+        self.backend = replacement;
         self.vt_dimensions = None;
         tracing::warn!(
             "VideoToolbox {:?} stalled; switched to software decode",
@@ -282,15 +333,18 @@ impl VideoDecoder {
     fn ensure_vt_backend(&mut self, width: u32, height: u32) -> Result<()> {
         #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
-            let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend else {
+            if !matches!(self.backend, Some(DecoderBackend::VideoToolbox(_))) {
                 return Ok(());
-            };
+            }
             if width == 0 || height == 0 {
                 return Ok(());
             }
             if self.vt_dimensions == Some((width, height)) {
                 return Ok(());
             }
+            let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend else {
+                unreachable!("backend remained hardware during its exclusive reset");
+            };
             decoder.ensure_dimensions(width, height)?;
             self.vt_dimensions = Some((width, height));
         }
@@ -440,6 +494,17 @@ impl VideoDecoder {
     }
 }
 
+#[cfg(any(
+    feature = "dav1d",
+    all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")),
+    test
+))]
+pub(crate) fn decoder_output_timestamp(timestamp: Option<i64>) -> Result<u64> {
+    timestamp
+        .and_then(|pts| u64::try_from(pts).ok())
+        .ok_or_else(|| LuminaError::Codec("decoded picture has no valid output timestamp".into()))
+}
+
 #[cfg(feature = "dav1d")]
 fn decode_dav1d(
     decoder: &mut dav1d::Decoder,
@@ -449,7 +514,8 @@ fn decode_dav1d(
 ) -> Result<Option<DecodedFrame>> {
     use dav1d::{Error as Dav1dError, PlanarImageComponent};
 
-    let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+    let pts = i64::try_from(timestamp_us)
+        .map_err(|_| LuminaError::Codec("input timestamp exceeds decoder metadata range".into()))?;
     let owned = payload.to_vec();
     match decoder.send_data(owned, None, Some(pts), None) {
         Ok(()) => {}
@@ -459,7 +525,8 @@ fn decode_dav1d(
 
     match decoder.get_picture() {
         Ok(picture) => {
-            use crate::yuv::{i420_to_rgba, Matrix, Plane, Range};
+            let timestamp_us = decoder_output_timestamp(picture.timestamp())?;
+            use crate::yuv::{Matrix, Plane, Range, i420_to_rgba};
             use dav1d::pixel::{
                 ColorPrimaries, MatrixCoefficients, TransferCharacteristic, YUVRange,
             };
@@ -579,7 +646,105 @@ pub fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, V
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "dav1d")]
+    #[test]
+    fn buffered_av1_picture_keeps_the_original_access_unit_timestamp() {
+        use lumina_capture::{CapturedFrame, PixelFormat};
+        use lumina_encode::motion::MotionMetrics;
+        use lumina_encode::video::{VideoEncoder, VideoEncoderConfig};
+
+        let frame = CapturedFrame::from_cpu_pixels(
+            64,
+            64,
+            256,
+            101,
+            vec![128; 64 * 64 * 4],
+            PixelFormat::Rgba,
+        );
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            ..VideoEncoderConfig::default()
+        });
+        let mut packets = encoder
+            .encode(&frame, true, &MotionMetrics::default())
+            .unwrap();
+        while packets.is_empty() && encoder.pending_output().can_flush() {
+            encoder.flush_pending_into(&frame, &mut packets).unwrap();
+        }
+        let encoded = packets.into_iter().next().expect("real AV1 keyframe");
+        assert!(encoded.is_keyframe);
+
+        // Deterministic actual frame-thread delay belongs only to this decoder fixture.
+        // Never change production decoder thread/latency settings to make a test pass.
+        let mut settings = dav1d::Settings::new();
+        settings.set_n_threads(2);
+        settings.set_max_frame_delay(2);
+        assert_eq!(settings.get_n_threads(), 2);
+        assert_eq!(settings.get_max_frame_delay(), 2);
+        let mut decoder = dav1d::Decoder::with_settings(&settings).unwrap();
+        let mut rgba = Vec::new();
+        let mut observed_initial_no_output = false;
+        for pts in [101, 202, 303, 404, 505, 606, 707, 808] {
+            match decode_dav1d(&mut decoder, &mut rgba, &encoded.data, pts).unwrap() {
+                None => {
+                    if pts == 101 {
+                        observed_initial_no_output = true;
+                    }
+                }
+                Some(decoded) => {
+                    assert!(
+                        observed_initial_no_output,
+                        "a synchronous first picture cannot test the buffered-output bug"
+                    );
+                    assert!(
+                        pts > 101,
+                        "a distinct later AU must drive the actual buffered picture"
+                    );
+                    assert_eq!((decoded.width, decoded.height), (64, 64));
+                    assert_eq!(decoded.rgba.len(), 64 * 64 * 4);
+                    // Decoder::get_frame_delay in dav1d0.11.1 passes a Context*
+                    // to the current native Settings* API. Observe buffering
+                    // directly; never claim the configured delay was measured.
+                    eprintln!(
+                        "dav1d_buffered_identity {{\"first_input_pts\":101,\"driving_input_pts\":{pts},\"output_pts\":{},\"configured_threads\":2,\"configured_delay\":2,\"startup_no_output\":true}}",
+                        decoded.timestamp_us
+                    );
+                    // Causal original-production RED: it stamps this actual old picture with pts.
+                    assert_eq!(
+                        decoded.timestamp_us, 101,
+                        "buffered picture was relabeled with current input PTS {pts}"
+                    );
+                    return;
+                }
+            }
+        }
+        panic!("actual dav1d did not produce a buffered picture within the bounded8-AU fixture");
+    }
+
     use super::*;
+
+    #[test]
+    fn unknown_negative_and_sentinel_output_timestamps_cannot_certify_a_picture() {
+        for timestamp in [None, Some(-1), Some(i64::MIN)] {
+            assert!(decoder_output_timestamp(timestamp).is_err());
+        }
+        assert_eq!(decoder_output_timestamp(Some(0)).unwrap(), 0);
+        assert_eq!(
+            decoder_output_timestamp(Some(i64::MAX)).unwrap(),
+            i64::MAX as u64
+        );
+    }
+
+    #[cfg(feature = "vpx")]
+    #[test]
+    fn replacing_a_decoder_cannot_reuse_its_reference_identity() {
+        let first = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+        let replacement = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+        assert_ne!(first.reference_identity(), replacement.reference_identity());
+        assert!(first.reference_identity().is_some());
+    }
 
     #[test]
     fn av1_decoder_constructs() {
