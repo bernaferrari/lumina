@@ -59,7 +59,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -201,6 +200,36 @@ class HomeNativeSessionRoutingTest {
         }
     }
 
+    @Test
+    fun invalidTypedAddressIsRejectedWithoutConfigurationOrNavigation() = runBlocking {
+        val harness = harness()
+        try {
+            val before = harness.config.getConfig()
+            harness.vm.connectToAddress("<redacted>").join()
+            assertEquals(before, harness.config.getConfig(), "Rejected input cannot become the last saved computer")
+            assertFalse(harness.vm.container.stateFlow.value.connectionStatus == com.lumina.domain.model.ConnectionStatus.CONNECTING)
+            assertEquals("Enter an IP address or hostname.", harness.awaitMessage().message)
+            assertTrue(harness.hasNoRoute())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun directManualSubmissionCannotPersistAnInvitationKeyOrNavigate() = runBlocking {
+        val harness = harness()
+        try {
+            val before = harness.config.getConfig()
+            harness.vm.connectToAddress("http://127.0.0.1:63616/#code=123456&device=123456789&key=fixture-private-key").join()
+            assertEquals(before, harness.config.getConfig())
+            val message = harness.awaitMessage().message
+            assertFalse("fixture-private-key" in message)
+            assertTrue(harness.hasNoRoute())
+        } finally {
+            harness.close()
+        }
+    }
+
     private class Harness(
         val vm: HomeViewModel,
         val config: FakeConfigRepository,
@@ -212,14 +241,18 @@ class HomeNativeSessionRoutingTest {
         private val lifecycle: kotlinx.coroutines.Job,
         private val driver: JdbcSqliteDriver,
         private val effects: Channel<HomeSideEffect.NavigateToSession>,
+        private val messages: Channel<HomeSideEffect.ShowMessage>,
     ) {
         suspend fun awaitRoute(): HomeSideEffect.NavigateToSession = withTimeout(5_000) { effects.receive() }
+        suspend fun awaitMessage(): HomeSideEffect.ShowMessage = withTimeout(5_000) { messages.receive() }
+        fun hasNoRoute(): Boolean = effects.tryReceive().isFailure
 
         suspend fun close() {
             vm.close()
             scope.cancel()
             lifecycle.join()
             effects.close()
+            messages.close()
             driver.close()
         }
     }
@@ -291,10 +324,17 @@ class HomeNativeSessionRoutingTest {
             parentScope = scope,
         )
         val effects = Channel<HomeSideEffect.NavigateToSession>(Channel.UNLIMITED)
+        val messages = Channel<HomeSideEffect.ShowMessage>(Channel.UNLIMITED)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            vm.container.sideEffectFlow.filterIsInstance<HomeSideEffect.NavigateToSession>().collect { effects.send(it) }
+            vm.container.sideEffectFlow.collect { effect ->
+                when (effect) {
+                    is HomeSideEffect.NavigateToSession -> effects.send(effect)
+                    is HomeSideEffect.ShowMessage -> messages.send(effect)
+                    else -> Unit
+                }
+            }
         }
-        val result = Harness(vm, config, hosts, book, sessions, trust, scope, lifecycle, driver, effects)
+        val result = Harness(vm, config, hosts, book, sessions, trust, scope, lifecycle, driver, effects, messages)
         try {
             withTimeout(5_000) { vm.container.stateFlow.filter { it.configHydrated }.first() }
             return result

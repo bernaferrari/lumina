@@ -20,6 +20,7 @@ import com.lumina.ui.platform.sunshineGeneratePairingPin
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.sunshinePreferredCodec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -446,12 +447,20 @@ internal class SunshineSessionOrchestrator(
     }
 
     /** Probes a Sunshine host; shared by the pairing ladder, stream start, and the VM's connect routing. */
-    internal suspend fun probeHost(endpoint: SunshineEndpoint): Result<SunshineServerInfo> = startBackend.probe(endpoint.probeEndpoint())
+    internal suspend fun probeHost(endpoint: SunshineEndpoint): Result<SunshineServerInfo> = try {
+        val result = startBackend.probe(endpoint.probeEndpoint())
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        result
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     /** String overload for callers holding a pure Sunshine address (`host[:port]`). */
     internal suspend fun probeHost(address: String): Result<SunshineServerInfo> =
         sunshineEndpoint(address, sunshineAddress = true)?.let { probeHost(it) }
-            ?: Result.failure(IllegalArgumentException("Not a Sunshine address: $address"))
+            ?: Result.failure(IllegalArgumentException("Not a valid Sunshine address"))
 }
 
 /**

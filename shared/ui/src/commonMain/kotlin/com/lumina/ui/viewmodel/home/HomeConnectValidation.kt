@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.home
 
+import com.lumina.connectivity.util.parseProtocolComputerAddress
 import com.lumina.domain.model.LuminaConfig
 
 /**
@@ -63,8 +64,39 @@ object HomeConnectValidation {
         return if (trimmed.length == 9 && trimmed.all { it in '0'..'9' }) trimmed else null
     }
 
-    /** Rejects blank manual addresses. */
-    fun validateManualAddress(address: String): String? = address.trim().takeIf { it.isNotEmpty() }
+    /** A manual endpoint contains a computer address, never an invitation or credential. */
+    fun validateManualAddress(address: String): String? {
+        val value = address.trim()
+        val scheme = value.substringBefore("://", "").lowercase()
+        val protocol = when (scheme) {
+            "" -> "quic"
+            "vnc", "rdp", "sunshine" -> scheme
+            else -> return null
+        }
+        val defaultPort = when (protocol) {
+            "vnc" -> 5900
+            "rdp" -> 3389
+            "sunshine" -> 47989
+            else -> 4433
+        }
+        val parsed = parseProtocolComputerAddress(value, protocol, defaultPort) ?: return null
+        // The endpoint parser owns IPv6 and port syntax. Preserve local
+        // computer labels, including underscores, without admitting URLs.
+        if (':' !in parsed.host) {
+            val host = parsed.host.removeSuffix(".")
+            if (host.length !in 1..253 ||
+                host.split('.').any { label ->
+                    label.length !in 1..63 ||
+                        (!label.first().isLetterOrDigit() && label.first() != '_') ||
+                        (!label.last().isLetterOrDigit() && label.last() != '_') ||
+                        label.any { !it.isLetterOrDigit() && it !in "-_" }
+                }
+            ) {
+                return null
+            }
+        }
+        return value
+    }
 
     /**
      * Relay readiness line for Settings / host-share UX. Drives the [RelayOnboardingStatus]

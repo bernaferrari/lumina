@@ -120,6 +120,62 @@ class HomeConnectValidationTest {
     }
 
     @Test
+    fun manualAddressRejectsMalformedNonblankInputBeforePersistence() {
+        for (value in listOf(
+            "<redacted>",
+            "bad host",
+            "host/path",
+            "host?key=private",
+            "host#key=private",
+            "user@host",
+            "host:0",
+            "host:65536",
+            "host:",
+            "host\u0000",
+            "quic://host:4433",
+            "host..local",
+            "-host",
+            "host-",
+        )) {
+            assertNull(HomeConnectValidation.validateManualAddress(value))
+        }
+    }
+
+    @Test
+    fun manualAddressPreservesNativeAndExplicitProtocolContracts() {
+        for (value in listOf(
+            "host",
+            "office.example.test",
+            "office.example.test.",
+            "192.0.2.1:5522",
+            "[fd7a:115c:a1e0::1]:5522",
+            "fd7a:115c:a1e0::1",
+            "[fe80::1%en0]:4433",
+            "vnc://host:5901",
+            "rdp://host:3390",
+            "sunshine://host:48000",
+            "_office",
+            "office_",
+            "office_pc",
+            "vnc://_studio_:5901",
+            "rdp://_studio_:3390",
+            "café.local",
+            "书房.local",
+        )) {
+            assertEquals(value, HomeConnectValidation.validateManualAddress("  $value  "))
+        }
+    }
+
+    @Test
+    fun invitationsAndUrlCredentialsCannotEnterTheManualAddressPath() {
+        assertNull(
+            HomeConnectValidation.validateManualAddress("http://127.0.0.1:63616/#code=123456&device=123456789&key=fixture-private-key"),
+        )
+        assertNull(HomeConnectValidation.validateManualAddress("vnc://user:password@host:5900"))
+        assertNull(HomeConnectValidation.validateManualAddress("https://host/?key=private"))
+    }
+
+    @Test
     fun relayOnboarding_missing_url_guides_settings() {
         val status = HomeConnectValidation.relayOnboardingHint(LuminaConfig())
         assertFalse(status.ready)

@@ -50,6 +50,7 @@ import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,9 +69,11 @@ import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -175,11 +178,18 @@ class SessionViewModelCharacterizationTest {
             collectors.cancel()
         }
     }
-    private fun TestScope.newHarness(connectError: Throwable? = null): Harness {
+    private fun TestScope.newHarness(
+        connectError: Throwable? = null,
+        endpointResolver: HostEndpointResolver = StaticVncEndpointResolver,
+        onUncaught: ((Throwable) -> Unit)? = null,
+    ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
         // (engine observer, clipboard poller, orbit event loop).
-        val vmScope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
+        val exceptionHandler = onUncaught?.let { callback ->
+            CoroutineExceptionHandler { _, error -> callback(error) }
+        } ?: EmptyCoroutineContext
+        val vmScope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob() + exceptionHandler)
         val engine = ScriptedProtocolEngine().apply { this.connectError = connectError }
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
@@ -193,7 +203,7 @@ class SessionViewModelCharacterizationTest {
                 ConnectToHostUseCase(
                     configRepository,
                     NegotiateCapabilitiesUseCase(configRepository),
-                    StaticVncEndpointResolver,
+                    endpointResolver,
                 ),
                 sessionRepository = sessionRepository,
                 vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
@@ -234,6 +244,100 @@ class SessionViewModelCharacterizationTest {
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
         return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
+    }
+
+    @Test
+    fun malformedDirectAddressCannotEscapeTheConnectionFailureBoundary() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val resolveCalls = AtomicInteger()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                resolveCalls.incrementAndGet()
+                throw IllegalArgumentException("fixture endpoint could not be resolved")
+            }
+        }
+        val harness = newHarness(endpointResolver = resolver, onUncaught = { uncaught.add(it) })
+        try {
+            // Exercises the real SessionViewModel pre-negotiation Sunshine probe,
+            // not the Home validator; stale callers cannot leave Connecting stuck.
+            val connect = harness.vm.connect("<redacted>")
+            val state = harness.awaitFinalState(timeoutMs = 5_000) {
+                it.connectionStatus == ConnectionStatus.ERROR || uncaught.isNotEmpty()
+            }
+            withContext(Dispatchers.Default) { withTimeout(5_000) { connect.join() } }
+            assertEquals(
+                ConnectionStatus.ERROR,
+                state.connectionStatus,
+                "An invalid probe cannot leave Connecting: ${uncaught.map { it::class.simpleName }}",
+            )
+            assertEquals(ConnectionErrorMessages.GENERIC, state.errorMessage)
+            assertEquals(1, resolveCalls.get(), "A failed optional Sunshine probe must reach the owned native resolution boundary")
+            assertTrue(uncaught.isEmpty(), "No ordinary endpoint error may escape the connection intent")
+            assertEquals(0, harness.engine.connectCalls.get())
+            harness.vm.disconnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun unexpectedResolverExceptionBecomesAVisibleErrorWithoutOpeningAnEngine() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val resolveCalls = AtomicInteger()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                resolveCalls.incrementAndGet()
+                throw IllegalStateException("fixture-private-key must not be exposed")
+            }
+        }
+        val harness = newHarness(endpointResolver = resolver, onUncaught = { uncaught.add(it) })
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            val state = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(ConnectionErrorMessages.GENERIC, state.errorMessage)
+            assertFalse(state.errorMessage.orEmpty().contains("fixture-private-key"))
+            assertEquals(1, resolveCalls.get())
+            assertTrue(uncaught.isEmpty())
+            assertEquals(0, harness.engine.connectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun disconnectCancelsAHeldResolverWithoutAnErrorOrLateEngineConnection() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val returned = AtomicInteger()
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                entered.complete(Unit)
+                release.await()
+                returned.incrementAndGet()
+                return Result.success(ResolvedEndpoint(hostAddress = vncHost, path = ConnectivityPath.MANUAL))
+            }
+        }
+        val harness = newHarness(endpointResolver = resolver, onUncaught = { uncaught.add(it) })
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState(timeoutMs = 5_000) { entered.isCompleted }
+            harness.vm.disconnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            release.complete(Unit)
+            harness.advanceVirtualTime(120_000)
+            harness.settle(250)
+            val state = harness.vm.container.stateFlow.value
+            assertEquals(ConnectionStatus.DISCONNECTED, state.connectionStatus)
+            assertEquals(null, state.errorMessage, "Owned cancellation is not an ordinary connection failure")
+            assertEquals(0, returned.get(), "The suspended resolver must observe cancellation before returning")
+            assertEquals(0, harness.engine.connectCalls.get())
+            assertTrue(uncaught.isEmpty())
+            assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast })
+        } finally {
+            harness.close()
+        }
     }
 
     @Test
