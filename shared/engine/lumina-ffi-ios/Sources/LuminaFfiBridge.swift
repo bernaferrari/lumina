@@ -127,6 +127,10 @@ import Security
         LuminaFfi.runtimeIdentity()
     }
 
+    @objc public func connectedEndpoint() -> String? {
+        LuminaFfi.connectedEndpoint()
+    }
+
     @objc public func connectViewer() throws {
         try LuminaFfi.connect()
     }

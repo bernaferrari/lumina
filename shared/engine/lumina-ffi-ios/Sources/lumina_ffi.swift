@@ -716,6 +716,11 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
     func connect() throws
 
     /**
+     * Scoped to this handle, even when another viewer is the active facade.
+     */
+    func connectedEndpoint()  -> String?
+
+    /**
      * Send a semantic desktop action through this session's control stream.
      * The legacy companion export remains active-session based for old
      * bindings; handle callers must retain the session lease while waiting
@@ -914,6 +919,18 @@ open func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiErro
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
+}
+
+    /**
+     * Scoped to this handle, even when another viewer is the active facade.
+     */
+open func connectedEndpoint() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_connected_endpoint(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -6831,6 +6848,13 @@ public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiEr
     )
 }
 }
+public func connectedEndpoint() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_connected_endpoint(uniffiCallStatus
+    )
+})
+}
 public func createPresentView() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
@@ -7677,6 +7701,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_connect() != 34481) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_connected_endpoint() != 26792) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_create_present_view() != 2449) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7870,6 +7897,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_connect() != 15893) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_connected_endpoint() != 26101) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_desktop_companion_request() != 33962) {

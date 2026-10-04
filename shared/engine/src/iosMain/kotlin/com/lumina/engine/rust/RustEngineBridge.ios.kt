@@ -45,6 +45,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun runtimeIdentity(): String = bridge.runtimeIdentity()
 
+    actual fun connectedEndpoint(): String? = bridge.connectedEndpoint()
+
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         RuntimeIdentityGate.initialize(
             provider = expectedRuntimeIdentityProvider,

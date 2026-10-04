@@ -95,12 +95,14 @@ class NativeNearbyAcceptanceTest {
                     e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
                 ),
             ).getOrThrow()
+            assertEquals(expected, engine.connectedEndpoint, "Diagnostics must identify the authenticated winning route")
             assertTrue(engine.fetchDesktopCompanion().getOrThrow().supported)
             val elapsed = (System.nanoTime() - started) / 1_000_000
             assertTrue(elapsed < 2500, "An unavailable saved endpoint must not delay the nearby connection: ${elapsed}ms")
             println("native_nearby interfaces=${endpoint.hostAddressCandidates.size - 1} authenticated_snapshot=true connected_ms=$elapsed")
         } finally {
             engine.disconnect().getOrThrow()
+            assertEquals(null, engine.connectedEndpoint)
         }
     }
 }

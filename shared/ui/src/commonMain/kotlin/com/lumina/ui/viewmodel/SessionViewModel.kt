@@ -1376,6 +1376,7 @@ class SessionViewModel(
             connectResult
                 .onSuccess {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val connectedEndpoint = protocolEngine.connectedEndpoint
                     if (state.nativeVideoSession && !state.nativeVideoEnabled) {
                         protocolEngine.setDesktopVideoEnabled(false).getOrThrow()
                     }
@@ -1422,6 +1423,12 @@ class SessionViewModel(
                     reduce {
                         state.copy(
                             connectionStatus = ConnectionStatus.CONNECTED,
+                            resolvedEndpoint = connectedEndpoint ?: state.resolvedEndpoint,
+                            connectionPath = if (connectedEndpoint != null && negotiated.agreed.transport == TransportType.QUIC) {
+                                com.lumina.connectivity.util.authenticatedEndpointPath(connectedEndpoint, negotiated.connectionPath)
+                            } else {
+                                state.connectionPath
+                            },
                             collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
                             collaborationEnabled = false,
                             audioSupported =

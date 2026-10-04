@@ -72,6 +72,23 @@ pub fn negotiated_video_codec() -> Option<String> {
     })
 }
 
+/// Read only a published, authenticated QUIC peer. The requested address and
+/// the winning TLS candidate are not yet proof of a completed session.
+fn authenticated_quic_endpoint(state: &crate::engine::EngineState) -> Option<String> {
+    if !state.connection.is_connected() || state.negotiated_caps.transport != TransportKind::Quic {
+        return None;
+    }
+    state
+        .quic_connection
+        .as_ref()
+        .map(|peer| peer.remote_address().to_string())
+}
+
+#[uniffi::export]
+pub fn connected_endpoint() -> Option<String> {
+    authenticated_quic_endpoint(&ENGINE.lock())
+}
+
 fn configure_session(
     session: &crate::engine::SessionLease,
     session_id: String,
@@ -218,6 +235,14 @@ impl NativeViewerSession {
             .lock()
             .with_session(&self.lease, |state| state.connection.is_connected())
             .unwrap_or(false)
+    }
+
+    /// Scoped to this handle, even when another viewer is the active facade.
+    pub fn connected_endpoint(&self) -> Option<String> {
+        ENGINE
+            .lock()
+            .with_session(&self.lease, authenticated_quic_endpoint)
+            .flatten()
     }
 
     pub fn displays(&self) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
@@ -1163,6 +1188,7 @@ mod tests {
     #[test]
     fn actual_quic_candidates_keep_certificate_pin_and_skip_silent_route() {
         use lumina_transport::quic::QuicServer;
+        let _serial = crate::engine::lock_engine_tests();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let config = QuicConfig {
@@ -1211,8 +1237,49 @@ mod tests {
             .unwrap();
             assert_eq!(result.0, trusted_address);
             assert_eq!(result.1.remote_address(), trusted_address);
+            let mut state = crate::engine::EngineState::default();
+            state.host_addr = Some(silent.local_addr().unwrap());
+            state.quic_connection = Some(result.1);
+            state.negotiated_caps.transport = TransportKind::Quic;
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
+            assert_eq!(super::authenticated_quic_endpoint(&state), None);
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
+            assert_eq!(
+                super::authenticated_quic_endpoint(&state),
+                Some(trusted_address.to_string())
+            );
+            state.negotiated_caps.transport = TransportKind::Moq;
+            assert_eq!(super::authenticated_quic_endpoint(&state), None);
+            state.negotiated_caps.transport = TransportKind::Quic;
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
+            assert_eq!(super::authenticated_quic_endpoint(&state), None);
             assert!(accept.await.unwrap().is_ok());
             reject.abort();
+            let first =
+                NativeViewerSession::open("connected-route".into(), None, "{}".into()).unwrap();
+            let other = NativeViewerSession::open("other-route".into(), None, "{}".into()).unwrap();
+            ENGINE
+                .lock()
+                .with_session_mut(&first.lease, |session| {
+                    session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
+                    session.negotiated_caps.transport = TransportKind::Quic;
+                    session.quic_connection = state.quic_connection.clone();
+                })
+                .unwrap();
+            other.activate().unwrap();
+            assert_eq!(
+                first.connected_endpoint(),
+                Some(trusted_address.to_string())
+            );
+            assert_eq!(other.connected_endpoint(), None);
+            assert_eq!(
+                super::connected_endpoint(),
+                None,
+                "the facade must not borrow another viewer's endpoint"
+            );
+            first.disconnect().unwrap();
+            assert_eq!(first.connected_endpoint(), None);
+            other.disconnect().unwrap();
         });
     }
 
@@ -1335,10 +1402,13 @@ mod tests {
         let second = NativeViewerSession::open("second".into(), None, "{}".into()).unwrap();
 
         assert_ne!(first.generation(), second.generation());
+        assert_eq!(first.connected_endpoint(), None);
+        assert_eq!(second.connected_endpoint(), None);
         first.set_credential(Some("first-secret".into())).unwrap();
         second.set_credential(Some("second-secret".into())).unwrap();
 
         first.disconnect().unwrap();
+        assert_eq!(first.connected_endpoint(), None);
         assert!(!first.is_active());
         assert!(second.is_active());
         assert!(second.set_credential(None).is_ok());

@@ -31,6 +31,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override var isConnected: Boolean = false
         private set
 
+    override var connectedEndpoint: String? = null
+        private set
+
     private val streams = RustStreamChannels()
     private val _remoteCursor = MutableStateFlow<RemoteCursor?>(null)
     override fun observeRemoteCursor(): Flow<RemoteCursor?> = _remoteCursor.asStateFlow()
@@ -88,6 +91,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
         isConnected = false
+        connectedEndpoint = null
         _remoteCursor.value = null
         val generation = connectionGeneration.begin()
         streams.clearVideoFrames()
@@ -160,6 +164,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
         nativeSessionOpen = true
         try {
+            val actualEndpoint = withContext(Dispatchers.IO) { bridge.connectedEndpoint() }
             // Native video workers capture their callback when they start.
             // Register metrics before receiving begins, including the first
             // control-only idle heartbeat, for this connection's generation.
@@ -258,6 +263,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 _displays.value = displays
                 // Connected only once every pump has registered.
                 isConnected = true
+                connectedEndpoint = actualEndpoint
             }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
@@ -285,6 +291,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // Observable state is cleared FIRST so racing callbacks observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
+        connectedEndpoint = null
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
         desktopSnapshotCache.reset(connectionGeneration.current())

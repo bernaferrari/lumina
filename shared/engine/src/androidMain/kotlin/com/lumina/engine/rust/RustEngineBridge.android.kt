@@ -188,6 +188,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         UniffiBridgeCore.sendInput(serialized)
     }
 
+    actual fun connectedEndpoint(): String? = UniffiBridgeCore.connectedEndpoint()
+
     actual fun desktopCompanionRequest(actionJson: String): String = UniffiBridgeCore.companionRequest(actionJson)
 
     actual fun sendPowerAction(action: String) {

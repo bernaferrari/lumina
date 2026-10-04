@@ -27,6 +27,8 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun connect()
 
+    fun connectedEndpoint(): String?
+
     fun disconnect()
 
     fun startCursorPump(callback: (RustRemoteCursor) -> Unit)

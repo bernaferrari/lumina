@@ -12,6 +12,14 @@ remain tracked under Beads epic `remote-jxip`.
 
 ## Native route fallback
 
+After native QUIC authentication completes, the viewer reports the connected
+peer from its own session handle. Connection diagnostics replace the requested
+address with this endpoint; they never report a failed candidate as the active
+connection. Private network and Tailscale addresses determine the displayed
+route family, while explicit WireGuard/relay policy is retained. A Tailscale IP
+does not prove whether Tailscale itself used a direct or relayed path. Failed,
+connecting, replaced, and closed sessions do not expose a connected endpoint.
+
 A paired native QUIC session can retain a nearby mDNS address and its saved
 endpoint when LAN routing is allowed. The nearby hint must have the same host
 ID; matching a display name is insufficient. Explicit Tailscale preferences

@@ -61,6 +61,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         synchronized(sessionLock) { requireViewerSession() }.connect()
     }
 
+    actual fun connectedEndpoint(): String? = synchronized(sessionLock) { viewerSession?.connectedEndpoint() }
+
     actual fun disconnect() {
         val session = synchronized(sessionLock) {
             val current = viewerSession ?: return

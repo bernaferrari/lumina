@@ -16,6 +16,9 @@ interface ProtocolEngine {
     val transport: TransportType
     val isConnected: Boolean
 
+    /** Actual authenticated peer, available only after connect succeeds; never a routing hint. */
+    val connectedEndpoint: String? get() = null
+
     suspend fun connect(session: NegotiatedSession): Result<Unit>
 
     suspend fun connectDesktopCompanion(session: NegotiatedSession): Result<Unit> =

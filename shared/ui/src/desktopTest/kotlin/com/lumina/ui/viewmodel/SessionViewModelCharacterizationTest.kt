@@ -237,6 +237,20 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun diagnosticsUseTheAuthenticatedEndpointInsteadOfTheRequestedAddress() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.actualEndpoint = "192.168.18.205:5900"
+            harness.vm.connect(vncHost, vncProfile)
+            val connected = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals("192.168.18.205:5900", connected.resolvedEndpoint)
+            assertEquals(ConnectivityPath.MANUAL, connected.connectionPath)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun switchingFromSunshineClearsTheVideoOnlyControls() = runTest {
         val harness = newHarness()
         try {
@@ -484,6 +498,8 @@ class SessionViewModelCharacterizationTest {
 
         override val transport: TransportType = TransportType.VNC
         override val isConnected: Boolean get() = connected
+        var actualEndpoint: String? = null
+        override val connectedEndpoint: String? get() = actualEndpoint.takeIf { connected }
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {
             val gate = connectGate
