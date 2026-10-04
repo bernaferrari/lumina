@@ -44,6 +44,8 @@ credentials. Development installs that omit it create an owner-only
 
 **Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose` / `demo-relay`.
 
+For the independently paired local developer demo, see [Local relay demo](RELAY_DEMO.md).
+
 **Web viewer through a trusted local bridge:** export a private pairing profile for an enrolled device, then let the gateway read that file. Its certificate pin and private credential authenticate the native host:
 
 ```bash

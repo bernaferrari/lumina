@@ -1,92 +1,151 @@
 #!/usr/bin/env bash
+# Run the Rust relay and a host with independently paired device access.
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source "$ROOT/scripts/native-build-env.sh"
 
 HOST_BIND="${HOST_BIND:-127.0.0.1:4433}"
 RELAY_PORT="${RELAY_PORT:-8080}"
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:${RELAY_PORT}}"
-CERT_PATH="${CERT_PATH:-config/host-cert.der}"
-USE_RUST_RELAY="${USE_RUST_RELAY:-1}"
-
-echo "==> Building Rust (host agent)"
-cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
-
-if [[ "$USE_RUST_RELAY" == "1" ]]; then
-  echo "==> Building Rust relay"
-  cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
-  RELAY_BIN="rust/target/release/lumina-relay"
-else
-  RELAY_BIN=""
+LUMINA_DEMO_DIR="${LUMINA_DEMO_DIR:-$HOME/.lumina/developer-relay}"
+PLATFORM="$(uname -s)"
+case "$PLATFORM" in
+  Darwin|Linux) ;;
+  *) echo "The local relay demo supports macOS and Linux." >&2; exit 1 ;;
+esac
+state() { python3 "$ROOT/scripts/demo-relay-state.py" "$1" "$LUMINA_DEMO_DIR" "$RELAY_URL" "$HOST_BIND" "$PLATFORM"; }
+if [[ "${1:-}" != --private-state-locked ]]; then
+  exec python3 "$ROOT/scripts/demo-relay-state.py" launch "$LUMINA_DEMO_DIR" "$RELAY_URL" "$HOST_BIND" "$PLATFORM"
 fi
+state prepare
 
-HOST_BIN="rust/target/release/lumina-host-agent"
+HOST_BIN="$ROOT/rust/target/release/lumina-host-agent"
+RELAY_BIN="$ROOT/rust/target/release/lumina-relay"
+HOST_FEATURES=()
+case "$PLATFORM" in
+  Darwin) HOST_FEATURES=(--features macos-hw) ;;
+  Linux)
+    ./scripts/build-native-cpu-host.sh
+    HOST_BIN="${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-host-agent"
+    ;;
+esac
+if [[ "$PLATFORM" != Linux ]]; then
+  echo "==> Building host"
+  cargo build --locked -j "$LUMINA_BUILD_JOBS" --release -p lumina-host-agent "${HOST_FEATURES[@]}" --manifest-path rust/Cargo.toml
+fi
+echo "==> Building Rust relay"
+cargo build --locked -j "$LUMINA_BUILD_JOBS" --release -p lumina-relay --manifest-path rust/Cargo.toml
 
+PIDS=()
 cleanup() {
-  echo ""
-  echo "==> Stopping demo processes"
-  jobs -p 2>/dev/null | while read -r pid; do kill "$pid" 2>/dev/null || true; done
+  trap - EXIT
+  for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-echo "==> Starting relay on ${RELAY_URL}"
-if [[ "$USE_RUST_RELAY" == "1" ]]; then
-  RELAY_DEVICES_FILE="$ROOT/relay/devices.json" \
-    LUMINA_WEB_ROOT="$ROOT/app/web" \
-    RELAY_PORT="$RELAY_PORT" \
-    "$RELAY_BIN" &
-else
-  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" python3 relay/relay-server.py &
+echo "==> Starting relay at $RELAY_URL"
+env -u RELAY_STATE_KEY RELAY_STATE_KEY_FILE="$LUMINA_DEMO_DIR/relay.key" \
+  RELAY_DB_FILE="$LUMINA_DEMO_DIR/relay.db" \
+  RELAY_DEVICES_FILE="$LUMINA_DEMO_DIR/unused-devices.json" \
+  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" \
+  "$RELAY_BIN" >"$LUMINA_DEMO_DIR/relay.log" 2>&1 &
+PIDS+=("$!")
+RELAY_PID=${PIDS[0]}
+ready=0
+for _ in {1..30}; do
+  if ! kill -0 "$RELAY_PID" 2>/dev/null; then break; fi
+  if curl --fail --silent --max-time 1 "$RELAY_URL/health" >/dev/null && kill -0 "$RELAY_PID" 2>/dev/null; then ready=1; break; fi
+  sleep 0.2
+done
+if [[ "$ready" != 1 ]]; then
+  echo "The demo relay did not start. See $LUMINA_DEMO_DIR/relay.log" >&2
+  exit 1
 fi
-sleep 1
 
-HOST_CERT_B64=""
-if [[ -f "$CERT_PATH" ]]; then
-  HOST_CERT_B64=$(python3 -c "import base64, pathlib; print(base64.b64encode(pathlib.Path('$CERT_PATH').read_bytes()).decode())")
+curl --fail --silent --show-error --max-time 10 \
+  -H 'Content-Type: application/json' --data-binary "@$LUMINA_DEMO_DIR/registration-request.json" \
+  --output "$LUMINA_DEMO_DIR/registration-response.json" "$RELAY_URL/v1/devices/register"
+DEVICE_ID="$(state registration)"
+
+HOST_COMMAND=("$HOST_BIN")
+if [[ "$PLATFORM" == Linux ]]; then
+  HOST_COMMAND=("${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-cpu-launch" "$HOST_BIN" --codec h264 --encoder cpu)
 fi
-
-echo "==> Registering relay device"
-REG=$(curl -sf -X POST "${RELAY_URL}/v1/devices/register" \
-  -H 'Content-Type: application/json' \
-  -d "{\"name\":\"demo-host\",\"platform\":\"$(uname -s | tr '[:upper:]' '[:lower:]')\",\"hostCertB64\":\"${HOST_CERT_B64}\"}")
-DEVICE_ID=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['deviceId'])")
-PASSWORD=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['password'])")
-TOKEN=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
-
-echo "    Device ID: ${DEVICE_ID}"
-echo "    Password:  ${PASSWORD}"
+HOST_AUTH=(--identity-dir "$LUMINA_DEMO_DIR/identity" --trust-store "$LUMINA_DEMO_DIR/device-trust.json" --cert-out "$LUMINA_DEMO_DIR/host-cert.der")
+HOST_ROUTE=(--relay "$RELAY_URL" --relay-device-id "$DEVICE_ID" --relay-device-token-file "$LUMINA_DEMO_DIR/relay-token" --relay-routing-password-file "$LUMINA_DEMO_DIR/relay-routing-password")
+if [[ ! -s "$LUMINA_DEMO_DIR/pairing.lumina" ]]; then
+  if ! "${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" "${HOST_ROUTE[@]}" \
+    --export-pairing "$LUMINA_DEMO_DIR/pairing.lumina" --pairing-device-id demo-viewer \
+    --pairing-device-name "Demo viewer" --advertise-address "$HOST_BIND" \
+    >"$LUMINA_DEMO_DIR/pairing.log" 2>&1; then
+    echo "The private invitation could not be created. See $LUMINA_DEMO_DIR/pairing.log" >&2
+    exit 1
+  fi
+fi
+state pairing
 
 (
+  child=""
+  retire_heartbeat() {
+    trap - EXIT
+    if [[ -n "$child" ]]; then
+      kill "$child" 2>/dev/null || true
+      wait "$child" 2>/dev/null || true
+    fi
+  }
+  trap retire_heartbeat EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   while true; do
-    curl -sf -X POST "${RELAY_URL}/v1/devices/heartbeat" \
-      -H 'Content-Type: application/json' \
-      -d "{\"deviceId\":\"${DEVICE_ID}\",\"token\":\"${TOKEN}\"}" >/dev/null || true
-    sleep 25
+    curl --fail --silent --max-time 5 -H 'Content-Type: application/json' \
+      --data-binary "@$LUMINA_DEMO_DIR/heartbeat-request.json" "$RELAY_URL/v1/devices/heartbeat" >/dev/null &
+    child=$!
+    wait "$child" || true
+    child=""
+    sleep 25 &
+    child=$!
+    wait "$child" || true
+    child=""
   done
 ) &
+PIDS+=("$!")
 
-echo "==> Starting host agent (QUIC ${HOST_BIND} + relay WebRTC)"
-"$HOST_BIN" \
-  --bind "$HOST_BIND" \
-  --relay "$RELAY_URL" \
-  --relay-device-id "$DEVICE_ID" \
-  --relay-device-token "$TOKEN" \
-  --fps 60 \
-  --bitrate-kbps 12000 \
-  --cert-out "$CERT_PATH" &
-sleep 2
-
-VIEWER_URL="${RELAY_URL}/?device=${DEVICE_ID}&password=${PASSWORD}&connect=1"
-echo ""
-echo "Relay demo ready."
-echo "  Web viewer:  ${VIEWER_URL}"
-echo "  Native app:  connect to device ID ${DEVICE_ID} with password ${PASSWORD}"
-if [[ "$USE_RUST_RELAY" == "1" ]]; then
-  echo "  Relay:       lumina-relay (Rust)"
-else
-  echo "  Relay:       relay-server.py (set USE_RUST_RELAY=1 for Rust)"
+state prepare-host
+echo "==> Starting paired host"
+"${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" "${HOST_ROUTE[@]}" --require-pairing \
+  --bind "$HOST_BIND" --fps 60 --bitrate-kbps 12000 --no-nearby --on-disconnect none \
+  --sharing-state "$LUMINA_DEMO_DIR/host-state.json" \
+  >"$LUMINA_DEMO_DIR/host.log" 2>&1 &
+HOST_PID=$!
+PIDS+=("$HOST_PID")
+ready=0
+for _ in {1..50}; do
+  if ! kill -0 "$HOST_PID" 2>/dev/null; then break; fi
+  if LUMINA_DEMO_HOST_PID="$HOST_PID" state ready; then
+    if kill -0 "$HOST_PID" 2>/dev/null; then ready=1; fi
+    break
+  else
+    status=$?
+    if [[ "$status" != 3 ]]; then break; fi
+  fi
+  sleep 0.1
+done
+if [[ "$ready" != 1 ]]; then
+  echo "The demo host did not become ready. See $LUMINA_DEMO_DIR/host.log" >&2
+  exit 1
 fi
-echo ""
-echo "Press Ctrl+C to stop."
-wait
+
+echo "Relay demo ready."
+echo "Video starts when a viewer connects; readiness confirms the paired host listener."
+echo "  Browser: $RELAY_URL/"
+echo "  Private invitation: $LUMINA_DEMO_DIR/pairing.lumina"
+echo "Paste the private invitation in Lumina, review the computer and permissions, then connect."
+echo "Identity, device trust and relay registration are retained in $LUMINA_DEMO_DIR."
+echo "Ctrl+C stops this demo's processes."
+wait "$HOST_PID"
