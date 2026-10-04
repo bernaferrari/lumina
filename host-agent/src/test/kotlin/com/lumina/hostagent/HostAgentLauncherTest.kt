@@ -9,6 +9,13 @@ import kotlin.test.assertTrue
 
 class HostAgentLauncherTest {
     @Test
+    fun applicationSharingRequiresAnIndependentlyPairedDevice() {
+        val arguments = HostAgentLauncher.buildArguments(HostAgentLauncher.Config())
+        assertTrue("--require-pairing" in arguments)
+        assertTrue("--device-password-file" !in arguments)
+    }
+
+    @Test
     fun hostAdmissionRangesAreForwardedToTheRustAgent() {
         val command = HostAgentLauncher.buildArguments(
             HostAgentLauncher.Config(

@@ -7,6 +7,7 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.platform.luminaDbDispatcher
 import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.SecretCipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -90,11 +91,16 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
     }
 
     private fun saveProfileRow(profile: ConnectionProfile) {
+        val stored = profile.copy(
+            relayRoutingPassword = profile.relayRoutingPassword?.let {
+                if (SecretCipher.isSealed(it)) it else SecretCipher.encrypt(it)
+            },
+        )
         database.connectionProfilesQueries.upsertProfile(
             id = profile.id,
             name = profile.name,
             host_id = profile.hostId,
-            profile_json = json.encodeToString(profile),
+            profile_json = json.encodeToString(stored),
             updated_at = Clock.System.now().toString(),
         )
     }
@@ -116,7 +122,10 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
     }
 
     private fun decodeProfileRow(row: com.lumina.domain.db.Connection_profile?): ConnectionProfile? = row?.let {
-        runCatching { json.decodeFromString<ConnectionProfile>(it.profile_json) }
+        runCatching {
+            val stored = json.decodeFromString<ConnectionProfile>(it.profile_json)
+            stored.copy(relayRoutingPassword = stored.relayRoutingPassword?.let(SecretCipher::decrypt))
+        }
             .onFailure { error ->
                 println(
                     "WARN [SqlDelightSessionRepository] Unreadable profile_json for profile " +

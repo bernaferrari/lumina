@@ -33,6 +33,9 @@ use crate::input_injection::{InputFailureReason, InputInjector};
 mod companion_assets;
 #[path = "companion_menu.rs"]
 mod companion_menu;
+#[cfg(any(target_os = "linux", test))]
+#[path = "companion_notifications.rs"]
+mod companion_notifications;
 #[path = "companion_operation.rs"]
 mod companion_operation;
 #[path = "companion_overview.rs"]
@@ -264,9 +267,9 @@ pub(crate) struct CompanionPermissions {
 }
 
 impl CompanionPermissions {
-    /// Preserve the old two-flag constructor for focused unit tests and
-    /// legacy callers. Production sessions use `from_scopes`, which starts
-    /// newly privileged permissions disabled.
+    /// Minimal permission fixture. Production sessions use `from_scopes`,
+    /// which starts newly privileged permissions disabled.
+    #[cfg(test)]
     pub(crate) const fn new(input: bool, clipboard: bool) -> Self {
         Self {
             view: true,
@@ -410,7 +413,7 @@ fn handle_sync_with_runtime(
             return match companion_assets::menu_batch(request.action.target.as_deref()) {
                 Ok(batch) => CompanionResponse::with_assets(&request.request_id, batch),
                 Err(error) => CompanionResponse::rejected(&request.request_id, error),
-            }
+            };
         }
         CompanionActionKind::Snapshot => snapshot(),
         CompanionActionKind::PerformanceActivity => runtime
@@ -506,15 +509,6 @@ fn semantic_action_outcome(
         }
         _ => Some(CompanionActionOutcome::Accepted),
     }
-}
-
-#[cfg(test)]
-fn authorize(
-    request: &CompanionRequest,
-    permissions: CompanionPermissions,
-    host_policy: CompanionPermissions,
-) -> Result<CompanionActionKind, String> {
-    authorize_with_runtime(request, permissions, host_policy, false)
 }
 
 fn authorize_with_runtime(
@@ -2056,73 +2050,134 @@ fn lock_screen_active() -> bool {
         })
 }
 
-/// Cap on the `makoctl list` output we are willing to read: a daemon gone wild
+/// Cap on the notification D-Bus reply we are willing to read: a daemon gone wild
 /// must not balloon the companion snapshot.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MAX_NOTIFICATION_LIST_BYTES: usize = 1024 * 1024;
 
-/// Current mako notifications, newest first. `None` means the provider is
-/// unavailable — makoctl missing or failing, a hung (2s bound) or oversized
-/// (> 1 MiB) listing, or an output that is not mako's JSON shape — which the
-/// snapshot reports instead of pretending the desktop is simply quiet.
-/// TODO: newer mako prints text from `makoctl list`; read org.freedesktop.Notifications instead.
+/// Read the current notification owner. Unsupported, failed or oversized
+/// providers remain unavailable, rather than appearing to have an empty inbox.
 #[cfg(target_os = "linux")]
 fn read_notifications() -> Option<Vec<lumina_core::companion::CompanionNotification>> {
-    use std::io::Read;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    let mut child = Command::new("makoctl")
-        .arg("list")
+    match companion_notifications::current_provider()? {
+        companion_notifications::Provider::Quickshell(pid) => {
+            return companion_notifications::read_quickshell(pid);
+        }
+        companion_notifications::Provider::Mako => {}
+    }
+
+    // Mako's CLI changed from busctl JSON to human-readable text. The
+    // underlying aa{sv} method is stable and does not depend on that formatting.
+    let child = Command::new("busctl")
+        .args([
+            "--user",
+            "--timeout=1",
+            "--json=short",
+            "call",
+            "org.freedesktop.Notifications",
+            "/fr/emersion/Mako",
+            "fr.emersion.Mako",
+            "ListNotifications",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => return None,
-        }
-    };
-    // Read at most the cap, plus one byte to detect the overrun.
-    let mut bytes = Vec::new();
-    if child
-        .stdout
-        .take()?
-        .take(MAX_NOTIFICATION_LIST_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-        || bytes.len() > MAX_NOTIFICATION_LIST_BYTES
-        || !status.success()
-    {
-        return None;
-    }
+    let bytes = read_bounded_notification_output(child, Duration::from_secs(2))?;
     let value = serde_json::from_slice::<Value>(&bytes).ok()?;
     mako_listing_notifications(&value)
 }
 
-/// Pure decision over a `makoctl list` payload: the notifications when the shape
-/// is mako's JSON listing (D-Bus `aa{sv}` under `data`), or `None` when it
-/// isn't — e.g. newer mako's text output — so the client sees the provider as
+/// Drain the bounded reply while the child runs. Waiting before reading can
+/// fill the pipe and incorrectly report an available notification provider as
+/// timed out. The sole stdout descriptor is nonblocking; every exit reaps the
+/// child, and no reader thread survives a timeout or an oversized reply.
+#[cfg(target_os = "linux")]
+fn read_bounded_notification_output(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<Vec<u8>> {
+    use std::io::{ErrorKind, Read};
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
+
+    let result = (|| {
+        let mut stdout = child.stdout.take()?;
+        // SAFETY: stdout is this child's owned pipe descriptor, kept open by
+        // `stdout` for both calls. These operations only change its I/O flags.
+        let flags = unsafe { libc::fcntl(stdout.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0
+            || unsafe { libc::fcntl(stdout.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) }
+                < 0
+        {
+            return None;
+        }
+        let deadline = Instant::now().checked_add(timeout)?;
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 8 * 1024];
+        let mut eof = false;
+        loop {
+            while !eof {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                let limit = buffer
+                    .len()
+                    .min(MAX_NOTIFICATION_LIST_BYTES + 1 - bytes.len());
+                match stdout.read(&mut buffer[..limit]) {
+                    Ok(0) => eof = true,
+                    Ok(count) => {
+                        bytes.extend_from_slice(&buffer[..count]);
+                        if bytes.len() > MAX_NOTIFICATION_LIST_BYTES {
+                            return None;
+                        }
+                    }
+                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                    Err(_) => return None,
+                }
+            }
+            if let Some(status) = child.try_wait().ok()? {
+                if !status.success() {
+                    return None;
+                }
+                if eof {
+                    return Some(bytes);
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    })();
+    if result.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+/// Pure decision over a typed D-Bus reply: the notifications when the shape
+/// is Mako's `aa{sv}` under `data`, or `None` when it
+/// isn't, so the client sees the provider as
 /// unavailable rather than silently empty.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn mako_listing_notifications(
     value: &Value,
 ) -> Option<Vec<lumina_core::companion::CompanionNotification>> {
+    if value.get("type")?.as_str()? != "aa{sv}" {
+        return None;
+    }
     let outer = value.get("data")?.as_array()?;
-    let rows = match outer.first() {
-        Some(first) => first.as_array()?,
-        // No first row at all is still mako's shape, just listing nothing.
-        None => return Some(Vec::new()),
+    let [rows] = outer.as_slice() else {
+        return None;
     };
+    let rows = rows.as_array()?;
     if rows.is_empty() {
         return Some(Vec::new());
     }
@@ -2383,19 +2438,130 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         // An empty listing is a valid, available state — not an outage.
         assert!(
-            mako_listing_notifications(&serde_json::json!({"data": [[]]}))
+            mako_listing_notifications(&serde_json::json!({"type": "aa{sv}", "data": [[]]}))
                 .unwrap()
                 .is_empty()
         );
-        assert!(mako_listing_notifications(&serde_json::json!({"data": []}))
-            .unwrap()
-            .is_empty());
-        // Anything else — newer mako's text output, wrong shapes — is provider
+        // Anything else — human-readable text, wrong shapes — is provider
         // unavailable, never silently empty.
         assert!(mako_listing_notifications(&serde_json::json!("plain text")).is_none());
         assert!(mako_listing_notifications(&serde_json::json!({"data": "text"})).is_none());
         assert!(mako_listing_notifications(&serde_json::json!({"data": [{"x": 1}]})).is_none());
         assert!(mako_listing_notifications(&serde_json::json!({"other": [[]]})).is_none());
+    }
+
+    #[test]
+    fn mako_listing_requires_the_dbus_notification_array_signature() {
+        let empty = serde_json::json!({"type": "aa{sv}", "data": [[]]});
+        assert_eq!(mako_listing_notifications(&empty), Some(Vec::new()));
+        for invalid in [
+            serde_json::json!({"type": "as", "data": [[]]}),
+            serde_json::json!({"type": null, "data": [[]]}),
+            serde_json::json!({"data": [[]]}),
+            serde_json::json!({"type": "aa{sv}", "data": []}),
+            serde_json::json!({"type": "aa{sv}", "data": [[], []]}),
+        ] {
+            assert!(
+                mako_listing_notifications(&invalid).is_none(),
+                "an unrelated or malformed D-Bus reply is unavailable"
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    struct NotificationOutputFixture(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl NotificationOutputFixture {
+        fn new(bytes: &[u8]) -> Self {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = std::env::temp_dir().join(format!(
+                "lumina-notification-fixture-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let fixture = Self(path);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&fixture.0)
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+            fixture
+        }
+
+        fn reader(&self) -> std::process::Child {
+            std::process::Command::new("cat")
+                .arg(&self.0)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for NotificationOutputFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notification_reply_larger_than_pipe_capacity_is_drained_and_parsed() {
+        let payload = serde_json::to_vec(&serde_json::json!({"type": "aa{sv}", "data": [[
+            {"id": {"type": "u", "data": 7}, "body": {"type": "s", "data": "x".repeat(256 * 1024)}}
+        ]]}))
+        .unwrap();
+        let fixture = NotificationOutputFixture::new(&payload);
+        let bytes =
+            read_bounded_notification_output(fixture.reader(), std::time::Duration::from_secs(2))
+                .expect("reply below the cap must not deadlock behind a full pipe");
+        assert_eq!(bytes.len(), payload.len());
+        let listing = serde_json::from_slice(&bytes).unwrap();
+        let notifications = mako_listing_notifications(&listing).unwrap();
+        assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].id, 7);
+        assert_eq!(
+            notifications[0].body,
+            bounded_string(&"x".repeat(256 * 1024))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notification_reply_cap_and_deadline_stop_and_reap_the_child() {
+        let fixture = NotificationOutputFixture::new(&vec![b'x'; MAX_NOTIFICATION_LIST_BYTES + 1]);
+        let child = fixture.reader();
+        let oversized_pid = child.id() as libc::pid_t;
+        assert!(
+            read_bounded_notification_output(child, std::time::Duration::from_secs(2)).is_none()
+        );
+        // SAFETY: signal zero only checks existence of the child just reaped;
+        // it cannot send an event to another process.
+        assert_ne!(unsafe { libc::kill(oversized_pid, 0) }, 0);
+
+        let child = std::process::Command::new("sleep")
+            .arg("2")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let sleepy_pid = child.id() as libc::pid_t;
+        assert!(
+            read_bounded_notification_output(child, std::time::Duration::from_millis(20)).is_none()
+        );
+        // SAFETY: as above, this is a non-mutating existence check.
+        assert_ne!(unsafe { libc::kill(sleepy_pid, 0) }, 0);
     }
 
     #[test]

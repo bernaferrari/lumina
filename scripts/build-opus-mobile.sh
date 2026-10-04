@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/scripts/native-build-jobs.sh"
 OPUS_VERSION="${OPUS_VERSION:-1.6.1}"
 SRC_DIR="$ROOT/rust/vendor/opus-${OPUS_VERSION}"
 INSTALL_ROOT="$ROOT/rust/vendor/opus/$OPUS_VERSION"
@@ -42,7 +43,7 @@ build_for_android_abi() {
     -DOPUS_BUILD_TESTING=OFF \
     -DOPUS_BUILD_PROGRAMS=OFF \
     -DCMAKE_INSTALL_PREFIX="$prefix"
-  cmake --build "$build_dir" --target install -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  cmake --build "$build_dir" --target install -j"$LUMINA_BUILD_JOBS"
 }
 
 build_for_ios() {
@@ -81,7 +82,7 @@ build_for_ios() {
     -DOPUS_BUILD_TESTING=OFF \
     -DOPUS_BUILD_PROGRAMS=OFF \
     -DCMAKE_INSTALL_PREFIX="$prefix"
-  cmake --build "$build_dir" --target install -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  cmake --build "$build_dir" --target install -j"$LUMINA_BUILD_JOBS"
 }
 
 if [[ "$MOBILE_SCOPE" != "ios" ]]; then

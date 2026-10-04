@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { StreamCanvas } from "../src/canvas.js";
-import { Av1Decoder } from "../src/decoder.js";
+import { StreamDecoder } from "../src/decoder.js";
 
 // --- minimal browser mocks (no DOM in Node) ---
 globalThis.window = { devicePixelRatio: 1 };
@@ -105,10 +105,10 @@ function makeCanvas() {
 
   const sc = new StreamCanvas(makeCanvas());
   let presented = null;
-  const dec = new Av1Decoder((frame) => {
+  const dec = new StreamDecoder((frame) => {
     presented = frame;
     sc.present(frame);
-  });
+  }, "H264");
   assert.equal(await dec.ensure(640, 480), true);
   assert.equal(
     await dec.decode({ keyframe: true, timestampUs: 1, width: 640, height: 480, payload: new Uint8Array(4) }),

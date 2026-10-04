@@ -26,11 +26,9 @@ Automated loopback numbers from `./scripts/latency-bakeoff.sh`.
 |------|--------|
 | external | not measured (set EXTERNAL_CMD to a command that prints latency ms) |
 
-```bash
-# Same LAN — inject a competitor's reported RTT/latency:
-EXTERNAL_NAME=RustDesk EXTERNAL_CMD='echo 18.5' ./scripts/latency-bakeoff.sh
-EXTERNAL_NAME=AnyDesk EXTERNAL_CMD='echo 22' ./scripts/latency-bakeoff.sh
-```
+An external command must perform a real measurement and identify what it
+measures. A constant, an in-app RTT, and an input-to-frame measurement cannot
+establish comparative input-to-photon performance.
 
 ## Method
 
@@ -62,7 +60,67 @@ local enqueue/cache or probe work, without compositor presentation or scan-out.
 A two-device camera comparison requires separate input-to-photon measurements.
 
 For a fair RustDesk/AnyDesk comparison, run every tool on the **same two machines**
-on LAN and record their in-app latency if exposed.
+with the same network, picture settings and workload. Compare the same measured
+quantity; transport RTT is separate from input-to-frame and input-to-photon.
+
+## Opt-in native stage trace
+
+Set `LUMINA_STAGE_TRACE_PATH` to a new private file path before launching each
+host or viewer process. The recorder uses `create_new` and Unix mode `0600`;
+an existing file is never overwritten. The variable is absent in normal use.
+It records numeric metadata and fixed stage names, without payloads, pixels,
+credentials, input text, pointer coordinates or window names.
+
+Each process has an independent monotonic clock and owner ordinals. The JSONL
+header brackets a local wall-clock anchor; it does not synchronize the devices.
+Header metadata is untrusted until the decrypt/admission stage succeeds.
+Existing source PTS values join an access unit across stages. They do not identify
+the first changed capture after input, or prove one-way delivery time.
+
+Media threads use a preallocated buffer and a nonblocking `try_lock`. A separate
+writer swaps buffers and flushes every 250 ms. Two buffers each hold at most
+32,768 events; a file holds at most 262,144 events, and recording ends after ten
+minutes. Checkpoints report written and dropped counts. A missing footer means
+the recording ended early; the last checkpoint cannot prove no later drops.
+The footer closes admission atomically: its drop count includes completed spans
+that were admitted but not written, including pending buffer rows. In-flight
+spans ending after closure are outside the recording. Sink failures also stop
+collection. The media-side deadline closes admission even if the output writer
+is blocked; its fixed buffers can remain pending until the writer resumes. Use
+a new process and path for a subsequent trace.
+
+| Stage | Measured work / four numeric detail fields |
+|-------|--------------------------------------------|
+| CapturePublish | Broadcast publication; keyframe, bytes, producer iteration capture duration µs, encode-call duration µs |
+| CreditWait | Application receipt window; sent, acknowledged, allowance, partial receipt bytes |
+| ReceiptRead | One receipt read, including cancellation; the same four window counters |
+| BroadcastRead | Producer subscription wait; source PTS, keyframe, lagged count, zero |
+| KeyframeSkip | Dependent access unit skipped during recovery |
+| VideoWrite | Quinn buffer acceptance; bytes, keyframe, zero, zero; not remote delivery |
+| Pacing | Local pacing wait; requested delay µs, zero, zero, zero |
+| VideoHeaderRead | Header framing; source PTS if complete, requested header bytes, zero, zero |
+| VideoBodyRead | Payload framing; source PTS, declared payload bytes, zero, zero |
+| ReceiptWrite | Receipt buffer acceptance before decode; receipt sequence, bytes, zero, zero |
+| Decrypt | Authenticated access-unit admission |
+| RecoveryEnqueue | Recovery queued; zero for queued, one for rate limited, two for missing sender; not send completion |
+| QueueAdmit | Decoder admission; depth, overflow, needs keyframe, closed |
+| QueuePop | Remaining queue depth, zero, zero, zero |
+| Decode | Backend call; output PTS, GPU surface path flag, zero, zero |
+| FramePublish | CPU frame callback work; not compositor presentation |
+| ConnectionStats | After long credit/write waits: RTT µs, congestion window bytes, cumulative lost packets, cumulative congestion events |
+| FlowCredit | Cumulative transmitted connection/stream blocked frames, then received connection/stream blocked frames |
+
+Cancellation records retain the start of a wait and its local duration. A header
+cancelled before framing has no source PTS. Statistics are cumulative snapshots;
+zero blocked-frame counts do not rule out congestion or local buffering limits.
+
+Analyze saved traces with `python3 scripts/analyze-stage-trace.py host.jsonl viewer.jsonl`.
+Each file and owner remains separate; wall anchors are never subtracted across
+processes. The report groups successful local spans and lists cancellation/error
+counts separately. Queue waiting joins exactly one successful admission and pop
+with the same owner and nonzero source PTS; repeated, missing, or reordered joins
+are excluded. A partial recording reports no final drop count. These summaries
+do not turn buffer acceptance or CPU callbacks into delivery/presentation timing.
 
 ## Raw probe output
 

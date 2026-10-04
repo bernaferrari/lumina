@@ -34,12 +34,7 @@ fun IosHostSharingOverlay() {
         onStartSharing = {
             runCatching {
                 homeViewModel.ensureHostReady().getOrThrow()
-                IosHostLauncher.startFromSettings(
-                    appConfig.streaming,
-                    e2eeCredential =
-                    appConfig.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-                        ?: appConfig.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() },
-                )
+                IosHostLauncher.startFromSettings(appConfig.streaming)
                 check(IosHostLauncher.isRunning.value) {
                     IosHostLauncher.lastError.value ?: "Couldn't start screen sharing"
                 }

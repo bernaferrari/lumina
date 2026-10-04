@@ -64,6 +64,12 @@ class AndroidHostService :
     private var frameIntervalNs = 16_666_666L
     private var nextFrameDeadlineNs = 0L
     private var appliedBitrateKbps = 12_000
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var sourceWidth = 0
+    private var sourceHeight = 0
+    private var densityDpi = 0
+    private var actualCodec = VideoCodec.H264
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -113,16 +119,6 @@ class AndroidHostService :
                 .getStringExtra(EXTRA_ADVERTISE_HOST_ID)
                 .orEmpty()
                 .ifBlank { "lumina-android" }
-        // E2EE credential (relay device password / access code): the launcher
-        // resolves it from config in its suspend start path and always sends
-        // EXTRA_E2EE_CREDENTIAL. Blank/absent (stale restart intents, attended
-        // direct hosting) degrades to ECDHE-only; the old runBlocking config
-        // read blocked the main thread inside onStartCommand.
-        val e2eeCredential =
-            intent
-                .getStringExtra(EXTRA_E2EE_CREDENTIAL)
-                ?.takeIf { it.isNotBlank() }
-                ?: "".also { Log.w(TAG, "E2EE credential absent from start intent; hosting ECDHE-only") }
         val advertiseHostName =
             intent
                 .getStringExtra(EXTRA_ADVERTISE_HOST_NAME)
@@ -160,7 +156,6 @@ class AndroidHostService :
                     stopStreamingLocked()
                 }
                 startNotificationUpdates()
-                startStreamConfigSync()
                 runCatching {
                     startProjection(
                         resultCode = resultCode,
@@ -173,8 +168,8 @@ class AndroidHostService :
                         mdnsAdvertise = mdnsAdvertise,
                         advertiseHostId = advertiseHostId,
                         advertiseHostName = advertiseHostName,
-                        e2eeCredential = e2eeCredential,
                     )
+                    startStreamConfigSync()
                 }.onFailure { failure -> abortStartup(failure) }
             }
         }
@@ -222,11 +217,10 @@ class AndroidHostService :
             serviceScope.launch {
                 while (isActive) {
                     val config = hostManager.streamConfig()
-                    lockedFps = config.maxFps.coerceIn(1, 120)
-                    frameIntervalNs = 1_000_000_000L / lockedFps
-                    if (config.bitrateKbps != appliedBitrateKbps) {
-                        appliedBitrateKbps = config.bitrateKbps
-                        encoder?.updateBitrate(config.bitrateKbps * 1000)
+                    val handler = captureHandler
+                    handler?.post {
+                        if (captureHandler !== handler || !hostManager.state.value.running) return@post
+                        runCatching { applyCaptureProfile(config) }.onFailure(::endCaptureAfterFailure)
                     }
                     delay(500)
                 }
@@ -271,14 +265,18 @@ class AndroidHostService :
         mdnsAdvertise: Boolean,
         advertiseHostId: String,
         advertiseHostName: String,
-        e2eeCredential: String,
     ) {
         val manager = getSystemService(MediaProjectionManager::class.java)
         projection = manager.getMediaProjection(resultCode, resultData)
 
         val metrics = resources.displayMetrics
-        val width = metrics.widthPixels.coerceAtMost(maxWidth.coerceAtLeast(720))
-        val height = metrics.heightPixels.coerceAtMost(maxHeight.coerceAtLeast(480))
+        sourceWidth = metrics.widthPixels
+        sourceHeight = metrics.heightPixels
+        densityDpi = metrics.densityDpi
+        val (width, height) = hostCaptureSize(sourceWidth, sourceHeight, maxWidth, maxHeight)
+        captureWidth = width
+        captureHeight = height
+        AndroidRemoteInputInjector.setCaptureSize(width, height)
 
         val certPath = resolveHostCertPath("host-cert.der")
         val advertise =
@@ -292,14 +290,35 @@ class AndroidHostService :
             } else {
                 null
             }
-        // Credential must be installed before startHost binds; the Rust-side
-        // handshake then enforces it for every viewer (ECDHE-only when empty).
-        hostManager.start(bindAddr, certPath, fps, advertise, e2eeCredential)
 
         val thread = HandlerThread("LuminaHostCapture").apply { start() }
         captureThread = thread
         val handler = Handler(thread.looper)
         captureHandler = handler
+        val capturedProjection = checkNotNull(projection)
+        capturedProjection.registerCallback(
+            object : MediaProjection.Callback() {
+                override fun onStop() {
+                    serviceScope.launch {
+                        val stopped = withContext(Dispatchers.IO) {
+                            sessionMutex.withLock {
+                                if (projection !== capturedProjection) {
+                                    false
+                                } else {
+                                    stopStreamingLocked()
+                                    true
+                                }
+                            }
+                        }
+                        if (stopped) {
+                            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
+                }
+            },
+            handler,
+        )
 
         encoder =
             AndroidHardwareVideoEncoder
@@ -316,29 +335,17 @@ class AndroidHostService :
                     attachControlHandler(handler)
                 }
 
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
-        imageReader?.setOnImageAvailableListener({ reader ->
-            if (!shouldEmitFrame()) {
-                reader.acquireLatestImage()?.close()
-                return@setOnImageAvailableListener
-            }
-            val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                val packets = encoder?.encodeImage(image).orEmpty()
-                packets.forEach { packet ->
-                    hostManager.sendEncodedFrame(
-                        width = packet.width.toInt(),
-                        height = packet.height.toInt(),
-                        timestampUs = packet.timestampUs.toLong(),
-                        keyframe = packet.keyframe,
-                        payload = packet.payload,
-                    )
-                }
-                hostManager.refresh()
-            } finally {
-                image.close()
-            }
-        }, captureHandler)
+        val activeEncoder = checkNotNull(encoder)
+        actualCodec = activeEncoder.activeCodec
+        hostManager.start(
+            bindAddr,
+            certPath,
+            activeEncoder.activeCodec,
+            HostStreamRuntimeConfig(width, height, bitrateKbps, fps),
+            advertise,
+        )
+
+        imageReader = createCaptureReader(width, height, handler)
 
         virtualDisplay =
             projection?.createVirtualDisplay(
@@ -352,13 +359,10 @@ class AndroidHostService :
                 captureHandler,
             )
 
-        // Audio is a degradation, not a failure: a projection that refuses
-        // playback capture still streams video fine.
+        // Audio is optional; a device that refuses playback capture can share video.
         runCatching {
             projection?.let { mediaProjection ->
-                hostAudioCapture.start(mediaProjection) { pcm ->
-                    hostManager.sendHostAudio(pcm)
-                }
+                hostAudioCapture.start(mediaProjection) { pcm -> hostManager.sendHostAudio(pcm) }
             }
         }.onFailure { failure ->
             Log.w(TAG, "Audio capture unavailable; continuing video-only", failure)
@@ -366,6 +370,109 @@ class AndroidHostService :
                 Toast.makeText(applicationContext, "Sharing without audio.", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun createCaptureReader(width: Int, height: Int, handler: Handler): ImageReader =
+        ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3).also { reader ->
+            reader.setOnImageAvailableListener({ activeReader ->
+                if (imageReader !== activeReader) {
+                    activeReader.acquireLatestImage()?.close()
+                    return@setOnImageAvailableListener
+                }
+                try {
+                    // Apply an authenticated profile before admitting its next encoded picture.
+                    applyCaptureProfile(hostManager.streamConfig())
+                } catch (failure: Exception) {
+                    endCaptureAfterFailure(failure)
+                    return@setOnImageAvailableListener
+                }
+                if (imageReader !== activeReader) return@setOnImageAvailableListener
+                if (!shouldEmitFrame()) {
+                    activeReader.acquireLatestImage()?.close()
+                    return@setOnImageAvailableListener
+                }
+                val image = activeReader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                try {
+                    if (hostManager.takeKeyframeRequest()) {
+                        check(encoder?.requestKeyframe() == true) { "The screen encoder couldn't recover its picture." }
+                    }
+                    val packets = encoder?.encodeImage(image).orEmpty()
+                    packets.forEach { packet ->
+                        hostManager.sendEncodedFrame(
+                            width = packet.width.toInt(),
+                            height = packet.height.toInt(),
+                            timestampUs = packet.timestampUs.toLong(),
+                            keyframe = packet.keyframe,
+                            payload = packet.payload,
+                        )
+                    }
+                    hostManager.refresh()
+                } catch (failure: Exception) {
+                    endCaptureAfterFailure(failure)
+                } finally {
+                    image.close()
+                }
+            }, handler)
+        }
+
+    private fun endCaptureAfterFailure(failure: Throwable) {
+        val failedProjection = projection
+        Log.e(TAG, "Screen capture ended", failure)
+        serviceScope.launch {
+            val stopped = withContext(Dispatchers.IO) {
+                sessionMutex.withLock {
+                    if (projection !== failedProjection) {
+                        false
+                    } else {
+                        stopStreamingLocked()
+                        true
+                    }
+                }
+            }
+            if (stopped) {
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                Toast.makeText(applicationContext, "Screen sharing ended. Start sharing again.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Runs on the same handler as encoding; existing projection consent stays valid. */
+    private fun applyCaptureProfile(config: HostStreamRuntimeConfig) {
+        val (width, height) = hostCaptureSize(sourceWidth, sourceHeight, config.maxWidth, config.maxHeight)
+        lockedFps = config.maxFps.coerceIn(1, 120)
+        frameIntervalNs = 1_000_000_000L / lockedFps
+        if (width != captureWidth || height != captureHeight) {
+            val display = checkNotNull(virtualDisplay)
+            val handler = checkNotNull(captureHandler)
+            val replacement = AndroidHardwareVideoEncoder.create(width, height, lockedFps, config.bitrateKbps * 1000, actualCodec)
+            var replacementReader: ImageReader? = null
+            try {
+                replacement.start()
+                check(replacement.activeCodec == actualCodec) { "The selected screen encoder is no longer available" }
+                replacement.attachControlHandler(handler)
+                replacementReader = createCaptureReader(width, height, handler)
+                display.setSurface(null)
+                imageReader?.setOnImageAvailableListener(null, null)
+                imageReader?.close()
+                encoder?.release()
+                encoder = replacement
+                imageReader = replacementReader
+                captureWidth = width
+                captureHeight = height
+                AndroidRemoteInputInjector.setCaptureSize(width, height)
+                nextFrameDeadlineNs = 0L
+                display.resize(width, height, densityDpi)
+                display.setSurface(replacementReader.surface)
+            } catch (failure: Throwable) {
+                if (encoder !== replacement) replacement.release()
+                if (imageReader !== replacementReader) replacementReader?.close()
+                throw failure
+            }
+        } else if (config.bitrateKbps != appliedBitrateKbps) {
+            encoder?.updateBitrate(config.bitrateKbps * 1000)
+        }
+        appliedBitrateKbps = config.bitrateKbps
     }
 
     /**
@@ -419,6 +526,8 @@ class AndroidHostService :
         lastFpsSampleMs = 0L
         estimatedFps = 0
         nextFrameDeadlineNs = 0L
+        captureWidth = 0
+        captureHeight = 0
     }
 
     private fun openAppPendingIntent(): PendingIntent {
@@ -453,7 +562,6 @@ class AndroidHostService :
         const val EXTRA_MDNS_ADVERTISE = "mdns_advertise"
         const val EXTRA_ADVERTISE_HOST_ID = "advertise_host_id"
         const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
-        const val EXTRA_E2EE_CREDENTIAL = "e2ee_credential"
         private const val TAG = "LuminaHostService"
         private const val NOTIFICATION_ID = 42
 
@@ -470,7 +578,6 @@ class AndroidHostService :
             mdnsAdvertise: Boolean = true,
             advertiseHostId: String = "lumina-android",
             advertiseHostName: String = "Android device",
-            e2eeCredential: String? = null,
         ): Intent = Intent(context, AndroidHostService::class.java).apply {
             putExtra(EXTRA_RESULT_CODE, resultCode)
             putExtra(EXTRA_RESULT_DATA, resultData)
@@ -483,7 +590,6 @@ class AndroidHostService :
             putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
             putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
             putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
-            putExtra(EXTRA_E2EE_CREDENTIAL, e2eeCredential.orEmpty())
         }
 
         fun stopIntent(context: Context): Intent = Intent(context, AndroidHostService::class.java).apply {

@@ -112,6 +112,7 @@ struct BoundedAssetCache {
 }
 
 impl BoundedAssetCache {
+    #[cfg(test)]
     fn new(max_entries: usize, max_bytes: usize) -> Self {
         Self::with_named_limit(max_entries, max_bytes, max_entries.max(1))
     }
@@ -133,6 +134,7 @@ impl BoundedAssetCache {
         sequence
     }
 
+    #[cfg(test)]
     fn get(&mut self, key: AssetDigest) -> Option<CompanionAsset> {
         self.get_content(ContentKey {
             digest: key,
@@ -156,6 +158,7 @@ impl BoundedAssetCache {
         Some(cached.asset.clone())
     }
 
+    #[cfg(test)]
     fn insert(&mut self, key: AssetDigest, asset: CompanionAsset) {
         self.insert_content(
             ContentKey {
@@ -265,10 +268,12 @@ impl BoundedAssetCache {
         );
     }
 
+    #[cfg(test)]
     fn invalidate_identity(&mut self, identity: &str) {
         self.named.remove(identity);
     }
 
+    #[cfg(test)]
     fn invalidate_prefix(&mut self, prefix: &str) {
         self.named
             .retain(|identity, _| !identity.starts_with(prefix));
@@ -949,7 +954,9 @@ mod icon_resolution_tests {
 
     #[test]
     fn installed_svg_rasterizer_writes_png_to_stdout() {
-        let path = Path::new("/usr/share/icons/Papirus/24x24/apps/chrome-cmkncekebbebpfilplodngbpllndjkfo-Default.svg");
+        let path = Path::new(
+            "/usr/share/icons/Papirus/24x24/apps/chrome-cmkncekebbebpfilplodngbpllndjkfo-Default.svg",
+        );
         if path.exists() && Path::new("/usr/bin/rsvg-convert").exists() {
             let bytes = super::rasterize_svg(path).expect("SVG must be returned on stdout");
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));

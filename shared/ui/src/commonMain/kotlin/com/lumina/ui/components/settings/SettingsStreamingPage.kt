@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.FrameRateCap
-import com.lumina.domain.model.FrameRateOption
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.ResolutionCap
 import com.lumina.domain.model.StreamQualityPreset
@@ -33,14 +32,24 @@ internal fun SettingsStreamingPage(
 ) {
     PictureQualitySettingsGroup(
         settings = settings,
-        expanded = true,
         onStreamQualityChanged = onStreamQualityChanged,
         onHighQualityColorChanged = onHighQualityColorChanged,
-        onFrameRateLockChanged = { enabled ->
-            updateSetting { it.copy(streaming = it.streaming.copy(frameRateLock = enabled)) }
-        },
-        onTargetFpsChanged = { fps ->
-            updateSetting { it.copy(streaming = it.streaming.copy(targetFps = FrameRateOption.fromFps(fps).fps)) }
+        onFrameRateSelected = { fps ->
+            val ceiling = when (fps) {
+                15 -> FrameRateCap.FPS_15
+                30 -> FrameRateCap.FPS_30
+                120 -> FrameRateCap.FPS_120
+                else -> FrameRateCap.FPS_60
+            }
+            updateSetting {
+                it.copy(
+                    streaming = it.streaming.copy(
+                        targetFps = fps ?: 60,
+                        frameRateLock = fps != null,
+                        frameRateCap = ceiling,
+                    ),
+                )
+            }
         },
     )
     var showAdvancedVideo by remember { mutableStateOf(false) }
@@ -72,30 +81,21 @@ internal fun SettingsStreamingPage(
                 },
             )
         }
-    }
-    SettingsSectionHeader(
-        title = "Limits",
-        subtitle = "Optional ceilings for slower connections. Apply to your next connection.",
-    )
-    SettingsGroup {
-        SettingsSegmentedRow(
-            title = stringResource(Res.string.settings_resolution_cap),
-            description = null,
-            selected = settings.resolutionCap,
-            options = ResolutionCap.entries.map { it to it.label },
-            onSelected = { cap ->
-                updateSetting { it.copy(streaming = it.streaming.copy(resolutionCap = cap)) }
-            },
+        SettingsSectionHeader(
+            title = "Resolution limit",
+            subtitle = "Optional ceiling for slower connections. Applies to your next connection.",
         )
-        SettingsSegmentedRow(
-            title = stringResource(Res.string.settings_frame_rate_cap),
-            description = null,
-            selected = settings.frameRateCap,
-            options = FrameRateCap.entries.map { it to "${it.fps} fps" },
-            onSelected = { cap ->
-                updateSetting { it.copy(streaming = it.streaming.copy(frameRateCap = cap)) }
-            },
-        )
+        SettingsGroup {
+            SettingsSegmentedRow(
+                title = stringResource(Res.string.settings_resolution_cap),
+                description = null,
+                selected = settings.resolutionCap,
+                options = ResolutionCap.entries.map { it to it.label },
+                onSelected = { cap ->
+                    updateSetting { it.copy(streaming = it.streaming.copy(resolutionCap = cap)) }
+                },
+            )
+        }
     }
     SettingsSectionHeader(
         title = stringResource(Res.string.settings_viewer),
@@ -136,15 +136,13 @@ internal fun SettingsStreamingPage(
 @Composable
 private fun PictureQualitySettingsGroup(
     settings: HomeSettingsState,
-    expanded: Boolean,
     onStreamQualityChanged: (StreamQualityPreset) -> Unit,
     onHighQualityColorChanged: (Boolean) -> Unit,
-    onFrameRateLockChanged: (Boolean) -> Unit,
-    onTargetFpsChanged: (Int) -> Unit,
+    onFrameRateSelected: (Int?) -> Unit,
 ) {
     SettingsSectionHeader(
         title = stringResource(Res.string.settings_picture_quality),
-        subtitle = "${qualitySummary(settings.streamQualityPreset)}. Applies to your next connection.",
+        subtitle = "${qualitySummary(settings)}. Applies to your next connection.",
     )
     SettingsGroup {
         SettingsSegmentedRow(
@@ -165,38 +163,31 @@ private fun PictureQualitySettingsGroup(
             },
             onSelected = onStreamQualityChanged,
         )
-        if (expanded) {
-            SettingsToggle(
-                title = stringResource(Res.string.settings_high_color),
-                description = "Wide color on supported displays. Uses more bandwidth.",
-                checked = settings.highQualityColor,
-                onCheckedChange = onHighQualityColorChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_lock_fps),
-                description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
-                checked = settings.frameRateLock,
-                onCheckedChange = onFrameRateLockChanged,
-            )
-            if (settings.frameRateLock) {
-                SettingsSegmentedRow(
-                    title = "Frame rate",
-                    description = null,
-                    options = FrameRateOption.entries.map { it.fps to "${it.label} fps" },
-                    selected = settings.targetFps,
-                    onSelected = onTargetFpsChanged,
-                )
-            }
-        }
+        SettingsSegmentedRow(
+            title = "Frame rate",
+            description = "Frames per second. Auto adjusts up to 60.",
+            options = listOf(null to "Auto", 15 to "15", 30 to "30", 60 to "60", 120 to "120"),
+            selected = if (settings.frameRateLock) minOf(settings.targetFps, settings.frameRateCap.fps) else null,
+            onSelected = onFrameRateSelected,
+        )
+        SettingsToggle(
+            title = stringResource(Res.string.settings_high_color),
+            description = "Wide color on supported displays. Uses more bandwidth.",
+            checked = settings.highQualityColor,
+            onCheckedChange = onHighQualityColorChanged,
+        )
     }
 }
 
-private fun qualitySummary(preset: StreamQualityPreset): String = when (preset) {
-    StreamQualityPreset.AUTO -> "Adjusts automatically"
-    StreamQualityPreset.BALANCED_1080P -> "Balanced 1080p"
-    StreamQualityPreset.SHARP_4K -> "Sharper 4K"
-    StreamQualityPreset.RETINA_5K -> "Maximum detail"
-    StreamQualityPreset.WIDE_P3 -> "Sharper 4K · Wide color"
+private fun qualitySummary(settings: HomeSettingsState): String {
+    val quality = when (settings.streamQualityPreset) {
+        StreamQualityPreset.AUTO -> "Adjusts automatically"
+        StreamQualityPreset.BALANCED_1080P -> "Balanced 1080p"
+        StreamQualityPreset.SHARP_4K -> "Sharper 4K"
+        StreamQualityPreset.RETINA_5K -> "Maximum detail"
+        StreamQualityPreset.WIDE_P3 -> "Sharper 4K · Wide color"
+    }
+    return if (settings.resolutionCap == ResolutionCap.NATIVE) quality else "$quality · ${settings.resolutionCap.label} maximum"
 }
 
 private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(

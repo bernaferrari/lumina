@@ -102,7 +102,7 @@ internal class SessionEngineObserver(
                     }
                 val resolved = resolveActivePreset(currentViewportPreset(), streamPreset)
                 onFrame(frame, presets, resolved, frameLease)
-                if (frameLease.isCurrent) onFrameCaptured(frame.width, frame.height)
+                if (frameLease.isCurrent && frame.isDecodedPicture) onFrameCaptured(frame.width, frame.height)
             }
         }
         observationScope.launch {

@@ -4,6 +4,7 @@ import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustStreamMetrics
 import com.lumina.engine.rust.RustVideoFrame
+import com.lumina.engine.rust.VideoFrameKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,7 +37,13 @@ class RustStreamChannels(
     private val idleObservationClockOrigin = TimeSource.Monotonic.markNow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun clearVideoFrames() = videoFrames.resetReplayCache()
+    private val frameLock = QualityLock()
+    private var decodedGeometry: Triple<Long, Int, Int>? = null
+
+    fun clearVideoFrames() = frameLock.withLock {
+        decodedGeometry = null
+        videoFrames.resetReplayCache()
+    }
 
     fun emitClipboardText(text: String) {
         clipboard.tryEmit(ClipboardPayload(text = text))
@@ -51,7 +58,10 @@ class RustStreamChannels(
         )
     }
 
-    fun emitFrame(frame: RustVideoFrame) {
+    fun emitFrame(frame: RustVideoFrame) = frameLock.withLock {
+        val geometry = Triple(frame.nativeSessionGeneration, frame.width, frame.height)
+        if (frame.kind == VideoFrameKind.SurfaceConfiguration && decodedGeometry == geometry) return@withLock
+        decodedGeometry = if (frame.kind == VideoFrameKind.DecodedPicture) geometry else null
         videoFrames.tryEmit(
             VideoFrame(
                 width = frame.width,
@@ -60,6 +70,7 @@ class RustStreamChannels(
                 data = frame.data,
                 stride = frame.stride,
                 nativeSessionGeneration = frame.nativeSessionGeneration,
+                kind = frame.kind,
             ),
         )
     }

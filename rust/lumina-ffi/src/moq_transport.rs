@@ -9,9 +9,7 @@ use lumina_core::capabilities::TransportKind;
 use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
-use lumina_crypto::{
-    password_video_key, salted_password_video_key, split_moq_salt_prefix, Decryptor,
-};
+use lumina_crypto::{salted_password_video_key, split_moq_salt_prefix, Decryptor};
 use lumina_moq::{
     client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
     DEFAULT_RELAY_PORT,
@@ -56,7 +54,7 @@ async fn recv_current_packet(
         };
         match received {
             Ok(Some(packet)) if crate::engine::transport_is_current(transport) => {
-                return Some(packet)
+                return Some(packet);
             }
             Ok(Some(_)) => return None,
             Ok(None) => return None,
@@ -250,14 +248,11 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
 ///
 /// * a payload carrying the salt marker keys (or re-keys, after a publisher
 ///   restart) the session;
-/// * an unmarked payload comes from a legacy pre-salt publisher — fall back
-///   to the raw password key (logged once). A spurious marker match on a
-///   legacy record (≈2^-32 per packet) fails AEAD and drops only that packet.
+/// * an unmarked payload is rejected; no unsalted legacy fallback is accepted.
 struct MoqKeying {
     credential: Vec<u8>,
     decryptor: Option<Decryptor>,
     salt: Option<[u8; 32]>,
-    legacy_logged: bool,
 }
 
 impl MoqKeying {
@@ -266,43 +261,26 @@ impl MoqKeying {
             credential,
             decryptor: None,
             salt: None,
-            legacy_logged: false,
         }
     }
 
     /// Decrypt one encrypted MoQ payload, deriving or rotating the key as the
     /// announced salt demands. `None` means drop the packet.
-    fn decrypt(&mut self, payload: &[u8]) -> Option<Vec<u8>> {
-        let record = match split_moq_salt_prefix(payload) {
-            Some((salt, record)) => {
-                if self.salt.as_ref() != Some(salt) {
-                    // First sight of this session's salt — or a restarted
-                    // publisher announcing a fresh one: re-key first.
-                    self.salt = Some(*salt);
-                    self.decryptor = Some(Decryptor::new(&salted_password_video_key(
-                        &self.credential,
-                        salt,
-                    )));
-                }
-                record
-            }
-            None => {
-                if self.decryptor.is_none() {
-                    self.decryptor = Some(Decryptor::new(&password_video_key(&self.credential)));
-                    if !self.legacy_logged {
-                        self.legacy_logged = true;
-                        tracing::warn!(
-                            "MOQ publisher carries no session salt; using legacy password key"
-                        );
-                    }
-                }
-                payload
-            }
-        };
-        self.decryptor
-            .as_ref()?
-            .decrypt_packet_unchecked(record)
-            .ok()
+    fn decrypt(&mut self, packet: &VideoPacket) -> Option<Vec<u8>> {
+        let (salt, _) = split_moq_salt_prefix(&packet.payload)?;
+        if self.salt.as_ref() != Some(salt) {
+            self.salt = Some(*salt);
+            self.decryptor = Some(Decryptor::new(&salted_password_video_key(
+                &self.credential,
+                salt,
+            )));
+        }
+        lumina_crypto::decrypt_video_packet_unordered(
+            self.decryptor.as_ref()?,
+            packet,
+            lumina_crypto::MOQ_SALT_PREFIX_LEN,
+        )
+        .ok()
     }
 }
 
@@ -317,8 +295,11 @@ async fn run_moq_keying_stage(
 ) {
     let mut keying = MoqKeying::new(credential);
     while let Some(mut packet) = packet_rx.recv().await {
+        if !packet.encrypted {
+            continue;
+        }
         if packet.encrypted {
-            match keying.decrypt(&packet.payload) {
+            match keying.decrypt(&packet) {
                 Some(plaintext) => {
                     packet.payload = plaintext;
                     packet.encrypted = false;
@@ -329,6 +310,15 @@ async fn run_moq_keying_stage(
         if keyed_tx.send(packet).await.is_err() {
             break;
         }
+    }
+}
+
+fn admit_pump_packet(packet: &mut VideoPacket, decryptor: Option<&Mutex<Decryptor>>) -> bool {
+    match decryptor {
+        // A negotiated key makes authentication mandatory before callback or decoder admission.
+        Some(decryptor) => crate::viewer_pump::maybe_decrypt_packet(packet, decryptor),
+        // MoQ's prior keying stage already authenticates and marks plaintext.
+        None => !packet.encrypted,
     }
 }
 
@@ -359,23 +349,9 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                 let Some(mut packet) = packet else {
                     break;
                 };
-                if packet.encrypted {
-                    match receive_decryptor.as_ref() {
-                        Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload) {
-                            Ok(plain) => {
-                                packet.payload = plain;
-                                packet.encrypted = false;
-                            }
-                            Err(_) => {
-                                needs_keyframe = true;
-                                continue;
-                            }
-                        },
-                        None => {
-                            needs_keyframe = true;
-                            continue;
-                        }
-                    }
+                if !admit_pump_packet(&mut packet, receive_decryptor.as_deref()) {
+                    needs_keyframe = true;
+                    continue;
                 }
                 if !lumina_transport::latest::accept_encoded_frame(
                     &mut needs_keyframe,
@@ -456,18 +432,8 @@ pub(crate) fn spawn_moq_frame_pump(
                     let Some(mut packet) = packet else {
                         break;
                     };
-                    if packet.encrypted {
-                        match decryptor.as_ref() {
-                            Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload)
-                            {
-                                Ok(plain) => {
-                                    packet.payload = plain;
-                                    packet.encrypted = false;
-                                }
-                                Err(_) => continue,
-                            },
-                            None => continue,
-                        }
+                    if !admit_pump_packet(&mut packet, decryptor.as_deref()) {
+                        continue;
                     }
                     viewer_pump::process_video_packet(
                         &mut packet,
@@ -500,25 +466,97 @@ pub(crate) fn spawn_moq_frame_pump(
 mod tests {
     use super::*;
     use lumina_crypto::{
-        encrypt_video_payload, moq_salt_prefix, random_session_salt, salted_password_video_key,
+        encrypt_video_packet, moq_salt_prefix, random_session_salt, salted_password_video_key,
         Encryptor,
     };
 
-    fn seal(credential: &[u8], salt: Option<&[u8; 32]>, plaintext: &[u8]) -> Vec<u8> {
+    struct PacketProbe(std::sync::mpsc::Sender<LuminaEncodedPacket>);
+    impl EncodedPacketCallback for PacketProbe {
+        fn on_packet(&self, packet: LuminaEncodedPacket) {
+            let _ = self.0.send(packet);
+        }
+    }
+
+    #[test]
+    fn encoded_pump_with_negotiated_key_rejects_plaintext_before_callback() {
+        let (session, transport) = {
+            let mut registry = ENGINE.lock();
+            let session = registry.create_session();
+            let transport = registry
+                .install_transport(&session, NativeTransportKind::Moq)
+                .unwrap();
+            (session, transport)
+        };
+        struct Retire(SessionLease);
+        impl Drop for Retire {
+            fn drop(&mut self) {
+                ENGINE.lock().close_session(&self.0);
+            }
+        }
+        let _retire = Retire(session);
+        let (tx, rx) = mpsc::channel(4);
+        let (probe, delivered) = std::sync::mpsc::channel();
+        let key = [3; 32];
+        spawn_moq_encoded_packet_pump(
+            Arc::new(Mutex::new(rx)),
+            transport,
+            Some(Arc::new(Mutex::new(Decryptor::new(&key)))),
+            None,
+            Arc::new(PacketProbe(probe)),
+        );
+        tx.blocking_send(VideoPacket {
+            timestamp_us: 1,
+            width: 64,
+            height: 64,
+            keyframe: true,
+            encrypted: false,
+            payload: vec![9],
+        })
+        .unwrap();
+        let mut authentic = VideoPacket {
+            timestamp_us: 2,
+            width: 64,
+            height: 64,
+            keyframe: true,
+            encrypted: false,
+            payload: vec![7],
+        };
+        encrypt_video_packet(&mut Encryptor::new(&key), &mut authentic, &[]).unwrap();
+        tx.blocking_send(authentic).unwrap();
+        drop(tx);
+        let packet = delivered
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("the authentic frame must still reach the callback");
+        assert_eq!(
+            packet.payload,
+            [7],
+            "the actual pump must not publish the plaintext downgrade"
+        );
+        assert!(delivered
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+    }
+
+    fn seal(credential: &[u8], salt: Option<&[u8; 32]>, plaintext: &[u8]) -> VideoPacket {
         let key = match salt {
             Some(salt) => salted_password_video_key(credential, salt),
-            None => password_video_key(credential),
+            None => lumina_crypto::password_video_key(credential),
         };
         let mut encryptor = Encryptor::new(&key);
-        let record = encrypt_video_payload(&mut encryptor, plaintext).unwrap();
-        match salt {
-            Some(salt) => {
-                let mut payload = moq_salt_prefix(salt).to_vec();
-                payload.extend_from_slice(&record);
-                payload
-            }
-            None => record,
-        }
+        let mut packet = VideoPacket {
+            timestamp_us: 1,
+            width: 64,
+            height: 64,
+            keyframe: true,
+            encrypted: false,
+            payload: plaintext.to_vec(),
+        };
+        let prefix = salt
+            .map(moq_salt_prefix)
+            .map(|prefix| prefix.to_vec())
+            .unwrap_or_default();
+        encrypt_video_packet(&mut encryptor, &mut packet, &prefix).unwrap();
+        packet
     }
 
     #[test]
@@ -531,11 +569,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_unsalted_payload_still_decrypts() {
+    fn legacy_unsalted_payload_is_rejected() {
         let credential = b"device-password".to_vec();
         let payload = seal(&credential, None, b"legacy-frame");
         let mut keying = MoqKeying::new(credential);
-        assert_eq!(keying.decrypt(&payload).unwrap(), b"legacy-frame");
+        assert!(keying.decrypt(&payload).is_none());
     }
 
     #[test]
@@ -549,7 +587,7 @@ mod tests {
         // wire payloads differ because the keys differ...
         let from_a = seal(&credential, Some(&salt_a), b"same-frame");
         let from_b = seal(&credential, Some(&salt_b), b"same-frame");
-        assert_ne!(from_a, from_b);
+        assert_ne!(from_a.payload, from_b.payload);
         // ...and the keying stage decrypts both back-to-back by re-keying.
         assert_eq!(keying.decrypt(&from_a).unwrap(), b"same-frame");
         assert_eq!(keying.decrypt(&from_b).unwrap(), b"same-frame");

@@ -23,6 +23,8 @@ export function createDefaultTransportState() {
     lastWsUrl: null,
     lastHostLabel: null,
     lastRelayPassword: null,
+    /** Endpoint-owned pairing credential; never included in relay requests. */
+    lastEndpointPairing: null,
     sessionCryptoKey: null,
     audioCryptoKey: null,
     controlCryptoKey: null,

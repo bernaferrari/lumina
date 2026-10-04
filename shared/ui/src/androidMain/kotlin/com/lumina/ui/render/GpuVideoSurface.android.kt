@@ -4,6 +4,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lumina.engine.decode.VideoDecoderSurface
@@ -18,8 +20,10 @@ actual fun GpuVideoSurface(
     viewportPanY: Float,
     nativeSessionGeneration: Long,
 ) {
-    DisposableEffect(Unit) {
-        onDispose { VideoDecoderSurface.detach() }
+    val attached = remember(nativeSessionGeneration) { arrayOfNulls<Any>(1) }
+    val dimensions = rememberUpdatedState(width to height)
+    DisposableEffect(nativeSessionGeneration) {
+        onDispose { attached[0]?.let { VideoDecoderSurface.detach(nativeSessionGeneration, it) } }
     }
 
     AndroidView(
@@ -30,23 +34,28 @@ actual fun GpuVideoSurface(
                 holder.addCallback(
                     object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
+                            attached[0] = holder.surface
                             VideoDecoderSurface.attach(
+                                nativeSessionGeneration,
                                 holder.surface,
-                                width.coerceAtLeast(1),
-                                height.coerceAtLeast(1),
+                                dimensions.value.first,
+                                dimensions.value.second,
                             )
                         }
 
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, viewWidth: Int, viewHeight: Int) {
+                            attached[0] = holder.surface
                             VideoDecoderSurface.attach(
+                                nativeSessionGeneration,
                                 holder.surface,
-                                width.coerceAtLeast(1),
-                                height.coerceAtLeast(1),
+                                dimensions.value.first,
+                                dimensions.value.second,
                             )
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            VideoDecoderSurface.detach()
+                            attached[0]?.let { VideoDecoderSurface.detach(nativeSessionGeneration, it) }
+                            attached[0] = null
                         }
                     },
                 )
@@ -65,7 +74,9 @@ actual fun GpuVideoSurface(
                 view.holder.setFixedSize(width, height)
             }
             if (view.holder.surface.isValid) {
+                attached[0] = view.holder.surface
                 VideoDecoderSurface.attach(
+                    nativeSessionGeneration,
                     view.holder.surface,
                     width.coerceAtLeast(1),
                     height.coerceAtLeast(1),

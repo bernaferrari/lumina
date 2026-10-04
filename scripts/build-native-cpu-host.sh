@@ -9,7 +9,7 @@ fi
 source "$ROOT/scripts/native-build-env.sh"
 LUMINA_CPU_STAGE="${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}"
 mkdir -p "$LUMINA_CPU_STAGE"
-cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent --features linux-software-h264 --bin lumina-host-agent
+cargo build --manifest-path "$ROOT/rust/Cargo.toml" --locked -j2 --release -p lumina-host-agent --features linux-software-h264 --bin lumina-host-agent
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
   "$ROOT/rust/lumina-host-agent/native/cpu-launch.cpp" -o "$LUMINA_CPU_STAGE/lumina-cpu-launch"
 cp -f "$ROOT/rust/target/release/lumina-host-agent" "$LUMINA_CPU_STAGE/lumina-host-agent"

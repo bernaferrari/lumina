@@ -11,8 +11,8 @@
 use anyhow::anyhow;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{
-    encrypt_video_payload, moq_salt_prefix, random_session_salt, salted_password_video_key,
-    Encryptor, MOQ_SALT_PREFIX_LEN,
+    encrypt_video_packet, moq_salt_prefix, random_session_salt, salted_password_video_key,
+    Encryptor,
 };
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_moq::{spawn_moq_publisher, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
@@ -124,39 +124,25 @@ pub fn spawn_if_enabled(
                         if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
                             continue;
                         }
-                        let (payload, encrypted) = match encryptor.as_mut() {
-                            Some(moq) => {
-                                match encrypt_video_payload(&mut moq.encryptor, &encoded.data) {
-                                    Ok(ciphertext) => {
-                                        // Announce the session salt on EVERY
-                                        // encrypted payload (36 bytes): a
-                                        // mid-stream subscriber — or one re-keying
-                                        // after a publisher restart — derives the
-                                        // key without waiting for a keyframe.
-                                        let mut payload = Vec::with_capacity(
-                                            MOQ_SALT_PREFIX_LEN + ciphertext.len(),
-                                        );
-                                        payload.extend_from_slice(&moq_salt_prefix(&moq.salt));
-                                        payload.extend_from_slice(&ciphertext);
-                                        (payload, true)
-                                    }
-                                    Err(error) => {
-                                        tracing::warn!("MOQ payload encrypt failed: {error}");
-                                        needs_keyframe = true;
-                                        continue;
-                                    }
-                                }
-                            }
-                            None => (encoded.data, false),
-                        };
-                        let packet = VideoPacket {
+                        let mut packet = VideoPacket {
                             timestamp_us: encoded.timestamp_us,
                             width: encoded.width,
                             height: encoded.height,
                             keyframe: encoded.is_keyframe,
-                            encrypted,
-                            payload,
+                            encrypted: false,
+                            payload: encoded.data,
                         };
+                        if let Some(moq) = encryptor.as_mut() {
+                            if let Err(error) = encrypt_video_packet(
+                                &mut moq.encryptor,
+                                &mut packet,
+                                &moq_salt_prefix(&moq.salt),
+                            ) {
+                                tracing::warn!("MOQ video authentication failed: {error}");
+                                needs_keyframe = true;
+                                continue;
+                            }
+                        }
                         let _ = video_tx.send(packet);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {

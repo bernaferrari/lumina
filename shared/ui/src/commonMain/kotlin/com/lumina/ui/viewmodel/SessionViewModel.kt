@@ -666,12 +666,21 @@ class SessionViewModel(
             },
             onFrame = frameHandler@{ frame, presets, resolved, lease ->
                 // Recording may block and must never hold the publication boundary.
-                sessionMedia.maybeRecordVideoFrame(frame)
+                if (frame.isDecodedPicture) sessionMedia.maybeRecordVideoFrame(frame)
                 var presetsChanged = false
                 val published = lease.publish {
+                    val current = frameSink.value
+                    if (!frame.isDecodedPicture &&
+                        current?.isDecodedPicture == true &&
+                        current.nativeSessionGeneration == frame.nativeSessionGeneration &&
+                        current.width == frame.width &&
+                        current.height == frame.height
+                    ) {
+                        return@publish
+                    }
                     // Validate ownership and publish picture/liveness together: a retry
                     // can clear the sink while synchronous recording is still finishing.
-                    lastNativeFrameAtMs = videoStallNowMs()
+                    if (frame.isDecodedPicture) lastNativeFrameAtMs = videoStallNowMs()
                     // Frames bypass Orbit so they do not contend with input intents.
                     frameSink.value = frame
                     presetsChanged = presets != lastFramePresets || resolved != lastFrameViewport
@@ -861,7 +870,7 @@ class SessionViewModel(
         val videoAddress = sunshineAddressOf(hostId)
             ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null }
         val pairedHost = videoAddress?.let { sessionConnect.pairedHostForSunshine(it) }
-        if (pairedHost != null && videoAddress != null) {
+        if (pairedHost != null) {
             if (credentialVault.sunshineIdentity(pairedHost) == null) {
                 credentialVault.sunshineIdentity(sunshineHostId(videoAddress))?.let {
                     credentialVault.saveSunshineIdentity(pairedHost, pairedHost, it)
@@ -2342,7 +2351,7 @@ class SessionViewModel(
             val snapshot = state.companionSnapshot
             val focusedAddress = snapshot?.windows?.firstOrNull { it.focused }?.address
             val expectedTarget = focusedAddress?.takeIf { it == target }
-            val expectedGeneration = expectedTarget?.let { snapshot?.generation?.takeIf { generation -> generation > 0 } }
+            val expectedGeneration = expectedTarget?.let { snapshot.generation.takeIf { generation -> generation > 0 } }
             if (companionRoute && expectedTarget == null && target != DESKTOP_COMPOSER_TARGET) {
                 onDecided(staleDestinationReason(focusedAddress))
                 return@intent
@@ -2492,7 +2501,7 @@ class SessionViewModel(
         !state.watchOnlyMode &&
         state.companionErrorMessage == null &&
         state.companionSnapshot?.supported == true &&
-        "paste_text" in (state.companionSnapshot?.capabilities ?: emptyList())
+        "paste_text" in state.companionSnapshot.capabilities
 
     private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverCompanionText(
         target: String,

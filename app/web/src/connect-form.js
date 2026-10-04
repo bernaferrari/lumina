@@ -1,17 +1,23 @@
 import { parseHostInput } from "./connect.js";
+import { parseEndpointPairing } from "./pairing.js";
 
 /** Validate user entry before starting transports; field names drive accessible feedback. */
 export function connectionRequest({ host, password = "", gateway = "", advanced = false }) {
   let target;
   try {
-    target = parseHostInput(host);
+    target = host.trim().startsWith("lumina://") ? parseEndpointPairing(host.trim()) : parseHostInput(host);
   } catch {
-    return { field: "host-input", error: "Enter a computer address, such as office.local, or a 9-digit connection code." };
+    return { field: "host-input", error: host.trim().startsWith("lumina://")
+      ? "This pairing link is invalid. Ask the computer owner for a fresh link."
+      : "Enter a computer address, such as office.local, or paste its pairing link." };
   }
   if (!target) return { field: "host-input", error: "Enter the address or connection code from the computer you want to use." };
-  if (target.mode === "relay") {
-    if (!password.trim()) return { field: "relay-password", error: "Enter the password shown beside the connection code on that computer." };
-    return { target, password: password.trim() };
+  if (target.mode === "relay" || target.mode === "paired-relay") {
+    if (target.mode === "relay") return { field: "host-input", error: "Paste this computer's pairing link to connect securely." };
+    const routingPassword = target.routingPassword ?? password.trim();
+    if (!routingPassword) return { field: "relay-password", error: "Enter this computer’s relay routing password, or ask its owner for a complete invitation." };
+    if (routingPassword === target.credential) return { field: "relay-password", error: "Use the relay routing password, which must differ from the private pairing key." };
+    return { target, password: routingPassword };
   }
   const wsUrl = advanced && gateway.trim() ? gateway.trim() : target.wsUrl;
   try {

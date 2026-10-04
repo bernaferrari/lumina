@@ -46,6 +46,7 @@ fi
 STAGE="$DIST/lumina-host-bundle"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/scripts"
+cp -f "$ROOT/scripts/prepare-host-pairing.sh" "$STAGE/scripts/prepare-host-pairing.sh"
 cp -f "$HOST_BIN" "$STAGE/bin/lumina-host-agent$EXE_SUFFIX"
 [[ -x "$GW_BIN" ]] && cp -f "$GW_BIN" "$STAGE/bin/lumina-web-gateway$EXE_SUFFIX"
 if [[ "$OS" == "linux" ]]; then
@@ -60,62 +61,28 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$DIR/bin:$PATH"
 HOST_BIND="${HOST_BIND:-0.0.0.0:4433}"
-WS_BIND="${WS_BIND:-0.0.0.0:8090}"
-DEVICE_PASSWORD="${DEVICE_PASSWORD:-${LUMINA_DEVICE_PASSWORD:-}}"
+WS_BIND="${WS_BIND:-127.0.0.1:8090}"
 FPS="${FPS:-60}"
 BITRATE="${BITRATE:-12000}"
 
 cleanup() { jobs -p | xargs kill 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
-case "$HOST_BIND" in
-  127.0.0.1:*|localhost:*|::1:*|\[::1\]:*) ;;
-  *)
-    echo "WARNING: HOST_BIND=${HOST_BIND} listens on non-loopback interfaces —"
-    echo "         anyone who can reach this machine needs the device password below to connect."
-    ;;
-esac
-
-# E2EE device password — never passed on argv (visible in `ps` output). It is
-# persisted in a 0600 file and read by the host via --device-password-file.
-LUMINA_DIR="${HOME}/.lumina"
-PASSWORD_FILE="${LUMINA_DIR}/share-screen-password"
-mkdir -p "$LUMINA_DIR"
-chmod 700 "$LUMINA_DIR"
-umask 077
-if [[ -n "$DEVICE_PASSWORD" ]]; then
-  # Operator-supplied credential wins: persist it (overwriting) for --device-password-file.
-  printf '%s\n' "$DEVICE_PASSWORD" > "$PASSWORD_FILE"
-  echo "Using DEVICE_PASSWORD from environment (stored at ${PASSWORD_FILE})"
-elif [[ -s "$PASSWORD_FILE" ]]; then
-  echo "Reusing device password from ${PASSWORD_FILE}"
-else
-  # First run: generate a random password and show it once.
-  if command -v openssl >/dev/null 2>&1; then
-    GENERATED="$(openssl rand -hex 16)"
-  else
-    GENERATED="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  fi
-  printf '%s\n' "$GENERATED" > "$PASSWORD_FILE"
-  echo "Generated E2EE device password (shown once): ${GENERATED}"
-  echo "Viewers must enter it to connect; it is kept at ${PASSWORD_FILE}."
-fi
-chmod 600 "$PASSWORD_FILE"
-
-echo "Starting Lumina host on ${HOST_BIND}…"
 HOST_COMMAND=(lumina-host-agent)
 if [[ "$(uname -s)" == "Linux" ]]; then
   HOST_COMMAND=("$DIR/bin/lumina-cpu-launch" lumina-host-agent --codec h264 --encoder cpu)
 fi
-"${HOST_COMMAND[@]}" --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" --device-password-file "$PASSWORD_FILE" &
+source "$DIR/scripts/prepare-host-pairing.sh"
+prepare_host_pairing
+echo "Import the private pairing profile in Lumina: ${PAIRING_FILE}"
+echo "Starting Lumina host on ${HOST_BIND}…"
+"${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" &
 sleep 1
 
 if [[ -x "$DIR/bin/lumina-web-gateway" || -x "$DIR/bin/lumina-web-gateway.exe" ]]; then
   echo "Starting web gateway on ${WS_BIND}…"
-  # Gateway has no --device-password-file flag; same secret via env, never argv.
-  LUMINA_DEVICE_PASSWORD="$(tr -d '\n' < "$PASSWORD_FILE")" \
-    lumina-web-gateway --host "127.0.0.1:${HOST_BIND##*:}" --ws-bind "$WS_BIND" &
-  echo "Browser: open the web viewer and connect to 127.0.0.1 (ws ${WS_BIND})"
+  lumina-web-gateway --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
+  echo "Browser gateway: ${WS_BIND} (trusted local bridge; keep its default loopback bind)."
 fi
 
 echo "Host running. Ctrl+C to stop."
@@ -129,14 +96,19 @@ Lumina host bundle
 
 Quick share (LAN):
   ./share-screen.sh
-  (first run generates a random E2EE device password, prints it once and
-   stores it at ~/.lumina/share-screen-password with mode 0600; viewers must
-   enter it to connect)
+  First run saves a private pairing profile at ~/.lumina/quick-share/pairing.lumina.
+  Import that file in Lumina on your viewing device using a trusted transfer.
+  It contains access credentials; share it only with the person you authorize.
+  The host identity and grant remain stable across restarts.
 
-With your own password (browser forward-secret path):
-  DEVICE_PASSWORD='your-secret' ./share-screen.sh
+If the LAN address cannot be detected:
+  ADVERTISE_ADDRESS=192.168.1.20:4433 ./share-screen.sh
 
-Then open the Lumina web viewer (or packaged app) and connect to this machine.
+Browser gateway:
+  The optional local gateway reads the same pairing file and pins its host
+  certificate. It listens on 127.0.0.1:8090 by default. Remote web gateway
+  access requires a configured access token and an explicitly allowed origin.
+  The gateway machine is trusted: it decrypts the stream for the browser.
 
 Full desktop app (viewer + host UI):
   See installer artifacts from Gradle packageDmg / packageMsi / packageDeb.
@@ -197,12 +169,12 @@ case "$OS" in
     PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/dmg"
     ;;
   linux*)
-    PACKAGE_TASK=":app:desktop:packageDeb"
+    PACKAGE_TASK=":app:desktop:packageLuminaDeb"
     PACKAGE_EXT="deb"
     PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/deb"
     ;;
   mingw* | mingo* | msys* | cygwin* | windows*)
-    PACKAGE_TASK=":app:desktop:packageMsi"
+    PACKAGE_TASK=":app:desktop:packageLuminaMsi"
     PACKAGE_EXT="msi"
     PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/msi"
     ;;
@@ -213,7 +185,7 @@ case "$OS" in
 esac
 
 rm -rf "$PACKAGE_OUTPUT_DIR"
-./gradlew "$PACKAGE_TASK" --no-daemon
+./gradlew "$PACKAGE_TASK" --no-daemon --max-workers=2
 
 artifact_count=0
 while IFS= read -r -d '' artifact; do

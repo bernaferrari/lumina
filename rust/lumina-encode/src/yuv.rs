@@ -37,6 +37,8 @@ fn paired_rows_mut<'a>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMatrix {
+    /// VP8's fixed SDR coding matrix; UI SDR colors still use BT.709 primaries.
+    Bt601,
     Bt709,
     DisplayP3,
 }
@@ -130,6 +132,11 @@ pub(crate) fn rgba_to_nv12_with_scratch(
         ));
     }
     if matches!(frame.format, PixelFormat::Nv12) {
+        if matrix == ColorMatrix::Bt601 {
+            return Err(LuminaError::Codec(
+                "BT.601 conversion requires RGB capture pixels".into(),
+            ));
+        }
         return captured_nv12_to_frame_into(frame, out);
     }
     rgba_to_yuv420_into(frame, matrix, scratch)?;
@@ -194,6 +201,11 @@ pub fn rgba_to_yuv420_into(
     // Fast path for hardware-captured NV12 (no CPU color conversion needed).
     matrix.require_supported()?;
     if matches!(frame.format, PixelFormat::Nv12) {
+        if matrix == ColorMatrix::Bt601 {
+            return Err(LuminaError::Codec(
+                "BT.601 conversion requires RGB capture pixels".into(),
+            ));
+        }
         return nv12_to_yuv420_into(frame, out);
     }
 
@@ -289,16 +301,24 @@ fn rgb_to_y(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
 }
 
 #[inline]
-fn rgb_to_u(r: u8, g: u8, b: u8, _matrix: ColorMatrix) -> u8 {
-    (128i32
-        + ((-6_596 * i32::from(r) - 22_189 * i32::from(g) + 28_785 * i32::from(b) + 32_768) >> 16))
+fn rgb_to_u(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
+    let (cr, cg, cb) = if matrix == ColorMatrix::Bt601 {
+        (-9_714, -19_071, 28_785)
+    } else {
+        (-6_596, -22_189, 28_785)
+    };
+    (128i32 + ((cr * i32::from(r) + cg * i32::from(g) + cb * i32::from(b) + 32_768) >> 16))
         .clamp(16, 240) as u8
 }
 
 #[inline]
-fn rgb_to_v(r: u8, g: u8, b: u8, _matrix: ColorMatrix) -> u8 {
-    (128i32
-        + ((28_785 * i32::from(r) - 26_145 * i32::from(g) - 2_640 * i32::from(b) + 32_768) >> 16))
+fn rgb_to_v(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
+    let (cr, cg, cb) = if matrix == ColorMatrix::Bt601 {
+        (28_785, -24_103, -4_682)
+    } else {
+        (28_785, -26_145, -2_640)
+    };
+    (128i32 + ((cr * i32::from(r) + cg * i32::from(g) + cb * i32::from(b) + 32_768) >> 16))
         .clamp(16, 240) as u8
 }
 
@@ -306,8 +326,12 @@ fn rgb_to_v(r: u8, g: u8, b: u8, _matrix: ColorMatrix) -> u8 {
 /// Reference: ITU-R BT.709-6 section 3 (0.2126, 0.7152, 0.0722).
 /// https://www.itu.int/rec/R-REC-BT.709-6-201506-I
 /// Public conversion entry points reject unsupported primaries first.
-fn matrix_coefficients(_matrix: ColorMatrix) -> (u32, u32, u32) {
-    (11_966, 40_254, 4_064)
+fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
+    if matrix == ColorMatrix::Bt601 {
+        (16_829, 33_039, 6_416)
+    } else {
+        (11_966, 40_254, 4_064)
+    }
 }
 
 /// Split a hardware NV12 capture into its luma/interleaved-chroma planes,

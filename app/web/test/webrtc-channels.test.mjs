@@ -2,8 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
 import { WebHost } from "../src/host.js";
-import { encodeControlMessage, encodeControlFileChunk, FILE_CHUNK_SIZE } from "../src/protocol.js";
+import { encodeControlMessage, encodeControlFileChunk, FILE_CHUNK_SIZE, authenticatedVideoHeader, parseVideoPacket } from "../src/protocol.js";
 import { MSG_CLIPBOARD } from "../src/control.js";
+import { ControlRecords, EncryptedRecordSender } from "../src/control-records.js";
+
+function authenticatedFixture(viewer) {
+  const send = new Uint8Array(32).fill(0x41);
+  const receive = new Uint8Array(32).fill(0x73);
+  viewer.controlRecords = new ControlRecords(send, receive);
+  viewer.mediaReady = true;
+  return new ControlRecords(receive, send);
+}
 
 class Channel {
   constructor(label, options) {
@@ -39,6 +48,24 @@ class Peer {
   close() { this.connectionState = "closed"; }
 }
 
+test("remote channel closure retires authenticated browser admission immediately", async () => {
+  const fixture = browserFixture();
+  const states = [];
+  const viewer = new LuminaWebRtcViewer({ relayEndpoint: "https://relay.example.com", onVideoPacket() {}, onConnectionState: (state) => states.push(state) });
+  viewer.startPolling = () => {};
+  viewer.runNativeHandshakeIfPossible = async () => { authenticatedFixture(viewer); viewer.connected = true; };
+  try {
+    await viewer.connect();
+    const control = viewer.controlChannel;
+    control.readyState = "closed";
+    control.onclose?.();
+    assert.equal(viewer.connected, false, "remote closure must retire connected state without waiting for ICE");
+    assert.equal(viewer.mediaReady, false);
+    assert.equal(viewer.controlRecords, null);
+    assert.deepEqual(states, ["disconnected"]);
+  } finally { viewer.disconnect(); fixture.restore(); }
+});
+
 function browserFixture() {
   const saved = new Map(["window", "RTCPeerConnection", "fetch", "setInterval", "clearInterval",
     "VideoEncoder", "MediaStreamTrackProcessor"]
@@ -65,7 +92,7 @@ function browserFixture() {
 
 function videoPacket(payloadLength) {
   const packet = new Uint8Array(25 + payloadLength);
-  packet.set([0x4c, 0x4d, 0x4e, 0x31, 1]);
+  packet.set([0x4c, 0x4d, 0x4e, 0x31, 3]);
   const view = new DataView(packet.buffer);
   view.setBigUint64(5, 123n, true);
   view.setUint32(13, 1920, true);
@@ -103,7 +130,7 @@ test("viewer assembles native70KiB video and resets a retired partial frame", as
     onVideoPacket: (packet) => packets.push(packet),
   });
   viewer.startPolling = () => {};
-  viewer.runNativeHandshakeIfPossible = async () => {};
+  viewer.runNativeHandshakeIfPossible = async () => { authenticatedFixture(viewer); };
   try {
     await viewer.connect();
     const packet = videoPacket(70 * 1024);
@@ -130,12 +157,19 @@ test("host emits native-compatible chunks instead of an oversized SCTP video mes
   host.displayStream = { getVideoTracks: () => [track], getTracks: () => [track] };
   host.videoChannel = new Channel("lumina-video");
   host.videoChannel.readyState = "open";
+  authenticatedFixture(host);
+  const videoKey = new Uint8Array(32).fill(0x52);
+  host.videoRecords = new EncryptedRecordSender(videoKey, 8 * 1024 * 1024 - 28);
+  host.endpointCredential = "fixture-owner-invitation";
+  host.invitationDeadline = performance.now() + 30_000;
   try {
     host.sendEncodedChunk({
       byteLength: 70 * 1024, timestamp: 123, type: "key",
       copyTo: (bytes) => bytes.fill(0x5a),
     }, { type: "key" });
-    const expected = nativeVideoFragments(videoPacket(70 * 1024));
+    const expectedPacket = new Uint8Array(videoPacket(70 * 1024 + 28));
+    expectedPacket.set(new Uint8Array(new EncryptedRecordSender(videoKey, 8 * 1024 * 1024 - 28).seal(new Uint8Array(70 * 1024).fill(0x5a), authenticatedVideoHeader(parseVideoPacket(expectedPacket.buffer)))), 25);
+    const expected = nativeVideoFragments(expectedPacket.buffer);
     assert.equal(host.videoChannel.sent.length, expected.length);
     host.videoChannel.sent.forEach((message, index) => {
       assert.ok(message.byteLength <= 64 * 1024);
@@ -150,6 +184,7 @@ test("host emits native-compatible chunks instead of an oversized SCTP video mes
 test("control rejects oversized records while full browser file chunks fit", async () => {
   const viewer = new LuminaWebRtcViewer({ onVideoPacket() {}, relayEndpoint: "https://relay.example.com" });
   const channel = viewer.controlChannel = new Channel("lumina-control");
+  const remote = authenticatedFixture(viewer);
   channel.readyState = "open";
   assert.throws(() => viewer.sendControl(new ArrayBuffer(64 * 1024 + 1)), RangeError);
   await assert.rejects(viewer.sendControlWithBackpressure(new ArrayBuffer(64 * 1024 + 1)), RangeError);
@@ -157,7 +192,9 @@ test("control rejects oversized records while full browser file chunks fit", asy
   const chunk = encodeControlFileChunk("xfer_123", 0, new Uint8Array(FILE_CHUNK_SIZE), false);
   assert.ok(chunk.byteLength <= 64 * 1024, "encoded file overhead must fit the SCTP budget");
   assert.equal(await viewer.sendControlWithBackpressure(chunk), true);
-  assert.deepEqual(channel.sent, [chunk]);
+  assert.equal(channel.sent.length, 1);
+  assert.deepEqual(new Uint8Array(remote.open(channel.sent[0])), new Uint8Array(chunk));
+  assert.equal(channel.sent[0].byteLength, chunk.byteLength + 28);
 });
 
 test("a retired viewer cannot publish a decoded asynchronous control event", async () => {
@@ -167,7 +204,8 @@ test("a retired viewer cannot publish a decoded asynchronous control event", asy
     onClipboard: (text) => updates.push(text),
   });
   viewer.pc = new Peer();
-  viewer.handleControlMessage(encodeControlMessage(MSG_CLIPBOARD, new TextEncoder().encode(JSON.stringify({ text: "stale" }))));
+  const oldRemote = authenticatedFixture(viewer);
+  viewer.handleControlMessage(oldRemote.seal(encodeControlMessage(MSG_CLIPBOARD, new TextEncoder().encode(JSON.stringify({ text: "stale" })))));
   viewer.disconnect();
   await new Promise(setImmediate);
   assert.deepEqual(updates, [], "real async control decoding must revalidate its retired owner");
@@ -176,7 +214,8 @@ test("a retired viewer cannot publish a decoded asynchronous control event", asy
     onClipboard: (text) => updates.push(text),
   });
   current.pc = new Peer();
-  current.handleControlMessage(encodeControlMessage(MSG_CLIPBOARD, new TextEncoder().encode(JSON.stringify({ text: "current" }))));
+  const currentRemote = authenticatedFixture(current);
+  current.handleControlMessage(currentRemote.seal(encodeControlMessage(MSG_CLIPBOARD, new TextEncoder().encode(JSON.stringify({ text: "current" })))));
   await new Promise(setImmediate);
   assert.deepEqual(updates, ["current"]);
   current.disconnect();
@@ -194,7 +233,7 @@ test("viewer creates and binds both data channels before its SDP offer", async (
   // This gate checks real connect setup and channel handlers; cryptographic
   // handshake and network interoperability have separate integration gates.
   viewer.startPolling = () => {};
-  viewer.runNativeHandshakeIfPossible = async () => {};
+  viewer.runNativeHandshakeIfPossible = async () => { authenticatedFixture(viewer); };
   viewer.handleControlBinary = (packet) => controls.push(packet);
   try {
     await viewer.connect();
@@ -203,7 +242,7 @@ test("viewer creates and binds both data channels before its SDP offer", async (
     assert.equal(viewer.controlChannel, viewer.pc.created[1]);
     assert.equal(viewer.videoChannel.options.ordered, true);
     assert.equal(viewer.controlChannel.options.ordered, true);
-    const video = new ArrayBuffer(4);
+    const video = videoPacket(32);
     const control = new ArrayBuffer(8);
     viewer.videoChannel.onmessage({ data: video });
     viewer.controlChannel.onmessage({ data: control });
@@ -252,9 +291,11 @@ test("retiring a viewer cancels its frame reader and rejects old encoder callbac
   host.sendEncodedChunk = (chunk) => chunks.push(chunk);
   try {
     await host.acceptSession({ sessionId: "old", sessionToken: "old-token" });
+    host.negotiatedProfile = { max_width: 1280, max_height: 720, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB" };
     host.startEncodingLoop();
     const retiredEncoder = host.encoder;
     await host.acceptSession({ sessionId: "current", sessionToken: "current-token" });
+    host.negotiatedProfile = { max_width: 1280, max_height: 720, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB" };
     host.startEncodingLoop();
     assert.equal(readers[0].cancelled, true);
     assert.equal(retiredEncoder.state, "closed");
@@ -309,6 +350,7 @@ test("changing browser host quality keeps a complete WebCodecs configuration", a
   host.pc = new Peer();
   host.displayStream = { getVideoTracks: () => [track], getTracks: () => [track] };
   host.codecChoice = { name: "H264", codec: "avc1.42E01E" };
+  host.negotiatedProfile = { max_width: 1280, max_height: 720, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB" };
   const chunks = [];
   host.sendEncodedChunk = (chunk) => chunks.push(chunk);
   try {
@@ -364,6 +406,7 @@ test("accepting another viewer retires old endpoints and preserves screen captur
     host.pc.ondatachannel({ channel: control });
     assert.equal(host.videoChannel, video);
     assert.equal(host.controlChannel, control);
+    authenticatedFixture(host);
     oldControl.onmessage({ data: new ArrayBuffer(1) });
     assert.deepEqual(controls, [], "retired control callbacks must not publish into the new session");
     const current = new ArrayBuffer(2);
@@ -410,6 +453,8 @@ test("answerer binds incoming video and control without duplicate creation", asy
   const fixture = browserFixture();
   const controls = [];
   const host = new WebHost({ relayBaseUrl: "https://relay.example.com" });
+  host.endpointCredential = "fixture-owner-invitation";
+  host.invitationDeadline = performance.now() + 30_000;
   host.handleControlInput = (packet) => controls.push(packet);
   let encodingStarts = 0;
   host.startEncodingLoop = () => { encodingStarts++; };
@@ -432,12 +477,9 @@ test("answerer binds incoming video and control without duplicate creation", asy
     assert.equal(encodingStarts, 0, "both protocol channels must be open");
     control.readyState = "open";
     control.onopen();
-    assert.equal(encodingStarts, 1);
+    assert.equal(encodingStarts, 0, "channels alone cannot authenticate the viewer");
     host.pc.onconnectionstatechange();
-    assert.equal(encodingStarts, 1, "repeated connected events must not restart encoding");
-    const packet = new ArrayBuffer(8);
-    control.onmessage({ data: packet });
-    assert.deepEqual(controls, [packet]);
+    assert.equal(encodingStarts, 0, "repeated connected events cannot bypass authentication");
     const duplicate = new Channel("lumina-control");
     host.pc.ondatachannel({ channel: duplicate });
     assert.equal(duplicate.readyState, "closed");

@@ -102,8 +102,8 @@ data class NegotiatedSession(
     val rdpUsername: String? = null,
     val rdpPassword: String? = null,
     val rdpDomain: String? = null,
-    /** Shared E2EE credential (relay device password / access code) proven
-     * during the Lumina handshake; null => ECDHE-only session. */
+    /** Endpoint-owned pairing credential proven during the Lumina handshake.
+     * Relay routing passwords and support codes are never endpoint authority. */
     val e2eeCredential: String? = null,
     /** Native QUIC routing hints, always verified against this session's pinned host certificate. */
     val hostAddressCandidates: List<String> = emptyList(),
@@ -119,6 +119,12 @@ data class ConnectionProfile(
     val preferredTransport: TransportType = TransportType.QUIC,
     val preferredCodec: VideoCodec = VideoCodec.AV1,
     val relayUrl: String? = null,
+    /** Relay routing id imported with this computer's pairing; never its identity. */
+    val relayDeviceId: String? = null,
+    /** Routing authorization for this relay; never an endpoint authentication key. */
+    val relayRoutingPassword: String? = null,
+    /** Display/connect guidance; the host independently enforces its monotonic deadline. */
+    val pairingExpiresAtEpochMs: Long? = null,
     val directP2P: Boolean = true,
     val tailscaleEnabled: Boolean = false,
     val vncPort: Int = 5900,

@@ -1,0 +1,38 @@
+/** Parse an owner-provided pairing link locally. Never send its credential to signaling. */
+export function parseEndpointPairing(raw) {
+  if (typeof raw !== "string" || raw.length > 16_384 || !raw.startsWith("lumina://host?data=")) {
+    throw new Error("Use the pairing link from this computer.");
+  }
+  try {
+    const encoded = raw.slice("lumina://host?data=".length);
+    if (!/^[A-Za-z0-9_-]+={0,2}$/.test(encoded) || encoded.length > 12_000) throw new Error();
+    const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (payload.version !== 1 || typeof payload.name !== "string" || payload.name.length < 1 || payload.name.length > 128
+        || /[\u0000-\u001f\u007f]/.test(payload.name)
+        || typeof payload.deviceId !== "string" || !payload.deviceId || payload.deviceId === "legacy" || payload.deviceId === "anonymous"
+        || typeof payload.credential !== "string" || payload.credential.length < 32 || payload.credential.length > 512
+        || /[\u0000-\u0020\u007f]/.test(payload.credential)
+        || typeof payload.certificate !== "string"
+        || typeof payload.relayDeviceId !== "string" || !/^\d{9}$/.test(payload.relayDeviceId)) throw new Error();
+    const certificate = Uint8Array.from(atob(payload.certificate), c => c.charCodeAt(0));
+    if (certificate.length < 64 || certificate.length > 16_384 || certificate[0] !== 0x30) throw new Error();
+    if (payload.expiresAtEpochMs !== undefined && (!Number.isSafeInteger(payload.expiresAtEpochMs) || payload.expiresAtEpochMs <= Date.now())) {
+      throw new Error("expired invitation");
+    }
+    let relayUrl;
+    if (payload.relayUrl !== undefined) {
+      const url = new URL(payload.relayUrl);
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if ((url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) || url.username || url.password || url.search || url.hash) throw new Error();
+      relayUrl = url.href.replace(/\/+$/, "");
+    }
+    const routingPassword = payload.relayRoutingPassword;
+    if (routingPassword !== undefined && (typeof routingPassword !== "string" || routingPassword.length < 1 || routingPassword.length > 512
+        || /[\u0000-\u001f\u007f]/.test(routingPassword) || routingPassword === payload.credential)) throw new Error();
+    return Object.freeze({ mode: "paired-relay", deviceId: payload.relayDeviceId, name: payload.name, credential: payload.credential, certificate,
+      relayUrl, routingPassword, expiresAtEpochMs: payload.expiresAtEpochMs });
+  } catch {
+    throw new Error("Use a new device pairing link that includes this computer's relay code.");
+  }
+}

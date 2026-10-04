@@ -41,15 +41,16 @@ mod vpx_decode;
 #[cfg(feature = "webrtc")]
 mod webrtc_transport;
 
-#[cfg(not(feature = "webrtc"))]
-mod webrtc_stubs;
-
 // Re-export public UniFFI surface so sibling modules (`vnc`, `moq_transport`, etc.) and
 // generated bindings keep stable `crate::…` paths.
 pub use companion_api::*;
 pub use control_api::*;
 pub use errors::LuminaFfiError;
 pub use file_api::*;
+pub use host::{
+    configure_host_video, create_host_invitation, host_relay_authorization,
+    host_take_keyframe_request, revoke_host_invitation, NativeHostInputAdmission,
+};
 pub use pumps::*;
 pub use runtime_identity::*;
 pub use secret::*;
@@ -58,7 +59,7 @@ pub use sunshine_api::*;
 pub use types::*;
 pub use vpn::*;
 
-#[cfg(feature = "mobile-vpx-decode")]
+#[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
 pub use vpx_decode::*;
 
 // Internal engine state / helpers used across transport modules.

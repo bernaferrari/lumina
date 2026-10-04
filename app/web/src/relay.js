@@ -27,7 +27,19 @@ export function isRelayDeviceId(input) {
  * @returns {string} The page origin without a trailing slash.
  */
 export function relayBaseUrl() {
-  return location.origin.replace(/\/$/, "");
+  return configuredRelayUrl || location.origin.replace(/\/$/, "");
+}
+
+let configuredRelayUrl = null;
+/** Routing may use an operator independent of the trusted viewer code origin. */
+export function setRelayBaseUrl(raw) {
+  if (!raw?.trim()) { configuredRelayUrl = null; return; }
+  const url = new URL(raw.trim());
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
+    throw new Error("Use an HTTPS relay address without credentials, query parameters or a fragment.");
+  }
+  configuredRelayUrl = url.origin;
 }
 
 /**

@@ -25,6 +25,7 @@ import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.TrustedHostPolicy
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import org.koin.core.annotation.Factory
+import kotlin.time.Clock
 
 @Factory
 class ConnectToHostUseCase(
@@ -41,10 +42,12 @@ class ConnectToHostUseCase(
         vncPassword: String? = null,
         rdpPassword: String? = null,
     ): NegotiatedSession {
+        require(profile.pairingExpiresAtEpochMs?.let { it > Clock.System.now().toEpochMilliseconds() } != false) {
+            "Invitation expired. Ask the owner for a new invitation."
+        }
         val config = configRepository.getConfig()
-        val pairingCredential =
-            deviceTrustRepository?.credentialForHost(profile.hostId)
-                ?: credentialVault?.password(profile.hostId)
+        val endpointCredential = deviceTrustRepository?.credentialForHost(profile.hostId)
+        val pairingCredential = endpointCredential ?: credentialVault?.password(profile.hostId)
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
 
@@ -55,7 +58,27 @@ class ConnectToHostUseCase(
                 !rdpSession &&
                 resolved.path == ConnectivityPath.RELAY &&
                 resolved.hostAddress.isNullOrBlank()
+        if (relayOnly) {
+            // A routing password or relay-minted session secret proves nothing
+            // about the computer. Only confirmed, locally stored pairing does.
+            val grant = deviceTrustRepository?.list(profile.hostId)
+                ?.singleOrNull { it.status == com.lumina.domain.model.DeviceTrustStatus.ACTIVE }
+            require(
+                grant != null &&
+                    grant.deviceId !in setOf("legacy", "anonymous") &&
+                    !endpointCredential.isNullOrBlank() &&
+                    config.security.pairingCertificates[profile.hostId] != null &&
+                    endpointCredential != profile.relayRoutingPassword &&
+                    endpointCredential != config.viewer.relayConnectPassword &&
+                    endpointCredential != config.connectivity.relayDevicePassword,
+            ) {
+                "Pair this computer with its pairing link before connecting through a relay."
+            }
+        }
         val relayTransport = resolved.relayTransport ?: SessionTransportPolicy.relayTransportType(config, profile)
+        require(!relayOnly || relayTransport == TransportType.WEBRTC) {
+            "This paired connection needs WebRTC. Choose Automatic or WebRTC in connection settings."
+        }
         val effectiveHostCaps =
             when {
                 vncSession ->
@@ -134,7 +157,7 @@ class ConnectToHostUseCase(
             // computer's identity. Pairing supplies a certificate per host;
             // an explicitly configured certificate path remains supported.
             certPath = config.viewer.hostCertPath.takeUnless { it == ViewerSettings().hostCertPath || it.isBlank() },
-            hostCertB64 = resolved.hostCertB64,
+            hostCertB64 = if (relayOnly) config.security.pairingCertificates[profile.hostId] else resolved.hostCertB64,
             hostAddressCandidates = resolved.hostAddressCandidates.takeIf {
                 agreed.transport == TransportType.QUIC && !resolved.hostCertB64.isNullOrBlank() && relayEndpoint == null
             }.orEmpty(),
@@ -150,19 +173,11 @@ class ConnectToHostUseCase(
             rdpUsername = profile.rdpUsername,
             rdpPassword = rdpPassword,
             rdpDomain = profile.rdpDomain,
-            // Lumina-protocol E2EE credential: only for relay sessions of a
-            // Lumina host (VNC/RDP negotiate their own auth); the relay device
-            // password is the shared secret both ends already know.
+            // Relay fields authorize routing only. They never replace a locally
+            // paired endpoint credential, including in a support session.
             e2eeCredential =
             if (!vncSession && !rdpSession) {
-                resolved.sessionCredential?.takeIf { it.isNotBlank() }
-                    ?: pairingCredential?.takeIf { it.isNotBlank() }
-                    ?: if (resolved.path == ConnectivityPath.RELAY) {
-                        config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-                            ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
-                    } else {
-                        null
-                    }
+                (if (relayOnly) endpointCredential else pairingCredential)?.takeIf { it.isNotBlank() }
             } else {
                 null
             },

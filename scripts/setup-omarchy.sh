@@ -79,9 +79,8 @@ metadata = {
     },
     "trust": {
         "identity_dir": str(Path(data_dir) / "host-identity"),
-        "credential_path": str(Path(data_dir) / "host-password"),
         "trust_store": str(Path(data_dir) / "host-identity/device-trust.json"),
-        "legacy_migration": "host-password -> device-trust.json:legacy",
+        "authorization": "independently enrolled devices only; retained legacy data is not authority",
         "retained_on_update": True,
     },
     "previous_release_version": previous_version or None,
@@ -228,7 +227,7 @@ fi
 run mkdir -p "$BIN_DIR" "$IDENTITY_DIR" "$SERVICE_DIR"
 if (( ! DRY_RUN )); then
   if [[ -z "$HOST_BINARY" ]]; then
-    cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
+    cargo build --locked -j2 --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
     HOST_BINARY="$ROOT/rust/target/release/lumina-host-agent"
   fi
   validate_binary_version "$HOST_BINARY"
@@ -240,22 +239,16 @@ if (( ! DRY_RUN )); then
   install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent.next"
   mv -f "$BIN_DIR/lumina-host-agent.next" "$ACTIVE_BINARY"
   BINARY_REPLACED=1
-  if [[ ! -s "$PASSWORD_FILE" ]]; then
-    umask 077
-    head -c 32 /dev/urandom | base64 | tr -d '\n' > "$PASSWORD_FILE"
-    chmod 600 "$PASSWORD_FILE"
-  fi
 else
   if [[ -n "$HOST_BINARY" ]]; then
     validate_binary_version "$HOST_BINARY"
     run install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent"
   elif [[ "$BUILD_FROM_SOURCE" == "1" ]]; then
-    run cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
+    run cargo build --locked -j2 --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
     run install -m 0755 rust/target/release/lumina-host-agent "$BIN_DIR/lumina-host-agent"
   else
     echo "Dry run: provide --binary=/path/to/lumina-host-agent to validate a matching release binary." >&2
   fi
-  run head -c 32 /dev/urandom '>' "$PASSWORD_FILE"
 fi
 
 # systemd expands both specifiers and environment references in ExecStart.
@@ -270,7 +263,6 @@ unit_quote() {
 }
 EXECUTABLE=$(unit_quote "$BIN_DIR/lumina-host-agent")
 IDENTITY_ARG=$(unit_quote "$IDENTITY_DIR")
-PASSWORD_ARG=$(unit_quote "$PASSWORD_FILE")
 TRUST_STORE_ARG=$(unit_quote "$TRUST_STORE")
 BIND_ARG=$(unit_quote "$BIND")
 NAME_ARG=$(unit_quote "$HOST_LABEL")
@@ -294,7 +286,7 @@ PartOf=graphical-session.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=$EXECUTABLE --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --trust-store $TRUST_STORE_ARG --device-password-file $PASSWORD_ARG
+ExecStart=$EXECUTABLE --require-pairing --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --trust-store $TRUST_STORE_ARG
 Restart=on-failure
 RestartSec=10s
 
@@ -303,7 +295,8 @@ WantedBy=graphical-session.target
 UNIT
 fi
 if [[ -n "$PAIRING" && -n "$ADDRESS" ]]; then
-  if ! run "$ACTIVE_BINARY" --identity-dir "$IDENTITY_DIR" --trust-store "$TRUST_STORE" --device-password-file "$PASSWORD_FILE" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"; then
+  PAIRING_DEVICE_ID="viewer-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+  if ! run "$ACTIVE_BINARY" --identity-dir "$IDENTITY_DIR" --trust-store "$TRUST_STORE" --pairing-device-id "$PAIRING_DEVICE_ID" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"; then
     rollback_binary "pairing export failed"
     exit 1
   fi

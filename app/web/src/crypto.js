@@ -64,9 +64,10 @@ export async function importSessionKey(rawKey) {
  * @param {ArrayBuffer | Uint8Array} blob
  * @returns {Promise<Uint8Array>} plaintext (empty for empty/trivial input)
  */
-export async function decryptVideoPayload(cryptoKey, blob) {
+export async function decryptVideoPayload(cryptoKey, blob, packet) {
   const { decryptWithSessionKey } = await import("./session-key.js");
-  return decryptWithSessionKey(cryptoKey, blob);
+  const aad = packet ? (await import("./protocol.js")).authenticatedVideoHeader(packet) : new Uint8Array(0);
+  return decryptWithSessionKey(cryptoKey, blob, aad);
 }
 
 /**

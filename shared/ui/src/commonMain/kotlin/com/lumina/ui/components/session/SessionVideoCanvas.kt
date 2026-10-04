@@ -152,10 +152,10 @@ internal fun RemoteDesktopCanvas(
     // frame or a resolution change — never per frame.
     val frameSize = remember { derivedStateOf { frameState.value?.let { it.width to it.height } } }
     val nativeSessionGeneration = remember { derivedStateOf { frameState.value?.nativeSessionGeneration ?: 0L } }
-    val hasFrame = remember { derivedStateOf { frameState.value != null } }
+    val hasFrame = remember { derivedStateOf { frameState.value?.isDecodedPicture == true } }
     val composeFrameReady = remember {
         derivedStateOf {
-            frameState.value?.let { it.data.isNotEmpty() || it.nativeSessionGeneration > 0L } == true
+            frameState.value?.let { it.isDecodedPicture && (it.data.isNotEmpty() || it.nativeSessionGeneration > 0L) } == true
         }
     }
     // Attach the native surface as soon as dimensions are known. Waiting for an

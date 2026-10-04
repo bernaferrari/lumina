@@ -4,7 +4,7 @@ use lumina_core::companion::{CompanionAction, CompanionMenuItem};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
@@ -291,22 +291,11 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ProviderRow {
-    value: String,
-    label: String,
-    action: Option<String>,
-    app_launch_id: Option<String>,
-    icon: String,
-    checked: bool,
-}
 #[derive(Clone, Debug, Deserialize)]
 struct ProviderExportRow {
     label: String,
     #[serde(default)]
     value: Option<String>,
-    #[serde(default)]
-    current: bool,
     #[serde(default)]
     icon: String,
     action: String,
@@ -710,25 +699,6 @@ pub(crate) fn theme_is_installed(theme: &str) -> bool {
         && theme_roots()
             .iter()
             .any(|root| root.join(theme).join("colors.toml").is_file())
-}
-fn installed_themes() -> Vec<String> {
-    let mut names = BTreeSet::new();
-    for root in theme_roots() {
-        if let Ok(entries) = std::fs::read_dir(root) {
-            for entry in entries.take(1024).flatten() {
-                if let Some(name) = entry
-                    .file_name()
-                    .to_str()
-                    .filter(|name| valid_theme_slug(name))
-                {
-                    if entry.path().join("colors.toml").is_file() {
-                        names.insert(name.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    names.into_iter().take(MAX_ITEMS - 12).collect()
 }
 fn theme_roots() -> Vec<PathBuf> {
     let mut roots = vec![PathBuf::from("/usr/share/omarchy/themes")];

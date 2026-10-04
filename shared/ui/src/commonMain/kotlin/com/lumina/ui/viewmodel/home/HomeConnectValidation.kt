@@ -79,9 +79,6 @@ object HomeConnectValidation {
             config.connectivity.relayDeviceId
                 ?.trim()
                 .orEmpty()
-        val hasPassword =
-            !config.connectivity.relayDevicePassword.isNullOrBlank() ||
-                !config.viewer.relayConnectPassword.isNullOrBlank()
         return when {
             relayUrl.isEmpty() ->
                 RelayOnboardingStatus(
@@ -91,17 +88,13 @@ object HomeConnectValidation {
             deviceId.isEmpty() ->
                 RelayOnboardingStatus(
                     ready = false,
-                    message = "Start “Share this computer” once to get a 9-digit ID and password — no terminal required.",
+                    message = "Start sharing this computer, then copy a private invitation for the other device.",
                 )
             else ->
                 RelayOnboardingStatus(
                     ready = true,
                     message =
-                    if (hasPassword) {
-                        "Ready: share ID $deviceId and password, or a one-time support code / QR link."
-                    } else {
-                        "Relay registered as $deviceId — open host mode to reveal the password for viewers."
-                    },
+                    "Relay ready. Start sharing and copy a private invitation to grant access.",
                     deviceId = deviceId,
                     relayUrl = relayUrl,
                 )

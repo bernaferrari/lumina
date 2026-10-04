@@ -48,6 +48,7 @@ actual fun HostModeButton(modifier: Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (running) {
+            EmbeddedHostInvitationButton(viewOnly = true)
             FilledTonalButton(
                 onClick = { IosHostLauncher.stop() },
                 modifier = Modifier.fillMaxWidth(),

@@ -1,5 +1,6 @@
 package com.lumina.engine.host
 
+import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.file.configureFileTransfer
 import com.lumina.engine.platform.PlatformRust
 import com.lumina.engine.rust.RustEngineBridge
@@ -18,21 +19,27 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     fun start(
         bindAddr: String,
         certPath: String,
-        fps: Int = 30,
+        codec: VideoCodec,
+        streamConfig: HostStreamRuntimeConfig,
         advertise: HostAdvertiseInfo? = null,
-        /** Expected E2EE credential (relay device password / access code); null => ECDHE-only.
-         * Direct/LAN sessions may omit it (documented fallback), but when set the
-         * handshake enforces it. Must be called before [bridge.startHost] binds. */
-        e2eeCredential: String? = null,
     ) {
         // A second start while a session is live would double-bind the native
         // host and clobber the recorded state; it is a no-op instead.
         if (_state.value.running) return
-        // The credential is read at handshake time from Rust-side state, so it
-        // must be installed BEFORE the bind below accepts any viewer.
-        bridge.setHostCredential(e2eeCredential)
         bridge.configureFileTransfer()
-        bridge.startHost(bindAddr, certPath, fps)
+        bridge.startHost(bindAddr, certPath, streamConfig.maxFps)
+        try {
+            bridge.configureHostVideo(
+                if (codec == VideoCodec.H265) "HEVC" else codec.name,
+                streamConfig.maxWidth,
+                streamConfig.maxHeight,
+                streamConfig.bitrateKbps,
+                streamConfig.maxFps,
+            )
+        } catch (failure: Exception) {
+            runCatching { bridge.stopHost() }
+            throw failure
+        }
         advertise?.let { info ->
             runCatching {
                 PlatformRust.mdnsAdvertise(
@@ -64,6 +71,9 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
 
     fun sendEncodedFrame(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         if (!_state.value.running) return
+        val connected = bridge.hostIsViewerConnected()
+        _state.update { it.copy(viewerConnected = connected) }
+        if (!connected) return
         bridge.hostSendEncodedPacket(width, height, timestampUs, keyframe, payload)
         _state.update { state ->
             state.copy(
@@ -75,6 +85,7 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
 
     fun sendHostAudio(samples: ByteArray) {
         if (!_state.value.running || samples.isEmpty()) return
+        if (!bridge.hostIsViewerConnected()) return
         bridge.hostSendAudio(samples)
     }
 
@@ -84,6 +95,8 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     }
 
     fun streamConfig(): HostStreamRuntimeConfig = bridge.hostStreamConfig()
+
+    fun takeKeyframeRequest(): Boolean = bridge.hostTakeKeyframeRequest()
 }
 
 data class HostSessionState(

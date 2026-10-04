@@ -1,171 +1,81 @@
 # Security
 
-Lumina encrypts session media between viewer and host: media keys are derived
-on the endpoints and the relay stores none of them. That is a statement about
-*storage*, not blind trust — the relay verifies the device password server-side
-and therefore *observes* it at connect time. The exact boundary is spelled out
-in [Relay trust model](#relay-trust-model); read it before relying on any E2EE
-claim below. Full protocol detail lives in
-[ARCHITECTURE.md §4](../ARCHITECTURE.md).
+## Endpoint identity and relay routing
 
-## End-to-end encryption
+A paired Lumina connection has two separate credentials:
 
-Session keys are established over the control stream by an authenticated ephemeral **X25519 ECDHE** handshake (length-prefixed JSON frames before normal traffic):
+- **Routing authorization:** the relay device password, support code and session token let the relay arrange a connection. The relay knows these values.
+- **Endpoint authorization:** a random private credential from the host's local pairing store or an invitation created by the capture owner. It is not sent to registration, session minting or signaling.
 
-```
-viewer                                               host
-ClientHello{eph_pub, random}           ─────►
-                                       ◄─────        ServerHello{eph_pub, random}
-AuthProof{client→proof}                ─────►        (host verifies; aborts on mismatch)
-                                       ◄─────        AuthProof{server→proof}
-```
+Native paired relay connections require a confirmed local pairing, its pinned certificate identity and WebRTC. A relay-provided certificate or `sessionSecret` cannot replace the local pairing. A connection code alone does not authorize screen, input, clipboard or file access. Local host grants enforce their own scopes and revocation.
 
-Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret, a shared credential (device password / access code — see the [trust model](#relay-trust-model) for who can see it), and the full transcript (binds public keys + randoms → blocks downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`), so each AEAD channel has an independent monotonic nonce counter.
+The application’s dedicated direct listener starts with `--require-pairing`: an empty trust store admits no client, including on loopback. Exporting a profile requires an explicit device identity and generates a fresh endpoint credential. Retained `legacy` records and credentials copied from those records do not authenticate direct or relay sessions, even after the old record is revoked. They remain available to inspect, revoke or delete. The bare, unconfigured CLI permits anonymous development only on a loopback bind.
 
-**Properties:** forward secrecy (ephemeral keys) against anyone who never knew
-the session credential, and third-party resistance — an observer without the
-credential cannot derive the keys even when relaying the entire handshake. This
-does **not** make the relay untrusted-proof: see the trust model below. The
-relay/WebRTC path uses a credential-derived `password_video_key` (no forward
-secrecy) only when no data-channel ECDHE is run.
+Relay exports may include a validated routing device code and relay address. `--relay-routing-password-file` reads a bounded private routing credential into those routing fields; neither it nor relay registration supplies an endpoint handshake candidate or media key.
 
-### Web viewer
+The relay can observe endpoint addresses, timing, packet sizes and connection metadata. It can deny service or delay traffic. Endpoint authentication and authenticated records protect paired session contents and mutations from an operator that controls routing but does not possess the private pairing credential.
 
-- **Supported browser path:** password-derived video key (`password_video_key` /
-  HKDF-SHA256). The relay stores only a scrypt hash of the password, but it
-  *observes* the plaintext at connect time (see
-  [Relay trust model](#relay-trust-model)) — a relay that captured it can
-  decrypt this path's media. **No forward secrecy** when the browser decrypts
-  itself.
-- **Native FS via local gateway (recommended LAN web):** run
-  `lumina-web-gateway --device-password <secret>` (or `LUMINA_DEVICE_PASSWORD`).
-  The gateway completes the **same X25519 `client_handshake`** as native viewers,
-  then decrypts video before WebSocket delivery (`e2ee_mode: gateway-native-fs`).
-  Host↔gateway is forward-secret; the browser receives plaintext frames over the
-  local WS hop (gateway is a trusted local bridge, not a public relay).
-- **Web WAN/relay FS:** browser X25519 over the WebRTC control data channel
-  (`webrtc-native-fs`) when the host completes `server_handshake_webrtc`.
-  Wormhole/support sessions use a relay-minted per-session `sessionSecret`
-  (not the device password). Password-derived video remains the fallback when FS
-  handshake is unavailable.
+## Authenticated session protocol
 
+Protocol version 2 runs a mutual X25519 handshake on the control channel before normal traffic. Both peers prove possession of the private credential. HKDF-SHA256 binds the ephemeral shared secret, credential and complete handshake transcript. Separate labels derive client-to-server and server-to-client control keys and the server-to-client video key.
 
-**Empty device password is not E2EE.** `password_video_key(&[])` is publicly
-derivable. The web gateway only advertises `"e2ee": true` when
-`--device-password` / `LUMINA_DEVICE_PASSWORD` is non-empty (native FS path).
-Operators must set a device password for confidential sessions.
+Control records use ChaCha20-Poly1305 with independent, monotonic nonce counters. Receive admission rejects plaintext, forged records and replay after authentication. Closing a WebRTC connection rejects queued control records as well as future records.
 
-## Local security-input gate
+Video records authenticate the complete 25-byte wire header as associated data: magic, flags, timestamp, dimensions and payload length. The receiver rejects stripped encryption flags and modified headers before decoder admission. Native paired WebRTC/QUIC and browser viewers enforce receive ordering; MoQ's unordered admission is described below.
 
-The deterministic parser, media-authentication, lease-authorization, input
-cleanup, and stale-session checks can be run without a relay or device:
+Version 1 peers need an update. Authenticated paired sessions never fall back to empty credentials, relay credentials or password-derived WebRTC video. For wire details, see [Paired relay protocol](PAIRED_RELAY_PROTOCOL.md). The primitives follow [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439).
 
-```sh
-./scripts/test-security-inputs.sh
-```
+After authentication, both QUIC and WebRTC exchange the same bounded, encrypted session intent. The running host reports its selected encoder codec and accepted resolution, frame rate and bitrate before viewer readiness. A provisional decoder choice or an unacknowledged stream profile cannot authorize capture. Peers without this exchange receive an update explanation.
 
-This is a local regression gate. It is not fuzzing, interoperability,
-cross-network, CI, or production security evidence.
+## Invitations and local sharing
 
+The embedded native host keeps authority in the running capture owner, separate from viewer sessions. Copying an invitation creates a random private credential, selected permissions and a monotonic expiry deadline. Creating another invitation revokes the old grant. Expiry, explicit revocation and stopping capture close accepted connections. The invitation's epoch timestamp helps the receiving UI explain expiry; the host's monotonic deadline is authoritative.
 
+A browser host creates its private credential only when the owner requests an invitation. The credential is carried in the URL fragment and stripped before requests, never in the support-code API or signaling. Invitations expire locally after at most five minutes, even without incoming traffic. A fresh invitation rotates the credential and retires the previous connection. Browser screen sharing is view only.
 
-## Support codes (wormhole) and 2FA
+Send invitations privately. Anyone holding one can exercise its permissions during its lifetime. A support code's relay expiry does not extend the owner's grant.
 
-One-time support codes (`POST /v1/devices/support-code` / `support-connect`) are
-**owner-token gated at mint** and **single-use**. They intentionally do **not**
-require a second TOTP factor on redeem: the code itself is the short-lived second
-factor (and expires). Device-password connect (`/v1/devices/connect`) still
-enforces TOTP when enabled.
+## Web viewer code trust
 
-Wormhole sessions receive a relay-minted `sessionSecret` so helpers never learn
-the device password. **The relay knows this secret** (it also issues
-`hostCertB64`), so support/wormhole encryption holds only against passive
-observers and other relay clients — not against the relay operator, who can
-MITM the ECDHE handshake. Hosts without a device password refuse empty
-`password_video_key` when ECDHE is unavailable.
+The page's JavaScript can read the invitation fragment, decrypted pixels and session keys. **The viewer application's code origin must be trusted independently of the relay operator.** Loading the viewer from a malicious relay's website cannot protect secrets from that website, even when signaling and media use authenticated encryption.
+
+A trusted installation of the web viewer can select a separate HTTPS relay in Advanced settings, or use the public relay URL included in an owner invitation. The relay must configure `RELAY_ALLOWED_ORIGINS` to allow that trusted application origin. The CSP permits HTTPS connections needed for this arrangement. This separates the trusted application server from the routing service; it does not authenticate downloaded JavaScript by itself.
+
+The local web gateway is a different trust boundary: it authenticates the native host and decrypts media before WebSocket delivery. The gateway and browser hop must be trusted. Do not expose a plaintext gateway WebSocket publicly or describe that hop as endpoint-to-browser encryption.
+
+The gateway requires a private `--pairing-file` exported for a non-legacy device. It uses that file's certificate pin, address and endpoint credential together. It rejects missing screen scope, invalid profiles, oversized files, symlinks and publicly readable files on POSIX systems. The desktop quick-share bundle enrolls this grant once and reuses the persistent host identity and private profile; it does not print a password or carry an endpoint credential in process arguments or environment variables.
+
+## MoQ scope
+
+The MoQ publishing path uses salted credential-derived video keys and authenticates packet headers. It does not implement the per-device mutual proof and directional encrypted control channel used by paired WebRTC. The paired native relay journey therefore requires WebRTC and gives a settings/update explanation for unsupported transport choices. MoQ unordered packet admission allows legitimate reordering and does not provide the strict monotonic replay policy of paired WebRTC/QUIC.
+
+The dedicated host rejects shared `--moq-relay` publication whenever pairing is required or its trust store is configured. Shared publication is restricted to explicit anonymous loopback development; it cannot use a legacy or routing credential. This limitation is separate from the owned, already authenticated per-viewer MoQ bridge.
+
+Do not use a relay-known routing password as a confidential MoQ key or interpret successful relay registration as endpoint authentication.
+
+## Local safety and resource limits
+
+Relay admission bounds pending HTTP responses, descriptors, pre-authentication peers and rejected-session memory. HTTP setup and the complete mutual handshake have deadlines. Peer lifetime cancellation closes channels and aborts their pumps; authenticated viewer slots are released when controls end even if capture is paused.
+
+A dedicated native host refreshes its local trust store before admission and checks credential, grant status and scopes during active sessions. Failed trust refresh refuses new admission; existing sessions use the documented bounded freshness grace. Input/file/clipboard permissions come from the owner grant, not the signaling response.
+
+Direct admission revalidates the exact grant after mutual proof and before session intent or media. Its independent supervisor closes the connection when the admitted credential or permissions change, even with idle controls or a stalled video send. The check interval is one second; an unreadable store keeps only the last successfully read grant for at most five seconds. Another device's unchanged grant remains connected.
 
 ## Credential storage
 
-- `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
-  `host_credential` table, sealed with `SecretCipher`.
-- `SecretCipher` prefers a Rust ChaCha20-Poly1305 backend registered by the
-  engine. JVM keeps an AES-GCM implementation for isolated domain operation;
-  iOS uses only the engine backend so key custody remains in Keychain.
-- **Desktop key custody:** a random 32-byte key is stored at
-  `~/.lumina/credential.key` (POSIX mode `0600` when supported). Offline
-  theft of the DB alone is not enough; the key file is also required.
-- **Android key custody:** a random 32-byte data key is encrypted by a
-  non-exportable AES-GCM key in Android Keystore; only the wrapped blob is stored
-  in app-private files.
-- **iOS key custody:** a random 32-byte key is stored in the iOS Keychain
-  (`kSecClassGenericPassword`, this-device-only).
-- Config credential fields are sealed at the storage boundary; config files are
-  `chmod 0600` on POSIX. Unsealed or invalid values are rejected and must be
-  entered again.
-- **Rename compatibility:** the at-rest seal is keyed by the random device key
-  (never by a product-labeled KDF), so pre-rename blobs stay readable. Desktop
-  installs from before the LuminaFlex → Lumina rename are migrated once at
-  startup (`~/.luminaflex` → `~/.lumina`, moving config, vault DB, and the key
-  file together — `LegacyConfigDirMigration`); Android/iOS paths are
-  app-scoped and were never renamed.
+- Endpoint trust credentials and VNC/RDP passwords are sealed with `SecretCipher`.
+- Configuration and per-profile routing credentials are sealed at their storage boundaries; POSIX files use mode `0600` where supported.
+- Desktop custody uses a random local 32-byte key at `~/.lumina/credential.key`; Android wraps its data key with Android Keystore; iOS uses a this-device-only Keychain item.
+- Browser invitation credentials stay in current-page memory and the private fragment. They are not saved as browser recent-host metadata.
 
-## Relay trust model
+Private pairing exports contain credentials and must be handled as private files or clipboard content. Logs and diagnostic probes must not print them.
 
-The relay is **partially trusted**. Three properties are often conflated; the
-code draws these boundaries:
+## Verification boundaries
 
-**(a) Relay authorization — the relay sees the device password.**
-`POST /v1/devices/connect` (`connect_device` in
-`rust/lumina-relay/src/routes/device_routes.rs`) receives the plaintext device
-password over TLS and verifies it server-side against the stored scrypt hash
-(plus TOTP when enabled). The relay therefore *observes* the password on every
-connect; only its at-rest storage is hash-only. Because the same password is
-the E2EE credential for device-password relay sessions (it is mixed into the
-HKDF handshake), a relay operator who captured it can derive password video
-keys and satisfy both ECDHE `AuthProof`s — i.e. impersonate either endpoint.
-Mitigation: connect accepts `?rotate_password=true` (surfaced in the app as
-device password rotation), which invalidates the just-observed password
-immediately. Rotation bounds the lifetime of what the relay saw; it cannot
-hide each newly issued password from the relay, and TOTP gates connect
-without cryptographically binding the session to that viewer.
+Deterministic regression gates cover real native control admission, queued revocation, header tampering, direct QUIC authenticated media, production browser host/viewer mutual proofs, invitation rotation/expiry and Rust/browser wire interoperability over process pipes. The explicit Node interoperability test is a wire compatibility gate, not a physical browser WebRTC or cross-network acceptance run.
 
-**(b) Endpoint authentication — native sessions.** Native viewer↔host sessions
-run the transcript-bound X25519 ECDHE handshake end-to-end
-(`rust/lumina-crypto/src/keys.rs`); the relay brokers signaling and relays
-bytes but cannot passively decrypt or actively MITM native session media
-*without* the session credential. Anyone without the credential — other relay
-clients, passive observers, a relaying MITM — cannot derive session keys;
-ephemeral keys give forward secrecy against observers who never saw the
-credential. This is protection against third parties, not against the relay
-operator in (a).
-
-**(c) Documented exception — browser password-derived video.** The in-browser
-viewer that decrypts itself (Web viewer above) uses `password_video_key`:
-relay-transited, **no forward secrecy**, and decryptable by anyone holding the
-device password — including a relay that captured it at connect.
-Wormhole/support sessions instead use a relay-minted `sessionSecret` the relay
-knows by design, so they hold only against passive observers and other relay
-clients.
-
-## Relay security
-
-- HTTP signaling over **axum + rustls TLS** (`:8080`); device registry backed by
-  **rusqlite**.
-- On register, issues a **9-digit device ID** + one-time password; stores only a
-  **scrypt hash** — never plaintext. Plaintext / `plain$` password rows are
-  rejected at verify time.
-- Session minting requires device credentials: `POST /v1/devices/connect` (or the
-  password-gated deprecated `POST /v1/sessions`). `GET /v1/sessions/{id}` returns
-  **metadata only** and requires proof of possession — it never returns the
-  bearer token to anonymous callers.
-- Brokers WebRTC SDP/ICE, serves STUN/TURN bootstrap, and rate-limits requests.
-- Cannot passively decrypt native ECDHE session media (see (b) above — the
-  credential caveat in (a) still applies).
-- Tokens are scoped: a device bearer token vs. a session token; automation
-  endpoints are auth-gated.
+Run the browser suite with `node --test app/web/test/*.test.mjs`. Run the explicit native/browser wire gate with `cargo test --locked -j2 -p lumina-transport --test web_handshake_interop -- --ignored`. Physical device acceptance, hostile network testing and independent protocol review remain separate release gates.
 
 ## Responsible disclosure
 
-Found a vulnerability? **Do not open a public issue.** Use GitHub's **Report a vulnerability** (Security → Advisories) on [bernaferrari/luminaflex](https://github.com/bernaferrari/luminaflex/security/advisories/new) with a description and repro. We acknowledge within 72 hours and target a fix + advisory within 90 days, crediting reporters in the advisory.
-
-Security-relevant code: `rust/lumina-crypto`, `rust/lumina-relay`, `:shared:domain` (`CredentialVault`, `SecretCipher`).
+Do not report credentials or vulnerabilities in public issues. Use [GitHub private vulnerability reporting](https://github.com/bernaferrari/luminaflex/security/advisories/new) with a description and reproduction.

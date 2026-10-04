@@ -116,6 +116,7 @@ enum class ResolutionCap(val label: String, val width: Int, val height: Int) {
 /** Hard ceiling on stream frame rate, independent of the adaptive target fps. */
 @Serializable
 enum class FrameRateCap(val fps: Int, val label: String) {
+    FPS_120(120, "120fps"),
     FPS_60(60, "60fps"),
     FPS_30(30, "30fps"),
     FPS_15(15, "15fps"),

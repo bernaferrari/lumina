@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use bytes::BytesMut;
 use lumina_core::error::{LuminaError, Result};
+use lumina_crypto::{Decryptor, Encryptor};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -107,6 +108,7 @@ struct SignalEnvelope {
 
 pub struct WebRtcConnection {
     _peer: Arc<dyn PeerConnection>,
+    _lifetime: PeerLifetime,
     _rtt_sampler: RttSamplerTask,
     /// Inbound video packets, handed to exactly one consumer via
     /// [`WebRtcConnection::take_video_receiver`]. `Option` + synchronous
@@ -116,12 +118,61 @@ pub struct WebRtcConnection {
     video_tx: SharedChannel,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
     control_tx: SharedChannel,
+    // Both directions switch together only after mutual endpoint authentication.
+    // The sender is serialized by control_tx through the actual SCTP write;
+    // the receiver by control_rx through authentication, preserving nonce order.
+    control_crypto: parking_lot::Mutex<Option<(Encryptor, Decryptor)>>,
     rtt_ms: Arc<AtomicU64>,
 }
 
 impl WebRtcConnection {
+    fn require_open(&self) -> Result<()> {
+        if self._lifetime.tasks.is_cancelled() {
+            return Err(LuminaError::Transport("webrtc connection closed".into()));
+        }
+        Ok(())
+    }
     pub fn rtt_ms(&self) -> f64 {
         f64::from_bits(self.rtt_ms.load(Ordering::Relaxed))
+    }
+
+    /// Close both data channels, including a sender stalled by peer backpressure.
+    pub fn retire(&self) {
+        self._lifetime.tasks.cancel();
+    }
+
+    /// Send channel resets after synchronous local admission retirement.
+    pub async fn close(&self) {
+        self.retire();
+        // A peer close alone tears down UDP without reliably sending a SCTP
+        // channel reset. Retire each available channel so the other endpoint
+        // immediately releases its pending receive. Never wait on a send lock.
+        let channels = [&self.control_tx, &self.video_tx]
+            .map(|slot| slot.try_lock().ok().and_then(|channel| channel.clone()));
+        let has_channel = channels.iter().any(Option::is_some);
+        for channel in channels.into_iter().flatten() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), async {
+                channel.close().await?;
+                // close queues the SCTP reset; let its driver finish the reset
+                // exchange before shutting down the peer's UDP socket.
+                loop {
+                    match channel.ready_state().await {
+                        Ok(RTCDataChannelState::Closed) | Err(_) => break,
+                        _ => tokio::time::sleep(Duration::from_millis(5)).await,
+                    }
+                }
+                Ok::<(), webrtc::error::Error>(())
+            })
+            .await;
+        }
+        if has_channel {
+            // The upstream close API marks the channel Closed before its UDP
+            // write driver sends the reset, and exposes no flush acknowledgement.
+            // Give that independent driver one bounded flush grace; local send
+            // and receive admission was already retired above.
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let _ = self._peer.close().await;
     }
 
     pub async fn connect_viewer(config: WebRtcConfig) -> Result<Self> {
@@ -133,12 +184,14 @@ impl WebRtcConnection {
     }
 
     pub async fn send_video(&self, payload: &[u8]) -> Result<()> {
+        self.require_open()?;
         let channel = self
             .video_tx
             .lock()
             .await
             .clone()
             .ok_or_else(|| LuminaError::Transport("webrtc video channel not ready".into()))?;
+        self.require_open()?;
         // An encoded frame can exceed the SCTP max message size (large
         // keyframes); unlike control messages that is not a protocol error —
         // split it into chunks the viewer reassembles before decoding. Frames
@@ -146,6 +199,7 @@ impl WebRtcConnection {
         // extra copy.
         if crate::video_fragment::needs_fragmentation(payload.len()) {
             for chunk in crate::video_fragment::fragment_frame(payload) {
+                self.require_open()?;
                 channel
                     .send(BytesMut::from(chunk.as_slice()))
                     .await
@@ -167,20 +221,71 @@ impl WebRtcConnection {
     /// interleaving two consumers on one encoded packet stream (which would
     /// split each decoder's reference chain).
     pub fn take_video_receiver(&self) -> Result<mpsc::Receiver<Vec<u8>>> {
+        self.require_open()?;
         self.video_rx.lock().take().ok_or_else(|| {
             LuminaError::Transport("webrtc video channel already has an active pump".into())
         })
     }
 
     pub async fn recv_control(&self) -> Result<Vec<u8>> {
+        self.require_open()?;
         let mut guard = self.control_rx.lock().await;
-        guard
+        self.require_open()?;
+        let payload = guard
             .recv()
             .await
-            .ok_or_else(|| LuminaError::Transport("webrtc control channel closed".into()))
+            .ok_or_else(|| LuminaError::Transport("webrtc control channel closed".into()))?;
+        self.require_open()?;
+        match self.control_crypto.lock().as_mut() {
+            Some((_, decryptor)) => decryptor.decrypt_packet(&payload),
+            None => Ok(payload),
+        }
+    }
+
+    /// Commit directional endpoint keys exactly once. Reinstalling keys could
+    /// restart a nonce counter, so a second installation always fails closed.
+    pub fn enable_control_crypto(&self, send_key: &[u8; 32], recv_key: &[u8; 32]) -> Result<()> {
+        self.require_open()?;
+        let mut crypto = self.control_crypto.lock();
+        if crypto.is_some() {
+            return Err(LuminaError::Auth(
+                "control authentication already committed".into(),
+            ));
+        }
+        *crypto = Some((Encryptor::new(send_key), Decryptor::new(recv_key)));
+        Ok(())
+    }
+
+    pub fn control_crypto_enabled(&self) -> bool {
+        self.require_open().is_ok() && self.control_crypto.lock().is_some()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self._lifetime.tasks.is_cancelled()
     }
 
     pub async fn send_control(&self, payload: &[u8]) -> Result<()> {
+        self.require_open()?;
+        let guard = self.control_tx.lock().await;
+        self.require_open()?;
+        let channel = guard
+            .as_ref()
+            .ok_or_else(|| LuminaError::Transport("webrtc control channel not ready".into()))?;
+        let encrypted = {
+            let mut crypto = self.control_crypto.lock();
+            if let Some((encryptor, _)) = crypto.as_mut() {
+                // Reject before consuming a nonce. 12-byte nonce + 16-byte tag.
+                if payload.len() > MAX_SCTP_MESSAGE_SIZE - 28 {
+                    return Err(LuminaError::Transport(
+                        "encrypted control record exceeds SCTP max".into(),
+                    ));
+                }
+                Some(encryptor.encrypt(payload)?)
+            } else {
+                None
+            }
+        };
+        let payload = encrypted.as_deref().unwrap_or(payload);
         if payload.len() > MAX_SCTP_MESSAGE_SIZE {
             return Err(LuminaError::Transport(format!(
                 "webrtc control message of {} bytes exceeds the {} byte SCTP max",
@@ -188,10 +293,6 @@ impl WebRtcConnection {
                 MAX_SCTP_MESSAGE_SIZE
             )));
         }
-        let guard = self.control_tx.lock().await;
-        let channel = guard
-            .as_ref()
-            .ok_or_else(|| LuminaError::Transport("webrtc control channel not ready".into()))?;
         channel
             .send(BytesMut::from(payload))
             .await
@@ -210,6 +311,7 @@ struct ConnectionEvents {
     /// Answerer only: the viewer creates the negotiated data channels.
     incoming_tx: Option<mpsc::Sender<Arc<dyn DataChannel>>>,
     state_tx: watch::Sender<RTCPeerConnectionState>,
+    tasks: Arc<ChannelTasks>,
 }
 
 #[async_trait]
@@ -241,37 +343,53 @@ impl PeerConnectionEventHandler for ConnectionEvents {
     }
 
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        if matches!(
+            state,
+            RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+        ) {
+            self.tasks.cancel();
+        }
         let _ = self.state_tx.send(state);
     }
 }
 
 async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     require_https_signaling(&config)?;
-    let client = Client::new();
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
     let (video_tx, video_rx) = mpsc::channel(8);
     let (control_in_tx, control_rx) = mpsc::channel(32);
     let control_out = Arc::new(Mutex::new(None::<Arc<dyn DataChannel>>));
     let host_video_out = Arc::new(Mutex::new(None::<Arc<dyn DataChannel>>));
     let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Unspecified);
     let (incoming_tx, incoming_rx) = mpsc::channel::<Arc<dyn DataChannel>>(8);
+    let tasks = Arc::new(ChannelTasks::default());
 
-    if role == "host" {
-        spawn_incoming_channels(
-            incoming_rx,
-            video_tx.clone(),
-            control_in_tx.clone(),
-            Arc::clone(&host_video_out),
-            Arc::clone(&control_out),
-        );
-    }
     let events = Arc::new(ConnectionEvents {
         client: client.clone(),
         config: config.clone(),
         incoming_tx: (role == "host").then_some(incoming_tx),
         state_tx,
+        tasks: tasks.clone(),
     });
     let peer =
         build_peer_connection(&parse_ice_servers(config.stun_url.as_deref()), events).await?;
+    // The same owner survives successful connect and cancels failed/aborted
+    // negotiation, including channel pumps created before mutual authentication.
+    let lifetime = PeerLifetime::new(Arc::clone(&peer), tasks);
+    if role == "host" {
+        lifetime.tasks.track(spawn_incoming_channels(
+            incoming_rx,
+            video_tx.clone(),
+            control_in_tx.clone(),
+            Arc::clone(&host_video_out),
+            Arc::clone(&control_out),
+            Arc::clone(&lifetime.tasks),
+        ));
+    }
 
     // The offerer must create the channels before create_offer: without a
     // channel the SDP has no SCTP media or ICE credentials. The answerer
@@ -289,13 +407,20 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             let mut guard = control_out.lock().await;
             *guard = Some(Arc::clone(&control));
         }
-        spawn_channel_pump(video, VIDEO_LABEL, video_tx.clone(), control_in_tx.clone());
-        spawn_channel_pump(
+        lifetime.tasks.track(spawn_channel_pump(
+            video,
+            VIDEO_LABEL,
+            video_tx.clone(),
+            control_in_tx.clone(),
+            Arc::clone(&lifetime.tasks),
+        ));
+        lifetime.tasks.track(spawn_channel_pump(
             control,
             CONTROL_LABEL,
             video_tx.clone(),
             control_in_tx.clone(),
-        );
+            Arc::clone(&lifetime.tasks),
+        ));
     }
 
     if role == "viewer" {
@@ -357,13 +482,62 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
 
     Ok(WebRtcConnection {
         _peer: peer,
+        _lifetime: lifetime,
         _rtt_sampler: rtt_sampler,
         video_rx: parking_lot::Mutex::new(Some(video_rx)),
         video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,
+        control_crypto: parking_lot::Mutex::new(None),
         rtt_ms,
     })
+}
+
+#[derive(Default)]
+struct ChannelTasks(parking_lot::Mutex<(bool, Vec<tokio::task::AbortHandle>)>);
+impl ChannelTasks {
+    fn is_cancelled(&self) -> bool {
+        self.0.lock().0
+    }
+    fn track(&self, task: tokio::task::JoinHandle<()>) {
+        let mut state = self.0.lock();
+        if state.0 {
+            task.abort();
+        } else {
+            state.1.push(task.abort_handle());
+        }
+    }
+    fn cancel(&self) {
+        let mut state = self.0.lock();
+        state.0 = true;
+        for task in state.1.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+struct PeerLifetime {
+    peer: Arc<dyn PeerConnection>,
+    runtime: tokio::runtime::Handle,
+    tasks: Arc<ChannelTasks>,
+}
+impl PeerLifetime {
+    fn new(peer: Arc<dyn PeerConnection>, tasks: Arc<ChannelTasks>) -> Self {
+        Self {
+            peer,
+            runtime: tokio::runtime::Handle::current(),
+            tasks,
+        }
+    }
+}
+impl Drop for PeerLifetime {
+    fn drop(&mut self) {
+        self.tasks.cancel();
+        let peer = Arc::clone(&self.peer);
+        self.runtime.spawn(async move {
+            let _ = peer.close().await;
+        });
+    }
 }
 
 /// The sampler retains the peer while it is running. Keep its cancellation
@@ -476,19 +650,31 @@ fn spawn_channel_pump(
     label: &'static str,
     video_tx: mpsc::Sender<Vec<u8>>,
     control_tx: mpsc::Sender<Vec<u8>>,
-) {
+    tasks: Arc<ChannelTasks>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(event) = channel.poll().await {
+            if matches!(
+                event,
+                DataChannelEvent::OnClosing | DataChannelEvent::OnClose | DataChannelEvent::OnError
+            ) {
+                // Both channels form one authenticated session. Their retained
+                // senders must not keep an idle control/video receive alive.
+                tasks.cancel();
+                break;
+            }
             if let DataChannelEvent::OnMessage(message) = event {
                 let bytes = message.data.to_vec();
                 if label == VIDEO_LABEL {
-                    let _ = video_tx.send(bytes).await;
-                } else if label == CONTROL_LABEL {
-                    let _ = control_tx.send(bytes).await;
+                    if video_tx.send(bytes).await.is_err() {
+                        break;
+                    }
+                } else if label == CONTROL_LABEL && control_tx.send(bytes).await.is_err() {
+                    break;
                 }
             }
         }
-    });
+    })
 }
 
 /// Register and pump data channels created by the remote (viewer) peer as
@@ -499,7 +685,8 @@ fn spawn_incoming_channels(
     control_tx: mpsc::Sender<Vec<u8>>,
     video_out: SharedChannel,
     control_out: SharedChannel,
-) {
+    tasks: Arc<ChannelTasks>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(channel) = incoming_rx.recv().await {
             let Ok(label) = channel.label().await else {
@@ -507,18 +694,37 @@ fn spawn_incoming_channels(
             };
             let static_label = match label.as_str() {
                 VIDEO_LABEL => {
-                    *video_out.lock().await = Some(Arc::clone(&channel));
+                    let mut out = video_out.lock().await;
+                    if out.is_some() {
+                        let _ = channel.close().await;
+                        continue;
+                    }
+                    *out = Some(Arc::clone(&channel));
                     VIDEO_LABEL
                 }
                 CONTROL_LABEL => {
-                    *control_out.lock().await = Some(Arc::clone(&channel));
+                    let mut out = control_out.lock().await;
+                    if out.is_some() {
+                        let _ = channel.close().await;
+                        continue;
+                    }
+                    *out = Some(Arc::clone(&channel));
                     CONTROL_LABEL
                 }
-                _ => continue,
+                _ => {
+                    let _ = channel.close().await;
+                    continue;
+                }
             };
-            spawn_channel_pump(channel, static_label, video_tx.clone(), control_tx.clone());
+            tasks.track(spawn_channel_pump(
+                channel,
+                static_label,
+                video_tx.clone(),
+                control_tx.clone(),
+                Arc::clone(&tasks),
+            ));
         }
-    });
+    })
 }
 
 /// ICE connectivity precedes SCTP/DCEP readiness. Callers start the native
@@ -685,26 +891,76 @@ fn transport_err(error: webrtc::error::Error) -> LuminaError {
 }
 /// Reject non-HTTPS signaling URLs except loopback HTTP (local demo relay).
 fn require_https_signaling(config: &WebRtcConfig) -> Result<()> {
-    let url = config.signaling_url.to_ascii_lowercase();
-    if url.starts_with("https://") {
-        return Ok(());
-    }
-    // Local demo / docker-compose path: tokens stay on loopback only.
-    if url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://localhost")
-        || url.starts_with("http://[::1]")
+    let url = reqwest::Url::parse(&config.signaling_url)
+        .map_err(|_| LuminaError::Transport("invalid WebRTC signaling URL".into()))?;
+    let host = url.host_str().unwrap_or_default();
+    let loopback = host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && (url.scheme() == "https" || (url.scheme() == "http" && loopback))
     {
         return Ok(());
     }
-    Err(LuminaError::Transport(format!(
-        "insecure WebRTC signaling URL: must be https:// (got {})",
-        config.signaling_url
-    )))
+    Err(LuminaError::Transport(
+        "WebRTC signaling requires HTTPS or loopback HTTP without URL credentials".into(),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn terminal_peer_event_retires_retained_channel_pumps() {
+        for terminal in [
+            RTCPeerConnectionState::Failed,
+            RTCPeerConnectionState::Closed,
+        ] {
+            let tasks = Arc::new(ChannelTasks::default());
+            let (incoming_tx, incoming_rx) = mpsc::channel(1);
+            let (video_tx, _) = mpsc::channel(1);
+            let (control_tx, _) = mpsc::channel(1);
+            tasks.track(spawn_incoming_channels(
+                incoming_rx,
+                video_tx,
+                control_tx,
+                Arc::new(Mutex::new(None)),
+                Arc::new(Mutex::new(None)),
+                tasks.clone(),
+            ));
+            let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+            let events = ConnectionEvents {
+                client: Client::new(),
+                config: WebRtcConfig {
+                    signaling_url: "http://127.0.0.1:1".into(),
+                    session_id: "retained-owner".into(),
+                    session_token: None,
+                    stun_url: None,
+                },
+                incoming_tx: Some(incoming_tx.clone()),
+                state_tx,
+                tasks: tasks.clone(),
+            };
+            events.on_connection_state_change(terminal).await;
+            assert_eq!(*state_rx.borrow(), terminal);
+            let retired = tokio::time::timeout(Duration::from_millis(100), async {
+                while !incoming_tx.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            tasks.cancel();
+            assert!(
+                retired.is_ok(),
+                "terminal peer event must retire pumps even while its event owner remains retained"
+            );
+        }
+    }
 
     struct NoopEvents;
 
@@ -731,14 +987,91 @@ mod tests {
         let rtt_ms = Arc::new(AtomicU64::new(0));
         let rtt_sampler = spawn_rtt_sampler(Arc::clone(&peer), state_rx, Arc::clone(&rtt_ms));
         WebRtcConnection {
+            _lifetime: PeerLifetime::new(Arc::clone(&peer), Arc::new(ChannelTasks::default())),
             _peer: peer,
             _rtt_sampler: rtt_sampler,
             video_rx: parking_lot::Mutex::new(Some(video_rx)),
             video_tx: Arc::new(Mutex::new(None)),
             control_rx: Mutex::new(control_rx),
             control_tx: Arc::new(Mutex::new(None)),
+            control_crypto: parking_lot::Mutex::new(None),
             rtt_ms,
         }
+    }
+
+    #[tokio::test]
+    async fn closing_connection_rejects_an_already_queued_authenticated_mutation() {
+        let peer = real_peer().await;
+        let (_state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+        let mut connection = connection_with_sampler(peer, state_rx);
+        let (wire, receive) = mpsc::channel(1);
+        connection.control_rx = Mutex::new(receive);
+        connection
+            .enable_control_crypto(&[0x41; 32], &[0x73; 32])
+            .unwrap();
+        let command = lumina_core::control::ControlMessage {
+            kind: lumina_core::control::MSG_INPUT,
+            payload: b"queued-mutation".to_vec(),
+        }
+        .encode();
+        wire.send(Encryptor::new(&[0x73; 32]).encrypt(&command).unwrap())
+            .await
+            .unwrap();
+        connection.close().await;
+        assert!(
+            connection.recv_control().await.is_err(),
+            "closing a revoked peer must reject queued mutations before dispatch"
+        );
+    }
+
+    #[tokio::test]
+    async fn authenticated_control_rejects_plaintext_tamper_replay_and_direction_reflection() {
+        use crate::handshake::{HandshakeIo, WebRtcHandshakeIo};
+        let peer = real_peer().await;
+        let (_state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+        let mut connection = connection_with_sampler(peer, state_rx);
+        let (wire, receive) = mpsc::channel(8);
+        connection.control_rx = Mutex::new(receive);
+        let send_key = [0x41; 32];
+        let receive_key = [0x73; 32];
+        let mut io = WebRtcHandshakeIo {
+            connection: &connection,
+        };
+        let _ = io.enable_control_crypto(&send_key, &receive_key);
+
+        let control = lumina_core::control::ControlMessage::input("paired-fixture").encode();
+        wire.send(control.clone()).await.unwrap();
+        assert!(
+            connection.recv_control().await.is_err(),
+            "forwarding a valid handshake cannot authorize relay-injected plaintext controls"
+        );
+        let mut remote = Encryptor::new(&receive_key);
+        let record = remote.encrypt(&control).unwrap();
+        let mut tampered = record.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        wire.send(tampered).await.unwrap();
+        assert!(connection.recv_control().await.is_err());
+        wire.send(record.clone()).await.unwrap();
+        assert_eq!(connection.recv_control().await.unwrap(), control);
+        wire.send(record).await.unwrap();
+        assert!(
+            connection.recv_control().await.is_err(),
+            "a valid control must dispatch at most once"
+        );
+        wire.send(Encryptor::new(&send_key).encrypt(&control).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            connection.recv_control().await.is_err(),
+            "opposite-direction ciphertext must not be accepted"
+        );
+        assert!(
+            connection
+                .enable_control_crypto(&send_key, &receive_key)
+                .is_err(),
+            "key reinstallation must never reset a nonce counter"
+        );
+        connection.close().await;
     }
 
     #[tokio::test]

@@ -116,17 +116,20 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     Ok(())
 }
+
+#[cfg(test)]
+pub(super) fn write_test_private_file(path: &Path, bytes: &[u8]) {
+    private_write(path, bytes).unwrap();
+}
 fn save(base: &Path, config: &Config) -> Result<()> {
     private_write(&base.join("config.json"), &serde_json::to_vec(config)?)
 }
 fn managed_arguments(base: &Path) -> Vec<String> {
-    [
+    let mut arguments: Vec<String> = [
         "--identity-dir",
         "identity",
         "--trust-store",
         "identity/device-trust.json",
-        "--device-password-file",
-        "password",
         "--cert-out",
         "host-cert.der",
         "--sharing-state",
@@ -139,10 +142,17 @@ fn managed_arguments(base: &Path) -> Vec<String> {
             base.join(pair[1]).to_string_lossy().into_owned(),
         ]
     })
-    .collect()
+    .collect();
+    arguments.push("--require-pairing".to_owned());
+    arguments
 }
 fn host_arguments(config: &Config, base: &Path) -> Vec<String> {
-    let mut arguments = config.arguments.clone();
+    let mut arguments: Vec<String> = config
+        .arguments
+        .iter()
+        .filter(|argument| argument.as_str() != "--require-pairing")
+        .cloned()
+        .collect();
     arguments.extend(managed_arguments(base));
     if !config.nearby {
         arguments.push("--no-nearby".into());
@@ -155,11 +165,23 @@ fn host_arguments(config: &Config, base: &Path) -> Vec<String> {
 /// operator opted into, so a pairing file never promises more than the host
 /// was configured to allow.
 fn pairing_permission_arguments(arguments: &[String]) -> Vec<String> {
-    ["--allow-app-launch", "--allow-theme", "--allow-system"]
-        .into_iter()
-        .filter(|flag| arguments.iter().any(|argument| argument == flag))
-        .map(str::to_owned)
-        .collect()
+    let mut exported = Vec::new();
+    let mut arguments = arguments.iter();
+    while let Some(flag) = arguments.next() {
+        match flag.as_str() {
+            "--allow-app-launch" | "--allow-theme" | "--allow-system" => {
+                exported.push(flag.clone())
+            }
+            "--relay" | "--relay-device-id" | "--relay-routing-password-file" => {
+                exported.push(flag.clone());
+                if let Some(value) = arguments.next() {
+                    exported.push(value.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    exported
 }
 
 fn install(base: &Path, config: &Config) -> Result<()> {
@@ -198,6 +220,7 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--relay",
         "--relay-device-id",
         "--relay-device-token-file",
+        "--relay-routing-password-file",
     ];
     let boolean = [
         "--audio",
@@ -205,6 +228,7 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--allow-app-launch",
         "--allow-theme",
         "--allow-system",
+        "--require-pairing",
     ];
     let mut iter = arguments.iter();
     while let Some(flag) = iter.next() {
@@ -298,12 +322,6 @@ pub fn dispatch() -> Result<bool> {
                 }
                 config.arguments = host_arguments;
             }
-            if !base.join("password").exists() {
-                private_write(
-                    &base.join("password"),
-                    super::generate_device_credential()?.as_bytes(),
-                )?;
-            }
             validate_arguments(&config.arguments)?;
             save(&base, &config)?;
             install(&base, &config)?;
@@ -329,8 +347,15 @@ pub fn dispatch() -> Result<bool> {
             }
         }
         Action::Pair { address, output } => {
-            if !base.join("password").exists() {
-                bail!("Start sharing before creating a pairing file.");
+            if ![
+                "identity/host-cert.der",
+                "identity/host-key.der",
+                "identity/device-trust.json",
+            ]
+            .iter()
+            .all(|path| base.join(path).is_file())
+            {
+                bail!("Start sharing and wait for its identity to be ready before creating a pairing file.");
             }
             let status = Command::new(std::env::current_exe()?)
                 .args(managed_arguments(&base))
@@ -394,7 +419,11 @@ mod tests {
         let c = Config::default();
         assert!(c.nearby);
         let args = managed_arguments(Path::new("/tmp/lumina"));
-        assert!(args.contains(&"--device-password-file".to_string()));
+        assert!(
+            args.contains(&"--require-pairing".to_string()),
+            "the managed Linux listener must require independent pairing"
+        );
+        assert!(!args.contains(&"--device-password-file".to_string()));
         assert!(!args.contains(&"--device-password".to_string()));
     }
     #[test]
@@ -466,5 +495,30 @@ mod tests {
             ),
             vec!["theme".to_owned()]
         );
+    }
+
+    #[test]
+    fn pairing_export_carries_the_registered_route_separately_from_endpoint_auth() {
+        let persisted = [
+            "--relay".to_owned(),
+            "https://relay.example.test/".to_owned(),
+            "--relay-device-id".to_owned(),
+            "123456789".to_owned(),
+            "--relay-routing-password-file".to_owned(),
+            "/tmp/private-routing-only".to_owned(),
+            "--relay-device-token-file".to_owned(),
+            "/tmp/private-host-registration".to_owned(),
+            "--allow-app-launch".to_owned(),
+        ];
+        let export = pairing_permission_arguments(&persisted);
+        assert!(
+            export.contains(&"--relay-device-id".to_owned()),
+            "the actual service Pair command must preserve its registered routing identity"
+        );
+        assert!(export.contains(&"--relay".to_owned()));
+        assert!(export.contains(&"--relay-routing-password-file".to_owned()));
+        assert!(export.contains(&"--allow-app-launch".to_owned()));
+        assert!(!export.contains(&"--relay-device-token-file".to_owned()));
+        assert!(!export.contains(&"--device-password-file".to_owned()));
     }
 }

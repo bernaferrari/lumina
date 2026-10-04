@@ -14,7 +14,7 @@ import { encodeControlMessage } from "./protocol.js";
 import { importSessionKey } from "./crypto.js";
 
 export const MSG_HANDSHAKE = 18;
-export const HANDSHAKE_VERSION = 1;
+export const HANDSHAKE_VERSION = 2;
 export const HANDSHAKE_RANDOM_LEN = 32;
 
 export const LABEL_VIDEO_S2C = new TextEncoder().encode("lumina-v1/video/s2c");
@@ -77,7 +77,7 @@ export function parseControlEnvelope(buffer) {
   if (magic !== "LMNC") return null;
   const kind = view.getUint8(4);
   const payloadLen = view.getUint32(5, true);
-  if (buffer.byteLength < 9 + payloadLen) return null;
+  if (buffer.byteLength !== 9 + payloadLen) return null;
   return {
     kind,
     payload: new Uint8Array(buffer, 9, payloadLen),
@@ -185,6 +185,16 @@ function bytesEqual(a, b) {
   return diff === 0;
 }
 
+function validHello(hello) {
+  if (hello?.version !== HANDSHAKE_VERSION) {
+    const error = new Error("Update Lumina on both devices to establish this secure connection.");
+    error.name = "ProtocolVersionError";
+    throw error;
+  }
+  return hello?.version === HANDSHAKE_VERSION && typeof hello.pubkey === "string" && typeof hello.random === "string"
+    && base64ToBytes(hello.pubkey).length === 32 && base64ToBytes(hello.random).length === HANDSHAKE_RANDOM_LEN;
+}
+
 /**
  * @typedef {Object} NativeHandshakeControl
  * @property {(buffer: ArrayBuffer) => boolean | void} send
@@ -201,6 +211,7 @@ function bytesEqual(a, b) {
  *   videoRaw: Uint8Array,
  *   audioRaw: Uint8Array,
  *   controlRaw: Uint8Array,
+ *   controlSendRaw: Uint8Array,
  * } | null>}
  */
 export async function performNativeClientHandshake(control, password) {
@@ -238,9 +249,7 @@ export async function performNativeClientHandshake(control, password) {
       return null;
     }
     if (
-      typeof serverHello?.pubkey !== "string"
-      || typeof serverHello?.random !== "string"
-      || typeof serverHello?.version !== "number"
+      !validHello(serverHello)
     ) {
       return null;
     }
@@ -261,10 +270,11 @@ export async function performNativeClientHandshake(control, password) {
     const transcript = buildTranscript(clientHello, serverHello);
     const credential = new TextEncoder().encode(password ?? "");
 
-    const [videoRaw, audioRaw, controlRaw, authKey] = await Promise.all([
+    const [videoRaw, audioRaw, controlRaw, controlSendRaw, authKey] = await Promise.all([
       deriveSessionChannelKey(sharedSecret, credential, LABEL_VIDEO_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_AUDIO_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_S2C, transcript),
+      deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_C2S, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_AUTH, transcript),
     ]);
 
@@ -296,9 +306,49 @@ export async function performNativeClientHandshake(control, password) {
       videoRaw,
       audioRaw,
       controlRaw,
+      controlSendRaw,
     };
   } catch (error) {
+    if (error?.name === "ProtocolVersionError") throw error;
     console.warn("native X25519 handshake failed", error);
+    return null;
+  }
+}
+
+/** Host parity with lumina_transport::server_handshake_io. Credentials stay local. */
+export async function performNativeServerHandshake(control, credential) {
+  try {
+    if (!credential || !supportsNativeX25519()) return null;
+    const clientBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
+    const clientEnvelope = parseControlEnvelope(clientBuffer);
+    if (clientEnvelope?.kind !== MSG_HANDSHAKE) return null;
+    const clientHello = JSON.parse(new TextDecoder().decode(clientEnvelope.payload));
+    if (!validHello(clientHello)) return null;
+    const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    const hello = {
+      version: HANDSHAKE_VERSION,
+      pubkey: bytesToBase64(await crypto.subtle.exportKey("raw", pair.publicKey)),
+      random: bytesToBase64(crypto.getRandomValues(new Uint8Array(HANDSHAKE_RANDOM_LEN))),
+    };
+    if (control.send(encodeHandshakeFrame(hello)) === false) return null;
+    const clientPublic = await crypto.subtle.importKey("raw", base64ToBytes(clientHello.pubkey), { name: "X25519" }, false, []);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: clientPublic }, pair.privateKey, 256));
+    const transcript = buildTranscript(clientHello, hello);
+    const secret = new TextEncoder().encode(credential);
+    const [videoRaw, controlSendRaw, controlRaw, authKey] = await Promise.all([
+      deriveSessionChannelKey(shared, secret, LABEL_VIDEO_S2C, transcript),
+      deriveSessionChannelKey(shared, secret, LABEL_CTRL_S2C, transcript),
+      deriveSessionChannelKey(shared, secret, LABEL_CTRL_C2S, transcript),
+      deriveSessionChannelKey(shared, secret, LABEL_AUTH, transcript),
+    ]);
+    const proofBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
+    const proofEnvelope = parseControlEnvelope(proofBuffer);
+    if (proofEnvelope?.kind !== MSG_HANDSHAKE) return null;
+    const proof = JSON.parse(new TextDecoder().decode(proofEnvelope.payload));
+    if (!bytesEqual(base64ToBytes(proof.proof), await computeAuthProof(authKey, transcript, ROLE_CLIENT))) return null;
+    if (control.send(encodeHandshakeFrame({ proof: bytesToBase64(await computeAuthProof(authKey, transcript, ROLE_SERVER)) })) === false) return null;
+    return { videoRaw, controlSendRaw, controlRaw };
+  } catch {
     return null;
   }
 }

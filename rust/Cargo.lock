@@ -4027,6 +4027,7 @@ dependencies = [
  "env-libvpx-sys",
  "lumina-capture",
  "lumina-core",
+ "lumina-encode",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -4070,6 +4071,7 @@ dependencies = [
 name = "lumina-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chacha20poly1305 0.11.0",
  "image",
  "lumina-capture",

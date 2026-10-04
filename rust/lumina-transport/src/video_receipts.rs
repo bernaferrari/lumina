@@ -66,6 +66,10 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    pub fn trace_counters(&self, allowance: u64) -> [u64; 4] {
+        [self.sent, self.received, allowance, self.position as u64]
+    }
+
     pub fn pause(&mut self) {
         self.waiting_since = None;
     }
@@ -93,7 +97,12 @@ impl Window {
 
     /// Progress lives in the window, so a select cancellation cannot discard
     /// half a receipt. The deadline also survives cancellation and duplicate ACKs.
-    pub async fn ready(&mut self, stream: &mut quinn::RecvStream, allowance: u64) -> Result<()> {
+    pub async fn ready(
+        &mut self,
+        stream: &mut quinn::RecvStream,
+        allowance: u64,
+        trace_owner: u64,
+    ) -> Result<()> {
         while self.sent - self.received >= allowance {
             let deadline = *self.waiting_since.get_or_insert_with(Instant::now) + WAIT_LIMIT;
             // Tokio can complete an immediately ready read even after its
@@ -103,8 +112,32 @@ impl Window {
                     "viewer stopped reading video".into(),
                 ));
             }
-            let count = time::timeout_at(deadline, stream.read(&mut self.partial[self.position..]))
-                .await
+            let span = lumina_core::stage_trace::Span::start(
+                lumina_core::stage_trace::Stage::ReceiptRead,
+                trace_owner,
+                0,
+            )
+            .detail(self.trace_counters(allowance));
+            let read =
+                time::timeout_at(deadline, stream.read(&mut self.partial[self.position..])).await;
+            let count_read = match &read {
+                Ok(Ok(Some(count))) => *count,
+                _ => 0,
+            };
+            span.finish(
+                if matches!(&read, Ok(Ok(Some(_)))) {
+                    lumina_core::stage_trace::Outcome::Success
+                } else {
+                    lumina_core::stage_trace::Outcome::Error
+                },
+                [
+                    self.sent,
+                    self.received,
+                    allowance,
+                    (self.position + count_read) as u64,
+                ],
+            );
+            let count = read
                 .map_err(|_| LuminaError::Transport("viewer stopped reading video".into()))?
                 .map_err(|error| LuminaError::Transport(error.to_string()))?
                 .ok_or_else(|| LuminaError::Transport("video receipts closed".into()))?;

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -34,6 +35,7 @@ import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.viewmodel.HomeSettingsState
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Every settings page renders inside its column at phone and desktop widths. */
@@ -55,7 +57,18 @@ class SettingsPagesLayoutTest {
             val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
             assertTrue("Adjusts automatically. Applies to your next connection." in texts)
-            assertTrue("Optional ceilings for slower connections. Apply to your next connection." in texts)
+            assertFalse("Resolution cap" in texts, "Optional ceilings do not compete with picture choices")
+            val advanced = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                .single { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Advanced video options" } &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+            advanced.config[SemanticsActions.OnClick].action!!.invoke()
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+            val expandedTexts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            assertTrue("Optional ceiling for slower connections. Applies to your next connection." in expandedTexts)
             assertTrue("Smooth resized sessions. Turn off for pixel-sharp output. Applies immediately." in texts)
         } finally {
             scene.close()

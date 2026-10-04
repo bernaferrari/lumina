@@ -69,7 +69,7 @@ async fn main() -> anyhow::Result<()> {
         loop {
             match stream.recv_packet().await {
                 Ok(mut packet) if packet.encrypted => {
-                    match decryptor.decrypt_packet(&packet.payload) {
+                    match lumina_crypto::decrypt_video_packet(&mut decryptor, &packet) {
                         Ok(payload) if !payload.is_empty() => {
                             packet.payload = payload;
                             packet.encrypted = false;

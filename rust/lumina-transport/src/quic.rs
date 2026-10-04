@@ -10,6 +10,7 @@ use std::time::Duration;
 use lumina_core::control::ControlMessage;
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
+use lumina_core::stage_trace::{Outcome, Span, Stage};
 use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
 use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
@@ -181,6 +182,12 @@ impl QuicConnection {
         self.connection.remote_address()
     }
 
+    /// Bound bytes accepted into Quinn's send buffer, separately from peer
+    /// receive credit. Callers leave the normal transport default unchanged.
+    pub fn set_send_buffer_limit(&self, bytes: u64) {
+        self.connection.set_send_window(bytes);
+    }
+
     pub async fn open_video_stream(&self) -> Result<VideoStream> {
         self.require_video_available()?;
         let (send, recv) = self
@@ -320,6 +327,7 @@ pub struct VideoStream {
     media: VideoMedia,
     connection: Connection,
     frame_rate: u32,
+    trace_owner: u64,
 }
 
 impl VideoStream {
@@ -387,7 +395,13 @@ impl VideoStream {
             media,
             connection: connection.connection.clone(),
             frame_rate: 60,
+            trace_owner: lumina_core::stage_trace::owner_id(),
         })
+    }
+
+    /// Local diagnostic ordinal; never transmitted or used for authorization.
+    pub fn trace_owner(&self) -> u64 {
+        self.trace_owner
     }
 
     pub fn take_keyframe_request(&self) -> bool {
@@ -461,7 +475,21 @@ impl VideoStream {
                 }
                 let allowance =
                     crate::video_receipts::allowance(self.connection.rtt(), self.frame_rate);
-                let result = feedback.sender()?.ready(recv, allowance).await;
+                let span = Span::start(Stage::CreditWait, self.trace_owner, 0);
+                let window = feedback.sender()?;
+                let span = span.detail(window.trace_counters(allowance));
+                let result = window.ready(recv, allowance, self.trace_owner).await;
+                if span.exceeds(Duration::from_millis(40)) {
+                    trace_connection_snapshot(&self.connection, self.trace_owner);
+                }
+                span.finish(
+                    if result.is_ok() {
+                        Outcome::Success
+                    } else {
+                        Outcome::Error
+                    },
+                    window.trace_counters(allowance),
+                );
                 if result.is_err() {
                     self.fail_feedback();
                 }
@@ -495,9 +523,25 @@ impl VideoStream {
                 Err(LuminaError::Transport("video stream is a receiver".into()))
             }
             VideoMedia::Reliable { send, feedback, .. } => {
-                send.write_all(&packet.encode())
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let span = Span::start(Stage::VideoWrite, self.trace_owner, packet.timestamp_us);
+                let result = send.write_all(&packet.encode()).await;
+                if span.exceeds(Duration::from_millis(40)) {
+                    trace_connection_snapshot(&self.connection, self.trace_owner);
+                }
+                span.finish(
+                    if result.is_ok() {
+                        Outcome::Success
+                    } else {
+                        Outcome::Error
+                    },
+                    [
+                        packet.payload.len() as u64,
+                        u64::from(packet.keyframe),
+                        0,
+                        0,
+                    ],
+                );
+                result.map_err(|error| LuminaError::Transport(error.to_string()))?;
                 if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
                     feedback.sender()?.sent()?;
                 }
@@ -523,7 +567,7 @@ impl VideoStream {
                 ..
             } => return receiver.receive().await,
             VideoMedia::Datagrams { .. } => {
-                return Err(LuminaError::Transport("video stream is a sender".into()))
+                return Err(LuminaError::Transport("video stream is a sender".into()));
             }
             VideoMedia::Reliable {
                 send,
@@ -534,10 +578,33 @@ impl VideoStream {
         if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
             feedback.receiver()?;
         }
+        let header_span = Span::start(Stage::VideoHeaderRead, self.trace_owner, 0);
         let mut header = [0u8; 25];
-        recv.read_exact(&mut header)
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let result = recv.read_exact(&mut header).await;
+        header_span
+            .source_pts(if result.is_ok() {
+                u64::from_le_bytes(header[5..13].try_into().unwrap())
+            } else {
+                0
+            })
+            .finish(
+                if result.is_ok() {
+                    Outcome::Success
+                } else {
+                    Outcome::Error
+                },
+                [
+                    if result.is_ok() {
+                        u64::from_le_bytes(header[5..13].try_into().unwrap())
+                    } else {
+                        0
+                    },
+                    25,
+                    0,
+                    0,
+                ],
+            );
+        result.map_err(|error| LuminaError::Transport(error.to_string()))?;
         let payload_len = u32::from_le_bytes(header[21..25].try_into().unwrap()) as usize;
         if payload_len > lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES {
             return Err(LuminaError::Transport(format!(
@@ -548,25 +615,74 @@ impl VideoStream {
         let mut frame = Vec::with_capacity(25 + payload_len);
         frame.extend_from_slice(&header);
         frame.resize(25 + payload_len, 0);
-        recv.read_exact(&mut frame[25..])
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let body_span = Span::start(
+            Stage::VideoBodyRead,
+            self.trace_owner,
+            u64::from_le_bytes(header[5..13].try_into().unwrap()),
+        );
+        let result = recv.read_exact(&mut frame[25..]).await;
+        body_span.finish(
+            if result.is_ok() {
+                Outcome::Success
+            } else {
+                Outcome::Error
+            },
+            [
+                u64::from_le_bytes(header[5..13].try_into().unwrap()),
+                payload_len as u64,
+                0,
+                0,
+            ],
+        );
+        result.map_err(|error| LuminaError::Transport(error.to_string()))?;
         let packet = VideoPacket::decode(&frame)?;
         if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
             let sequence = feedback.receiver()?;
             *sequence = sequence
                 .checked_add(1)
                 .ok_or_else(|| LuminaError::Transport("video receipt sequence exhausted".into()))?;
-            if let Err(error) = send
+            let receipt_span =
+                Span::start(Stage::ReceiptWrite, self.trace_owner, packet.timestamp_us);
+            let result = send
                 .write_all(&crate::video_receipts::record(*sequence))
-                .await
-            {
+                .await;
+            receipt_span.finish(
+                if result.is_ok() {
+                    Outcome::Success
+                } else {
+                    Outcome::Error
+                },
+                [*sequence, 12, 0, 0],
+            );
+            if let Err(error) = result {
                 self.fail_feedback();
                 return Err(LuminaError::Transport(error.to_string()));
             }
         }
         Ok(VideoEvent::Packet(packet))
     }
+}
+
+fn trace_connection_snapshot(connection: &Connection, owner: u64) {
+    let stats = connection.stats();
+    Span::start(Stage::ConnectionStats, owner, 0).finish(
+        Outcome::Success,
+        [
+            stats.path.rtt.as_micros() as u64,
+            stats.path.cwnd,
+            stats.path.lost_packets,
+            stats.path.congestion_events,
+        ],
+    );
+    Span::start(Stage::FlowCredit, owner, 0).finish(
+        Outcome::Success,
+        [
+            stats.frame_tx.data_blocked,
+            stats.frame_tx.stream_data_blocked,
+            stats.frame_rx.data_blocked,
+            stats.frame_rx.stream_data_blocked,
+        ],
+    );
 }
 
 /// A bidirectional control channel.
@@ -581,6 +697,7 @@ pub struct ControlStream {
     /// Shared outbound writer when this stream's send half is co-owned with
     /// spawned tasks (see [`ControlStream::split_sender`]).
     outbound: Option<std::sync::Arc<ControlOutbound>>,
+    writer_owner: Option<ControlWriterOwner>,
     recv: RecvStream,
     seal: Option<Mutex<Encryptor>>,
     open: Option<Mutex<Decryptor>>,
@@ -622,6 +739,7 @@ impl ControlStream {
         Self {
             send: Some(send),
             outbound: None,
+            writer_owner: None,
             recv,
             seal: None,
             open: None,
@@ -719,10 +837,21 @@ impl ControlStream {
                 notified: Notify::new(),
             }),
         };
-        tokio::spawn(run_outbound_writer(send_half, request_rx, demoted.clone()));
+        let active = Arc::new(AtomicBool::new(true));
+        let worker = tokio::spawn(run_outbound_writer(
+            send_half,
+            request_rx,
+            demoted.clone(),
+            active.clone(),
+        ));
+        self.writer_owner = Some(ControlWriterOwner {
+            active: active.clone(),
+            worker: worker.abort_handle(),
+        });
         let outbound = std::sync::Arc::new(ControlOutbound {
             requests: request_tx,
             demoted,
+            active,
         });
         self.outbound = Some(std::sync::Arc::clone(&outbound));
         SharedControlSender(outbound)
@@ -847,12 +976,30 @@ impl DemotedSendQueue {
 pub struct ControlOutbound {
     requests: mpsc::Sender<OutboundRequest>,
     demoted: DemotedSendQueue,
+    active: Arc<AtomicBool>,
+}
+
+/// Shared senders belong to the control receiver that created their writer.
+/// Other connection legs must not keep its pending records alive after retire.
+struct ControlWriterOwner {
+    active: Arc<AtomicBool>,
+    worker: tokio::task::AbortHandle,
+}
+
+impl Drop for ControlWriterOwner {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        self.worker.abort();
+    }
 }
 
 impl ControlOutbound {
     /// Queue `message` on the priority lane and await the writer's result.
     /// Fails when the writer task is gone (stream dead or session ending).
     pub async fn send_message(&self, message: &ControlMessage) -> Result<()> {
+        if !self.active.load(Ordering::Acquire) {
+            return Err(LuminaError::Transport("control owner ended".into()));
+        }
         let (reply_tx, reply_rx) = oneshot::channel();
         self.requests
             .send(OutboundRequest {
@@ -944,13 +1091,42 @@ impl OutboundRecordSink for ControlSendHalf {
 /// which keeps the AEAD nonce sequence strictly increasing (required by the
 /// peer's anti-replay decryptor). Exits on the first write error — the
 /// stream is dead and every queued sender observes it via the reply or the
-/// closed request channel — or when all handles are dropped.
+/// closed request channel — or when its control receiver is retired.
 async fn run_outbound_writer(
     send: ControlSendHalf,
     requests: mpsc::Receiver<OutboundRequest>,
     demoted: DemotedSendQueue,
+    active: Arc<AtomicBool>,
 ) {
-    outbound_writer_loop(send, requests, demoted).await
+    // A cancelled partial record must be reset, not gracefully finished by
+    // SendStream::drop. The receiver can then reject it without accepting
+    // leftover catalog/ack records from its retired session.
+    struct OwnedSink {
+        send: ControlSendHalf,
+        active: Arc<AtomicBool>,
+    }
+    impl Drop for OwnedSink {
+        fn drop(&mut self) {
+            if !self.active.load(Ordering::Acquire) {
+                let _ = self.send.send.reset(1u32.into());
+            }
+        }
+    }
+    impl OutboundRecordSink for OwnedSink {
+        async fn write_record(&mut self, message: ControlMessage) -> Result<()> {
+            self.send.write_record(message).await
+        }
+    }
+    outbound_writer_loop(
+        OwnedSink {
+            send,
+            active: active.clone(),
+        },
+        requests,
+        demoted,
+        Some(active),
+    )
+    .await
 }
 
 /// The outbound writer's lane loop, over an injectable record sink:
@@ -968,11 +1144,25 @@ async fn outbound_writer_loop<S>(
     mut sink: S,
     mut requests: mpsc::Receiver<OutboundRequest>,
     demoted: DemotedSendQueue,
+    active: Option<Arc<AtomicBool>>,
 ) where
     S: OutboundRecordSink,
 {
     loop {
-        match pick_outbound(&mut requests, &demoted).await {
+        if active
+            .as_ref()
+            .is_some_and(|active| !active.load(Ordering::Acquire))
+        {
+            break;
+        }
+        let next = pick_outbound(&mut requests, &demoted).await;
+        if active
+            .as_ref()
+            .is_some_and(|active| !active.load(Ordering::Acquire))
+        {
+            break;
+        }
+        match next {
             OutboundPick::Control(request) => {
                 let result =
                     time::timeout(CONTROL_WRITE_TIMEOUT, sink.write_record(request.message))
@@ -1554,6 +1744,7 @@ mod outbound_tests {
             HangingSink,
             request_rx,
             demoted_queue(8),
+            None,
         ));
         time::timeout(Duration::from_secs(4), writer)
             .await
@@ -1576,7 +1767,7 @@ mod outbound_tests {
         let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
         let queue = demoted_queue(8);
         queue.try_send(chat("audio-that-never-lands"));
-        let writer = tokio::spawn(outbound_writer_loop(HangingSink, request_rx, queue));
+        let writer = tokio::spawn(outbound_writer_loop(HangingSink, request_rx, queue, None));
 
         // Paused clock auto-advances through the timeout: the writer exits.
         // The outer bound only guards the test itself and sits beyond
@@ -1618,7 +1809,7 @@ mod outbound_tests {
             })
             .await
             .expect("request enqueue");
-        let writer = tokio::spawn(outbound_writer_loop(HealthySink, request_rx, queue));
+        let writer = tokio::spawn(outbound_writer_loop(HealthySink, request_rx, queue, None));
         reply_rx
             .await
             .expect("control reply")
@@ -1634,7 +1825,7 @@ mod outbound_tests {
         let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
         let queue = demoted_queue(8);
         queue.try_send(chat("audio-on-dead-stream"));
-        let writer = tokio::spawn(outbound_writer_loop(DeadSink, request_rx, queue));
+        let writer = tokio::spawn(outbound_writer_loop(DeadSink, request_rx, queue, None));
         tokio::time::timeout(std::time::Duration::from_secs(1), writer)
             .await
             .expect("a failed demoted write must end the writer")

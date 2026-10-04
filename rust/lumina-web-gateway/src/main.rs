@@ -1,3 +1,6 @@
+mod pairing;
+use pairing::read_pairing_profile;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,12 +14,11 @@ use lumina_core::control::{
     ClipboardPayload, ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
 };
-use lumina_crypto::{decrypt_video_payload, Decryptor, LABEL_VIDEO_S2C};
+use lumina_crypto::{decrypt_video_packet, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
 use lumina_transport::client_handshake;
 use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::quic::{QuicClient, QuicConfig};
-use lumina_transport::tls;
 use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
@@ -27,17 +29,16 @@ use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-#[derive(Parser, Debug)]
+#[derive(Parser)]
 #[command(
     name = "lumina-web-gateway",
     about = "Bridge Lumina QUIC hosts to browser WebSockets"
 )]
 struct Args {
-    #[arg(long, default_value = "127.0.0.1:4433")]
-    host: SocketAddr,
-
-    #[arg(long, default_value = "config/host-cert.der")]
-    cert: PathBuf,
+    /// Private pairing profile exported by the host. Its certificate and
+    /// independently enrolled credential authenticate this local bridge.
+    #[arg(long)]
+    pairing_file: PathBuf,
 
     #[arg(long, default_value = "127.0.0.1:8090")]
     ws_bind: SocketAddr,
@@ -51,13 +52,6 @@ struct Args {
     /// WebSocket message, before the gateway opens a host session.
     #[arg(long, env = "LUMINA_GATEWAY_ACCESS_TOKEN")]
     access_token: Option<String>,
-
-    /// Shared device password / access code for the native X25519 E2EE handshake
-    /// with the host. When set, the gateway completes `client_handshake` so the
-    /// host uses forward-secret video keys; the gateway decrypts frames before
-    /// shipping them to the browser (gateway is a trusted local bridge).
-    #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
-    device_password: Option<String>,
 }
 
 /// Aborts every spawned bridge task for one browser session when it goes out
@@ -97,7 +91,7 @@ struct GatewayContext {
     client: Arc<QuicClient>,
     host: SocketAddr,
     host_cert_b64: String,
-    device_password: Option<String>,
+    credential: String,
     allowed_origins: Vec<String>,
     access_token: Option<String>,
 }
@@ -113,9 +107,16 @@ async fn main() -> anyhow::Result<()> {
     if !args.ws_bind.ip().is_loopback() && args.access_token.as_deref().is_none_or(str::is_empty) {
         anyhow::bail!("--access-token is required when --ws-bind is not loopback");
     }
-    let host_cert_der = std::fs::read(&args.cert)?;
-    let host_cert = tls::load_certificate(&args.cert)?;
-    let host_cert_b64 = STANDARD.encode(&host_cert_der);
+    let paired = read_pairing_profile(&args.pairing_file)?;
+    let host = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host(&paired.address),
+    )
+    .await??
+    .next()
+    .ok_or_else(|| anyhow::anyhow!("The paired host address couldn't be resolved."))?;
+    let host_cert_b64 = STANDARD.encode(&paired.certificate);
+    let host_cert = rustls::pki_types::CertificateDer::from(paired.certificate);
     let client = Arc::new(QuicClient::with_trusted_cert(
         QuicConfig {
             bind_addr: "0.0.0.0:0".parse()?,
@@ -127,15 +128,15 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(args.ws_bind).await?;
     info!(
         "web gateway listening on ws://{} (QUIC host {})",
-        args.ws_bind, args.host
+        args.ws_bind, host
     );
     // Cap concurrent WS bridges to bound memory/ FDs under connection flood.
     let max_conns = Arc::new(tokio::sync::Semaphore::new(64));
     let context = Arc::new(GatewayContext {
         client,
-        host: args.host,
+        host,
         host_cert_b64,
-        device_password: args.device_password,
+        credential: paired.credential,
         allowed_origins: args.allowed_origin,
         access_token: args.access_token,
     });
@@ -184,7 +185,6 @@ async fn handle_client(
         }
     }
 
-    let credential = context.device_password.clone().unwrap_or_default();
     let e2ee_mode = "gateway-native-fs";
 
     send_json(
@@ -212,12 +212,22 @@ async fn handle_client(
     // then accept the host-opened video stream after authentication.
     let mut control_stream = connection.open_control_stream().await?;
 
-    // Always complete the authenticated native handshake. An empty credential
-    // is valid only when the host also expects one; ECDHE and the pinned host
-    // certificate still protect the session and control channel.
+    // This bridge proves an independently enrolled endpoint credential; the
+    // relay or WebSocket routing token is never an endpoint authority.
     info!("running native client_handshake with host (forward-secret video path)");
-    let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
-    lumina_transport::session_intent::client(&mut control_stream, true).await?;
+    let secret = client_handshake(&mut control_stream, context.credential.as_bytes()).await?;
+    let (video_codec, _, video_profile) =
+        lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+            &mut control_stream,
+            lumina_core::control::StreamConfigPayload {
+                max_width: 1920,
+                max_height: 1080,
+                max_fps: 30,
+                bitrate_kbps: 4_000,
+                color_space: "SRGB".into(),
+            },
+        )
+        .await?;
     let mut video = connection.accept_video_stream().await?;
     let mut video_decryptor = Some(ParkingMutex::new(Decryptor::new(
         &secret.key(LABEL_VIDEO_S2C),
@@ -232,6 +242,8 @@ async fn handle_client(
             data: serde_json::json!({
                 "rtt_ms": rtt_ms,
                 "e2ee_mode": e2ee_mode,
+                "video_codec": video_codec,
+                "video_profile": video_profile,
             }),
         },
     )
@@ -260,17 +272,15 @@ async fn handle_client(
                 }
             };
             if let Some(dec) = video_decryptor.as_mut() {
-                if packet.encrypted {
-                    match decrypt_video_payload(&mut dec.lock(), &packet.payload) {
-                        Ok(plain) => {
-                            packet.payload = plain;
-                            packet.encrypted = false;
-                        }
-                        Err(error) => {
-                            warn!("video decrypt failed: {error}");
-                            needs_keyframe = true;
-                            continue;
-                        }
+                match decrypt_video_packet(&mut dec.lock(), &packet) {
+                    Ok(plain) => {
+                        packet.payload = plain;
+                        packet.encrypted = false;
+                    }
+                    Err(error) => {
+                        warn!("video decrypt failed: {error}");
+                        needs_keyframe = true;
+                        continue;
                     }
                 }
             }
@@ -535,7 +545,30 @@ async fn send_json<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
-    use super::origin_allowed;
+    use super::{origin_allowed, Args};
+    use clap::Parser;
+
+    #[test]
+    fn public_cli_accepts_a_private_pairing_file() {
+        let parsed = Args::try_parse_from([
+            "lumina-web-gateway",
+            "--pairing-file",
+            "/tmp/private-owner-profile",
+        ]);
+        assert!(
+            parsed.is_ok(),
+            "The packaged gateway must accept the actual private pairing export"
+        );
+        assert!(Args::try_parse_from([
+            "lumina-web-gateway",
+            "--pairing-file",
+            "private",
+            "--device-password",
+            "routing-secret"
+        ])
+        .is_err());
+        assert!(Args::try_parse_from(["lumina-web-gateway"]).is_err());
+    }
 
     #[test]
     fn loopback_origins_are_allowed_but_lookalikes_are_rejected() {

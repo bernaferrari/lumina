@@ -46,11 +46,30 @@ import Security
 
 @objc public class LuminaFfiBridge: NSObject {
     @objc public static let shared = LuminaFfiBridge()
+    private let viewerLock = NSRecursiveLock()
+    private var viewer: NativeViewerSession?
     private let decoder = LuminaVideoDecoder()
+
+    @objc public static func newViewerBridge() -> LuminaFfiBridge { LuminaFfiBridge() }
+
+    private func requireViewer() throws -> NativeViewerSession {
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        guard let viewer else {
+            throw NSError(domain: "Lumina.NativeViewer", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "The viewer session has ended."])
+        }
+        return viewer
+    }
+
+    @objc public func nativeGeneration() -> UInt64 {
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        return viewer?.generation() ?? 0
+    }
     private let pcmPlayer = LuminaPcmAudioPlayer()
     private let micCapture = LuminaMicCapture()
     private var micCaptureDelegate: LuminaMicCaptureDelegate?
-    private var frameDelegate: LuminaFrameDelegate?
 
     /// Returns the stable 256-bit credential key for this installation, creating
     /// it in the device-only Keychain on first use.
@@ -114,51 +133,68 @@ import Security
         _ sessionId: String,
         relayEndpoint: String?,
         capabilitiesJson: String
-    ) {
-        LuminaFfi.initialize(
+    ) throws {
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        let previous = viewer
+        viewer = nil
+        decoder.releaseDecoder()
+        defer { try? previous?.disconnect() }
+        let next = try NativeViewerSession.open(
             sessionId: sessionId,
             relayEndpoint: relayEndpoint,
             capabilitiesJson: capabilitiesJson
         )
-        decoder.configure(capabilitiesJson: capabilitiesJson)
+        // Codec initialization waits for the authenticated negotiated session.
+        viewer = next
     }
 
-    @objc public func runtimeIdentity() -> String {
-        LuminaFfi.runtimeIdentity()
-    }
+    @objc public func runtimeIdentity() -> String { LuminaFfi.runtimeIdentity() }
 
     @objc public func connectedEndpoint() -> String? {
-        LuminaFfi.connectedEndpoint()
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        return viewer?.connectedEndpoint()
     }
 
     @objc public func connectViewer() throws {
-        try LuminaFfi.connect()
+        let owner = try requireViewer()
+        try owner.connect()
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        if viewer === owner {
+            try decoder.configure(owner: owner)
+        }
     }
 
     @objc public func disconnectViewer() throws {
+        viewerLock.lock()
+        let owner = viewer
+        viewer = nil
         decoder.releaseDecoder()
-        try LuminaFfi.disconnect()
+        viewerLock.unlock()
+        try owner?.disconnect()
     }
 
     @objc public func attachGpuPresentView(_ view: LuminaGpuVideoView) {
-        LuminaPresentTarget.shared.attach(view)
+        decoder.presentTarget.attach(view)
     }
 
     @objc public func detachGpuPresentView() {
-        LuminaPresentTarget.shared.detach()
+        decoder.presentTarget.detach()
     }
 
-    @objc public func startCursorPump(delegate: LuminaCursorDelegate) {
-        LuminaFfi.startCursorPump(callback: BridgeCursorCallback(delegate: delegate))
+    @objc public func startCursorPump(delegate: LuminaCursorDelegate) throws {
+        try requireViewer().startCursorPump(callback: BridgeCursorCallback(delegate: delegate))
     }
 
-    @objc public func startDecodedFramePump(delegate: LuminaFrameDelegate) {
-        frameDelegate = delegate
-        LuminaFfi.startEncodedFramePump(callback: BridgeDecodedPacketCallback(bridge: self))
+    @objc public func startDecodedFramePump(delegate: LuminaFrameDelegate) throws {
+        let owner = try requireViewer()
+        try owner.startEncodedFramePump(callback: BridgeDecodedPacketCallback(bridge: self, owner: owner, delegate: delegate))
     }
 
-    @objc public func startMetricsPump(delegate: LuminaMetricsDelegate) {
-        LuminaFfi.startMetricsPump(callback: BridgeMetricsCallback(delegate: delegate))
+    @objc public func startMetricsPump(delegate: LuminaMetricsDelegate) throws {
+        try requireViewer().startMetricsPump(callback: BridgeMetricsCallback(delegate: delegate))
     }
 
     @objc public func startControlPump(
@@ -167,8 +203,8 @@ import Security
         collabDelegate: LuminaCollabDelegate,
         audioDelegate: LuminaAudioDelegate,
         chatDelegate: LuminaChatDelegate
-    ) {
-        LuminaFfi.startControlPump(
+    ) throws {
+        try requireViewer().startControlPump(
             clipboardCallback: BridgeClipboardCallback(delegate: clipboardDelegate),
             fileCallback: BridgeFileCallback(delegate: fileDelegate),
             collabCallback: BridgeCollabCallback(delegate: collabDelegate),
@@ -182,11 +218,11 @@ import Security
     }
 
     @objc public func sendInputWithSerialized(_ serialized: String) throws {
-        try LuminaFfi.sendInput(serialized: serialized)
+        try requireViewer().sendInput(serialized: serialized)
     }
 
     @objc public func sendTextInputWithText(_ text: String) throws {
-        try LuminaFfi.sendTextInput(text: text)
+        try requireViewer().sendTextInput(text: text)
     }
 
 
@@ -199,7 +235,7 @@ import Security
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.sendStreamConfig(
+            try requireViewer().sendStreamConfig(
                 maxWidth: maxWidth,
                 maxHeight: maxHeight,
                 bitrateKbps: bitrateKbps,
@@ -217,7 +253,7 @@ import Security
     }
 
     @objc public func sendClipboardWithText(_ text: String) throws {
-        try LuminaFfi.sendClipboard(text: text)
+        try requireViewer().sendClipboard(text: text)
     }
 
     @objc public func sendClipboardPayloadWithText(
@@ -227,7 +263,7 @@ import Security
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.sendClipboardPayload(
+            try requireViewer().sendClipboardPayload(
                 text: text,
                 mimeType: mimeType,
                 imageData: imageData
@@ -249,7 +285,7 @@ import Security
         y: Float,
         active: Bool
     ) throws {
-        try LuminaFfi.sendCollabCursor(
+        try requireViewer().sendCollabCursor(
             participantId: participantId,
             name: name,
             x: x,
@@ -259,7 +295,7 @@ import Security
     }
 
     @objc public func startFileTransferWithPath(_ path: String, direction: String) throws -> String {
-        try LuminaFfi.startFileTransfer(path: path, direction: direction)
+        try requireViewer().startFileTransfer(path: path, direction: direction, remotePath: nil)
     }
 
     @objc public func startFileTransferToWithPath(
@@ -269,7 +305,7 @@ import Security
         error: NSErrorPointer
     ) -> String? {
         do {
-            return try LuminaFfi.startFileTransferTo(
+            return try requireViewer().startFileTransfer(
                 path: path,
                 direction: direction,
                 remotePath: remotePath
@@ -284,7 +320,8 @@ import Security
     }
 
     @objc public func companionRequestWithActionJson(_ actionJson: String, error: NSErrorPointer) -> String? {
-        return LuminaFfi.companionRequest(actionJson: actionJson)
+        do { return try requireViewer().desktopCompanionRequest(actionJson: actionJson) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
     }
 
     @objc public func fetchRemoteDirectoryWithPath(
@@ -292,7 +329,7 @@ import Security
         error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            let listing = try LuminaFfi.fetchRemoteDirectory(path: path)
+            let listing = try requireViewer().fetchRemoteDirectory(path: path)
             return remoteDirectoryDictionary(listing)
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -308,7 +345,7 @@ import Security
         error: NSErrorPointer
     ) -> String? {
         do {
-            return try LuminaFfi.requestRemoteFileDownload(path: path)
+            return try requireViewer().requestRemoteFileDownload(path: path)
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -318,16 +355,16 @@ import Security
         }
     }
 
-    @objc public func getDisplayList() -> [NSDictionary] {
-        LuminaFfi.getDisplays().map(displayDictionary)
+    @objc public func getDisplayList() throws -> [NSDictionary] {
+        try requireViewer().displays().map(displayDictionary)
     }
 
     @objc public func fetchDisplayList() throws -> [NSDictionary] {
-        try LuminaFfi.fetchDisplays().map(displayDictionary)
+        try requireViewer().fetchDisplays().map(displayDictionary)
     }
 
     @objc public func selectDisplayWithIndex(_ index: UInt32) throws {
-        try LuminaFfi.selectDisplay(index: index)
+        try requireViewer().selectDisplay(index: index)
     }
 
     @objc public func startRemoteAudioPlayback(sampleRate: UInt32, channels: UInt8) {
@@ -344,16 +381,16 @@ import Security
 
     @objc public func remoteAudioPlaybackDiagnostics() -> NSDictionary { pcmPlayer.diagnostics() }
 
-    @objc public func startAudioStream() {
-        LuminaFfi.startAudio()
+    @objc public func startAudioStream() throws {
+        try requireViewer().startAudio()
     }
 
-    @objc public func stopAudioStream() {
-        LuminaFfi.stopAudio()
+    @objc public func stopAudioStream() throws {
+        try requireViewer().stopAudio()
     }
 
     @objc public func sendAudioWithSamples(_ samples: Data) throws {
-        try LuminaFfi.sendAudio(samples: samples)
+        try requireViewer().sendAudio(samples: samples)
     }
 
     @objc public func startLocalMicCapture(
@@ -376,6 +413,22 @@ import Security
         try LuminaFfi.hostSendAudio(samples: samples)
     }
 
+    @objc public func configureHostVideoWithCodec(_ codec: String, maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32) throws {
+        try LuminaFfi.configureHostVideo(codec: codec, maxWidth: maxWidth, maxHeight: maxHeight, bitrateKbps: bitrateKbps, maxFps: maxFps)
+    }
+
+    @objc public func createHostInvitationWithLifetimeSeconds(_ lifetimeSeconds: UInt32, permissions: [String]) throws -> String {
+        try LuminaFfi.createHostInvitation(lifetimeSeconds: lifetimeSeconds, permissions: permissions)
+    }
+
+    @objc public func hostRelayAuthorizationWithSessionToken(_ sessionToken: String) throws -> String {
+        try LuminaFfi.hostRelayAuthorization(sessionToken: sessionToken)
+    }
+
+    @objc public func revokeHostInvitation() throws {
+        try LuminaFfi.revokeHostInvitation()
+    }
+
     @objc public func startHost(bindAddr: String, certPath: String, fps: UInt32) throws {
         try LuminaFfi.startHost(bindAddr: bindAddr, certPath: certPath, fps: fps)
     }
@@ -383,6 +436,8 @@ import Security
     @objc public func stopHost() throws {
         try LuminaFfi.stopHost()
     }
+
+    @objc public func hostTakeKeyframeRequest() -> Bool { LuminaFfi.hostTakeKeyframeRequest() }
 
     @objc public func hostIsViewerConnected() -> Bool {
         LuminaFfi.hostIsViewerConnected()
@@ -428,13 +483,17 @@ import Security
         certPath: String,
         stunUrl: String?
     ) throws {
-        try LuminaFfi.webrtcConnectViewer(
+        let owner = try requireViewer()
+        try owner.webrtcConnectViewer(
             signalingUrl: signalingUrl,
             sessionId: sessionId,
             sessionToken: sessionToken,
             certPath: certPath,
             stunUrl: stunUrl
         )
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        if viewer === owner { try decoder.configure(owner: owner) }
     }
 
     @objc public func webrtcConnectHost(
@@ -443,7 +502,7 @@ import Security
         sessionToken: String?,
         stunUrl: String?
     ) throws {
-        try LuminaFfi.webrtcConnectHost(
+        try requireViewer().webrtcConnectHost(
             signalingUrl: signalingUrl,
             sessionId: sessionId,
             sessionToken: sessionToken,
@@ -452,24 +511,22 @@ import Security
     }
 
     @objc public func webrtcDisconnectViewer() throws {
-        try LuminaFfi.webrtcDisconnect()
+        try requireViewer().webrtcDisconnect()
     }
 
-    @objc public func webrtcIsConnected() -> Bool {
-        LuminaFfi.webrtcIsConnected()
-    }
+    @objc public func webrtcIsConnected() -> Bool { (try? requireViewer().webrtcIsConnected()) ?? false }
 
     @objc public func webrtcSendInputWithSerialized(_ serialized: String) throws {
-        try LuminaFfi.webrtcSendInput(serialized: serialized)
+        try requireViewer().sendInput(serialized: serialized)
     }
 
     @objc public func startWebrtcFramePump(
         frameDelegate: LuminaFrameDelegate,
         metricsDelegate: LuminaMetricsDelegate
-    ) {
-        self.frameDelegate = frameDelegate
-        LuminaFfi.webrtcStartEncodedFramePump(
-            callback: BridgeDecodedPacketCallback(bridge: self),
+    ) throws {
+        let owner = try requireViewer()
+        try owner.webrtcStartEncodedFramePump(
+            callback: BridgeDecodedPacketCallback(bridge: self, owner: owner, delegate: frameDelegate),
             metricsCallback: BridgeMetricsCallback(delegate: metricsDelegate)
         )
     }
@@ -480,8 +537,8 @@ import Security
         collabDelegate: LuminaCollabDelegate,
         audioDelegate: LuminaAudioDelegate,
         chatDelegate: LuminaChatDelegate
-    ) {
-        LuminaFfi.webrtcStartControlPump(
+    ) throws {
+        try requireViewer().webrtcStartControlPump(
             clipboardCallback: BridgeClipboardCallback(delegate: clipboardDelegate),
             fileCallback: BridgeFileCallback(delegate: fileDelegate),
             collabCallback: BridgeCollabCallback(delegate: collabDelegate),
@@ -490,12 +547,8 @@ import Security
         )
     }
 
-    @objc public func setHostCredential(_ credential: String?) {
-        LuminaFfi.setHostCredential(credential: credential)
-    }
-
-    @objc public func setSessionCredential(_ credential: String?) {
-        LuminaFfi.setSessionCredential(credential: credential)
+    @objc public func setSessionCredential(_ credential: String?) throws {
+        try requireViewer().setCredential(credential: credential)
     }
 
     @objc public func startIosHostWithBindAddr(
@@ -1548,7 +1601,7 @@ import Security
 
     @objc public func sendWhiteboardWithPathsJson(_ pathsJson: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.sendWhiteboard(pathsJson: pathsJson)
+            try requireViewer().sendWhiteboard(pathsJson: pathsJson)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1558,7 +1611,7 @@ import Security
 
     @objc public func sendChatWithText(_ text: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.sendChat(text: text)
+            try requireViewer().sendChat(text: text)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1568,7 +1621,7 @@ import Security
 
     @objc public func captureScreenshotAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
         do {
-            let frame = try LuminaFfi.captureScreenshot()
+            let frame = try requireViewer().captureScreenshot()
             return [
                 "width": frame.width,
                 "height": frame.height,
@@ -1602,7 +1655,7 @@ import Security
 
     @objc public func requestSwitchSidesAndReturnError(_ error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.requestSwitchSides()
+            try requireViewer().requestSwitchSides()
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1618,7 +1671,7 @@ import Security
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.sendSessionTransfer(
+            try requireViewer().sendSessionTransfer(
                 transferId: transferId,
                 fromDevice: fromDevice,
                 toDevice: toDevice,
@@ -1633,7 +1686,7 @@ import Security
 
     @objc public func startVpnTunnelWithConfigJson(_ configJson: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.startVpnTunnel(configJson: configJson)
+            try requireViewer().startVpnTunnel(configJson: configJson)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1642,13 +1695,13 @@ import Security
     }
 
     @objc public func stopVpnTunnelAndReturnError(_ error: NSErrorPointer) -> Bool {
-        LuminaFfi.stopVpnTunnel()
-        return true
+        do { try requireViewer().stopVpnTunnel(); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
     }
 
     @objc public func setReverseScrollWithEnabled(_ enabled: Bool, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.setReverseScroll(enabled: enabled)
+            try requireViewer().setReverseScroll(enabled: enabled)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1658,7 +1711,7 @@ import Security
 
     @objc public func tcpTunnelOpenWithLocalPort(_ localPort: UInt16, error: NSErrorPointer) -> String? {
         do {
-            return try LuminaFfi.tcpTunnelOpen(localPort: localPort)
+            return try requireViewer().tcpTunnelOpen(localPort: localPort)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -1666,17 +1719,18 @@ import Security
     }
 
     @objc public func tcpTunnelCloseWithTunnelId(_ tunnelId: String, error: NSErrorPointer) -> Bool {
-        LuminaFfi.tcpTunnelClose(tunnelId: tunnelId)
-        return true
+        do { try requireViewer().tcpTunnelClose(tunnelId: tunnelId); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
     }
 
     @objc public func tcpTunnelListAndReturnError(_ error: NSErrorPointer) -> [String] {
-        LuminaFfi.tcpTunnelList()
+        do { return try requireViewer().tcpTunnelList() }
+        catch let failure { error?.pointee = failure as NSError; return [] }
     }
 
     @objc public func sendPowerActionWithAction(_ action: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.sendPowerAction(action: action)
+            try requireViewer().sendPowerAction(action: action)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1684,7 +1738,10 @@ import Security
         }
     }
 
-    fileprivate func emitDecodedFrame(_ packet: LuminaEncodedPacket) {
+    fileprivate func emitDecodedFrame(_ packet: LuminaEncodedPacket, owner: NativeViewerSession, delegate: LuminaFrameDelegate) {
+        viewerLock.lock()
+        defer { viewerLock.unlock() }
+        guard viewer === owner else { return }
         guard let decoded = decoder.decode(
             payload: packet.payload,
             width: packet.width,
@@ -1692,7 +1749,7 @@ import Security
             timestampUs: packet.timestampUs,
             keyframe: packet.keyframe
         ) else { return }
-        frameDelegate?.onFrame(
+        delegate.onFrame(
             width: decoded.width,
             height: decoded.height,
             timestampUs: decoded.timestampUs,
@@ -1755,13 +1812,17 @@ private final class BridgeFrameCallback: FrameCallback {
 
 private final class BridgeDecodedPacketCallback: EncodedPacketCallback {
     private weak var bridge: LuminaFfiBridge?
+    private weak var owner: NativeViewerSession?
+    private let delegate: LuminaFrameDelegate
 
-    init(bridge: LuminaFfiBridge) {
+    init(bridge: LuminaFfiBridge, owner: NativeViewerSession, delegate: LuminaFrameDelegate) {
         self.bridge = bridge
+        self.owner = owner
+        self.delegate = delegate
     }
 
     func onPacket(packet: LuminaEncodedPacket) {
-        bridge?.emitDecodedFrame(packet)
+        if let owner { bridge?.emitDecodedFrame(packet, owner: owner, delegate: delegate) }
     }
 }
 

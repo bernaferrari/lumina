@@ -8,9 +8,22 @@ import UIKit
     private let pendingLock = NSLock()
     private var pending: (CVPixelBuffer, Int64)?
     private var drainScheduled = false
+    private var attachmentEpoch: UInt64 = 0
 
-    func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64) {
+    func beginAttachment() -> UInt64 {
         pendingLock.lock()
+        attachmentEpoch &+= 1
+        pending = nil
+        drainScheduled = false
+        let epoch = attachmentEpoch
+        pendingLock.unlock()
+        flush(epoch: epoch)
+        return epoch
+    }
+
+    func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64, epoch: UInt64) -> Bool {
+        pendingLock.lock()
+        guard attachmentEpoch == epoch else { pendingLock.unlock(); return false }
         pending = (pixelBuffer, timestampUs)
         let schedule = !drainScheduled
         drainScheduled = true
@@ -19,20 +32,36 @@ import UIKit
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.pendingLock.lock()
+                defer { self.pendingLock.unlock() }
+                guard self.attachmentEpoch == epoch else { return }
                 let next = self.pending
                 self.pending = nil
                 self.drainScheduled = false
-                self.pendingLock.unlock()
                 if let next { self.enqueue(pixelBuffer: next.0, timestampUs: next.1) }
             }
         }
+        return true
     }
 
-    func resetDecodedFrames() {
+    func resetDecodedFrames(epoch: UInt64) {
         pendingLock.lock()
+        guard attachmentEpoch == epoch else { pendingLock.unlock(); return }
+        attachmentEpoch &+= 1
         pending = nil
+        drainScheduled = false
+        let retiredEpoch = attachmentEpoch
         pendingLock.unlock()
-        DispatchQueue.main.async { [weak self] in self?.displayLayer.flushAndRemoveImage() }
+        flush(epoch: retiredEpoch)
+    }
+
+    private func flush(epoch: UInt64) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingLock.lock()
+            defer { self.pendingLock.unlock() }
+            guard self.attachmentEpoch == epoch else { return }
+            self.displayLayer.flushAndRemoveImage()
+        }
     }
 
     public override init(frame: CGRect) {
@@ -54,7 +83,7 @@ import UIKit
         displayLayer.frame = bounds
     }
 
-    @objc public func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) {
+    private func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) {
         if displayLayer.status == .failed {
             displayLayer.flushAndRemoveImage()
         }
@@ -88,35 +117,31 @@ import UIKit
     }
 }
 
-@objc public class LuminaPresentTarget: NSObject {
-    @objc public static let shared = LuminaPresentTarget()
+/// A decoder owns its presentation target; queued UI work carries its attachment epoch.
+public class LuminaPresentTarget {
     private let lock = NSLock()
     private weak var view: LuminaGpuVideoView?
+    private var epoch: UInt64 = 0
 
-    @objc public func attach(_ view: LuminaGpuVideoView) {
-        lock.lock()
-        self.view = view
-        lock.unlock()
-    }
-
-    @objc public func detach() {
-        lock.lock()
-        view = nil
-        lock.unlock()
-    }
-
-    @objc public var isAttached: Bool {
+    func attach(_ next: LuminaGpuVideoView) {
         lock.lock()
         defer { lock.unlock() }
-        return view != nil
+        if view === next { return }
+        view?.resetDecodedFrames(epoch: epoch)
+        epoch = next.beginAttachment()
+        view = next
     }
 
-    @objc public func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) -> Bool {
+    func detach() {
         lock.lock()
-        let target = view
-        lock.unlock()
-        guard let target else { return false }
-        target.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: timestampUs)
-        return true
+        defer { lock.unlock() }
+        view?.resetDecodedFrames(epoch: epoch)
+        view = nil
+    }
+
+    func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return view?.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: timestampUs, epoch: epoch) ?? false
     }
 }

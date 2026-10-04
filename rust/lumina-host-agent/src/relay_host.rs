@@ -1,10 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{encrypt_video_payload, Encryptor};
+use lumina_crypto::{encrypt_video_packet, Encryptor};
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection, MAX_SCTP_MESSAGE_SIZE};
@@ -14,9 +14,17 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
-use crate::control::HostPermissions;
+use crate::control::{effective_permissions, HostPermissions};
+use crate::trust_store::{LiveTrustState, TrustedCredential, LEGACY_DEVICE_ID};
 use crate::viewer_video::ViewerVideoFactory;
 use crate::webrtc_control;
+
+const MAX_PENDING_RESPONSE_BYTES: usize = 256 * 1024;
+const MAX_PENDING_SESSIONS: usize = 128;
+const MAX_CONNECTING_SESSIONS: usize = 8;
+const MAX_HISTORY_SESSIONS: usize = 2048;
+const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(45);
+const HISTORY_RETENTION: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,10 +36,6 @@ struct PendingSession {
     ice_servers: Vec<Value>,
     #[serde(default)]
     agreed_transport: String,
-    /// Optional per-session E2EE secret (wormhole/support). When set, overrides
-    /// the host's long-lived device password for this viewer only.
-    #[serde(default)]
-    e2ee_secret: Option<String>,
 }
 
 /// `GET /v1/devices/pending?all=true` envelope: `{"sessions": [...]}`.
@@ -56,7 +60,134 @@ fn ice_servers_json(servers: &[Value]) -> Option<String> {
 /// loop down; an older relay's single-object answer decodes with the
 /// `sessions` default (empty) and degrades to "no pending".
 fn parse_pending_sessions(body: &[u8]) -> Option<PendingSessions> {
-    serde_json::from_slice(body).ok()
+    if body.len() > MAX_PENDING_RESPONSE_BYTES {
+        return None;
+    }
+    let pending: PendingSessions = serde_json::from_slice(body).ok()?;
+    if pending.sessions.len() > MAX_PENDING_SESSIONS
+        || pending
+            .sessions
+            .iter()
+            .any(|session| !valid_pending_session(session))
+    {
+        return None;
+    }
+    Some(pending)
+}
+
+fn valid_pending_session(session: &PendingSession) -> bool {
+    if session.session_id.is_empty()
+        || session.session_id.len() > 128
+        || !session
+            .session_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        || session.session_token.is_empty()
+        || session.session_token.len() > 4096
+        || session.session_token.chars().any(char::is_control)
+        || session.relay_endpoint.len() > 2048
+        || session.agreed_transport.len() > 16
+        || session.ice_servers.len() > 16
+        || session
+            .ice_servers
+            .iter()
+            .any(|server| server.to_string().len() > 8192)
+    {
+        return false;
+    }
+    let Ok(endpoint) = url::Url::parse(&session.relay_endpoint) else {
+        return false;
+    };
+    let loopback = endpoint.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    endpoint.username().is_empty()
+        && endpoint.password().is_none()
+        && endpoint.host_str().is_some()
+        && (endpoint.scheme() == "https" || (endpoint.scheme() == "http" && loopback))
+}
+
+/// Bound streamed intake before collecting the relay's untrusted JSON body.
+async fn read_pending_response(mut response: reqwest::Response) -> Option<PendingSessions> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_PENDING_RESPONSE_BYTES as u64)
+    {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > MAX_PENDING_RESPONSE_BYTES.saturating_sub(body.len()) {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse_pending_sessions(&body)
+}
+
+/// Bounded monotonic retention for relay-owned identifiers. Old failed rows
+/// may retry after expiration or eviction, within the same pre-auth budget.
+struct SessionHistory {
+    entries: HashMap<String, Instant>,
+    order: VecDeque<String>,
+    retention: Duration,
+}
+
+impl SessionHistory {
+    fn new(retention: Duration) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            retention,
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|added| added.elapsed() < self.retention)
+    }
+
+    fn insert(&mut self, id: String) -> bool {
+        self.prune(Instant::now());
+        if self.entries.contains_key(&id) {
+            return false;
+        }
+        while self.entries.len() >= MAX_HISTORY_SESSIONS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.order.push_back(id.clone());
+        self.entries.insert(id, Instant::now());
+        true
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.entries.remove(id);
+        self.order.retain(|entry| entry != id);
+    }
+
+    fn prune(&mut self, now: Instant) {
+        while self.order.front().is_some_and(|id| {
+            self.entries
+                .get(id)
+                .is_none_or(|added| now.saturating_duration_since(*added) >= self.retention)
+        }) {
+            if let Some(expired) = self.order.pop_front() {
+                self.entries.remove(&expired);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// How long a just-disconnected session id is suppressed before it can be
@@ -76,7 +207,7 @@ enum ViewerOutcome {
     Handshaked,
     /// The task ended before the handshake completed (connect or handshake
     /// failure, or a panic). The relay keeps listing such session ids, so
-    /// they are denied permanently instead of respawning forever.
+    /// they are denied for bounded retention instead of respawning every poll.
     ConnectFailed,
 }
 
@@ -98,33 +229,31 @@ enum SessionDecision {
     /// QUIC/MoQ viewer served directly off `--bind`. `first_sighting` is set
     /// on the first poll only so the loop logs the pass-through once.
     Passthrough { first_sighting: bool },
-    /// Hand the session to a viewer task. Carries the resolved per-session
-    /// E2EE credential: the relay-minted wormhole secret when present and
-    /// non-empty, otherwise the long-lived device password.
-    Spawn { credential: Vec<u8> },
+    /// Routing authorization is not endpoint authentication. The viewer task
+    /// reads endpoint-owned, independently revocable credentials locally.
+    Spawn,
 }
 
 /// Decide what the poll loop should do with one pending session.
 ///
 /// Extracted from the poll loop so the admission rules — suppression by
 /// active/drop-cooldown/denylist, the `max_viewers` cap, QUIC/MoQ
-/// pass-through, and the per-session E2EE credential override — are
+/// pass-through, and admission to endpoint authentication — are
 /// unit-testable without a relay. Evaluation order matches the previous
 /// inline loop body exactly: suppression, then the viewer cap, then the
 /// transport pass-through check.
 #[allow(clippy::too_many_arguments)]
 fn handle_pending_session(
     session: &PendingSession,
-    device_credential: &[u8],
     max_viewers: usize,
     active: &HashMap<String, JoinHandle<ViewerOutcome>>,
-    dropped: &HashMap<String, Instant>,
-    denied: &HashSet<String>,
+    dropped: &SessionHistory,
+    denied: &SessionHistory,
     handshaked: &HashSet<String>,
-    logged_passthrough: &mut HashSet<String>,
+    logged_passthrough: &mut SessionHistory,
 ) -> SessionDecision {
     let sid = session.session_id.as_str();
-    if active.contains_key(sid) || dropped.contains_key(sid) || denied.contains(sid) {
+    if active.contains_key(sid) || dropped.contains(sid) || denied.contains(sid) {
         return SessionDecision::Suppressed;
     }
     if handshaked.len() >= max_viewers {
@@ -137,15 +266,45 @@ fn handle_pending_session(
         let first_sighting = logged_passthrough.insert(sid.to_owned());
         return SessionDecision::Passthrough { first_sighting };
     }
-    // Prefer per-session wormhole secret when the relay minted one; otherwise
-    // the long-lived device password (normal 9-digit connect).
-    let credential = session
-        .e2ee_secret
-        .as_deref()
-        .map(|secret| secret.as_bytes().to_vec())
-        .filter(|secret| !secret.is_empty())
-        .unwrap_or_else(|| device_credential.to_vec());
-    SessionDecision::Spawn { credential }
+    if active.keys().filter(|id| !handshaked.contains(*id)).count() >= MAX_CONNECTING_SESSIONS {
+        return SessionDecision::Deferred;
+    }
+    SessionDecision::Spawn
+}
+
+/// Independent endpoint secrets are enrolled on the host, never supplied by
+/// signaling. Relay-observed legacy passwords and anonymous mode are excluded.
+fn relay_credentials(live_trust: &LiveTrustState) -> anyhow::Result<Vec<TrustedCredential>> {
+    live_trust.refresh()?;
+    let active = live_trust.active_credentials();
+    Ok(active
+        .iter()
+        .filter(|candidate| {
+            candidate.device_id != LEGACY_DEVICE_ID
+                && candidate.device_id != "anonymous"
+                && !candidate.credential.is_empty()
+                && !active.iter().any(|known| {
+                    known.device_id == LEGACY_DEVICE_ID && known.credential == candidate.credential
+                })
+        })
+        .cloned()
+        .collect())
+}
+
+fn relay_grant_current(live_trust: &LiveTrustState, grant: &TrustedCredential) -> bool {
+    !live_trust.session_revoked(&grant.device_id)
+        && live_trust.active_credentials().iter().any(|current| {
+            current.device_id == grant.device_id
+                && current.credential == grant.credential
+                && current.scopes == grant.scopes
+        })
+}
+
+struct RelayTrustGuard(JoinHandle<()>);
+impl Drop for RelayTrustGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Spawn the relay poll loop. Each authenticated viewer owns its encoder,
@@ -158,7 +317,7 @@ pub fn spawn_relay_poll(
     relay_url: String,
     device_id: String,
     device_token: String,
-    e2ee_credential: Vec<u8>,
+    live_trust: Arc<LiveTrustState>,
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
     display_index: Arc<AtomicUsize>,
@@ -170,16 +329,18 @@ pub fn spawn_relay_poll(
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(5))
             .pool_idle_timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .build();
+        let Ok(client) = client else {
+            warn!("relay HTTP client could not initialize; refusing unbounded fallback");
+            return;
+        };
         // session_id -> live viewer forwarding task (connecting or connected).
         let mut active: HashMap<String, JoinHandle<ViewerOutcome>> = HashMap::new();
         // session_id -> when it was last dropped (cooldown denylist).
-        let mut dropped: HashMap<String, Instant> = HashMap::new();
-        // Session ids that ended in a connect failure: never respawned. The
-        // relay keeps serving stale pending rows for dead peers; without a
-        // permanent denylist the poll loop resurrects them every cooldown.
-        let mut denied: HashSet<String> = HashSet::new();
+        let mut dropped = SessionHistory::new(DROP_COOLDOWN);
+        // Retain failed rows long enough to suppress stale relay retries,
+        // without retaining arbitrary relay-owned ids for process lifetime.
+        let mut denied = SessionHistory::new(HISTORY_RETENTION);
         // Session ids whose handshake completed and whose task is still live.
         // Only these occupy `max_viewers` slots — a session stuck connecting
         // or one that already failed must not starve real viewers.
@@ -188,7 +349,10 @@ pub fn spawn_relay_poll(
         let (signals_tx, mut signals_rx) =
             tokio::sync::mpsc::unbounded_channel::<(String, ViewerSignal)>();
         // MOQ/QUIC session ids already logged (no WebRTC fan-out for these).
-        let mut logged_passthrough: HashSet<String> = HashSet::new();
+        let mut logged_passthrough = SessionHistory::new(HISTORY_RETENTION);
+        // Unlike asynchronous notifications, a permit enforces the viewer
+        // cap even when several endpoint proofs finish in the same poll.
+        let viewer_slots = Arc::new(tokio::sync::Semaphore::new(max_viewers));
 
         loop {
             // Reap finished viewer tasks so their slots free up for new viewers.
@@ -202,16 +366,17 @@ pub fn spawn_relay_poll(
                     match handle.await {
                         Ok(ViewerOutcome::Handshaked) => {
                             handshaked.remove(&sid);
-                            dropped.insert(sid.clone(), Instant::now());
+                            dropped.insert(sid.clone());
                         }
                         outcome => {
                             // Connect/handshake failure (or a panic): the
-                            // session id is burned for the lifetime of this
-                            // host so a dead relay row cannot respawn it.
+                            // session id is suppressed by bounded retention.
                             handshaked.remove(&sid);
                             denied.insert(sid.clone());
                             if let Ok(outcome) = outcome {
-                                warn!("relay session {sid} ended before handshake ({outcome:?}) — denylisted");
+                                warn!(
+                                    "relay session {sid} ended before handshake ({outcome:?}) — denylisted"
+                                );
                             } else {
                                 warn!("relay session {sid} viewer task panicked — denylisted");
                             }
@@ -220,12 +385,17 @@ pub fn spawn_relay_poll(
                 }
                 logged_passthrough.remove(&sid);
             }
-            dropped.retain(|_, when| when.elapsed() < DROP_COOLDOWN);
+            let now = Instant::now();
+            dropped.prune(now);
+            denied.prune(now);
+            logged_passthrough.prune(now);
             // Fold in handshake notifications that arrived mid-poll.
             while let Ok((sid, signal)) = signals_rx.try_recv() {
                 match signal {
                     ViewerSignal::Handshaked => {
-                        handshaked.insert(sid);
+                        if active.contains_key(&sid) {
+                            handshaked.insert(sid);
+                        }
                     }
                 }
             }
@@ -236,17 +406,12 @@ pub fn spawn_relay_poll(
             );
             match client.get(&url).bearer_auth(&device_token).send().await {
                 Ok(response) if response.status().is_success() => {
-                    let pending = response
-                        .bytes()
-                        .await
-                        .ok()
-                        .and_then(|body| parse_pending_sessions(&body));
+                    let pending = read_pending_response(response).await;
                     if let Some(pending) = pending {
                         for session in pending.sessions {
                             let sid = session.session_id.clone();
                             match handle_pending_session(
                                 &session,
-                                &e2ee_credential,
                                 max_viewers,
                                 &active,
                                 &dropped,
@@ -273,14 +438,15 @@ pub fn spawn_relay_poll(
                                     }
                                     continue;
                                 }
-                                SessionDecision::Spawn { credential } => {
+                                SessionDecision::Spawn => {
                                     info!("relay spawning viewer session {sid}");
                                     let handle = tokio::spawn(run_viewer_session(
                                         session,
                                         video_factory.clone(),
                                         audio_tx.clone(),
                                         display_index.clone(),
-                                        credential,
+                                        live_trust.clone(),
+                                        viewer_slots.clone(),
                                         permissions,
                                         signals_tx.clone(),
                                     ));
@@ -306,55 +472,138 @@ async fn run_viewer_session(
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
     display_index: Arc<AtomicUsize>,
-    // Per-session E2EE credential, resolved by the poll loop's admission
-    // decision: the relay-minted wormhole secret when present and non-empty,
-    // otherwise the long-lived device password (normal 9-digit connect).
-    session_credential: Vec<u8>,
+    live_trust: Arc<LiveTrustState>,
+    viewer_slots: Arc<tokio::sync::Semaphore>,
     permissions: HostPermissions,
     signals: tokio::sync::mpsc::UnboundedSender<(String, ViewerSignal)>,
 ) -> ViewerOutcome {
     let session_id = pending.session_id.clone();
     let stun_url = ice_servers_json(&pending.ice_servers);
-    let connection = match WebRtcConnection::connect_host(WebRtcConfig {
-        signaling_url: pending.relay_endpoint.clone(),
-        session_id: pending.session_id.clone(),
-        session_token: Some(pending.session_token),
-        stun_url,
-    })
+    let admission_deadline = tokio::time::Instant::now() + PRE_AUTH_TIMEOUT;
+    let connection = match tokio::time::timeout_at(
+        admission_deadline,
+        WebRtcConnection::connect_host(WebRtcConfig {
+            signaling_url: pending.relay_endpoint.clone(),
+            session_id: pending.session_id.clone(),
+            session_token: Some(pending.session_token),
+            stun_url,
+        }),
+    )
     .await
     {
-        Ok(connection) => connection,
-        Err(error) => {
+        Ok(Ok(connection)) => connection,
+        Ok(Err(error)) => {
             warn!("relay WebRTC host connect failed for session {session_id}: {error}");
+            return ViewerOutcome::ConnectFailed;
+        }
+        Err(_) => {
+            warn!("relay WebRTC host connect timed out for session {session_id}");
             return ViewerOutcome::ConnectFailed;
         }
     };
     info!("relay WebRTC host connected for session {session_id}");
     let connection = Arc::new(connection);
 
-    // Credential resolution lives in `handle_pending_session` so the
-    // admission decision and the override rule are tested together.
-
-    // Require native X25519 FS over the control data channel. A browser that
-    // cannot authenticate is disconnected; plaintext control is never enabled.
-    let video_key =
-        match lumina_transport::server_handshake_webrtc(connection.as_ref(), &session_credential)
-            .await
+    // Relay routing fields, certificates and minted secrets cannot confer
+    // endpoint authority. Only a separately imported device pairing can.
+    let candidates = match relay_credentials(&live_trust) {
+        Ok(candidates) if !candidates.is_empty() => candidates,
+        _ => {
+            warn!("relay session {session_id}: a locally paired viewer is required");
+            connection.close().await;
+            return ViewerOutcome::ConnectFailed;
+        }
+    };
+    let credentials: Vec<_> = candidates
+        .iter()
+        .map(|candidate| (candidate.device_id.clone(), candidate.credential.clone()))
+        .collect();
+    let authenticated = match tokio::time::timeout_at(
+        admission_deadline.min(tokio::time::Instant::now() + Duration::from_secs(5)),
+        lumina_transport::server_handshake_webrtc_with_credentials(
+            connection.as_ref(),
+            &credentials,
+        ),
+    )
+    .await
+    {
+        Ok(Ok(authenticated)) => authenticated,
+        _ => {
+            warn!("relay session {session_id}: endpoint authentication rejected viewer");
+            connection.close().await;
+            return ViewerOutcome::ConnectFailed;
+        }
+    };
+    let Some(grant) = candidates
+        .into_iter()
+        .find(|candidate| candidate.device_id == authenticated.credential_id)
+    else {
+        connection.close().await;
+        return ViewerOutcome::ConnectFailed;
+    };
+    // Re-read after authentication: a concurrent rotation/revoke must win.
+    if live_trust.refresh().is_err() || !relay_grant_current(&live_trust, &grant) {
+        connection.close().await;
+        return ViewerOutcome::ConnectFailed;
+    }
+    let Ok(_viewer_slot) = viewer_slots.try_acquire_owned() else {
+        connection.close().await;
+        return ViewerOutcome::ConnectFailed;
+    };
+    let permissions = effective_permissions(&permissions, &grant.scopes, &permissions);
+    let video_key = authenticated.secret.key(lumina_crypto::LABEL_VIDEO_S2C);
+    let mut intent_io = lumina_transport::WebRtcHandshakeIo {
+        connection: connection.as_ref(),
+    };
+    let (width, height, bitrate, fps) = video_factory.defaults;
+    let accepted_profile =
+        match lumina_transport::session_intent::server_with_cursor_codec_and_profile(
+            &mut intent_io,
+            permissions.view,
+            video_factory.codec,
+            false,
+            lumina_core::control::StreamConfigPayload {
+                max_width: width,
+                max_height: height,
+                bitrate_kbps: bitrate,
+                max_fps: fps,
+                color_space: "SRGB".into(),
+            },
+        )
+        .await
         {
-            Ok(secret) => {
-                info!("relay session {session_id}: browser/native FS ECDHE video key");
-                // Occupies a max_viewers slot from here on; the poll loop
-                // releases it when this task is reaped.
-                let _ = signals.send((session_id.clone(), ViewerSignal::Handshaked));
-                secret.key(lumina_crypto::LABEL_VIDEO_S2C)
-            }
-            Err(error) => {
-                warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");
+            Ok((_, _, profile)) => profile,
+            Err(_) => {
+                warn!(
+                    "relay session {session_id}: update both devices to negotiate video settings"
+                );
+                connection.close().await;
                 return ViewerOutcome::ConnectFailed;
             }
         };
+    if live_trust.refresh().is_err() || !relay_grant_current(&live_trust, &grant) {
+        connection.close().await;
+        return ViewerOutcome::ConnectFailed;
+    }
+    let _ = signals.send((session_id.clone(), ViewerSignal::Handshaked));
+    let _trust_guard = RelayTrustGuard(tokio::spawn({
+        let live_trust = live_trust.clone();
+        let connection = connection.clone();
+        async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(250));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let _ = live_trust.refresh();
+                if !relay_grant_current(&live_trust, &grant) {
+                    connection.close().await;
+                    break;
+                }
+            }
+        }
+    }));
 
-    let video = match video_factory.open(&session_id, None) {
+    let video = match video_factory.open(&session_id, accepted_profile) {
         Ok(video) => video,
         Err(error) => {
             warn!("relay viewer encoder unavailable: {error}");
@@ -366,7 +615,7 @@ async fn run_viewer_session(
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
     // are not consumed by the input/display handler.
     let control_session_id = session_id.clone();
-    let control_task = tokio::spawn({
+    let mut control_task = tokio::spawn({
         let connection = connection.clone();
         let display_index = display_index.clone();
         let stream_config = stream_config.clone();
@@ -389,6 +638,7 @@ async fn run_viewer_session(
         // Keep the authenticated control channel alive for an explicitly
         // non-viewing device, but never publish media to it.
         let _ = control_task.await;
+        connection.close().await;
         return ViewerOutcome::Handshaked;
     }
     let mut video_rx = packet_tx.subscribe();
@@ -399,14 +649,25 @@ async fn run_viewer_session(
     stream_config.request_keyframe();
     let mut needs_keyframe = true;
     loop {
-        match video_rx.recv().await {
+        let received = tokio::select! {
+            _ = &mut control_task => break,
+            received = video_rx.recv() => received,
+        };
+        match received {
             Ok(encoded) => {
                 if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
                     continue;
                 }
-                let mut payload = encoded.data;
-                match encrypt_video_payload(&mut encryptor, &payload) {
-                    Ok(ciphertext) => payload = ciphertext,
+                let mut packet = VideoPacket {
+                    width: encoded.width,
+                    height: encoded.height,
+                    timestamp_us: encoded.timestamp_us,
+                    keyframe: encoded.is_keyframe,
+                    encrypted: false,
+                    payload: encoded.data,
+                };
+                match encrypt_video_packet(&mut encryptor, &mut packet, &[]) {
+                    Ok(()) => {}
                     Err(error) => {
                         warn!("relay video encrypt failed for session {session_id}: {error}");
                         needs_keyframe = true;
@@ -414,14 +675,6 @@ async fn run_viewer_session(
                         continue;
                     }
                 }
-                let packet = VideoPacket {
-                    width: encoded.width,
-                    height: encoded.height,
-                    timestamp_us: encoded.timestamp_us,
-                    keyframe: encoded.is_keyframe,
-                    encrypted: true,
-                    payload,
-                };
                 let encoded_packet = packet.encode();
                 if encoded_packet.len() > MAX_SCTP_MESSAGE_SIZE {
                     // An oversized frame (typically a large keyframe at high
@@ -451,6 +704,7 @@ async fn run_viewer_session(
     }
 
     control_task.abort();
+    connection.close().await;
     ViewerOutcome::Handshaked
 }
 
@@ -462,43 +716,125 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::sync::atomic::Ordering;
 
-    const DEVICE_CREDENTIAL: &[u8] = b"123456789";
-
-    fn pending_session(sid: &str, transport: &str, e2ee_secret: Option<&str>) -> PendingSession {
+    fn pending_session(sid: &str, transport: &str, _e2ee_secret: Option<&str>) -> PendingSession {
         PendingSession {
             session_id: sid.to_owned(),
             session_token: format!("token-{sid}"),
             relay_endpoint: "https://relay.example.test".to_owned(),
             ice_servers: Vec::new(),
             agreed_transport: transport.to_owned(),
-            e2ee_secret: e2ee_secret.map(str::to_owned),
         }
+    }
+
+    fn test_live_trust() -> (std::path::PathBuf, Arc<LiveTrustState>) {
+        let path = std::env::temp_dir()
+            .join(format!(
+                "lumina-relay-auth-test-{}-{}",
+                std::process::id(),
+                crate::next_session_id()
+            ))
+            .join("trusted-devices.json");
+        let store = crate::trust_store::DeviceTrustStore::load_or_migrate(
+            &path,
+            b"fixture-host-identity",
+            Some("relay-known-password"),
+        )
+        .unwrap();
+        (path, Arc::new(LiveTrustState::new(store, None)))
+    }
+
+    #[test]
+    fn relay_credentials_exclude_relay_known_legacy_and_enforce_rotation_revocation() {
+        let (path, _) = test_live_trust();
+        let mut store = crate::trust_store::DeviceTrustStore::load_or_migrate(
+            &path,
+            b"fixture-host-identity",
+            None,
+        )
+        .unwrap();
+        store
+            .enroll(
+                "paired-viewer",
+                "Viewer",
+                "endpoint-only-fixture",
+                &["view".to_owned()],
+            )
+            .unwrap();
+        let live = LiveTrustState::new(store, None);
+        let credentials = relay_credentials(&live).unwrap();
+        assert_eq!(
+            credentials.len(),
+            1,
+            "the relay-observed host password is not endpoint authority"
+        );
+        let grant = &credentials[0];
+        assert_eq!(grant.device_id, "paired-viewer");
+        assert!(relay_grant_current(&live, grant));
+        let broad = HostPermissions {
+            view: true,
+            input: true,
+            clipboard: true,
+            files: true,
+            app_launch: true,
+            theme: true,
+            system: true,
+            admin: true,
+        };
+        let permissions = effective_permissions(&broad, &grant.scopes, &broad);
+        assert!(permissions.view);
+        assert!(
+            !permissions.input
+                && !permissions.files
+                && !permissions.clipboard
+                && !permissions.admin
+        );
+        let mut editor = crate::trust_store::DeviceTrustStore::load_or_migrate(
+            &path,
+            b"fixture-host-identity",
+            None,
+        )
+        .unwrap();
+        editor
+            .rotate("paired-viewer", "rotated-endpoint-fixture")
+            .unwrap();
+        live.refresh().unwrap();
+        assert!(
+            !relay_grant_current(&live, grant),
+            "a live session using the old secret must terminate after rotation"
+        );
+        let rotated = relay_credentials(&live).unwrap().pop().unwrap();
+        assert!(relay_grant_current(&live, &rotated));
+        editor.revoke("paired-viewer").unwrap();
+        live.refresh().unwrap();
+        assert!(!relay_grant_current(&live, &rotated));
+        assert!(relay_credentials(&live).unwrap().is_empty());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(path.parent().unwrap()).unwrap();
     }
 
     /// Admission state fixture mirroring the poll loop's bookkeeping maps.
     struct Intake {
         active: HashMap<String, JoinHandle<ViewerOutcome>>,
-        dropped: HashMap<String, Instant>,
-        denied: HashSet<String>,
+        dropped: SessionHistory,
+        denied: SessionHistory,
         handshaked: HashSet<String>,
-        logged_passthrough: HashSet<String>,
+        logged_passthrough: SessionHistory,
     }
 
     impl Intake {
         fn new() -> Self {
             Self {
                 active: HashMap::new(),
-                dropped: HashMap::new(),
-                denied: HashSet::new(),
+                dropped: SessionHistory::new(DROP_COOLDOWN),
+                denied: SessionHistory::new(HISTORY_RETENTION),
                 handshaked: HashSet::new(),
-                logged_passthrough: HashSet::new(),
+                logged_passthrough: SessionHistory::new(HISTORY_RETENTION),
             }
         }
 
         fn decide(&mut self, session: &PendingSession, max_viewers: usize) -> SessionDecision {
             handle_pending_session(
                 session,
-                DEVICE_CREDENTIAL,
                 max_viewers,
                 &self.active,
                 &self.dropped,
@@ -524,7 +860,6 @@ mod tests {
             "https://relay.example.test"
         );
         assert_eq!(pending.sessions[0].agreed_transport, "WEBRTC");
-        assert_eq!(pending.sessions[0].e2ee_secret.as_deref(), Some("worm"));
         assert!(pending.sessions[0].ice_servers.is_empty());
 
         // `sessions` omitted defaults to empty.
@@ -555,6 +890,176 @@ mod tests {
         assert!(parse_pending_sessions(br#"{"sessions":[{"sessionId":"s1"}]}"#).is_none());
     }
 
+    #[test]
+    fn hostile_pending_envelopes_are_bounded_before_admission() {
+        let row = serde_json::json!({
+            "sessionId": "paired-viewer-session", "sessionToken": "routing-token",
+            "relayEndpoint": "https://relay.example.test", "agreedTransport": "WEBRTC"
+        });
+        let rows = vec![row.clone(); 129];
+        assert!(
+            parse_pending_sessions(
+                &serde_json::to_vec(&serde_json::json!({"sessions": rows})).unwrap()
+            )
+            .is_none(),
+            "a relay must not submit an unlimited number of connection descriptors"
+        );
+        let mut oversized = serde_json::to_vec(
+            &serde_json::json!({"sessions": [], "ignored": "x".repeat(256 * 1024)}),
+        )
+        .unwrap();
+        assert!(
+            parse_pending_sessions(&oversized).is_none(),
+            "unknown fields must not bypass the response byte budget"
+        );
+        oversized.clear();
+        for (field, value) in [
+            ("sessionId", "x".repeat(129)),
+            ("sessionId", "session?token=other".to_owned()),
+            ("sessionToken", "x".repeat(4097)),
+            ("relayEndpoint", "http://127.0.0.1.attacker.test".to_owned()),
+            (
+                "relayEndpoint",
+                "https://user:secret@relay.example.test".to_owned(),
+            ),
+        ] {
+            let mut bad = row.clone();
+            bad[field] = serde_json::Value::String(value);
+            assert!(
+                parse_pending_sessions(
+                    &serde_json::to_vec(&serde_json::json!({"sessions": [bad]})).unwrap()
+                )
+                .is_none(),
+                "an invalid {field} must be rejected before its task is spawned"
+            );
+        }
+        assert!(parse_pending_sessions(
+            &serde_json::to_vec(&serde_json::json!({"sessions": vec![row; 128]})).unwrap()
+        )
+        .is_some());
+    }
+
+    #[tokio::test]
+    async fn hostile_pending_flood_cannot_spawn_unbounded_pre_auth_tasks() {
+        let mut intake = Intake::new();
+        let mut tasks = Vec::new();
+        for index in 0..8 {
+            let handle = tokio::spawn(std::future::pending());
+            tasks.push(handle.abort_handle());
+            intake.active.insert(format!("connecting-{index}"), handle);
+        }
+        let decision = intake.decide(&pending_session("overflow", "WEBRTC", None), 32);
+        for task in tasks {
+            task.abort();
+        }
+        assert_eq!(
+            decision,
+            SessionDecision::Deferred,
+            "failed endpoint authentication must not leave intake unbounded"
+        );
+        intake.active.remove("connecting-0");
+        assert_eq!(
+            intake.decide(&pending_session("legitimate-next", "WEBRTC", None), 32),
+            SessionDecision::Spawn
+        );
+    }
+
+    #[tokio::test]
+    async fn untrusted_passthrough_history_does_not_grow_for_process_lifetime() {
+        let mut intake = Intake::new();
+        for index in 0..4096 {
+            let _ = intake.decide(
+                &pending_session(&format!("passthrough-{index}"), "MOQ", None),
+                5,
+            );
+        }
+        assert!(
+            intake.logged_passthrough.len() <= 2048,
+            "relay supplied ids need bounded retention"
+        );
+    }
+
+    #[test]
+    fn failed_and_dropped_session_histories_expire_without_retaining_old_ids() {
+        for retention in [DROP_COOLDOWN, HISTORY_RETENTION] {
+            let mut history = SessionHistory::new(retention);
+            assert!(history.insert("first".into()));
+            assert!(!history.insert("first".into()));
+            assert_eq!(
+                history.order.len(),
+                1,
+                "repeated relay rows cannot duplicate retained bookkeeping"
+            );
+            for index in 0..MAX_HISTORY_SESSIONS {
+                history.insert(format!("row-{index}"));
+            }
+            assert_eq!(history.len(), MAX_HISTORY_SESSIONS);
+            assert_eq!(history.order.len(), MAX_HISTORY_SESSIONS);
+            assert!(
+                !history.contains("first"),
+                "oldest id is evicted at the fixed capacity"
+            );
+            history.prune(Instant::now() + retention);
+            assert_eq!(history.len(), 0);
+            assert!(history.order.is_empty());
+            assert!(
+                history.insert("first".into()),
+                "expired rows can retry within bounded intake"
+            );
+            history.remove("first");
+            assert_eq!(history.len(), 0);
+            assert!(history.order.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn chunked_pending_body_is_bounded_without_a_content_length() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release, stopped) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request).await.unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let chunk = vec![b' '; 32 * 1024];
+            for _ in 0..10 {
+                if stream.write_all(b"8000\r\n").await.is_err()
+                    || stream.write_all(&chunk).await.is_err()
+                    || stream.write_all(b"\r\n").await.is_err()
+                {
+                    return;
+                }
+            }
+            // Never send EOF until intake has rejected the byte budget. A
+            // collecting reader would remain stuck rather than just fail JSON.
+            let _ = stopped.await;
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{address}"))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.content_length().is_none());
+        let result =
+            tokio::time::timeout(Duration::from_secs(1), read_pending_response(response)).await;
+        let _ = release.send(());
+        assert!(
+            matches!(result, Ok(None)),
+            "chunked intake must reject excess bytes before waiting for the relay's EOF"
+        );
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn admission_decision_table() {
         let mut intake = Intake::new();
@@ -562,38 +1067,28 @@ mod tests {
         // Fresh WebRTC sessions spawn with the device credential.
         assert_eq!(
             intake.decide(&pending_session("s1", "WEBRTC", None), 2),
-            SessionDecision::Spawn {
-                credential: DEVICE_CREDENTIAL.to_vec(),
-            }
+            SessionDecision::Spawn
         );
         // Transport matching is case-insensitive.
         assert_eq!(
             intake.decide(&pending_session("s1b", "webrtc", None), 2),
-            SessionDecision::Spawn {
-                credential: DEVICE_CREDENTIAL.to_vec(),
-            }
+            SessionDecision::Spawn
         );
         // An unknown/missing transport still goes down the WebRTC path.
         assert_eq!(
             intake.decide(&pending_session("s1c", "", None), 2),
-            SessionDecision::Spawn {
-                credential: DEVICE_CREDENTIAL.to_vec(),
-            }
+            SessionDecision::Spawn
         );
 
-        // A per-session wormhole secret overrides the device credential...
+        // Relay secrets are routing metadata and never select endpoint authority.
         assert_eq!(
             intake.decide(&pending_session("s2", "WEBRTC", Some("wormhole-secret")), 2),
-            SessionDecision::Spawn {
-                credential: b"wormhole-secret".to_vec(),
-            }
+            SessionDecision::Spawn
         );
-        // ...but an empty secret falls back to it.
+        // Empty relay secrets confer no authority either.
         assert_eq!(
             intake.decide(&pending_session("s3", "WEBRTC", Some("")), 2),
-            SessionDecision::Spawn {
-                credential: DEVICE_CREDENTIAL.to_vec(),
-            }
+            SessionDecision::Spawn
         );
 
         // QUIC/MoQ pass-through is logged once per session id.
@@ -623,7 +1118,7 @@ mod tests {
             intake.decide(&pending_session("busy", "WEBRTC", None), 2),
             SessionDecision::Suppressed
         );
-        intake.dropped.insert("cooling".to_owned(), Instant::now());
+        intake.dropped.insert("cooling".to_owned());
         assert_eq!(
             intake.decide(&pending_session("cooling", "WEBRTC", None), 2),
             SessionDecision::Suppressed
@@ -656,9 +1151,7 @@ mod tests {
         intake.handshaked.remove("v2");
         assert_eq!(
             intake.decide(&pending_session("s5", "WEBRTC", None), 2),
-            SessionDecision::Spawn {
-                credential: DEVICE_CREDENTIAL.to_vec(),
-            }
+            SessionDecision::Spawn
         );
     }
 
@@ -811,11 +1304,12 @@ mod tests {
         let (relay_url, log) = spawn_fake_relay(listener, envelope);
 
         let (audio_tx, _audio_rx) = broadcast::channel::<EncodedAudioFrame>(16);
+        let (trust_path, live_trust) = test_live_trust();
         spawn_relay_poll(
             relay_url,
             "test-device".to_owned(),
             "test-token".to_owned(),
-            DEVICE_CREDENTIAL.to_vec(),
+            live_trust,
             Arc::new(ViewerVideoFactory {
                 capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
                 display: Arc::new(AtomicUsize::new(0)),
@@ -883,5 +1377,7 @@ mod tests {
             .all(|path| { path.contains("deviceId=test-device") && path.contains("all=true") }));
         let auth = log.pending_auth.lock().clone();
         assert!(auth.iter().all(|value| value == "Bearer test-token"));
+        std::fs::remove_file(&trust_path).unwrap();
+        std::fs::remove_dir(trust_path.parent().unwrap()).unwrap();
     }
 }

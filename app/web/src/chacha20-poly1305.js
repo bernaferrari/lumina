@@ -235,13 +235,13 @@ export function chacha20Poly1305Decrypt(key, nonce, ciphertextAndTag, aad = new 
  * @param {Uint8Array} record
  * @returns {Uint8Array} plaintext
  */
-export function decryptVideoRecordJs(key, record) {
+export function decryptVideoRecordJs(key, record, aad = new Uint8Array(0)) {
   if (record.length < 12 + 16) {
     throw new Error("chacha20-poly1305: record too short");
   }
   const nonce = record.subarray(0, 12);
   const body = record.subarray(12);
-  return chacha20Poly1305Decrypt(key, nonce, body);
+  return chacha20Poly1305Decrypt(key, nonce, body, aad);
 }
 
 /**
@@ -250,9 +250,9 @@ export function decryptVideoRecordJs(key, record) {
  * @param {Uint8Array} plaintext
  * @param {Uint8Array} [nonce]
  */
-export function encryptVideoRecordJs(key, plaintext, nonce) {
+export function encryptVideoRecordJs(key, plaintext, nonce, aad = new Uint8Array(0)) {
   const n = nonce ?? new Uint8Array(12);
-  const body = chacha20Poly1305Encrypt(key, n, plaintext);
+  const body = chacha20Poly1305Encrypt(key, n, plaintext, aad);
   const out = new Uint8Array(12 + body.length);
   out.set(n, 0);
   out.set(body, 12);

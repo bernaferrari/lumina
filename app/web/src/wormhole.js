@@ -5,9 +5,9 @@
  *   POST /v1/devices/support-code    (host side; needs deviceId + device token)
  *   POST /v1/devices/support-connect (recipient side; needs only the 6-digit code)
  *
- * The host generates a 6-digit code, shares `https://relay/#code=XXXXXX` (+ a QR),
- * and a recipient who opens that URL auto-connects — no device ID or password
- * required, because the code already maps to the device on the relay.
+ * A support code authorizes relay routing only. An invitation additionally
+ * carries a locally generated endpoint credential in the URL fragment.
+ * The credential is never sent to these HTTP endpoints.
  *
  * These helpers are pure (no DOM) so they unit-test cleanly and mirror the
  * Kotlin `SessionInvitation` deep-link format produced by InviteWoL.
@@ -48,6 +48,52 @@ export function generateShareUrl(relayUrl, code) {
   if (!base) throw new Error("relayUrl is required");
   if (!isSupportCode(clean)) throw new Error(`invalid support code: ${code}`);
   return `${base}/#code=${clean}`;
+}
+
+/** The viewer application origin must itself be trusted, independently of relay signaling. */
+export function generateEndpointShareUrl(applicationUrl, code, deviceId, credential, relayUrl) {
+  const url = new URL(applicationUrl);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw new Error("Use a secure viewer application URL");
+  if (!isSupportCode(code) || !/^\d{9}$/.test(deviceId) || !validEndpointCredential(credential)) throw new Error("Invalid screen invitation");
+  url.search = "";
+  const fragment = { code, device: deviceId, key: credential };
+  if (relayUrl) {
+    const relay = new URL(relayUrl);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(relay.hostname);
+    if (relay.username || relay.password || relay.search || relay.hash || (relay.protocol !== "https:" && !(relay.protocol === "http:" && local))) throw new Error("Invalid invitation relay URL");
+    fragment.relay = relay.origin;
+  }
+  url.hash = new URLSearchParams(fragment).toString();
+  return url.href;
+}
+
+function validEndpointCredential(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(value)) return false;
+  try { return atob(value).length === 32; } catch { return false; }
+}
+
+/** Parse once, then remove the fragment before network activity or navigation. */
+export function parseEndpointShare(hash) {
+  const raw = String(hash || "");
+  const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
+  const code = params.get("code");
+  const deviceId = params.get("device");
+  const credential = params.get("key");
+  if (["code", "device", "key"].some(key => params.getAll(key).length !== 1)
+      || !isSupportCode(code) || !/^\d{9}$/.test(deviceId || "") || !validEndpointCredential(credential)) return null;
+  const relayUrl = params.get("relay");
+  if (params.getAll("relay").length > 1) return null;
+  const result = { code, deviceId, credential };
+  if (relayUrl) {
+    try {
+      const relay = new URL(relayUrl);
+      const local = ["localhost", "127.0.0.1", "[::1]"].includes(relay.hostname);
+      if (relay.username || relay.password || relay.search || relay.hash || (relay.protocol !== "https:" && !(relay.protocol === "http:" && local))) return null;
+      result.relayUrl = relay.origin;
+    } catch { return null; }
+  }
+  return Object.freeze(result);
 }
 
 /**

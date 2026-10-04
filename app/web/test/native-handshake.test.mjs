@@ -36,10 +36,10 @@ import {
   };
   const t = buildTranscript(client, server);
   assert.equal(t.length, 1 + 32 + 32 + 1 + 32 + 32);
-  assert.equal(t[0], 1);
+  assert.equal(t[0], HANDSHAKE_VERSION);
   assert.equal(t[1], 1);
   assert.equal(t[33], 2);
-  assert.equal(t[65], 1);
+  assert.equal(t[65], HANDSHAKE_VERSION);
   assert.equal(t[66], 3);
   assert.equal(t[98], 4);
 }

@@ -3,8 +3,8 @@
 //! [`client_handshake`] / [`server_handshake`] exchange ephemeral X25519 keys,
 //! derive a [`SessionSecret`] bound to the shared credential + transcript, and
 //! mutually authenticate. On success they call [`ControlStream::enable_crypto`]
-//! when the channel is a QUIC control stream; WebRTC callers enable AEAD
-//! themselves (or leave control plaintext and only switch the video key).
+//! for both QUIC and WebRTC control channels. The entire authentication
+//! exchange is bounded, including sends blocked by an unresponsive peer.
 //!
 //! `server_handshake` returns [`LuminaError::Auth`] (and does NOT enable crypto
 //! nor grant any control) if the viewer cannot prove it knows the credential.
@@ -27,6 +27,8 @@ use crate::quic::ControlStream;
 #[cfg(feature = "webrtc")]
 use crate::webrtc::WebRtcConnection;
 
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Async send/recv surface used by the handshake driver.
 ///
 /// Implementations must exchange whole [`ControlMessage`] frames (LMNC + kind +
@@ -43,8 +45,10 @@ pub trait HandshakeIo: Send {
     ) -> Pin<Box<dyn Future<Output = Result<ControlMessage>> + Send + 'a>>;
 
     /// Optional: switch the control channel to AEAD after mutual auth.
-    /// QUIC enables per-direction keys; WebRTC leaves control plaintext for now.
-    fn enable_control_crypto(&mut self, _send_key: &[u8; 32], _recv_key: &[u8; 32]) {}
+    /// Both QUIC and WebRTC install independent directional record keys.
+    fn enable_control_crypto(&mut self, _send_key: &[u8; 32], _recv_key: &[u8; 32]) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Authentication result when a host accepts one of several independent
@@ -68,8 +72,9 @@ impl HandshakeIo for ControlStream {
         Box::pin(async move { self.recv_message().await })
     }
 
-    fn enable_control_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) {
+    fn enable_control_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) -> Result<()> {
         self.enable_crypto(send_key, recv_key);
+        Ok(())
     }
 }
 
@@ -99,6 +104,10 @@ impl HandshakeIo for WebRtcHandshakeIo<'_> {
             ControlMessage::decode(&bytes)
         })
     }
+
+    fn enable_control_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) -> Result<()> {
+        self.connection.enable_control_crypto(send_key, recv_key)
+    }
 }
 
 async fn send_handshake<T: serde::Serialize>(io: &mut dyn HandshakeIo, message: &T) -> Result<()> {
@@ -124,6 +133,15 @@ pub async fn client_handshake_io(
     io: &mut dyn HandshakeIo,
     credential: &[u8],
 ) -> Result<SessionSecret> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, client_handshake_inner(io, credential))
+        .await
+        .map_err(|_| LuminaError::Auth("computer authentication timed out".into()))?
+}
+
+async fn client_handshake_inner(
+    io: &mut dyn HandshakeIo,
+    credential: &[u8],
+) -> Result<SessionSecret> {
     let keypair = KeyPair::generate()?;
     let hello = ClientHello::new(&keypair)?;
     send_handshake(io, &hello).await?;
@@ -137,7 +155,7 @@ pub async fn client_handshake_io(
         ));
     }
     // Client sends on c2s, receives on s2c.
-    io.enable_control_crypto(&secret.key(LABEL_CTRL_C2S), &secret.key(LABEL_CTRL_S2C));
+    io.enable_control_crypto(&secret.key(LABEL_CTRL_C2S), &secret.key(LABEL_CTRL_S2C))?;
     Ok(secret)
 }
 
@@ -165,6 +183,15 @@ pub async fn server_handshake_io_with_credentials(
     io: &mut dyn HandshakeIo,
     credentials: &[(String, Vec<u8>)],
 ) -> Result<AuthenticatedSession> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, server_handshake_inner(io, credentials))
+        .await
+        .map_err(|_| LuminaError::Auth("viewer authentication timed out".into()))?
+}
+
+async fn server_handshake_inner(
+    io: &mut dyn HandshakeIo,
+    credentials: &[(String, Vec<u8>)],
+) -> Result<AuthenticatedSession> {
     if credentials.is_empty() || credentials.len() > 256 {
         return Err(LuminaError::Auth("no trusted device credentials".into()));
     }
@@ -174,6 +201,11 @@ pub async fn server_handshake_io_with_credentials(
     )
     .await
     .map_err(|_| LuminaError::Auth("viewer handshake timed out".into()))??;
+    if client_hello.version != lumina_crypto::HANDSHAKE_VERSION {
+        return Err(LuminaError::NegotiationFailed(
+            "Update Lumina on both devices to establish a secure connection.".into(),
+        ));
+    }
     let keypair = KeyPair::generate()?;
     let hello = ServerHello::new(&keypair)?;
     send_handshake(io, &hello).await?;
@@ -187,7 +219,7 @@ pub async fn server_handshake_io_with_credentials(
     };
     send_handshake(io, &server_proof(&secret)).await?;
     // Host sends on s2c, receives on c2s.
-    io.enable_control_crypto(&secret.key(LABEL_CTRL_S2C), &secret.key(LABEL_CTRL_C2S));
+    io.enable_control_crypto(&secret.key(LABEL_CTRL_S2C), &secret.key(LABEL_CTRL_C2S))?;
     Ok(AuthenticatedSession {
         secret,
         credential_id,
@@ -236,6 +268,106 @@ mod tests {
     use super::*;
     use lumina_core::control::MSG_INPUT;
 
+    struct StallingHandshakeIo {
+        received: usize,
+        sent: usize,
+        stall_send: Option<usize>,
+        first_hello: Option<ControlMessage>,
+        crypto_enabled: bool,
+    }
+
+    impl HandshakeIo for StallingHandshakeIo {
+        fn send_msg<'a>(
+            &'a mut self,
+            _message: &'a ControlMessage,
+        ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+            Box::pin(async move {
+                self.sent += 1;
+                if self.stall_send == Some(self.sent) {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            })
+        }
+        fn recv_msg<'a>(
+            &'a mut self,
+        ) -> Pin<Box<dyn Future<Output = Result<ControlMessage>> + Send + 'a>> {
+            Box::pin(async move {
+                self.received += 1;
+                if let Some(hello) = self.first_hello.take() {
+                    return Ok(hello);
+                }
+                std::future::pending().await
+            })
+        }
+        fn enable_control_crypto(&mut self, _send: &[u8; 32], _recv: &[u8; 32]) -> Result<()> {
+            self.crypto_enabled = true;
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_client_handshake_has_a_complete_authentication_deadline() {
+        for (first_hello, stall_send) in [
+            (false, Some(1)),
+            (false, None),
+            (true, Some(2)),
+            (true, None),
+        ] {
+            let pair = KeyPair::generate().unwrap();
+            let mut io = StallingHandshakeIo {
+                received: 0,
+                sent: 0,
+                stall_send,
+                first_hello: first_hello.then(|| ControlMessage {
+                    kind: MSG_HANDSHAKE,
+                    payload: serde_json::to_vec(&ServerHello::new(&pair).unwrap()).unwrap(),
+                }),
+                crypto_enabled: false,
+            };
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(11),
+                client_handshake_io(&mut io, b"owner-created-fixture"),
+            )
+            .await;
+            assert!(
+                matches!(result, Ok(Err(LuminaError::Auth(_)))),
+                "every client handshake send and receive must stop before the outer watchdog"
+            );
+            assert!(
+                !io.crypto_enabled,
+                "timed out authentication must never authorize controls"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_server_proof_has_a_complete_authentication_deadline() {
+        for stall_send in [Some(1), None] {
+            let pair = KeyPair::generate().unwrap();
+            let mut io = StallingHandshakeIo {
+                received: 0,
+                sent: 0,
+                stall_send,
+                first_hello: Some(ControlMessage {
+                    kind: MSG_HANDSHAKE,
+                    payload: serde_json::to_vec(&ClientHello::new(&pair).unwrap()).unwrap(),
+                }),
+                crypto_enabled: false,
+            };
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(11),
+                server_handshake_io(&mut io, b"owner-created-fixture"),
+            )
+            .await;
+            assert!(
+                matches!(result, Ok(Err(LuminaError::Auth(_)))),
+                "receiving a valid hello must not permit an unlimited send or client-proof wait"
+            );
+            assert!(!io.crypto_enabled);
+        }
+    }
+
     struct FirstMessageIo {
         first: Option<ControlMessage>,
         sent: Vec<ControlMessage>,
@@ -263,8 +395,13 @@ mod tests {
             })
         }
 
-        fn enable_control_crypto(&mut self, _send_key: &[u8; 32], _recv_key: &[u8; 32]) {
+        fn enable_control_crypto(
+            &mut self,
+            _send_key: &[u8; 32],
+            _recv_key: &[u8; 32],
+        ) -> Result<()> {
             self.crypto_enabled = true;
+            Ok(())
         }
     }
 

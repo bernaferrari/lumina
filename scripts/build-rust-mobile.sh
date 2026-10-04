@@ -8,8 +8,8 @@ cd "$ROOT/rust"
 
 TARGET="${1:-release}"
 case "$TARGET" in
-  debug) CARGO_BUILD_ARGS=(build) ;;
-  release) CARGO_BUILD_ARGS=(build --release) ;;
+  debug) CARGO_BUILD_ARGS=(build --locked -j "$LUMINA_BUILD_JOBS") ;;
+  release) CARGO_BUILD_ARGS=(build --locked -j "$LUMINA_BUILD_JOBS" --release) ;;
   *)
     echo "error: build profile must be 'debug' or 'release'" >&2
     exit 2
@@ -110,7 +110,7 @@ if [[ "$MOBILE_SCOPE" == "android" ]]; then
   unset VPX_VERSION
   echo "==> Kotlin bindings from the shipped Android export surface"
   mkdir -p ../shared/engine/generated/uniffi
-  cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
+  cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
     --out-dir ../shared/engine/generated/uniffi "$JNI_OUT/arm64-v8a/liblumina_ffi.so"
   "$ROOT/scripts/check-android-jni.sh"
   echo "==> iOS targets skipped (MOBILE_SCOPE=android)"
@@ -152,11 +152,11 @@ cargo "${CARGO_BUILD_ARGS[@]}" -p lumina-ffi
 echo "==> UniFFI bindings..."
 mkdir -p ../shared/engine/generated/uniffi
 rm -f "$BINDINGS_DIR/lumina_ffi.swift" "$BINDINGS_DIR/lumina_ffiFFI.h" "$BINDINGS_DIR/lumina_ffiFFI.modulemap"
-cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
+cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
   --out-dir ../shared/engine/generated/uniffi \
   "target/${TARGET}/liblumina_ffi.dylib"
 
-cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language swift --library \
+cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language swift --library \
   --out-dir "$BINDINGS_DIR" \
   "target/aarch64-apple-ios-sim/${TARGET}/liblumina_ffi.a"
 

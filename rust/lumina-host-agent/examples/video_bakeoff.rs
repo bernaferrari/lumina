@@ -247,7 +247,7 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(packet.encrypted, "video packet was not encrypted");
         packets += 1;
         bytes += packet.payload.len() as u64;
-        let plaintext = decryptor.decrypt_packet(&packet.payload)?;
+        let plaintext = lumina_crypto::decrypt_video_packet(&mut decryptor, &packet)?;
         let decode_started = Instant::now();
         let dimensions_decoded = if args.zero_copy {
             let frame = decoder.decode_zero_copy(

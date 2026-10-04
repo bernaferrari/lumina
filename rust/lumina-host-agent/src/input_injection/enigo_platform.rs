@@ -23,6 +23,7 @@ impl InputInjector {
         })
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn remote_navigation_available() -> bool {
         false
     }

@@ -22,7 +22,9 @@ const RESPONSIVENESS_BUDGET: Duration = Duration::from_millis(500);
 
 /// The peer keeps its raw receive half so the test can observe exactly
 /// four bytes of an actual encrypted record, retain that prefix and stop
-/// releasing receive credit. All messages still use the real protocol
+/// releasing receive credit. Host send credit is independently constrained
+/// so observing the prefix cannot be mistaken for a completed buffered write.
+/// All messages still use the real protocol
 /// codec, handshake driver and per-direction anti-replay cipher.
 struct PeerControl {
     send: quinn::SendStream,
@@ -113,9 +115,10 @@ impl HandshakeIo for PeerControl {
         Box::pin(self.recv_message())
     }
 
-    fn enable_control_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) {
+    fn enable_control_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) -> Result<()> {
         self.seal = Some(Encryptor::new(send_key));
         self.open = Some(Decryptor::new(recv_key));
+        Ok(())
     }
 }
 
@@ -191,6 +194,7 @@ async fn connected_peer() -> (
     );
     let accepting = tokio::spawn(async move {
         let connection = server.accept().await.unwrap();
+        connection.set_send_buffer_limit(u64::from(CREDIT_BYTES));
         let mut control = connection.accept_control_stream().await.unwrap();
         lumina_transport::server_handshake(&mut control, b"disposable-loop-fixture")
             .await
@@ -390,8 +394,10 @@ async fn lease_release_is_processed_while_catalog_reply_is_backpressured() {
         host_survived_block,
         "host must not end or release its lease to satisfy the bound"
     );
-    assert!(configured_while_blocked,
-        "a second authenticated command must apply while both catalog and release ACK remain blocked");
+    assert!(
+        configured_while_blocked,
+        "a second authenticated command must apply while both catalog and release ACK remain blocked"
+    );
     assert!(
         released_while_blocked,
         "authenticated control lease release was not dispatched within 500 ms while the completed catalog reply held QUIC receive credit"
@@ -661,6 +667,9 @@ async fn aborting_session_drops_queued_replies_and_does_not_retain_lease() {
         full_catalog_reply(),
         barrier,
     );
+    // Production video can retain the connection after control retirement.
+    // Closing the last connection handle must not mask a detached writer.
+    let _video_connection = host_connection.clone();
     let (settings, host) = spawn_control(host_connection, host_control, session_id, replies);
     acquire_control(&mut peer, session_id).await;
     ready.send(()).unwrap();
@@ -689,10 +698,24 @@ async fn aborting_session_drops_queued_replies_and_does_not_retain_lease() {
     assert!(!companion_lease::global_registry().can_mutate(session_id, now_millis()));
     // Ending the session rejects the original partial record rather than
     // sending the queued renewal acknowledgement after its owner is gone.
-    assert!(time::timeout(Duration::from_secs(1), peer.recv_message())
+    if let Ok(message) = time::timeout(Duration::from_secs(1), peer.recv_message())
         .await
-        .unwrap()
-        .is_err());
+        .expect("retiring the control owner must cancel its active writer")
+    {
+        let response = message.parse_companion_response().ok();
+        panic!(
+            "retired writer delivered kind {} with request id {:?}",
+            message.kind,
+            response.as_ref().map(|response| &response.request_id),
+        );
+    }
+    assert!(
+        time::timeout(Duration::from_secs(1), peer.recv_message())
+            .await
+            .expect("retired writer must not leave a queued acknowledgement")
+            .is_err(),
+        "renewal acknowledgement survived its control owner",
+    );
     connection.close(0u32.into(), b"cancel fixture complete");
 
     // A replacement session has a new authenticated record sequence and no

@@ -1,5 +1,5 @@
 //! Explicit media intent after authentication; no timeout-based protocol fallback.
-use crate::quic::ControlStream;
+use crate::{handshake::HandshakeIo, quic::ControlStream};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload,
@@ -11,6 +11,67 @@ use lumina_core::control::{
     SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
+
+/// Authenticated whole-message transport and its actual negotiated extensions.
+/// Media intent uses one parser/ACK contract across direct and relayed sessions.
+pub trait SessionIntentIo: HandshakeIo {
+    fn crypto_enabled(&self) -> bool;
+    fn supports_companion_deflate(&self) -> bool {
+        false
+    }
+    fn supports_video_receipts(&self) -> bool {
+        false
+    }
+    fn supports_video_datagrams(&self) -> bool {
+        false
+    }
+    fn enable_companion_deflate(&mut self) -> Result<()> {
+        Err(LuminaError::Transport(
+            "transport cannot enable compressed replies".into(),
+        ))
+    }
+    fn enable_video_receipts(&mut self) -> Result<()> {
+        Err(LuminaError::Transport(
+            "transport cannot enable video receipts".into(),
+        ))
+    }
+    fn enable_video_datagrams(&mut self) -> Result<()> {
+        Err(LuminaError::Transport(
+            "transport cannot enable video datagrams".into(),
+        ))
+    }
+}
+
+impl SessionIntentIo for ControlStream {
+    fn crypto_enabled(&self) -> bool {
+        ControlStream::crypto_enabled(self)
+    }
+    fn supports_companion_deflate(&self) -> bool {
+        true
+    }
+    fn supports_video_receipts(&self) -> bool {
+        ControlStream::supports_video_receipts(self)
+    }
+    fn supports_video_datagrams(&self) -> bool {
+        ControlStream::supports_video_datagrams(self)
+    }
+    fn enable_companion_deflate(&mut self) -> Result<()> {
+        ControlStream::enable_companion_deflate(self)
+    }
+    fn enable_video_receipts(&mut self) -> Result<()> {
+        ControlStream::enable_video_receipts(self)
+    }
+    fn enable_video_datagrams(&mut self) -> Result<()> {
+        ControlStream::enable_video_datagrams(self)
+    }
+}
+
+#[cfg(feature = "webrtc")]
+impl SessionIntentIo for crate::handshake::WebRtcHandshakeIo<'_> {
+    fn crypto_enabled(&self) -> bool {
+        self.connection.control_crypto_enabled()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IntentError {
@@ -146,26 +207,28 @@ fn intent(
     validate_payload(payload)
 }
 
-pub async fn client(stream: &mut ControlStream, video: bool) -> Result<()> {
+pub async fn client(stream: &mut dyn SessionIntentIo, video: bool) -> Result<()> {
     client_versioned(stream, video).await
 }
 
 /// Send the versioned session-intent shape when both peers support LF-10.
-pub async fn client_versioned(stream: &mut ControlStream, video: bool) -> Result<()> {
+pub async fn client_versioned(stream: &mut dyn SessionIntentIo, video: bool) -> Result<()> {
     let mut payload = SessionOpenPayload::versioned(video);
-    if video {
+    if video && stream.supports_video_receipts() {
         payload
             .features
             .push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
     }
-    payload
-        .features
-        .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    if stream.supports_companion_deflate() {
+        payload
+            .features
+            .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    }
     client_with_payload(stream, payload).await
 }
 
 pub async fn client_with_payload(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     payload: SessionOpenPayload,
 ) -> Result<()> {
     client_with_payload_ack(stream, payload).await.map(|_| ())
@@ -174,14 +237,14 @@ pub async fn client_with_payload(
 /// Ask an authenticated host which codec its active encoder will actually send.
 /// A host that cannot report this must be updated before a native video session
 /// can safely select a decoder.
-pub async fn client_with_host_codec(stream: &mut ControlStream) -> Result<VideoCodec> {
+pub async fn client_with_host_codec(stream: &mut dyn SessionIntentIo) -> Result<VideoCodec> {
     client_with_codec_features(stream, false, None)
         .await
         .map(|(codec, _, _)| codec)
 }
 
 pub async fn client_with_cursor_and_codec(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
 ) -> Result<(VideoCodec, bool)> {
     client_with_codec_features(stream, true, None)
         .await
@@ -189,7 +252,7 @@ pub async fn client_with_cursor_and_codec(
 }
 
 pub async fn client_with_cursor_codec_and_profile(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     profile: StreamConfigPayload,
 ) -> Result<(VideoCodec, bool, StreamConfigPayload)> {
     let (codec, cursor, accepted) = client_with_codec_features(stream, true, Some(profile)).await?;
@@ -202,7 +265,7 @@ pub async fn client_with_cursor_codec_and_profile(
 }
 
 async fn client_with_codec_features(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     cursor: bool,
     profile: Option<StreamConfigPayload>,
 ) -> Result<(VideoCodec, bool, Option<StreamConfigPayload>)> {
@@ -212,12 +275,16 @@ async fn client_with_codec_features(
             .features
             .push(SESSION_FEATURE_VIDEO_DATAGRAMS.to_owned());
     }
-    payload
-        .features
-        .push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
-    payload
-        .features
-        .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    if stream.supports_video_receipts() {
+        payload
+            .features
+            .push(SESSION_FEATURE_VIDEO_RECEIPTS.to_owned());
+    }
+    if stream.supports_companion_deflate() {
+        payload
+            .features
+            .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
+    }
     if cursor {
         payload
             .features
@@ -275,7 +342,7 @@ async fn client_with_codec_features(
 }
 
 async fn client_with_payload_ack(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     payload: SessionOpenPayload,
 ) -> Result<SessionOpenAckPayload> {
     if !stream.crypto_enabled() {
@@ -286,12 +353,12 @@ async fn client_with_payload_ack(
     let requested = validate_payload(payload.clone()).map_err(IntentError::into_lumina)?;
     let encoded = encode_payload(&payload)?;
     stream
-        .send_message(&ControlMessage {
+        .send_msg(&ControlMessage {
             kind: MSG_SESSION_OPEN,
             payload: encoded,
         })
         .await?;
-    let ack = tokio::time::timeout(std::time::Duration::from_secs(3), stream.recv_message())
+    let ack = tokio::time::timeout(std::time::Duration::from_secs(3), stream.recv_msg())
         .await
         .map_err(|_| {
             LuminaError::Transport(
@@ -356,12 +423,12 @@ async fn client_with_payload_ack(
     Ok(ack)
 }
 
-pub async fn server(stream: &mut ControlStream) -> Result<bool> {
+pub async fn server(stream: &mut dyn SessionIntentIo) -> Result<bool> {
     server_with_media_policy(stream, true).await
 }
 
 pub async fn server_with_media_policy(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     video_available: bool,
 ) -> Result<bool> {
     server_with_codec_policy(stream, video_available, None, false, None)
@@ -372,7 +439,7 @@ pub async fn server_with_media_policy(
 /// Report the encoder selected by the host, but only to viewers that opt into
 /// the extension. Legacy viewers keep the exact ACK shape they understand.
 pub async fn server_with_media_codec(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     video_available: bool,
     codec: VideoCodec,
 ) -> Result<bool> {
@@ -382,7 +449,7 @@ pub async fn server_with_media_codec(
 }
 
 pub async fn server_with_cursor_and_codec(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     video_available: bool,
     codec: VideoCodec,
     cursor_available: bool,
@@ -393,7 +460,7 @@ pub async fn server_with_cursor_and_codec(
 }
 
 pub async fn server_with_cursor_codec_and_profile(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     video_available: bool,
     codec: VideoCodec,
     cursor_available: bool,
@@ -415,7 +482,7 @@ pub async fn server_with_cursor_codec_and_profile(
 }
 
 async fn server_with_codec_policy(
-    stream: &mut ControlStream,
+    stream: &mut dyn SessionIntentIo,
     video_available: bool,
     codec: Option<VideoCodec>,
     cursor_available: bool,
@@ -427,7 +494,7 @@ async fn server_with_codec_policy(
         ));
     }
     // On timeout the caller tears down the session, never resumes a partially read record.
-    let request = tokio::time::timeout(std::time::Duration::from_secs(3), stream.recv_message())
+    let request = tokio::time::timeout(std::time::Duration::from_secs(3), stream.recv_msg())
         .await
         .map_err(|_| {
             LuminaError::Transport(
@@ -439,7 +506,7 @@ async fn server_with_codec_policy(
         Err(IntentError::UnsupportedVersion(version)) => {
             let ack = SessionOpenAckPayload::unsupported_version(version);
             stream
-                .send_message(&ControlMessage {
+                .send_msg(&ControlMessage {
                     kind: MSG_SESSION_OPEN_ACK,
                     payload: encode_ack(&ack)?,
                 })
@@ -495,11 +562,12 @@ async fn server_with_codec_policy(
     if cursor_enabled {
         ack.features.push(SESSION_FEATURE_REMOTE_CURSOR.to_owned());
     }
-    let companion_deflate = requested
-        .payload
-        .features
-        .iter()
-        .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE);
+    let companion_deflate = stream.supports_companion_deflate()
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_COMPANION_DEFLATE);
     if companion_deflate {
         ack.features
             .push(SESSION_FEATURE_COMPANION_DEFLATE.to_owned());
@@ -527,7 +595,7 @@ async fn server_with_codec_policy(
             .push(SESSION_FEATURE_VIDEO_DATAGRAMS.to_owned());
     }
     stream
-        .send_message(&ControlMessage {
+        .send_msg(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,
             payload: encode_ack(&ack)?,
         })

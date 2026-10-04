@@ -15,4 +15,8 @@ interface PlatformVideoDecoder {
     fun release()
 }
 
-expect fun createPlatformVideoDecoder(preferredCodec: VideoCodec = VideoCodec.AV1): PlatformVideoDecoder
+expect fun createPlatformVideoDecoder(
+    preferredCodec: VideoCodec,
+    nativeSessionGeneration: Long,
+    onDecodedFrame: (com.lumina.engine.rust.RustVideoFrame) -> Unit,
+): PlatformVideoDecoder

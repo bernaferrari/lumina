@@ -1,0 +1,15 @@
+<!-- Inserted into the packaging JDK's own main.wxs by package-desktop-invitations.py.
+     Register our own ProgID and advertised capabilities. Windows UserChoice is
+     deliberately owned by the user. Every registry value installed and removed
+     here belongs to Lumina; shared scheme defaults are never changed. -->
+<DirectoryRef Id="INSTALLDIR">
+  <Component Id="LuminaInvitationCapabilities" Guid="6F0BA9CA-9A96-4C83-9E09-11646BE38292" Win64="yes">
+    <RegistryValue Root="HKCU" Key="Software\Classes\Lumina.Invitation" Type="string" Value="Lumina invitation"/>
+    <RegistryValue Root="HKCU" Key="Software\Classes\Lumina.Invitation" Name="URL Protocol" Type="string" Value=""/>
+    <RegistryValue Root="HKCU" Key="Software\Classes\Lumina.Invitation\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]Lumina.exe&quot; &quot;%1&quot;" KeyPath="yes"/>
+    <RegistryValue Root="HKCU" Key="Software\Lumina\Capabilities" Name="ApplicationName" Type="string" Value="Lumina"/>
+    <RegistryValue Root="HKCU" Key="Software\Lumina\Capabilities" Name="ApplicationDescription" Type="string" Value="Review a private Lumina remote desktop invitation"/>
+    <RegistryValue Root="HKCU" Key="Software\Lumina\Capabilities\URLAssociations" Name="lumina" Type="string" Value="Lumina.Invitation"/>
+    <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="Lumina" Type="string" Value="Software\Lumina\Capabilities"/>
+  </Component>
+</DirectoryRef>

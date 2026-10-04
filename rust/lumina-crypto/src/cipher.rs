@@ -12,7 +12,10 @@
 //! strictly-increasing sequence (anti-replay) which is correct for the ordered,
 //! reliable QUIC bi-streams used here.
 
-use chacha20poly1305::{aead::Aead, ChaCha20Poly1305, KeyInit};
+use chacha20poly1305::{
+    aead::{Aead, Payload},
+    ChaCha20Poly1305, KeyInit,
+};
 use lumina_core::error::{LuminaError, Result};
 
 pub type Nonce = [u8; 12];
@@ -35,10 +38,20 @@ impl Encryptor {
 
     /// Seal `plaintext` into `nonce(12) || ciphertext+tag`.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>> {
+        self.encrypt_with_aad(plaintext, &[])
+    }
+
+    pub fn encrypt_with_aad(&mut self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
         let nonce = self.next_nonce()?;
         let ciphertext = self
             .cipher
-            .encrypt((&nonce).into(), plaintext.as_ref())
+            .encrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
             .map_err(|e| LuminaError::Crypto(e.to_string()))?;
         let mut out = Vec::with_capacity(nonce.len() + ciphertext.len());
         out.extend_from_slice(&nonce);
@@ -80,6 +93,15 @@ impl Decryptor {
 
     /// Decrypt using an explicit nonce, enforcing strict anti-replay order.
     pub fn decrypt(&mut self, nonce: &Nonce, ciphertext: &[u8]) -> Result<Vec<u8>> {
+        self.decrypt_with_aad(nonce, ciphertext, &[])
+    }
+
+    fn decrypt_with_aad(
+        &mut self,
+        nonce: &Nonce,
+        ciphertext: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>> {
         let seq = seq_from_nonce(nonce);
         if self.highest_seen.is_some_and(|highest| seq <= highest) {
             return Err(LuminaError::Crypto(
@@ -88,7 +110,13 @@ impl Decryptor {
         }
         let plaintext = self
             .cipher
-            .decrypt(nonce.into(), ciphertext.as_ref())
+            .decrypt(
+                nonce.into(),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
+            )
             .map_err(|e| LuminaError::Crypto(e.to_string()))?;
         self.highest_seen = Some(seq);
         Ok(plaintext)
@@ -96,13 +124,17 @@ impl Decryptor {
 
     /// Decrypt a record produced by [`Encryptor::encrypt`] (nonce prefix).
     pub fn decrypt_packet(&mut self, blob: &[u8]) -> Result<Vec<u8>> {
-        if blob.len() < 13 {
+        self.decrypt_packet_with_aad(blob, &[])
+    }
+
+    pub fn decrypt_packet_with_aad(&mut self, blob: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+        if blob.len() < 28 {
             return Err(LuminaError::Crypto("ciphertext too short".into()));
         }
         let (nonce_bytes, ciphertext) = blob.split_at(12);
         let mut nonce = [0u8; 12];
         nonce.copy_from_slice(nonce_bytes);
-        self.decrypt(&nonce, ciphertext)
+        self.decrypt_with_aad(&nonce, ciphertext, aad)
     }
 
     /// Decrypt a record WITHOUT anti-replay ordering enforcement.
@@ -112,14 +144,24 @@ impl Decryptor {
     /// each record (confidentiality + integrity + forgery rejection); only
     /// replay protection is relaxed, which is acceptable for live video.
     pub fn decrypt_packet_unchecked(&self, blob: &[u8]) -> Result<Vec<u8>> {
-        if blob.len() < 13 {
+        self.decrypt_packet_unchecked_with_aad(blob, &[])
+    }
+
+    pub fn decrypt_packet_unchecked_with_aad(&self, blob: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+        if blob.len() < 28 {
             return Err(LuminaError::Crypto("ciphertext too short".into()));
         }
         let (nonce_bytes, ciphertext) = blob.split_at(12);
         let mut nonce = [0u8; 12];
         nonce.copy_from_slice(nonce_bytes);
         self.cipher
-            .decrypt((&nonce).into(), ciphertext.as_ref())
+            .decrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
+            )
             .map_err(|e| LuminaError::Crypto(e.to_string()))
     }
 }

@@ -129,6 +129,7 @@ import VideoToolbox
 
 private final class LuminaSunshineVideoPresenter {
     private weak var view: LuminaGpuVideoView?
+    private var viewEpoch: UInt64 = 0
     private var configuredCodec = "h264"
     private var format: CMVideoFormatDescription?
     private var codec: String?
@@ -144,7 +145,7 @@ private final class LuminaSunshineVideoPresenter {
     private let maxSnapshotWidth = 7_680
     private let maxSnapshotHeight = 4_320
 
-    init(view: LuminaGpuVideoView) { self.view = view }
+    init(view: LuminaGpuVideoView) { self.view = view; viewEpoch = view.beginAttachment() }
     func setCodec(_ codec: String) { reset(); configuredCodec = codec }
     func reset() {
         if let decoder {
@@ -160,7 +161,7 @@ private final class LuminaSunshineVideoPresenter {
         latestTimestampUs = 0
         unreportedFrames = 0
         pixelBufferLock.unlock()
-        if let view { view.resetDecodedFrames() }
+        if let view { viewEpoch = view.beginAttachment() }
     }
 
     func snapshot() throws -> LuminaSunshineScreenshot {
@@ -348,7 +349,7 @@ private final class LuminaSunshineVideoPresenter {
         latestTimestampUs = timestampUs
         unreportedFrames &+= 1
         pixelBufferLock.unlock()
-        view?.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: Int64(clamping: timestampUs))
+        _ = view?.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: Int64(clamping: timestampUs), epoch: viewEpoch)
     }
 
     private func timestampUs(from time: CMTime) -> UInt64 {

@@ -5,7 +5,7 @@ use lumina_core::error::{LuminaError, Result};
 #[cfg(feature = "vpx")]
 use crate::vpx::VpxDecoder;
 
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 use crate::videotoolbox::VideoToolboxDecoder;
 
 #[derive(Debug, Clone)]
@@ -49,7 +49,7 @@ impl RetainedPixelBuffer {
 
 impl Drop for RetainedPixelBuffer {
     fn drop(&mut self) {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             crate::videotoolbox::release_pixel_buffer(self.ptr);
         }
@@ -102,7 +102,7 @@ impl DecodedPixelBuffer {
 }
 
 enum DecoderBackend {
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     VideoToolbox(VideoToolboxDecoder),
     #[cfg(feature = "dav1d")]
     Av1(dav1d::Decoder),
@@ -142,11 +142,11 @@ impl VideoDecoder {
     }
 
     pub fn uses_hardware_decode(&self) -> bool {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             matches!(self.backend, Some(DecoderBackend::VideoToolbox(_)))
         }
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             false
         }
@@ -162,7 +162,7 @@ impl VideoDecoder {
     ) -> Result<Option<DecodedFrame>> {
         self.ensure_vt_backend(width, height)?;
 
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend {
             match decoder.decode(payload, timestamp_us, _keyframe)? {
                 Some(frame) => return Ok(Some(frame)),
@@ -183,7 +183,7 @@ impl VideoDecoder {
         };
 
         match backend {
-            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
             DecoderBackend::VideoToolbox(_) => Ok(None),
             #[cfg(feature = "dav1d")]
             DecoderBackend::Av1(decoder) => {
@@ -211,12 +211,12 @@ impl VideoDecoder {
     ) -> Result<Option<DecodedPixelBuffer>> {
         self.ensure_vt_backend(width, height)?;
 
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend {
             return decoder.decode_zero_copy(payload, timestamp_us, keyframe);
         }
 
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             // No hardware path: nothing to decode zero-copy. Params are consumed only on macOS.
             let _ = (payload, timestamp_us, keyframe);
@@ -280,7 +280,7 @@ impl VideoDecoder {
     }
 
     fn ensure_vt_backend(&mut self, width: u32, height: u32) -> Result<()> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend else {
                 return Ok(());
@@ -294,7 +294,7 @@ impl VideoDecoder {
             decoder.ensure_dimensions(width, height)?;
             self.vt_dimensions = Some((width, height));
         }
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             let _ = (width, height);
         }
@@ -302,7 +302,7 @@ impl VideoDecoder {
     }
 
     fn try_av1_backend() -> Result<Option<DecoderBackend>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if VideoToolboxDecoder::available(VideoCodec::Av1) {
             if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::Av1, 0, 0) {
                 return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
@@ -313,7 +313,7 @@ impl VideoDecoder {
     }
 
     fn try_vp9_backend() -> Result<Option<DecoderBackend>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if VideoToolboxDecoder::available(VideoCodec::Vp9) {
             if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::Vp9, 0, 0) {
                 return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
@@ -340,7 +340,7 @@ impl VideoDecoder {
     /// hardware decoder and no ffmpeg/pure-Rust H.264 decoder wired, surface an explicit error
     /// so the host re-negotiates a VP9/AV1 session.
     fn try_h264_backend() -> Result<Option<DecoderBackend>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if VideoToolboxDecoder::available(VideoCodec::H264) {
             if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::H264, 0, 0) {
                 return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
@@ -359,7 +359,7 @@ impl VideoDecoder {
     /// H.265/HEVC decode: same routing as H.264 — VideoToolbox on macOS, MediaCodec stub on
     /// Android, and no software fallback otherwise (negotiate VP9/AV1).
     fn try_h265_backend() -> Result<Option<DecoderBackend>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if VideoToolboxDecoder::available(VideoCodec::H265) {
             if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::H265, 0, 0) {
                 return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
@@ -459,6 +459,40 @@ fn decode_dav1d(
 
     match decoder.get_picture() {
         Ok(picture) => {
+            use crate::yuv::{i420_to_rgba, Matrix, Plane, Range};
+            use dav1d::pixel::{
+                ColorPrimaries, MatrixCoefficients, TransferCharacteristic, YUVRange,
+            };
+            if picture.pixel_layout() != dav1d::PixelLayout::I420 || picture.bit_depth() != 8 {
+                return Err(LuminaError::Codec(
+                    "software AV1 decode requires 8-bit I420".into(),
+                ));
+            }
+            if !matches!(
+                picture.color_primaries(),
+                ColorPrimaries::BT709 | ColorPrimaries::Unspecified
+            ) || !matches!(
+                picture.transfer_characteristic(),
+                TransferCharacteristic::BT1886
+                    | TransferCharacteristic::SRGB
+                    | TransferCharacteristic::ST170M
+                    | TransferCharacteristic::Unspecified
+            ) {
+                return Err(LuminaError::Codec(
+                    "software AV1 decode requires SDR color".into(),
+                ));
+            }
+            let matrix = match picture.matrix_coefficients() {
+                // Lumina's SDR AV1 profile uses BT.709, including unspecified
+                // metadata from older encoders. New encoders declare it explicitly.
+                MatrixCoefficients::BT709 | MatrixCoefficients::Unspecified => Matrix::Bt709,
+                MatrixCoefficients::BT470BG | MatrixCoefficients::ST170M => Matrix::Bt601,
+                _ => return Err(LuminaError::Codec("unsupported AV1 color matrix".into())),
+            };
+            let range = match picture.color_range() {
+                YUVRange::Limited => Range::Limited,
+                YUVRange::Full => Range::Full,
+            };
             let width = picture.width();
             let height = picture.height();
             let y_stride = usize::try_from(picture.stride(PlanarImageComponent::Y))
@@ -470,17 +504,36 @@ fn decode_dav1d(
             let u_plane = picture.plane(PlanarImageComponent::U);
             let v_plane = picture.plane(PlanarImageComponent::V);
 
-            let needed = usize::try_from(u64::from(width) * u64::from(height) * 4)
-                .map_err(|_| LuminaError::Codec("rgba buffer overflow".into()))?;
-            rgba_buffer.resize(needed, 0);
-            yuv420_to_rgba_into(
-                y_plane.as_ref(),
-                u_plane.as_ref(),
-                v_plane.as_ref(),
-                y_stride,
-                uv_stride,
+            let rgba_stride = width
+                .checked_mul(4)
+                .ok_or_else(|| LuminaError::Codec("RGBA stride overflow".into()))?;
+            let needed = lumina_core::frame_layout::FrameLayout::rgba(
                 width,
                 height,
+                rgba_stride,
+                usize::MAX,
+            )?
+            .total_bytes();
+            rgba_buffer.resize(needed, 0);
+            i420_to_rgba(
+                [
+                    Plane {
+                        bytes: y_plane.as_ref(),
+                        stride: y_stride,
+                    },
+                    Plane {
+                        bytes: u_plane.as_ref(),
+                        stride: uv_stride,
+                    },
+                    Plane {
+                        bytes: v_plane.as_ref(),
+                        stride: uv_stride,
+                    },
+                ],
+                width,
+                height,
+                matrix,
+                range,
                 rgba_buffer,
             )?;
 
@@ -496,68 +549,15 @@ fn decode_dav1d(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn yuv420_to_rgba_into(
-    y_plane: &[u8],
-    u_plane: &[u8],
-    v_plane: &[u8],
-    y_stride: usize,
-    uv_stride: usize,
-    width: u32,
-    height: u32,
-    rgba: &mut [u8],
-) -> Result<()> {
-    for y in 0..height {
-        for x in 0..width {
-            let y_index = usize::try_from(y)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(y_stride)
-                .saturating_add(usize::try_from(x).unwrap_or(usize::MAX));
-            let uv_index = usize::try_from(y / 2)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(uv_stride)
-                .saturating_add(usize::try_from(x / 2).unwrap_or(usize::MAX));
-            if y_index >= y_plane.len() || uv_index >= u_plane.len() || uv_index >= v_plane.len() {
-                continue;
-            }
-            let y_val = i32::from(y_plane[y_index]);
-            let u_val = i32::from(u_plane[uv_index]) - 128;
-            let v_val = i32::from(v_plane[uv_index]) - 128;
-
-            let r = clamp_u8(y_val + ((1436 * v_val) >> 10));
-            let g = clamp_u8(y_val - ((352 * u_val + 731 * v_val) >> 10));
-            let b = clamp_u8(y_val + ((1814 * u_val) >> 10));
-
-            let Some(offset) = pixel_offset(width * 4, x, y) else {
-                continue;
-            };
-            rgba[offset] = r;
-            rgba[offset + 1] = g;
-            rgba[offset + 2] = b;
-            rgba[offset + 3] = 255;
-        }
-    }
-    Ok(())
-}
-
-fn clamp_u8(value: i32) -> u8 {
-    u8::try_from(value.clamp(0, 255)).unwrap_or(0)
-}
-
-fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
-    let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
-    usize::try_from(byte_offset).ok()
-}
-
 /// Releases a `CVImageBufferRef` previously obtained via
 /// [`DecodedPixelBuffer::take_pixel_buffer_ptr`]. Safe to call with a null pointer; no-op on
 /// platforms without the VideoToolbox zero-copy path.
 pub fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     {
         crate::videotoolbox::release_pixel_buffer(ptr);
     }
-    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
     {
         let _ = ptr;
     }
@@ -566,11 +566,11 @@ pub fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
 /// CPU readback of a retained `CVPixelBuffer` to RGBA. Used for the throttled
 /// screenshot cache; not on the present hot path.
 pub fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8>)> {
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     {
         crate::videotoolbox::copy_pixel_buffer_rgba(ptr)
     }
-    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
     {
         let _ = ptr;
         None
@@ -606,7 +606,7 @@ mod tests {
     fn h264_hw_decoder_or_negotiation_fallback() {
         if let Ok(decoder) = VideoDecoder::try_new(VideoCodec::H264) {
             assert_eq!(decoder.codec(), VideoCodec::H264);
-            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
             if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H264) {
                 assert!(decoder.uses_hardware_decode());
             }
@@ -618,7 +618,7 @@ mod tests {
     fn h265_hw_decoder_or_negotiation_fallback() {
         if let Ok(decoder) = VideoDecoder::try_new(VideoCodec::H265) {
             assert_eq!(decoder.codec(), VideoCodec::H265);
-            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
             if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H265) {
                 assert!(decoder.uses_hardware_decode());
             }
@@ -626,7 +626,7 @@ mod tests {
         // No HW H.265 on this platform and no software fallback: negotiation falls back to VP9/AV1.
     }
 
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     #[test]
     fn macos_av1_prefers_videotoolbox_when_available() {
         let decoder = VideoDecoder::try_new(VideoCodec::Av1).expect("decoder");
@@ -665,7 +665,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     #[test]
     fn stall_fallback_unsupported_for_hardware_only_codecs() {
         // H.264 has no software backend in this crate: even with VideoToolbox

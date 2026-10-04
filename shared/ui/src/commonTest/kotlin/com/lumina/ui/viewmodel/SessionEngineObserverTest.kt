@@ -12,6 +12,7 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.rust.VideoFrameKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SessionEngineObserverTest {
     @Test
@@ -110,6 +112,38 @@ class SessionEngineObserverTest {
         }
     }
 
+    @Test
+    fun surfaceConfigurationPublishesGeometryWithoutReportingDecodedPicture() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = FakeProtocolEngine(initialFps = 0.0)
+        val published = Channel<VideoFrame>(Channel.UNLIMITED)
+        val pictures = Channel<Unit>(Channel.UNLIMITED)
+        val observer = SessionEngineObserver(
+            scope = scope,
+            onFrameCaptured = { _, _ -> pictures.send(Unit) },
+            onMetrics = {}, onHostIdle = {},
+            onFrame = { frame, _, _, _ -> published.send(frame) },
+            onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
+            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = {}, onChat = {}, onConnectionEvent = {},
+        )
+        try {
+            observer.observe(engine) { ViewportPreset.Full }
+            engine.frames.subscriptionCount.first { it > 0 }
+            val geometry =
+                VideoFrame(1920, 1080, 0, ByteArray(0), 0, nativeSessionGeneration = 301, kind = VideoFrameKind.SurfaceConfiguration)
+            engine.frames.emit(geometry)
+            assertEquals(geometry, withTimeout(5_000) { published.receive() })
+            assertTrue(pictures.tryReceive().isFailure, "Surface geometry reported a decoded picture")
+            val picture = geometry.copy(timestampUs = 17_000, kind = VideoFrameKind.DecodedPicture)
+            engine.frames.emit(picture)
+            assertEquals(picture, withTimeout(5_000) { published.receive() })
+            withTimeout(5_000) { pictures.receive() }
+        } finally {
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
     private suspend fun awaitMetric(received: Channel<Double>): Double = withTimeout(5_000) { received.receive() }
 
     private class FakeProtocolEngine(initialFps: Double) : ProtocolEngine {
@@ -117,7 +151,7 @@ class SessionEngineObserverTest {
         override val isConnected: Boolean = true
         val metrics = MutableStateFlow(StreamMetrics(fps = initialFps))
         val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
-        private val frames = MutableSharedFlow<VideoFrame>()
+        val frames = MutableSharedFlow<VideoFrame>()
 
         override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
 

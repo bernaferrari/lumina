@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Reject Android JNI artifacts that would crash at dlopen because codec symbols
-# were accidentally left for the Android runtime to resolve.
+# Reject stale Android artifacts and incomplete exported APIs before packaging.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-JNI_ROOT="$ROOT/shared/engine/src/androidMain/jniLibs"
+. "$ROOT/scripts/native-build-env.sh"
+JNI_ROOT="${LUMINA_ANDROID_JNI_ROOT:-$ROOT/shared/engine/src/androidMain/jniLibs}"
 
 find_readelf() {
   if command -v llvm-readelf >/dev/null 2>&1; then
@@ -31,23 +31,63 @@ if [[ -z "$READELF" ]]; then
   exit 1
 fi
 
-for abi in arm64-v8a x86_64; do
-  library="$JNI_ROOT/$abi/liblumina_ffi.so"
-  if [[ ! -f "$library" ]]; then
-    echo "error: missing Android JNI library: $library" >&2
-    exit 1
-  fi
-  symbols=$(LC_ALL=C "$READELF" --dyn-syms --wide "$library")
-  if grep -Eq 'UND[[:space:]]+(opus_|vpx_)' <<< "$symbols"; then
-    echo "error: $library contains unresolved Opus/libvpx symbols" >&2
-    LC_ALL=C "$READELF" --dyn-syms "$library" | grep -E 'UND[[:space:]]+(opus_|vpx_)' >&2
-    exit 1
-  fi
-  for api in runtime_identity ssh_tunnel_open vnc_sftp_list rdp_sftp_list; do
-    if ! grep -q "uniffi_lumina_ffi_fn_func_$api" <<< "$symbols"; then
-      echo "error: $library is missing required shipped API: $api" >&2
-      exit 1
-    fi
-  done
-  echo "verified Android JNI symbols: $abi"
-done
+python3 - "$ROOT" "$JNI_ROOT" "$READELF" <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root, jni_root, readelf = sys.argv[1:]
+expected = tuple(os.environ[name].encode() for name in
+                 ("LUMINA_SOURCE_REVISION", "LUMINA_BUILD_ID", "LUMINA_ABI_ID"))
+identity = re.compile(rb"lumina-native-identity/v1\|([^|\x00]+)\|([^|\x00]+)\|([^|\x00]+)\x00")
+bindings = Path(root) / "shared/engine/generated/uniffi/uniffi/lumina_ffi/lumina_ffi.kt"
+
+def reject(message):
+    sys.exit(f"error: {message}; regenerate with scripts/build-rust-mobile.sh")
+
+if not bindings.is_file():
+    reject("missing generated Kotlin bindings")
+required = set(re.findall(r"\bexternal fun ((?:uniffi|ffi)_lumina_ffi_\w+)\b",
+                          bindings.read_text()))
+critical = {
+    "uniffi_lumina_ffi_fn_func_runtime_identity",
+    "uniffi_lumina_ffi_fn_func_create_host_invitation",
+    "uniffi_lumina_ffi_fn_func_host_relay_authorization",
+    "uniffi_lumina_ffi_fn_func_revoke_host_invitation",
+    "uniffi_lumina_ffi_fn_func_configure_host_video",
+    "uniffi_lumina_ffi_fn_func_host_take_keyframe_request",
+    "uniffi_lumina_ffi_fn_method_nativehostinputadmission_is_current",
+    "uniffi_lumina_ffi_fn_method_nativemobilevideodecoder_release",
+    "uniffi_lumina_ffi_fn_method_nativeviewersession_webrtc_connect_viewer",
+}
+if not critical.issubset(required):
+    reject("generated Kotlin bindings omit current owned host/viewer APIs")
+
+for abi in ("arm64-v8a", "x86_64"):
+    library = Path(jni_root) / abi / "liblumina_ffi.so"
+    if not library.is_file():
+        reject(f"missing Android JNI library: {library}")
+    stamps = {match.groups() for match in identity.finditer(library.read_bytes())}
+    if stamps != {expected}:
+        reject(f"{abi} native source/build/ABI identity does not match this build")
+    environment = dict(os.environ, LC_ALL="C")
+    listing = subprocess.check_output([readelf, "--dyn-syms", "--wide", str(library)],
+                                      text=True, env=environment)
+    exported = set()
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or not fields[0].endswith(":"):
+            continue
+        name = fields[7].split("@", 1)[0]
+        if fields[6] == "UND":
+            if name.startswith(("opus_", "vpx_")):
+                reject(f"{abi} contains unresolved codec symbol: {name}")
+        elif fields[4] in ("GLOBAL", "WEAK"):
+            exported.add(name)
+    missing = sorted(required - exported)
+    if missing:
+        reject(f"{abi} is missing exported Kotlin API: {missing[0]}")
+    print(f"verified Android JNI identity and {len(required)} current API exports: {abi}")
+PY

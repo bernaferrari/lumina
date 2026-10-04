@@ -103,20 +103,24 @@ AuthProof{client→proof}               ─────►        (host verifies
                                       ◄─────        AuthProof{server→proof}  (viewer verifies)
 ```
 
-Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret,
-a **credential** unknown to third parties, and the **transcript** (binds public keys +
-randoms → prevents downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are
-then derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`),
-so each AEAD channel has an independent monotonic nonce counter. Properties: **forward
-secrecy** and third-party resistance (the relay never *stores* the plaintext credential,
-but it *observes* the device password at connect time — the exact boundary is in
-docs/SECURITY.md § Relay trust model). The
-relay/WebRTC path uses `password_video_key` (credential-derived, no forward secrecy) when
-no data-channel ECDHE is run. The **browser viewer** defaults to that password-derived path
-when decrypting in-browser. Prefer **local `lumina-web-gateway --device-password`**: the
-gateway runs native `client_handshake` (X25519 FS with the host) and decrypts video before
-WebSocket delivery (`e2ee_mode: gateway-native-fs`). Optional browser P-256 JSON ECDHE is
-experimental and not native-handshake parity.
+Both sides derive session keys with HKDF-SHA256 from the ephemeral shared secret,
+endpoint-owned pairing credential and full transcript. Protocol version 2 requires
+mutual endpoint proofs before readiness, directional control AEAD, and canonical
+video header authentication. Relay routing passwords, support tokens and relay-minted
+session secrets are not endpoint authority. A paired relay connection requires
+WebRTC and locally confirmed trust; unsupported peers need an update.
+
+The browser viewer uses the same native-compatible proof and authenticated record
+protocol. Its JavaScript code origin must be trusted independently of the routing
+relay: a malicious page server can read the private invitation fragment. Advanced
+settings allow a trusted viewer application to select a separate HTTPS relay.
+Browser host invitations rotate and expire on the capture owner.
+
+MoQ's salted credential-derived media path has a separate trust/reordering policy;
+it does not provide paired WebRTC's per-device control authority. The local web
+gateway decrypts before browser delivery and is a trusted local bridge.
+See [Security](docs/SECURITY.md) and the [version 2 wire protocol](docs/PAIRED_RELAY_PROTOCOL.md)
+for boundaries, record layout and verification gates.
 
 ### Relay role (`lumina-relay`)
 
@@ -128,7 +132,7 @@ experimental and not native-handshake parity.
   `GET /v1/webrtc/ice` for mid-session credential refresh), rate-limits, and
   serves the static web app + PWA manifest behind standard hardening headers
   (nosniff/DENY/CSP; HSTS when the relay terminates TLS).
-- **Cannot decrypt media**: it never holds the session credential.
+- Paired endpoint credentials do not enter routing APIs. A separate trusted web application origin is required to protect browser keys from the page operator.
 
 ### Credential storage (`:shared:domain`)
 

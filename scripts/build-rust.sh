@@ -7,7 +7,7 @@ cd "$ROOT/rust"
 . "$ROOT/scripts/native-build-env.sh"
 
 TARGET="${1:-release}"
-CARGO_BUILD_ARGS=(build)
+CARGO_BUILD_ARGS=(build --locked -j "$LUMINA_BUILD_JOBS")
 if [[ "$TARGET" == "release" ]]; then
   CARGO_BUILD_ARGS+=(--release)
 fi
@@ -55,7 +55,7 @@ if [[ "$TARGET" == "release" ]]; then
     echo "FAIL: release liblumina_ffi library was not produced" >&2
     exit 1
   fi
-  cargo run "${BINDGEN_ARGS[@]}" "$FFI_LIBRARY"
+  cargo run --locked -j "$LUMINA_BUILD_JOBS" "${BINDGEN_ARGS[@]}" "$FFI_LIBRARY"
 else
   "$ROOT/scripts/bindgen-kotlin.sh"
 fi

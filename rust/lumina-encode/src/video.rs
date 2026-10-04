@@ -3,8 +3,9 @@ use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 use rav1e::config::EncoderConfig;
 use rav1e::prelude::{
-    ChromaSampling, Config, Context, EncoderStatus, Frame, FrameParameters, FrameType,
-    FrameTypeOverride, Packet, SceneDetectionSpeed,
+    ChromaSampling, ColorDescription, ColorPrimaries, Config, Context, EncoderStatus, Frame,
+    FrameParameters, FrameType, FrameTypeOverride, MatrixCoefficients, Packet, PixelRange,
+    SceneDetectionSpeed, TransferCharacteristics,
 };
 
 use crate::fast_av1::{tune_from_metrics, FastAv1Tuning};
@@ -309,6 +310,16 @@ impl VideoEncoder {
         encoder_config.max_key_frame_interval =
             u64::from(self.config.max_fps.saturating_mul(2).max(1));
         encoder_config.chroma_sampling = ChromaSampling::Cs420;
+        encoder_config.pixel_range = PixelRange::Limited;
+        encoder_config.color_description = Some(ColorDescription {
+            color_primaries: ColorPrimaries::BT709,
+            transfer_characteristics: TransferCharacteristics::BT709,
+            matrix_coefficients: if self.config.color_matrix == ColorMatrix::Bt601 {
+                MatrixCoefficients::BT601
+            } else {
+                MatrixCoefficients::BT709
+            },
+        });
 
         // rav1e requires at least one lookahead frame (zero is rejected by
         // current rav1e). The stream remains open between frames; callers

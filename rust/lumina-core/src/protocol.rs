@@ -21,6 +21,22 @@ pub struct VideoPacket {
 }
 
 impl VideoPacket {
+    /// Canonical complete wire header used as AEAD additional authenticated data.
+    pub fn authenticated_header(&self, payload_len: usize) -> Result<[u8; HEADER_LEN]> {
+        if payload_len > MAX_VIDEO_PAYLOAD_BYTES {
+            return Err(LuminaError::Transport("video payload exceeds limit".into()));
+        }
+        let mut header = [0; HEADER_LEN];
+        header[..4].copy_from_slice(&PACKET_MAGIC);
+        header[4] =
+            (u8::from(self.keyframe) * FLAG_KEYFRAME) | (u8::from(self.encrypted) * FLAG_ENCRYPTED);
+        header[5..13].copy_from_slice(&self.timestamp_us.to_le_bytes());
+        header[13..17].copy_from_slice(&self.width.to_le_bytes());
+        header[17..21].copy_from_slice(&self.height.to_le_bytes());
+        header[21..25].copy_from_slice(&(payload_len as u32).to_le_bytes());
+        Ok(header)
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut flags = 0u8;
         if self.keyframe {
@@ -49,6 +65,9 @@ impl VideoPacket {
             return Err(LuminaError::Transport("invalid packet magic".into()));
         }
         let flags = bytes[4];
+        if flags & !(FLAG_KEYFRAME | FLAG_ENCRYPTED) != 0 {
+            return Err(LuminaError::Transport("unsupported video flags".into()));
+        }
         let timestamp_us = read_u64_le(bytes, 5)?;
         let width = read_u32_le(bytes, 13)?;
         let height = read_u32_le(bytes, 17)?;

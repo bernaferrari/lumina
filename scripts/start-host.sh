@@ -1,99 +1,45 @@
 #!/usr/bin/env bash
-# One-click Lumina host — share this screen on your LAN.
-# Optional native FS web path:
-#   DEVICE_PASSWORD=s3cret ./scripts/start-host.sh
+# Share this screen with a private pairing profile and optional local gateway.
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-
 HOST_BIND="${HOST_BIND:-0.0.0.0:4433}"
-WS_BIND="${WS_BIND:-0.0.0.0:8090}"
-CERT_PATH="${CERT_PATH:-config/host-cert.der}"
-HOST_ID="${HOST_ID:-$(hostname -s 2>/dev/null || hostname)}"
+WS_BIND="${WS_BIND:-127.0.0.1:8090}"
 FPS="${FPS:-60}"
 BITRATE="${BITRATE:-12000}"
 WITH_GATEWAY="${WITH_GATEWAY:-1}"
-DEVICE_PASSWORD="${DEVICE_PASSWORD:-${LUMINA_DEVICE_PASSWORD:-}}"
-
-echo "==> Building Rust host agent"
-cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
-
-HOST_BIN="rust/target/release/lumina-host-agent"
-GATEWAY_BIN="rust/target/release/lumina-web-gateway"
-
-if [[ "$(uname -s)" == "Linux" ]]; then
-  echo "==> Checking Linux desktop prerequisites"
-  "$HOST_BIN" --doctor
+LUMINA_SHARING_DIR="${LUMINA_SHARING_DIR:-$HOME/.lumina/developer-share}"
+HOST_BIN="$ROOT/rust/target/release/lumina-host-agent"
+GATEWAY_BIN="$ROOT/rust/target/release/lumina-web-gateway"
+HOST_FEATURES=()
+case "$(uname -s)" in
+  Darwin) HOST_FEATURES=(--features macos-hw) ;;
+  Linux)
+    ./scripts/build-native-cpu-host.sh
+    HOST_BIN="${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-host-agent"
+    ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_FEATURES=(--features windows-hw); HOST_BIN+=.exe; GATEWAY_BIN+=.exe ;;
+esac
+if [[ "$(uname -s)" != Linux ]]; then
+  cargo build --locked -j2 --release -p lumina-host-agent "${HOST_FEATURES[@]}" --manifest-path rust/Cargo.toml
 fi
-
-cleanup() {
-  echo ""
-  echo "==> Stopping Lumina host"
-  if jobs -p >/dev/null 2>&1; then
-    # shellcheck disable=SC2046
-    kill $(jobs -p) 2>/dev/null || true
-  fi
-}
+if [[ "$WITH_GATEWAY" == 1 ]]; then
+  cargo build --locked -j2 --release -p lumina-web-gateway --manifest-path rust/Cargo.toml
+fi
+HOST_COMMAND=("$HOST_BIN")
+if [[ "$(uname -s)" == Linux ]]; then
+  HOST_COMMAND=("${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-cpu-launch" "$HOST_BIN" --codec h264 --encoder cpu)
+fi
+source "$ROOT/scripts/prepare-host-pairing.sh"
+prepare_host_pairing
+cleanup() { jobs -p | xargs kill 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
-
-MOQ_EXTRA=()
-if [[ -n "${MOQ_RELAY_URL:-}" ]]; then
-  MOQ_EXTRA=(--moq-relay "$MOQ_RELAY_URL")
-  echo "==> MOQ publisher enabled (${MOQ_RELAY_URL})"
-fi
-
-HOST_EXTRA=()
-if [[ -n "$DEVICE_PASSWORD" ]]; then
-  # E2EE device password — never passed on argv (visible in `ps` output). It is
-  # persisted in a 0600 file and read by the host via --device-password-file;
-  # the gateway gets the same secret via LUMINA_DEVICE_PASSWORD env.
-  LUMINA_DIR="${HOME}/.lumina"
-  PASSWORD_FILE="${LUMINA_DIR}/start-host-password"
-  mkdir -p "$LUMINA_DIR"
-  chmod 700 "$LUMINA_DIR"
-  umask 077
-  printf '%s\n' "$DEVICE_PASSWORD" > "$PASSWORD_FILE"
-  chmod 600 "$PASSWORD_FILE"
-  HOST_EXTRA+=(--device-password-file "$PASSWORD_FILE")
-  export LUMINA_DEVICE_PASSWORD="$DEVICE_PASSWORD"
-  echo "==> Host E2EE credential set (native FS for gateway viewers)"
-fi
-
-echo "==> Starting host agent on ${HOST_BIND} (id: ${HOST_ID})"
-"$HOST_BIN" \
-  --bind "$HOST_BIND" \
-  --host-id "$HOST_ID" \
-  --fps "$FPS" \
-  --bitrate-kbps "$BITRATE" \
-  "${HOST_EXTRA[@]}" \
-  "${MOQ_EXTRA[@]}" &
+echo "Import the private pairing profile in Lumina: $PAIRING_FILE"
+"${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" &
 sleep 1
-
-if [[ "$WITH_GATEWAY" == "1" ]]; then
-  echo "==> Building web gateway"
-  cargo build --release -p lumina-web-gateway --manifest-path rust/Cargo.toml
-  # Gateway reads LUMINA_DEVICE_PASSWORD (exported above when set), never argv.
-  echo "==> Starting web gateway (WS ${WS_BIND} -> QUIC ${HOST_BIND})"
-  "$GATEWAY_BIN" \
-    --host "127.0.0.1:${HOST_BIND##*:}" \
-    --cert "$CERT_PATH" \
-    --ws-bind "$WS_BIND" \
-  sleep 1
+if [[ "$WITH_GATEWAY" == 1 ]]; then
+  "$GATEWAY_BIN" --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
+  echo "Trusted local browser gateway: $WS_BIND"
 fi
-
-LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "your-ip")"
-echo ""
-echo "Lumina host is running."
-echo "  Native app: connect to ${LAN_IP}:${HOST_BIND##*:}"
-if [[ "$WITH_GATEWAY" == "1" ]]; then
-  echo "  Web browser: ws://${LAN_IP}:${WS_BIND##*:} (or ./scripts/demo-web.sh for full UI)"
-  if [[ -n "$DEVICE_PASSWORD" ]]; then
-    echo "  E2EE: gateway-native-fs (pass same DEVICE_PASSWORD to gateway — already set)"
-  else
-    echo "  Tip: DEVICE_PASSWORD=… $0 for forward-secret host↔gateway web path"
-  fi
-fi
-echo ""
-echo "Press Ctrl+C to stop."
+echo "Sharing is running. Ctrl+C to stop."
 wait

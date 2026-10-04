@@ -1,6 +1,7 @@
 package com.lumina.engine.protocol
 
 import com.lumina.engine.rust.RustVideoFrame
+import com.lumina.engine.rust.VideoFrameKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -47,5 +48,20 @@ class RustStreamChannelsFrameFreshnessTest {
         assertEquals(emptyList(), channels.videoFrames.replayCache)
         channels.emitFrame(frame(3))
         assertEquals(3L, withTimeout(1000) { channels.videoFrames.first().timestampUs })
+    }
+
+    @Test
+    fun lateSurfaceConfigurationCannotReplaceAnAlreadyDecodedPicture() {
+        val channels = RustStreamChannels()
+        val picture = frame(17_000)
+        channels.emitFrame(picture)
+        channels.emitFrame(picture.copy(timestampUs = 0, data = ByteArray(0), kind = VideoFrameKind.SurfaceConfiguration))
+        assertEquals(17_000L, channels.videoFrames.replayCache.single().timestampUs)
+        val resized = picture.copy(width = 2, height = 2, timestampUs = 0, data = ByteArray(0), kind = VideoFrameKind.SurfaceConfiguration)
+        channels.emitFrame(resized)
+        assertEquals(VideoFrameKind.SurfaceConfiguration, channels.videoFrames.replayCache.single().kind)
+        channels.clearVideoFrames()
+        channels.emitFrame(resized)
+        assertEquals(2, channels.videoFrames.replayCache.single().width)
     }
 }

@@ -33,7 +33,7 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.lumina.engine.rus
                 LuminaProtocolEngine(rustBridge.newViewerBridge(), TransportType.QUIC)
             TransportRegistry.EngineKind.LUMINA_MOQ ->
                 LuminaProtocolEngine(rustBridge.newViewerBridge(), TransportType.MOQ)
-            TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge)
+            TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge.newViewerBridge())
             TransportRegistry.EngineKind.VNC -> VncProtocolEngine(scope = engineScope)
             TransportRegistry.EngineKind.RDP -> RdpProtocolEngine(engineScope)
         }

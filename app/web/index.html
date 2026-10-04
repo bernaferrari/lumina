@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https: ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0f1419" />
     <meta name="description" content="Lumina — fast, beautiful remote desktop in your browser" />
@@ -70,28 +70,28 @@
           <p class="eyebrow">Your computers, within reach</p>
           <h1>Connect to a computer</h1>
           <p class="lede">
-            Use the address or connection code from the computer you want to control.
+            Paste the pairing link from the computer you want to control, or enter its local address.
           </p>
           <p class="lede lede-secondary">
             Open Lumina on that computer and choose <strong>Share this computer</strong>. New here? <a href="/install.html">Set up a computer</a>.
           </p>
           <form id="connect-form" class="connect-form" novalidate>
             <label>
-              <span>Computer address or code</span>
+              <span>Computer address or pairing link</span>
               <input
                 type="text"
                 id="host-input"
                 name="host"
                 spellcheck="false"
                 autocapitalize="off"
-                placeholder="office.local or 123456789"
+                placeholder="office.local or lumina://host?…"
                 autocomplete="off"
                 required
               />
             </label>
             <p class="field-error" id="host-input-error" role="alert" hidden></p>
             <label id="relay-password-row" hidden>
-              <span>Computer password</span>
+              <span>Relay connection password</span>
               <input
                 type="password"
                 id="relay-password"
@@ -111,6 +111,11 @@
             <p class="hint" id="sso-user-chip" hidden></p>
           <details class="advanced" id="advanced">
             <summary>Advanced connection</summary>
+            <label>
+              <span>Relay server</span>
+              <input type="url" id="relay-url" name="relayUrl" placeholder="https://relay.example.com" autocomplete="off" spellcheck="false" />
+            </label>
+            <p class="field-error" id="relay-url-error" role="alert" hidden></p>
             <label>
               <span>Custom gateway address</span>
               <input
@@ -160,7 +165,7 @@
           </div>
           <div class="host-actions">
             <button type="button" class="btn primary" id="btn-stop-share">Stop sharing</button>
-            <button type="button" class="btn ghost" id="btn-copy-device-id">Copy device ID</button>
+            <button type="button" class="btn ghost" id="btn-copy-device-id">Invitation link</button>
           </div>
         </section>
 
@@ -217,10 +222,10 @@
       <form method="dialog" id="share-form">
         <h2>Share this computer</h2>
         <p class="lede">
-          Send this link or code to anyone — they connect in their browser, no install needed.
+          Send this invitation link to your viewer. They can watch in their browser without installing an app.
         </p>
         <div class="share-qr" id="share-qrcode" role="img" aria-label="QR code for the share link"></div>
-        <p class="share-code">Support code: <strong id="share-code"></strong></p>
+        <p class="share-code" hidden><strong id="share-code"></strong></p>
         <label class="share-url-field">
           <span>Share link</span>
           <input type="url" id="share-url" readonly placeholder="https://…" autocomplete="off" />

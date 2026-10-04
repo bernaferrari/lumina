@@ -1,7 +1,9 @@
 import { decodeControlMessage } from "./control.js";
-import { performNativeClientHandshake } from "./native-handshake.js";
+import { MSG_HANDSHAKE, parseControlEnvelope, performNativeClientHandshake } from "./native-handshake.js";
 import { VideoFrameReassembler } from "./video-fragment.js";
-import { assertControlMessageSize } from "./protocol.js";
+import { assertControlMessageSize, parseVideoPacket } from "./protocol.js";
+import { ControlRecords } from "./control-records.js";
+import { acceptedVideoSession, createSessionInbox, DEFAULT_VIDEO_PROFILE, videoSessionRequest } from "./session-intent.js";
 
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
@@ -134,6 +136,7 @@ export class LuminaWebRtcViewer {
     onFileEvent,
     onConnectionState,
     onE2ee,
+    videoProfile = DEFAULT_VIDEO_PROFILE,
   }) {
     this.signalingUrl = signalingRoot(relayEndpoint);
     this.sessionId = sessionId;
@@ -148,6 +151,9 @@ export class LuminaWebRtcViewer {
     this.onFileEvent = onFileEvent;
     this.onConnectionState = onConnectionState;
     this.onE2ee = onE2ee;
+    this.videoProfile = videoProfile;
+    this.sessionInbox = null;
+    this.mediaReady = false;
     this.pc = null;
     this.videoChannel = null;
     this.controlChannel = null;
@@ -163,6 +169,7 @@ export class LuminaWebRtcViewer {
     this._controlOpenResolve = null;
     /** True while native handshake owns the control channel. */
     this._handshakeActive = false;
+    this.controlRecords = null;
     /** @type {ReturnType<typeof setTimeout> | null} */
     this._iceRefreshTimer = null;
     /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
@@ -181,12 +188,13 @@ export class LuminaWebRtcViewer {
     this.videoReassembler.reset();
 
     this.pc.onconnectionstatechange = () => {
-      const state = this.pc?.connectionState ?? "closed";
-      this.onConnectionState?.(state);
-      if (state === "connected") this.connected = true;
-      if (state === "failed" || state === "disconnected") {
-        this.connected = false;
+      if (this.closed || this.pc !== pc) return;
+      const state = pc.connectionState;
+      if (state === "failed" || state === "disconnected" || state === "closed") {
+        this.disconnect();
       }
+      if (state === "connected") this.connected = true;
+      this.onConnectionState?.(state);
     };
 
     // The offerer creates the two protocol channels before its SDP offer.
@@ -195,6 +203,13 @@ export class LuminaWebRtcViewer {
       this.pc.createDataChannel("lumina-video", { ordered: true }),
       this.pc.createDataChannel("lumina-control", { ordered: true }),
     ]) {
+      const retireChannel = () => {
+        if (this.closed || this.pc !== pc || (this.videoChannel !== channel && this.controlChannel !== channel)) return;
+        this.disconnect();
+        this.onConnectionState?.("disconnected");
+      };
+      channel.onclose = retireChannel;
+      channel.onerror = retireChannel;
       if (channel.label === "lumina-video") {
         this.videoChannel = channel;
         channel.binaryType = "arraybuffer";
@@ -202,7 +217,8 @@ export class LuminaWebRtcViewer {
           if (this.closed || this.pc !== pc || this.videoChannel !== channel) return;
           if (message.data instanceof ArrayBuffer) {
             const packet = this.videoReassembler.push(message.data);
-            if (packet) this.onVideoPacket(packet);
+            const header = packet && parseVideoPacket(packet);
+            if (header?.encrypted && header.payload.byteLength >= 29 && this.mediaReady) this.onVideoPacket(packet);
           }
         };
       }
@@ -252,30 +268,46 @@ export class LuminaWebRtcViewer {
 
   /**
    * Wait for control channel, then attempt native X25519 FS handshake.
-   * Falls back to password mode via onE2ee when handshake is unavailable.
+   * Authenticate endpoints before accepting application controls or media.
    */
   async runNativeHandshakeIfPossible() {
     const control = await this.waitForControlOpen(CONTROL_OPEN_TIMEOUT_MS);
     if (!control || this.closed) {
-      this.onE2ee?.({ mode: "password-browser" });
-      return;
+      this.disconnect();
+      throw new Error("The computer could not establish a secure connection. Try again.");
     }
 
     this._handshakeActive = true;
     try {
       const handshake = await performNativeClientHandshake(
         {
-          send: (buffer) => this.sendControl(buffer),
+          send: (buffer) => this.sendHandshake(buffer),
           waitForBinary: (timeoutMs) => this.waitForHandshakeBinary(timeoutMs),
         },
         this.password,
       );
 
       if (handshake?.videoKey) {
-        this.onE2ee?.({ mode: "webrtc-native-fs", videoKey: handshake.videoKey });
+        if (this.closed) throw new Error("Connection closed during authentication");
+        this._handshakeActive = false;
+        this.sessionInbox = createSessionInbox();
+        this.controlRecords = new ControlRecords(handshake.controlSendRaw, handshake.controlRaw);
+        const response = this.sessionInbox.wait();
+        if (!this.sendControl(videoSessionRequest(this.videoProfile))) throw new Error("The video connection ended. Try again.");
+        const ack = await response;
+        if (!ack || this.closed) throw new Error("Update Lumina on the other computer to use this video connection.");
+        const { codec, profile } = acceptedVideoSession(ack, this.videoProfile);
+        this.sessionInbox.close();
+        this.sessionInbox = null;
+        this.mediaReady = true;
+        this.onE2ee?.({ mode: "webrtc-native-fs", videoKey: handshake.videoKey, videoCodec: codec, videoProfile: profile });
       } else {
-        this.onE2ee?.({ mode: "password-browser" });
+        this.disconnect();
+        throw new Error("The computer could not be verified. Use its pairing link and try again.");
       }
+    } catch (error) {
+      this.disconnect();
+      throw error;
     } finally {
       this._handshakeActive = false;
     }
@@ -335,6 +367,16 @@ export class LuminaWebRtcViewer {
    */
   handleControlBinary(buffer) {
     if (!(buffer instanceof ArrayBuffer)) return;
+    if (this.sessionInbox && this.controlRecords) {
+      try {
+        if (!this.sessionInbox.receive(this.controlRecords.open(buffer))) this.disconnect();
+      } catch { this.disconnect(); }
+      return;
+    }
+    if (this._handshakeActive && (buffer.byteLength > 4096 || parseControlEnvelope(buffer)?.kind !== MSG_HANDSHAKE)) {
+      this.disconnect();
+      return;
+    }
     // During handshake, deliver frames to the waiter first.
     if (this._handshakeWaiter) {
       this._handshakeWaiter(buffer);
@@ -342,7 +384,8 @@ export class LuminaWebRtcViewer {
     }
     // Handshake in progress but no waiter yet (or between steps): buffer.
     if (this._handshakeActive) {
-      this._earlyControl.push(buffer);
+      if (this._earlyControl.length < 4) this._earlyControl.push(buffer);
+      else this.disconnect();
       return;
     }
     this.handleControlMessage(buffer);
@@ -388,8 +431,15 @@ export class LuminaWebRtcViewer {
 
   handleControlMessage(buffer) {
     const pc = this.pc;
-    if (this.closed || !pc) return;
-    return decodeControlMessage(buffer)
+    if (this.closed || !pc || !this.controlRecords || !this.mediaReady) return Promise.resolve();
+    let authenticated;
+    try {
+      authenticated = this.controlRecords.open(buffer);
+    } catch {
+      // No unverified data may reach the clipboard/audio/file/input handlers.
+      return Promise.resolve();
+    }
+    return decodeControlMessage(authenticated)
       .then((event) => {
         if (!event || this.closed || this.pc !== pc) return;
         switch (event.type) {
@@ -428,6 +478,13 @@ export class LuminaWebRtcViewer {
 
   sendControl(buffer) {
     assertControlMessageSize(buffer);
+    if (!this.controlRecords || !this.controlChannel || this.controlChannel.readyState !== "open") return false;
+    this.controlChannel.send(this.controlRecords.seal(buffer));
+    return true;
+  }
+
+  sendHandshake(buffer) {
+    if (!this._handshakeActive || this.controlRecords || parseControlEnvelope(buffer)?.kind !== MSG_HANDSHAKE) return false;
     if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
     this.controlChannel.send(buffer);
     return true;
@@ -470,8 +527,7 @@ export class LuminaWebRtcViewer {
       }
     }
     if (this.closed || this.controlChannel !== channel || channel.readyState !== "open") return false;
-    channel.send(buffer);
-    return true;
+    return this.sendControl(buffer);
   }
 
   /**
@@ -531,9 +587,14 @@ export class LuminaWebRtcViewer {
   }
 
   disconnect() {
+    this.mediaReady = false;
+    this.sessionInbox?.close();
+    this.sessionInbox = null;
     this.closed = true;
     this.videoReassembler.reset();
     this._handshakeActive = false;
+    this.controlRecords?.clear();
+    this.controlRecords = null;
     // Resolve (not merely drop) any pending handshake/control-open waiters —
     // otherwise connect() awaits a promise that can never settle after the
     // waiter fields were nulled, hanging the caller forever.

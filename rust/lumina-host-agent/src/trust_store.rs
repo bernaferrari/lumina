@@ -1,7 +1,7 @@
 //! Per-device host trust records.
 //!
-//! The legacy `host-password` remains accepted as a migration source, but new
-//! pairing exports can create independent credentials. The store is replaced
+//! Old `host-password` records remain inspectable and revocable, but cannot
+//! authenticate. New pairing exports create independent credentials. The store is replaced
 //! atomically and binds records to the existing host certificate so a damaged
 //! or unexpectedly replaced identity fails closed.
 //!
@@ -81,11 +81,22 @@ struct TrustState {
     devices: BTreeMap<String, TrustedDevice>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TrustedCredential {
     pub device_id: String,
     pub credential: Vec<u8>,
     pub scopes: Vec<String>,
+}
+
+impl std::fmt::Debug for TrustedCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TrustedCredential")
+            .field("device_id", &self.device_id)
+            .field("credential", &"<redacted>")
+            .field("scopes", &self.scopes)
+            .finish()
+    }
 }
 
 pub struct DeviceTrustStore {
@@ -151,6 +162,7 @@ impl DeviceTrustStore {
         self.state.devices.values()
     }
 
+    #[cfg(test)]
     pub fn active_credentials(&self) -> Vec<TrustedCredential> {
         self.state
             .devices
@@ -171,6 +183,9 @@ impl DeviceTrustStore {
         credential: &str,
         scopes: &[String],
     ) -> Result<TrustedDevice> {
+        if matches!(device_id, LEGACY_DEVICE_ID | "anonymous") {
+            bail!("reserved device identity cannot be enrolled; create a new pairing")
+        }
         validate_fields(device_id, display_name, credential)?;
         if scopes.is_empty() || scopes.len() > 8 {
             bail!("device trust scopes are invalid")
@@ -326,8 +341,8 @@ impl DeviceTrustStore {
 ///   admission.
 ///
 /// Documented residual window: a session can outlive a revocation by at
-/// most one check interval. Rotating a credential does not terminate
-/// sessions authenticated with the previous credential; revoke or delete do.
+/// most one check interval. Revocation, deletion, credential rotation and
+/// permission changes retire sessions admitted with the previous grant.
 pub struct LiveTrustState {
     path: PathBuf,
     host_certificate_b64: String,
@@ -474,6 +489,18 @@ impl LiveTrustState {
         self.snapshot.read().active.clone()
     }
 
+    /// Existing sessions retain the exact grant they proved. Read failures
+    /// preserve that snapshot only for the same bounded freshness grace;
+    /// successful rotation or scope changes never inherit an old session.
+    pub fn grant_current(&self, admitted: &TrustedCredential) -> bool {
+        !self.session_revoked(&admitted.device_id)
+            && self.snapshot.read().active.iter().any(|current| {
+                current.device_id == admitted.device_id
+                    && current.credential == admitted.credential
+                    && current.scopes == admitted.scopes
+            })
+    }
+
     /// Whether an authenticated session's device is still trusted. Deleted
     /// or unknown device ids count as revoked, as does a configured store
     /// whose last successful read is older than the freshness grace: deny
@@ -511,9 +538,22 @@ fn resolve_active(
         .map(|device| (device.device_id.clone(), device.status))
         .collect();
     let active = if ever_configured {
+        let retired = devices
+            .get(LEGACY_DEVICE_ID)
+            .map(|device| device.credential.as_str());
         devices
             .values()
-            .filter(|device| device.status == TrustStatus::Active)
+            .filter(|device| {
+                let endpoint_owned = device.device_id != LEGACY_DEVICE_ID
+                    && device.device_id != "anonymous"
+                    && retired != Some(device.credential.as_str());
+                if !endpoint_owned {
+                    // Retained migration metadata does not grant a running
+                    // session, even after revocation or a renamed record.
+                    statuses.insert(device.device_id.clone(), TrustStatus::Revoked);
+                }
+                device.status == TrustStatus::Active && endpoint_owned
+            })
             .map(|device| TrustedCredential {
                 device_id: device.device_id.clone(),
                 credential: device.credential.as_bytes().to_vec(),
@@ -856,6 +896,36 @@ mod tests {
         assert!(!live.session_revoked("phone-a"));
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn exact_admitted_grant_keeps_only_the_bounded_read_failure_grace() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-exact-grant-grace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("viewer", "Viewer", "fixture-secret", &scopes())
+            .unwrap();
+        let live = LiveTrustState::with_freshness_grace(store, None, Duration::from_millis(40));
+        let admitted = live.active_credentials().pop().unwrap();
+        assert!(live.grant_current(&admitted));
+        fs::write(&path, b"{bad").unwrap();
+        assert!(
+            live.refresh().is_err(),
+            "fresh admission must fail immediately"
+        );
+        assert!(
+            live.grant_current(&admitted),
+            "an admitted exact grant survives a transient read failure"
+        );
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            !live.grant_current(&admitted),
+            "read failures cannot retain an admitted grant indefinitely"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

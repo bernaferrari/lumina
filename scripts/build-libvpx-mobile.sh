@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/scripts/native-build-jobs.sh"
 VPX_VERSION="${VPX_VERSION:-1.16.0}"
 SRC_DIR="$ROOT/rust/vendor/libvpx-${VPX_VERSION}"
 INSTALL_ROOT="$ROOT/rust/vendor/libvpx/$VPX_VERSION"
@@ -95,7 +96,7 @@ build_for_android_abi() {
     --enable-static \
     --disable-shared \
     --size-limit=16384x16384
-  make -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  make -j"$LUMINA_BUILD_JOBS"
   make install
   popd >/dev/null
 }
@@ -150,7 +151,7 @@ build_for_target() {
     --disable-shared \
     --size-limit=16384x16384
 
-  make -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  make -j"$LUMINA_BUILD_JOBS"
   make install
   popd >/dev/null
 }

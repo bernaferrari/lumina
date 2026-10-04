@@ -16,7 +16,11 @@ import java.util.concurrent.atomic.AtomicReference
  * Dedicated-thread MediaCodec decoder with low-latency format keys.
  * Surface output avoids RGBA readback; buffer output is only for emergency fallback.
  */
-internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private val renderToSurface: Boolean) {
+internal class LowLatencyMediaCodecDecoder(
+    private val mimeType: String,
+    private val renderToSurface: Boolean,
+    private val onPresentedFrame: (RustVideoFrame) -> Unit = {},
+) {
     private val codecThread = HandlerThread("LuminaMediaCodec").apply { start() }
     private val codecHandler = Handler(codecThread.looper)
 
@@ -36,7 +40,22 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
     private var released = false
 
     private var rgbaScratch: ByteArray? = null
+    private var outputDrainScheduled = false
+    private var outputDrainDeadlineMs = 0L
+    private var drainEpoch = 0L
     private val pendingInput = AtomicReference<EncodedVideoPacket?>(null)
+    private val bootstrapKeyframe = AtomicReference<EncodedVideoPacket?>(null)
+    val hasOutputSurface: Boolean get() = outputSurface != null
+
+    fun retainBootstrapKeyframe(packet: EncodedVideoPacket) {
+        if (released || !packet.keyframe) return
+        codecHandler.post {
+            if (released) return@post
+            // Serialize retention with attachment: a UI attachment that won the
+            // race must decode this first keyframe, rather than leave it stranded.
+            if (outputSurface != null) decodeOnCodecThread(packet) else bootstrapKeyframe.set(packet)
+        }
+    }
 
     fun attachOutputSurface(surface: Surface) {
         runOnCodecThread {
@@ -46,6 +65,7 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
             if (outputSurface === surface) return@runOnCodecThread
             outputSurface = surface
             releaseCodecLocked()
+            bootstrapKeyframe.getAndSet(null)?.let { decodeOnCodecThread(it) }
         }
     }
 
@@ -76,6 +96,8 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
 
     fun release() {
         released = true
+        bootstrapKeyframe.set(null)
+        pendingInput.set(null)
         val latch = CountDownLatch(1)
         codecHandler.post {
             releaseCodecLocked()
@@ -114,6 +136,7 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
             pendingInput.set(packet)
         }
 
+        scheduleOutputDrain(mediaCodec)
         return drainOutputLocked(mediaCodec, packet)
     }
 
@@ -128,19 +151,10 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
                 outputIndex < 0 -> continue
                 else -> {
-                    val shouldRender = bufferInfo.size > 0
+                    val pictureFlags = MediaCodec.BUFFER_FLAG_END_OF_STREAM or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+                    val shouldRender = (bufferInfo.flags and pictureFlags) == 0 && (renderToSurface || bufferInfo.size > 0)
                     if (renderToSurface && outputSurface != null) {
                         mediaCodec.releaseOutputBuffer(outputIndex, shouldRender)
-                        if (shouldRender && packet != null) {
-                            renderedFrame =
-                                RustVideoFrame(
-                                    width = packet.width,
-                                    height = packet.height,
-                                    timestampUs = packet.timestampUs,
-                                    data = ByteArray(0),
-                                    stride = 0,
-                                )
-                        }
                     } else {
                         renderedFrame = try {
                             mediaCodec.getOutputImage(outputIndex)?.toRgbaFrame(
@@ -185,7 +199,8 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
             val outputIndex = mediaCodec.dequeueOutputBuffer(bufferInfo, 0)
             if (outputIndex < 0) break
             if (renderToSurface && outputSurface != null) {
-                mediaCodec.releaseOutputBuffer(outputIndex, !drop && bufferInfo.size > 0)
+                val pictureFlags = MediaCodec.BUFFER_FLAG_END_OF_STREAM or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+                mediaCodec.releaseOutputBuffer(outputIndex, !drop && (bufferInfo.flags and pictureFlags) == 0)
             } else {
                 mediaCodec.releaseOutputBuffer(outputIndex, false)
             }
@@ -211,9 +226,38 @@ internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private
         codec = created
         configuredWidth = width
         configuredHeight = height
+        if (renderToSurface) {
+            created.setOnFrameRenderedListener({ source, timestampUs, _ ->
+                if (!released && codec === source && outputSurface != null) {
+                    onPresentedFrame(RustVideoFrame(width, height, timestampUs, ByteArray(0), 0))
+                }
+            }, codecHandler)
+        }
+    }
+
+    private fun scheduleOutputDrain(expectedCodec: MediaCodec) {
+        if (!renderToSurface) return
+        outputDrainDeadlineMs = android.os.SystemClock.uptimeMillis() + 100
+        if (outputDrainScheduled) return
+        outputDrainScheduled = true
+        val epoch = drainEpoch
+        val drain = object : Runnable {
+            override fun run() {
+                if (released || drainEpoch != epoch || codec !== expectedCodec) return
+                drainLateOutputBuffers(expectedCodec, drop = false)
+                if (android.os.SystemClock.uptimeMillis() < outputDrainDeadlineMs) {
+                    codecHandler.postDelayed(this, 3)
+                } else {
+                    outputDrainScheduled = false
+                }
+            }
+        }
+        codecHandler.postDelayed(drain, 3)
     }
 
     private fun releaseCodecLocked() {
+        drainEpoch++
+        outputDrainScheduled = false
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         codec = null

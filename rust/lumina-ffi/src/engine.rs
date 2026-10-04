@@ -479,6 +479,7 @@ impl EngineRegistry {
 
     /// Resolve the live session lease whose configured session id matches.
     /// Returns `None` for unknown or already-closed ids.
+    #[cfg(test)]
     pub(crate) fn session_by_id(&self, session_id: &str) -> Option<SessionLease> {
         self.sessions
             .values()
@@ -699,13 +700,6 @@ pub(crate) fn dispatch_control_message_for(
             .ok_or(LuminaFfiError::NotInitialized)??
     };
     send_control_message(&runtime, &control, message)
-}
-
-/// Resolve the live session lease whose configured session id matches, if
-/// any. Exported stop functions address sessions by the Kotlin-side id they
-/// passed to `initialize`/`NativeViewerSession.open`.
-pub(crate) fn session_lease_for_id(session_id: &str) -> Option<SessionLease> {
-    ENGINE.lock().session_by_id(session_id)
 }
 
 #[cfg(test)]

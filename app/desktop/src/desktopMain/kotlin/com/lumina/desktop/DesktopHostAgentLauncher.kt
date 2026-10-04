@@ -31,8 +31,6 @@ import org.koin.core.component.inject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.SecureRandom
-import java.util.Base64
 
 /**
  * The desktop app's [DesktopHostLauncher]: spawns and supervises the Rust host
@@ -186,7 +184,6 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
             _statusMessage.value = null
             val app = configRepository.getConfig()
             app.connectivity.relayDeviceToken?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "relay-token"), it) }
-            app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "password"), it) }
             var config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
                 relayUrl = app.connectivity.relayUrl,
                 relayDeviceId = app.connectivity.relayDeviceId,
@@ -212,26 +209,12 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 }
             } else {
                 runtime.mkdirs()
-                val password = File(runtime, "password")
-                if (!password.exists()) {
-                    val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                    val path = password.toPath()
-                    if (File.separatorChar ==
-                        '/'
-                    ) {
-                        Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-                    } else {
-                        Files.createFile(path)
-                    }
-                    password.writeText(Base64.getEncoder().encodeToString(bytes))
-                }
                 File(runtime, "state.json").delete()
                 config =
                     config.copy(
                         nearbyEnabled = _nearbyEnabled.value,
                         identityDir = File(runtime, "identity").path,
                         trustStore = File(runtime, "identity/device-trust.json").path,
-                        devicePasswordFile = password.path,
                         sharingState = File(runtime, "state.json").path,
                         certOut = resolveHostCertPath("host-cert.der"),
                     )
@@ -256,22 +239,11 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         if (linux) {
             runCommand(listOf("sharing", "pair", "--address", address, "--output", output.absolutePath))
         } else {
-            runCommand(
-                listOf(
-                    "--identity-dir", File(runtime, "identity").path, "--trust-store", File(runtime, "identity/device-trust.json").path,
-                    "--device-password-file",
-                    File(
-                        runtime,
-                        "password",
-                    ).path,
-                    "--pairing-device-id",
-                    "viewer-${java.util.UUID.randomUUID()}",
-                    "--advertise-address",
-                    address,
-                    "--export-pairing",
-                    output.absolutePath,
-                ),
-            )
+            val app = configRepository.getConfig()
+            app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let {
+                privateWrite(File(runtime, "relay-routing-password"), it)
+            }
+            runCommand(desktopPairingArguments(runtime, address, output, app))
         }
         Unit
     }

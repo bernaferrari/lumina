@@ -119,6 +119,7 @@ impl InputFailedEvent {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputState {
     Idle,
@@ -205,7 +206,6 @@ fn validate_text(text: &str) -> bool {
 
 struct NativeOwner {
     queue: Arc<InputQueue>,
-    cancelled: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -426,6 +426,7 @@ impl NativeOwner {
         )
     }
 
+    #[cfg(test)]
     fn start_with<B: 'static>(
         capacity: usize,
         create: impl FnOnce() -> B + Send + 'static,
@@ -558,7 +559,6 @@ impl NativeOwner {
         }
         Ok(Self {
             queue,
-            cancelled,
             thread: Some(thread),
         })
     }
@@ -862,8 +862,9 @@ impl InputInjector {
         }
     }
 
-    /// Return the current typed owner state. A failed state remains visible
-    /// until [`Self::recover`] or [`Self::release_owner`] is called.
+    /// Inspect owner state in fixtures. Production observes `take_failure`
+    /// and deliberately releases or recreates the owning session.
+    #[cfg(test)]
     pub fn state(&mut self) -> InputState {
         self.refresh_failure();
         match self.failure {
@@ -881,24 +882,6 @@ impl InputInjector {
         }
         self.failure_reported = self.failure.is_some();
         self.failure.or_else(|| self.operation_failure.take())
-    }
-
-    /// Compatibility accessor for callers that only need the status enum.
-    pub fn take_status(&mut self) -> Option<InputStatus> {
-        self.take_failure().map(|failure| failure.reason.status())
-    }
-
-    /// Explicitly permit the next input packet to create a fresh owner.
-    /// Recovery is never implicit after a terminal failure.
-    pub fn recover(&mut self) -> bool {
-        self.refresh_failure();
-        if self.failure.is_some() {
-            self.failure = None;
-            self.failure_reported = false;
-            true
-        } else {
-            false
-        }
     }
 }
 
@@ -1543,7 +1526,7 @@ mod tests {
             owner.send(InputCommand::Key(17, false)),
             Err(InputStatus::QueueOverflow)
         );
-        assert!(owner.cancelled.load(Ordering::Acquire));
+        assert!(owner.queue.cancelled.load(Ordering::Acquire));
         assert_eq!(owner.status(), Some(InputStatus::QueueOverflow));
         resume.send(()).unwrap();
         assert_eq!(
@@ -1692,8 +1675,14 @@ mod tests {
                 .send(InputCommand::Move(1, 1, 10, 10)),
             Err(InputStatus::BackendStopped)
         );
-        assert_eq!(injector.take_status(), Some(InputStatus::BackendStopped));
-        assert_eq!(injector.take_status(), None);
+        assert_eq!(
+            injector.take_failure(),
+            Some(InputFailedEvent {
+                reason: InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
+        );
+        assert_eq!(injector.take_failure(), None);
         assert_eq!(
             injector.state(),
             InputState::Failed(InputFailedEvent {
@@ -1701,7 +1690,7 @@ mod tests {
                 recoverable: true,
             })
         );
-        assert!(injector.recover());
+        assert!(injector.release_owner());
         assert_eq!(injector.state(), InputState::Idle);
         assert_eq!(
             observed

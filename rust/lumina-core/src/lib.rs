@@ -9,6 +9,7 @@ pub mod frame_layout;
 pub mod pipeline_latency;
 pub mod protocol;
 pub mod session;
+pub mod stage_trace;
 pub mod stream_settings;
 pub mod tunnel;
 pub mod viewer_lifecycle;

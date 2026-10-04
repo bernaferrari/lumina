@@ -1,5 +1,5 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{decrypt_video_payload, Decryptor};
+use lumina_crypto::{decrypt_video_packet, Decryptor};
 use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]
@@ -16,10 +16,12 @@ use crate::engine::SessionLease;
 use crate::{FrameCallback, LuminaVideoFrame, MetricsCallback};
 
 pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<Decryptor>) -> bool {
-    if !packet.encrypted {
-        return true;
+    // A captured session key makes encryption mandatory. The unauthenticated
+    // header flag must not downgrade this admission boundary to plaintext.
+    if !packet.encrypted || packet.payload.is_empty() {
+        return false;
     }
-    match decrypt_video_payload(&mut decryptor.lock(), &packet.payload) {
+    match decrypt_video_packet(&mut decryptor.lock(), packet) {
         Ok(plaintext) => {
             packet.payload = plaintext;
             packet.encrypted = false;
@@ -36,6 +38,7 @@ pub(crate) struct DecodePumpState {
     /// observed EOF yet.
     session: SessionLease,
     pub sampler: StreamMetricsSampler,
+    pub trace_owner: u64,
     /// Timestamp (µs) of the last frame stored for `capture_screenshot`.
     last_screenshot_store_us: u64,
     /// Consecutive hardware decodes that yielded no output before the
@@ -58,6 +61,7 @@ impl DecodePumpState {
         Self {
             session,
             sampler: StreamMetricsSampler::new(0.0),
+            trace_owner: lumina_core::stage_trace::owner_id(),
             last_screenshot_store_us: 0,
             consecutive_no_output: 0,
         }
@@ -96,6 +100,11 @@ pub(crate) fn process_video_packet(
         return;
     }
 
+    let decode_trace = lumina_core::stage_trace::Span::start(
+        lumina_core::stage_trace::Stage::Decode,
+        state.trace_owner,
+        packet.timestamp_us,
+    );
     let decode_started = std::time::Instant::now();
     state.sampler.set_latency_ms(latency_ms);
     let transport_us = measured_transport_rtt_us(latency_ms);
@@ -112,6 +121,10 @@ pub(crate) fn process_video_packet(
             packet.keyframe,
         ) {
             Ok(Some(decoded)) => {
+                decode_trace.finish(
+                    lumina_core::stage_trace::Outcome::Success,
+                    [decoded.timestamp_us, 1, 0, 0],
+                );
                 state.consecutive_no_output = 0;
                 let session = state.session.clone();
                 let decode_us = decode_started.elapsed().as_micros() as u64;
@@ -157,6 +170,7 @@ pub(crate) fn process_video_packet(
                 return;
             }
             Ok(None) if decoder.uses_hardware_decode() => {
+                decode_trace.finish(lumina_core::stage_trace::Outcome::NoOutput, [0, 1, 0, 0]);
                 state.consecutive_no_output = state.consecutive_no_output.saturating_add(1);
                 if state.consecutive_no_output >= HW_STALL_NO_OUTPUT_LIMIT
                     && decoder.stall_fallback_supported()
@@ -186,14 +200,29 @@ pub(crate) fn process_video_packet(
         }
     }
 
-    let Ok(Some(decoded)) = decoder.decode(
+    let result = decoder.decode(
         &packet.payload,
         packet.timestamp_us,
         packet.width,
         packet.height,
         packet.keyframe,
-    ) else {
-        return;
+    );
+    let decoded = match result {
+        Ok(Some(decoded)) => {
+            decode_trace.finish(
+                lumina_core::stage_trace::Outcome::Success,
+                [decoded.timestamp_us, 0, 0, 0],
+            );
+            decoded
+        }
+        Ok(None) => {
+            decode_trace.finish(lumina_core::stage_trace::Outcome::NoOutput, [0; 4]);
+            return;
+        }
+        Err(_) => {
+            decode_trace.finish(lumina_core::stage_trace::Outcome::Error, [0; 4]);
+            return;
+        }
     };
     let decode_us = decode_started.elapsed().as_micros() as u64;
 
@@ -248,7 +277,21 @@ pub(crate) fn process_video_packet(
         frame
     };
     record_pipeline_sample(now_us, decode_us, None, transport_us);
-    if !emit_frame_callback_if_current(&state.session, frame_callback, callback_frame) {
+    let publish_trace = lumina_core::stage_trace::Span::start(
+        lumina_core::stage_trace::Stage::FramePublish,
+        state.trace_owner,
+        callback_frame.timestamp_us,
+    );
+    let published = emit_frame_callback_if_current(&state.session, frame_callback, callback_frame);
+    publish_trace.finish(
+        if published {
+            lumina_core::stage_trace::Outcome::Success
+        } else {
+            lumina_core::stage_trace::Outcome::Rejected
+        },
+        [0; 4],
+    );
+    if !published {
         return;
     }
     state.sampler.record_presented();
@@ -380,6 +423,46 @@ fn emit_metrics(
 #[cfg(all(test, feature = "software-decode"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encrypted_viewer_rejects_video_downgrade_without_consuming_nonce() {
+        let key = [0x42; 32];
+        let decryptor = parking_lot::Mutex::new(Decryptor::new(&key));
+        let mut encryptor = lumina_crypto::Encryptor::new(&key);
+        let mut packet = VideoPacket {
+            timestamp_us: 123,
+            width: 16,
+            height: 16,
+            keyframe: true,
+            encrypted: false,
+            payload: vec![1, 2, 3],
+        };
+        assert!(
+            !maybe_decrypt_packet(&mut packet, &decryptor),
+            "a negotiated encrypted session accepted injected plaintext"
+        );
+        lumina_crypto::encrypt_video_packet(&mut encryptor, &mut packet, &[]).unwrap();
+        let sealed = packet.payload.clone();
+        packet.encrypted = false;
+        assert!(
+            !maybe_decrypt_packet(&mut packet, &decryptor),
+            "stripped encrypted flag must fail closed"
+        );
+        packet.encrypted = true;
+        assert!(maybe_decrypt_packet(&mut packet, &decryptor));
+        assert_eq!(packet.payload, [1, 2, 3]);
+        packet.payload = sealed;
+        packet.encrypted = true;
+        assert!(
+            !maybe_decrypt_packet(&mut packet, &decryptor),
+            "accepted AU must not replay"
+        );
+        packet.payload.clear();
+        assert!(
+            !maybe_decrypt_packet(&mut packet, &decryptor),
+            "an empty AU has no authentication tag"
+        );
+    }
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -676,9 +759,13 @@ mod tests {
         // accounts for that independent reactor without accepting either stale cache.
         assert!(sample.latency_ms > 0.0);
         assert!(sample.latency_ms >= before.min(after) - 10.0);
-        assert!(sample.latency_ms <= before.max(after) + 10.0,
+        assert!(
+            sample.latency_ms <= before.max(after) + 10.0,
             "Decoded metrics {} must follow the owner's live QUIC RTT {}..{}, not cached startup/active owner",
-            sample.latency_ms, before, after);
+            sample.latency_ms,
+            before,
+            after
+        );
     }
 
     #[test]

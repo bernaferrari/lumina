@@ -22,6 +22,46 @@ import kotlin.test.assertTrue
 
 class PairingImportCoordinatorTest {
     @Test
+    fun relayOnlyOwnerInvitationPreservesScopesExpiryAndIndependentRouting() = runBlocking {
+        val fixture = Fixture()
+        val expiry = kotlin.time.Clock.System.now().toEpochMilliseconds() + 300_000
+        val link = pairingTestLink(
+            address = null,
+            relayDeviceId = "123456789",
+            deviceId = "owner-invitation",
+            expiresAtEpochMs = expiry,
+            permissions = "[\"view\",\"clipboard\"]",
+            relayUrl = "https://relay.example.test",
+            relayRoutingPassword = "routing-password",
+        )
+        val parsed = PairingImportParser.parse(link).getOrThrow()
+        val host = fixture.coordinator().importPairing(link).getOrThrow()
+        assertEquals(null, host.address)
+        assertEquals(com.lumina.domain.model.ConnectivityPath.RELAY, host.path)
+        val profile = fixture.sessions.values.values.single()
+        assertFalse(profile.directP2P)
+        assertEquals(expiry, profile.pairingExpiresAtEpochMs)
+        assertEquals("https://relay.example.test", profile.relayUrl)
+        assertEquals("routing-password", profile.relayRoutingPassword)
+        assertEquals(emptyList(), fixture.config.value.connectivity.preconnectHosts)
+        assertEquals(parsed.permissions, fixture.trust.get(parsed.hostId, parsed.deviceId)?.permissions)
+        assertEquals(parsed.credential, fixture.trust.credentialForHost(parsed.hostId))
+    }
+
+    @Test
+    fun confirmedPairingPersistsRelayRoutingWithoutChangingTheTrustIdentity() = runBlocking {
+        val fixture = Fixture()
+        val link = pairingTestLink(relayDeviceId = "123456789")
+        val parsed = PairingImportParser.parse(link).getOrThrow()
+        assertTrue(fixture.coordinator().importPairing(link).isSuccess)
+        val profile = fixture.sessions.values.values.single()
+        assertEquals(parsed.hostId, profile.hostId)
+        assertEquals("123456789", profile.relayDeviceId)
+        assertEquals(parsed.credential, fixture.trust.credentialForHost(parsed.hostId))
+        assertTrue(fixture.config.value.security.pairingCertificates.containsKey(parsed.hostId))
+    }
+
+    @Test
     fun repeatedImportDoesNotRewriteEquivalentState() = runBlocking {
         val fixture = Fixture()
         val coordinator = fixture.coordinator()

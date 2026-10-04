@@ -2,7 +2,7 @@
 //
 // Exercises the real viewer-facing functions end to end: a Lumina video
 // packet is built, parsed by the production `parseVideoPacket`, fed through the
-// production `Av1Decoder` (under a mocked WebCodecs `VideoDecoder`), and the
+// production `StreamDecoder` (under a mocked WebCodecs `VideoDecoder`), and the
 // codec fallback chain is verified. `buildVideoPacket` lives in host.js and is
 // not exported, so:
 //   * test 1 calls the real exported `verifyPacketFormat()` to prove the REAL
@@ -49,7 +49,7 @@ globalThis.VideoEncoder = class {
   }
 };
 
-// Av1Decoder.decode constructs EncodedVideoChunk instances; capture them so we
+// StreamDecoder.decode constructs EncodedVideoChunk instances; capture them so we
 // can assert the decode path forwarded the right chunk metadata.
 class MockEncodedVideoChunk {
   constructor(init) {
@@ -61,7 +61,7 @@ class MockEncodedVideoChunk {
 globalThis.EncodedVideoChunk = MockEncodedVideoChunk;
 
 import { parseVideoPacket, VIDEO_CODEC_STRINGS } from "../src/protocol.js";
-import { Av1Decoder, probeDecoderSupport, resetDecoderProbeCache } from "../src/decoder.js";
+import { StreamDecoder, probeDecoderSupport, resetDecoderProbeCache } from "../src/decoder.js";
 import { verifyPacketFormat } from "../src/host.js";
 
 // Drop the memoised probe so each fallback scenario re-probes against the
@@ -190,7 +190,7 @@ test("full pipeline: buildVideoPacket -> parseVideoPacket -> decode attempt", as
   assert.ok(pkt, "pipeline starts with a parseable packet");
 
   // parseVideoPacket -> decode attempt
-  const dec = new Av1Decoder(() => {});
+  const dec = new StreamDecoder(() => {}, "H264");
   try {
     const ok = await dec.decode(pkt);
     assert.equal(ok, true, "decode must accept a valid plaintext keyframe");
@@ -208,7 +208,7 @@ test("full pipeline: buildVideoPacket -> parseVideoPacket -> decode attempt", as
   // An encrypted packet is refused by the decode path (it must be decrypted
   // before decode; the viewer never hands ciphertext to the codec).
   const encPkt = parseVideoPacket(buildPacket({ encrypted: true, payload }));
-  const dec2 = new Av1Decoder(() => {});
+  const dec2 = new StreamDecoder(() => {}, "H264");
   try {
     const ok = await dec2.decode(encPkt);
     assert.equal(ok, false, "encrypted packets must not be decoded");
@@ -217,43 +217,43 @@ test("full pipeline: buildVideoPacket -> parseVideoPacket -> decode attempt", as
   }
 });
 
-test("codec fallback chain selects the highest-priority supported codec", async () => {
+test("reported host codec configures exactly its supported decoder", async () => {
   // Priority order is H265 > H264 > AV1 > VP9 > VP8 (mirrors Rust negotiation).
 
   // Only the lowest tier is available: VP8 is chosen, nothing higher.
   {
     SUPPORTED = new Set(["vp8"]);
-    const dec = new Av1Decoder(() => {});
+    const dec = new StreamDecoder(() => {}, "VP8");
     assert.equal(await dec.ensure(640, 480), true);
     assert.equal(dec.activeCodec, "VP8");
     assert.deepEqual(await probeDecoderSupport(), ["VP8"]);
     resetBrowserEnv(dec);
   }
 
-  // H264 outranks VP9 and VP8 even though all three are present.
+  // The host reports H264 while VP9 and VP8 are also available.
   {
     SUPPORTED = new Set(["avc1.42E01E", "vp09.00.10.08", "vp8"]);
-    const dec = new Av1Decoder(() => {});
+    const dec = new StreamDecoder(() => {}, "H264");
     assert.equal(await dec.ensure(1920, 1080), true);
     assert.equal(dec.activeCodec, "H264");
     assert.deepEqual(await probeDecoderSupport(), ["H264", "VP9", "VP8"]);
     resetBrowserEnv(dec);
   }
 
-  // When HEVC is exposed (Safari / some Chrome) it wins over H264.
+  // The host reports HEVC and the browser supports it.
   {
     SUPPORTED = new Set(["hvc1.1.6.L93.B0", "avc1.42E01E"]);
-    const dec = new Av1Decoder(() => {});
+    const dec = new StreamDecoder(() => {}, "H265");
     assert.equal(await dec.ensure(1920, 1080), true);
     assert.equal(dec.activeCodec, "H265");
     assert.deepEqual(await probeDecoderSupport(), ["H265", "H264"]);
     resetBrowserEnv(dec);
   }
 
-  // H265 also wins via the alternate `hev1.*` FourCC form.
+  // H265 also configures via the alternate `hev1.*` FourCC form.
   {
     SUPPORTED = new Set(["hev1.1.6.L93.B0", "avc1.640028"]);
-    const dec = new Av1Decoder(() => {});
+    const dec = new StreamDecoder(() => {}, "H265");
     assert.equal(await dec.ensure(1280, 720), true);
     assert.equal(dec.activeCodec, "H265");
     resetBrowserEnv(dec);
@@ -262,7 +262,7 @@ test("codec fallback chain selects the highest-priority supported codec", async 
   // Nothing supported: ensure() fails and the probe is empty.
   {
     SUPPORTED = new Set();
-    const dec = new Av1Decoder(() => {});
+    const dec = new StreamDecoder(() => {}, "AV1");
     assert.equal(await dec.ensure(320, 240), false);
     assert.equal(dec.configured, false);
     assert.deepEqual(await probeDecoderSupport(), []);

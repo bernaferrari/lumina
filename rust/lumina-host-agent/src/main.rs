@@ -53,7 +53,7 @@ use lumina_core::capabilities::VideoCodec;
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
-use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
+use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
 use lumina_encode::video::{
     EncodedVideoFrame, EncoderPreference, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
 };
@@ -506,18 +506,30 @@ fn next_session_id() -> String {
 }
 
 fn read_private_credential(path: &std::path::Path) -> anyhow::Result<String> {
+    use std::io::Read as _;
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.is_file() || before.file_type().is_symlink() {
+        anyhow::bail!("credential file must be a regular private file");
+    }
+    let file = std::fs::File::open(path)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)?.permissions().mode() & 0o077;
-        if mode != 0 {
-            return Err(anyhow::anyhow!(
-                "credential file must be private (mode 0600)"
-            ));
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let opened = file.metadata()?;
+        if before.dev() != opened.dev()
+            || before.ino() != opened.ino()
+            || opened.permissions().mode() & 0o077 != 0
+        {
+            anyhow::bail!("credential file must be unchanged and private (mode 0600)");
         }
     }
-    let credential = std::fs::read_to_string(path)?.trim().to_owned();
-    if credential.is_empty() || credential.len() > 4_096 {
+    let mut bytes = Vec::new();
+    file.take(4_097).read_to_end(&mut bytes)?;
+    if bytes.len() > 4_096 {
+        anyhow::bail!("credential file is empty or too large");
+    }
+    let credential = String::from_utf8(bytes)?.trim().to_owned();
+    if credential.is_empty() {
         return Err(anyhow::anyhow!("credential file is empty or too large"));
     }
     Ok(credential)
@@ -528,6 +540,140 @@ fn generate_device_credential() -> anyhow::Result<String> {
     // exposing a private key. The public encoding is used only as a high
     // entropy opaque access credential and is stored in the private trust file.
     Ok(KeyPair::generate()?.public_key_base64())
+}
+
+fn export_pairing_profile(
+    args: &Args,
+    identity: &tls::SelfSigned,
+    device_trust: &mut DeviceTrustStore,
+) -> anyhow::Result<()> {
+    let path = args
+        .export_pairing
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Missing pairing output path"))?;
+    if let Some(relay_id) = args.relay_device_id.as_deref() {
+        if relay_id.len() != 9 || !relay_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            anyhow::bail!("Invalid relay routing id; expected the relay's 9-digit device code");
+        }
+    }
+    let address = args
+        .advertise_address
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("--advertise-address is required with --export-pairing"))?;
+    let device_id = args.pairing_device_id.as_deref().ok_or_else(|| {
+        anyhow::anyhow!("Create an independent pairing with --pairing-device-id; old shared credentials cannot connect.")
+    })?;
+    let relay_url = args
+        .relay
+        .as_deref()
+        .map(validate_pairing_relay)
+        .transpose()?;
+    let routing_password = args
+        .relay_routing_password_file
+        .as_deref()
+        .map(read_private_credential)
+        .transpose()?;
+    if (relay_url.is_some() || routing_password.is_some()) && args.relay_device_id.is_none() {
+        anyhow::bail!("Relay pairing needs its registered --relay-device-id");
+    }
+    if routing_password.is_some() && relay_url.is_none() {
+        anyhow::bail!("Relay routing credentials need --relay for the pairing destination");
+    }
+    if routing_password.as_ref().is_some_and(|password| {
+        password.len() > 512 || !password.bytes().all(|byte| byte.is_ascii_graphic())
+    }) {
+        anyhow::bail!("Relay routing credential is invalid or too large");
+    }
+    let credential = generate_device_credential()?;
+    let device_name = args
+        .pairing_device_name
+        .as_deref()
+        .unwrap_or("Paired device");
+    let mut scopes = vec![
+        "view".to_owned(),
+        "input".to_owned(),
+        "clipboard".to_owned(),
+        "file_transfer".to_owned(),
+    ];
+    scopes.extend(pairing_companion_scopes(
+        args.allow_app_launch,
+        args.allow_theme,
+        args.allow_system,
+    ));
+    device_trust.enroll(device_id, device_name, &credential, &scopes)?;
+    let mut payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
+    if let Some(relay_id) = args.relay_device_id.as_deref() {
+        payload["relayDeviceId"] = serde_json::Value::String(relay_id.to_owned());
+    }
+    if let Some(relay_url) = relay_url {
+        payload["relayUrl"] = serde_json::Value::String(relay_url);
+    }
+    if let Some(password) = routing_password {
+        payload["relayRoutingPassword"] = serde_json::Value::String(password);
+    }
+    payload["deviceId"] = serde_json::Value::String(device_id.to_owned());
+    payload["deviceName"] = serde_json::Value::String(device_name.to_owned());
+    payload["permissions"] = serde_json::to_value(scopes)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Create privately from the first byte; never follow an existing temp symlink.
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(&tmp)?;
+    use std::io::Write as _;
+    writeln!(
+        output,
+        "lumina://host?data={}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?)
+    )?;
+    output.sync_all()?;
+    std::fs::rename(tmp, path)?;
+    println!("Pairing profile written to {}", path.display());
+    Ok(())
+}
+
+fn validate_pairing_relay(raw: &str) -> anyhow::Result<String> {
+    if raw.len() > 2_048 {
+        anyhow::bail!("Relay address is too large");
+    }
+    let url = url::Url::parse(raw).map_err(|_| anyhow::anyhow!("Relay address is invalid"))?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    };
+    if url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    {
+        anyhow::bail!("Use an HTTPS relay address, or loopback HTTP for local development");
+    }
+    Ok(url.to_string())
+}
+
+/// Application hosts may bind before their first pairing, but have no
+/// anonymous candidate. The bare loopback CLI remains a development tool.
+fn anonymous_development_allowed(args: &Args, store: &DeviceTrustStore) -> anyhow::Result<bool> {
+    let unconfigured = store.list().next().is_none();
+    let anonymous = !args.require_pairing && unconfigured;
+    if anonymous && !args.bind.ip().is_loopback() {
+        anyhow::bail!("Pairing is required for a network listener. Use --require-pairing and export a viewer profile with --pairing-device-id; anonymous development is limited to loopback.");
+    }
+    if args.moq_relay.is_some() && !anonymous {
+        anyhow::bail!("Paired sharing uses per-device QUIC or WebRTC. Shared MoQ publication does not support paired device authorization; remove --moq-relay.");
+    }
+    Ok(anonymous)
 }
 
 /// Monotonic-ish wall-clock milliseconds since UNIX epoch. Used for session
@@ -630,7 +776,7 @@ enum CursorMode {
     Local,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Parser)]
 #[command(
     name = "lumina-host-agent",
     version = env!("CARGO_PKG_VERSION"),
@@ -665,6 +811,11 @@ struct Args {
     #[arg(long)]
     no_nearby: bool,
 
+    /// Start sharing safely before enrollment; only independently paired
+    /// devices may authenticate. Never enables anonymous development mode.
+    #[arg(long)]
+    require_pairing: bool,
+
     #[arg(long, hide = true)]
     sharing_state: Option<PathBuf>,
 
@@ -680,6 +831,11 @@ struct Args {
     /// Read the relay credential from a protected file.
     #[arg(long, conflicts_with = "relay_device_token")]
     relay_device_token_file: Option<PathBuf>,
+
+    /// Private relay routing password. Used only by routing and pairing
+    /// metadata; it never authenticates an endpoint or derives media keys.
+    #[arg(long)]
+    relay_routing_password_file: Option<PathBuf>,
 
     #[arg(long, default_value = "lumina-host")]
     host_id: String,
@@ -747,8 +903,7 @@ struct Args {
     #[arg(long)]
     export_pairing: Option<PathBuf>,
 
-    /// Add a new independently revocable device record while exporting a
-    /// pairing profile. Without this flag, export keeps legacy compatibility.
+    /// Add a new independently revocable device record. Required for export.
     #[arg(long)]
     pairing_device_id: Option<String>,
 
@@ -782,13 +937,12 @@ struct Args {
     #[arg(long, default_value = "lock")]
     on_disconnect: String,
 
-    /// Shared E2EE secret (device password / access code). Empty => ECDHE-only
-    /// (transport-authenticated direct sessions). Required for relay-resistant E2EE.
-    #[arg(long)]
+    /// Inspect or migrate old credentials; retained records cannot authenticate.
+    #[arg(long, hide = true)]
     device_password: Option<String>,
 
-    /// Read the shared credential from a protected file instead of process args.
-    #[arg(long, conflicts_with = "device_password")]
+    /// Read an old migration credential; it cannot authenticate an endpoint.
+    #[arg(long, hide = true, conflicts_with = "device_password")]
     device_password_file: Option<PathBuf>,
 
     /// Capture and stream system audio to viewers (off by default).
@@ -948,22 +1102,12 @@ async fn main() -> anyhow::Result<()> {
         _ => {
             return Err(anyhow::anyhow!(
                 "host identity is incomplete; refusing to regenerate"
-            ))
+            ));
         }
     };
     if let Some(path) = args.device_password_file.as_ref() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(path)?.permissions().mode() & 0o077;
-            if mode != 0 {
-                return Err(anyhow::anyhow!(
-                    "device password file must be private (mode 0600)"
-                ));
-            }
-        }
-        let credential = std::fs::read_to_string(path)?.trim().to_owned();
-        if credential.is_empty() || credential.len() > 512 {
+        let credential = read_private_credential(path)?;
+        if credential.len() > 512 {
             return Err(anyhow::anyhow!(
                 "device password file is empty or too large"
             ));
@@ -1023,75 +1167,10 @@ async fn main() -> anyhow::Result<()> {
         ));
     }
 
-    if let Some(path) = args.export_pairing.as_ref() {
-        let address = args.advertise_address.as_deref().ok_or_else(|| {
-            anyhow::anyhow!("--advertise-address is required with --export-pairing")
-        })?;
-        let (credential, device_id, device_name, scopes) =
-            if let Some(device_id) = args.pairing_device_id.as_deref() {
-                let credential = generate_device_credential()?;
-                let name = args
-                    .pairing_device_name
-                    .as_deref()
-                    .unwrap_or("Paired device");
-                let mut scopes = vec![
-                    "view".to_owned(),
-                    "input".to_owned(),
-                    "clipboard".to_owned(),
-                    "file_transfer".to_owned(),
-                ];
-                // Host-opt-in companion capabilities ride the export only
-                // when the operator enabled them (see
-                // `pairing_companion_scopes`).
-                scopes.extend(pairing_companion_scopes(
-                    args.allow_app_launch,
-                    args.allow_theme,
-                    args.allow_system,
-                ));
-                device_trust.enroll(device_id, name, &credential, &scopes)?;
-                (credential, Some(device_id), Some(name), scopes)
-            } else {
-                let credential = args.device_password.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!("--device-password is required with --export-pairing")
-                })?;
-                (
-                    credential.to_owned(),
-                    None,
-                    None,
-                    vec!["view".to_owned(), "input".to_owned()],
-                )
-            };
-        let mut payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
-        if let Some(device_id) = device_id {
-            payload["deviceId"] = serde_json::Value::String(device_id.to_owned());
-            payload["deviceName"] =
-                serde_json::Value::String(device_name.unwrap_or_default().to_owned());
-            payload["permissions"] = serde_json::to_value(scopes)?;
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        // Create privately from the first byte; never follow an existing temp symlink.
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut output = options.open(&tmp)?;
-        use std::io::Write as _;
-        writeln!(
-            output,
-            "lumina://host?data={}",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?)
-        )?;
-        output.sync_all()?;
-        std::fs::rename(tmp, path)?;
-        println!("Pairing profile written to {}", path.display());
-        return Ok(());
+    if args.export_pairing.is_some() {
+        return export_pairing_profile(&args, &identity, &mut device_trust);
     }
+    let allow_anonymous_development = anonymous_development_allowed(&args, &device_trust)?;
     let host_permissions = control::HostPermissions {
         view: true,
         input: !args.watch_only,
@@ -1131,8 +1210,6 @@ async fn main() -> anyhow::Result<()> {
     if idle_timeout_millis.is_some() {
         info!("idle timeout: {} min", args.idle_timeout_minutes);
     }
-    // device_password may be filled by relay registration below; e2ee_credential
-    // is captured after that block.
     if let Some(path) = &args.audit_log {
         audit::init(path)?;
         info!("audit log enabled: {}", path.display());
@@ -1169,7 +1246,11 @@ async fn main() -> anyhow::Result<()> {
                 url: relay_url.clone(),
                 host_id: args.host_id.clone(),
                 token: args.relay_device_token.clone(),
-                password: args.device_password.clone(),
+                password: args
+                    .relay_routing_password_file
+                    .as_deref()
+                    .map(read_private_credential)
+                    .transpose()?,
             });
             let reg = connector
                 .register_host(&keypair.public_key_base64())
@@ -1182,9 +1263,6 @@ async fn main() -> anyhow::Result<()> {
             // passed --relay. Password is not logged.
             args.relay_device_id = Some(reg.device_id);
             args.relay_device_token = Some(reg.token);
-            if args.device_password.is_none() {
-                args.device_password = Some(reg.password);
-            }
         } else {
             info!(
                 "using existing relay device credentials for {}",
@@ -1193,32 +1271,11 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    // Anonymous mode (no --device-password/--device-password-file and an
-    // unconfigured trust store) admits any viewer with transport auth only.
-    // That is safe for loopback development binds but must never silently
-    // expose a LAN/WAN listener: refuse to start and say how to fix it.
-    let anonymous = args.device_password.is_none() && device_trust.list().next().is_none();
-    if anonymous && !args.bind.ip().is_loopback() {
-        return Err(anyhow::anyhow!(
-            "refusing to start in anonymous mode on non-loopback bind {}: \
-             pass --device-password <secret> or --device-password-file <path> \
-             (or enroll a viewer with --export-pairing/--pairing-device-id); \
-             loopback binds remain allowed for local development",
-            args.bind
-        ));
-    }
-
-    let e2ee_credential = args
-        .device_password
-        .clone()
-        .map(String::into_bytes)
-        .unwrap_or_default();
     // Trust is consulted LIVE, not from this startup snapshot: the revoke
     // CLI runs as a separate process and only edits the store file, so both
     // admission and authenticated sessions re-read it through LiveTrustState.
     let anonymous_seed = {
-        let unconfigured = device_trust.list().next().is_none();
-        (unconfigured && device_trust.active_credentials().is_empty()).then(|| {
+        allow_anonymous_development.then(|| {
             // Preserve explicit development/ECDHE-only mode when no password
             // was configured. A configured trust store never falls back to it.
             let mut scopes = vec![
@@ -1364,7 +1421,7 @@ async fn main() -> anyhow::Result<()> {
             args.moq_relay.as_deref(),
             &args.cert_out,
             &packet_tx,
-            &e2ee_credential,
+            &[], // Shared publication is restricted above to explicit loopback development.
         );
         let capture_display = display_index.clone();
         let capture_source = args.source;
@@ -1428,7 +1485,7 @@ async fn main() -> anyhow::Result<()> {
             relay_url.clone(),
             device_id.clone(),
             device_token.clone(),
-            e2ee_credential.clone(),
+            live_trust.clone(),
             video_factory.clone(),
             audio_tx.clone(),
             display_index.clone(),
@@ -1601,7 +1658,7 @@ impl Drop for TrustSupervisorGuard {
 /// connection close is the correct terminal action.
 fn spawn_trust_supervisor(
     live_trust: Arc<trust_store::LiveTrustState>,
-    credential_id: String,
+    admitted_grant: TrustedCredential,
     session_id: String,
     connection: lumina_transport::quic::QuicConnection,
 ) -> TrustSupervisorGuard {
@@ -1609,7 +1666,7 @@ fn spawn_trust_supervisor(
         task: tokio::spawn(run_trust_supervisor(
             TRUST_CHECK_INTERVAL,
             live_trust,
-            credential_id,
+            admitted_grant,
             session_id,
             move || connection.close(0u32, b"device_revoked"),
         )),
@@ -1627,7 +1684,7 @@ fn spawn_trust_supervisor(
 async fn run_trust_supervisor<F>(
     interval: Duration,
     live_trust: Arc<trust_store::LiveTrustState>,
-    credential_id: String,
+    admitted_grant: TrustedCredential,
     session_id: String,
     mut terminate: F,
 ) where
@@ -1643,13 +1700,57 @@ async fn run_trust_supervisor<F>(
         if let Err(error) = live_trust.refresh() {
             debug!("cannot refresh device trust for {session_id}: {error}");
         }
-        if live_trust.session_revoked(&credential_id) {
+        if !live_trust.grant_current(&admitted_grant) {
+            let credential_id = &admitted_grant.device_id;
             warn!("disconnecting {session_id}: device trust for {credential_id} was revoked");
             audit::record_session_timeout(&session_id, "device_revoked");
             terminate();
             return;
         }
     }
+}
+
+/// The direct listener and its real-peer regression fixture use one admission
+/// seam so candidate selection cannot diverge from the public connection path.
+async fn authenticate_direct_control(
+    control: &mut lumina_transport::quic::ControlStream,
+    live_trust: &trust_store::LiveTrustState,
+) -> lumina_core::error::Result<(
+    lumina_transport::handshake::AuthenticatedSession,
+    TrustedCredential,
+)> {
+    live_trust.refresh().map_err(|_| {
+        lumina_core::error::LuminaError::Auth(
+            "Device pairing is unavailable; restore the host trust store before connecting.".into(),
+        )
+    })?;
+    let trusted_credentials = live_trust.active_credentials();
+    let credential_candidates: Vec<(String, Vec<u8>)> = trusted_credentials
+        .iter()
+        .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
+        .collect();
+    let authenticated =
+        lumina_transport::server_handshake_io_with_credentials(control, &credential_candidates)
+            .await?;
+    let admitted_grant = trusted_credentials
+        .into_iter()
+        .find(|grant| grant.device_id == authenticated.credential_id)
+        .ok_or_else(|| {
+            lumina_core::error::LuminaError::Auth("Device pairing is unavailable.".into())
+        })?;
+    // A key or scope may change while the peer is proving it. Admission has
+    // no freshness grace and must revalidate before session intent or media.
+    live_trust.refresh().map_err(|_| {
+        lumina_core::error::LuminaError::Auth(
+            "Device pairing is unavailable; restore the host trust store before connecting.".into(),
+        )
+    })?;
+    if !live_trust.grant_current(&admitted_grant) {
+        return Err(lumina_core::error::LuminaError::Auth(
+            "Device pairing changed; reconnect with its current invitation.".into(),
+        ));
+    }
+    Ok((authenticated, admitted_grant))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1687,19 +1788,9 @@ async fn stream_to_client(
             })??;
     // E2EE handshake (host side). Control and tunnel traffic remain unavailable
     // until the viewer proves the session credential and control crypto is on.
-    let trusted_credentials = live_trust.active_credentials();
-    let credential_candidates: Vec<(String, Vec<u8>)> = trusted_credentials
-        .iter()
-        .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
-        .collect();
-    let (video_key, permissions, host_permissions, credential_id) =
-        match lumina_transport::server_handshake_io_with_credentials(
-            &mut control_stream,
-            &credential_candidates,
-        )
-        .await
-        {
-            Ok(authenticated) => {
+    let (video_key, permissions, host_permissions, admitted_grant) =
+        match authenticate_direct_control(&mut control_stream, &live_trust).await {
+            Ok((authenticated, admitted_grant)) => {
                 audit::record_auth_attempt(&session_id, true);
                 // Session permissions are ALWAYS the intersection of the
                 // host's own policy (CLI flags), the paired device's scopes,
@@ -1717,23 +1808,17 @@ async fn stream_to_client(
                     system: true,
                     admin: true,
                 };
-                let permissions = trusted_credentials
-                    .iter()
-                    .find(|credential| credential.device_id == authenticated.credential_id)
-                    .map(|credential| {
-                        control::effective_permissions(
-                            &fallback_permissions,
-                            &credential.scopes,
-                            &capabilities,
-                        )
-                    })
-                    .unwrap_or(fallback_permissions);
+                let permissions = control::effective_permissions(
+                    &fallback_permissions,
+                    &admitted_grant.scopes,
+                    &capabilities,
+                );
                 let host_policy = fallback_permissions;
                 (
                     authenticated.secret.key(LABEL_VIDEO_S2C),
                     permissions,
                     host_policy,
-                    authenticated.credential_id,
+                    admitted_grant,
                 )
             }
             Err(error) => {
@@ -1751,7 +1836,7 @@ async fn stream_to_client(
     // releasing held keys/buttons) — the existing cleanup path.
     let _trust_supervisor = spawn_trust_supervisor(
         live_trust.clone(),
-        credential_id.clone(),
+        admitted_grant,
         session_id.clone(),
         connection.clone(),
     );
@@ -1931,10 +2016,24 @@ async fn stream_to_client(
                         video.ready_for_packet().await?;
                     }
                 }
-                Ok::<_, lumina_core::error::LuminaError>(match packet_rx.as_mut() {
+                let span = lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::BroadcastRead,
+                    stream.as_ref().map(|video| video.trace_owner()).unwrap_or(0), 0,
+                );
+                let result = match packet_rx.as_mut() {
                     Some(receiver) => receiver.recv().await,
                     None => std::future::pending().await,
-                })
+                };
+                span.source_pts(result.as_ref().map(|frame| frame.timestamp_us).unwrap_or(0)).finish(
+                    if result.is_ok() { lumina_core::stage_trace::Outcome::Success }
+                    else { lumina_core::stage_trace::Outcome::Error },
+                    match &result {
+                        Ok(frame) => [frame.timestamp_us, u64::from(frame.is_keyframe), 0, 0],
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => [0, 0, *count, 0],
+                        _ => [0; 4],
+                    },
+                );
+                Ok::<_, lumina_core::error::LuminaError>(result)
             } => match recv? {
                 Ok(frame) => frame,
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
@@ -1960,21 +2059,29 @@ async fn stream_to_client(
         // packets to coalesce a backlog corrupts that dependency chain.
         if waiting_for_keyframe {
             if !encoded.is_keyframe {
+                lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::KeyframeSkip,
+                    stream
+                        .as_ref()
+                        .map(|video| video.trace_owner())
+                        .unwrap_or(0),
+                    encoded.timestamp_us,
+                )
+                .finish(lumina_core::stage_trace::Outcome::Rejected, [0; 4]);
                 continue;
             }
             waiting_for_keyframe = false;
         }
 
-        let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
-        let encrypted = true;
-        let packet = VideoPacket {
+        let mut packet = VideoPacket {
             timestamp_us: encoded.timestamp_us,
             width: encoded.width,
             height: encoded.height,
             keyframe: encoded.is_keyframe,
-            encrypted,
-            payload,
+            encrypted: false,
+            payload: encoded.data,
         };
+        encrypt_video_packet(&mut encryptor, &mut packet, &[])?;
         if let Some(video) = stream.as_mut() {
             if !video.send_packet(&packet).await? {
                 stream_config.request_keyframe();
@@ -1997,7 +2104,19 @@ async fn stream_to_client(
         next_send += frame_interval;
         let delay = next_send.saturating_duration_since(Instant::now());
         if !delay.is_zero() {
+            let span = lumina_core::stage_trace::Span::start(
+                lumina_core::stage_trace::Stage::Pacing,
+                stream
+                    .as_ref()
+                    .map(|video| video.trace_owner())
+                    .unwrap_or(0),
+                packet.timestamp_us,
+            );
             tokio::time::sleep(delay).await;
+            span.finish(
+                lumina_core::stage_trace::Outcome::Success,
+                [delay.as_micros() as u64, 0, 0, 0],
+            );
         }
     }
 
@@ -2051,7 +2170,9 @@ fn open_capture_pipeline(
                     Source::Camera => "camera",
                 };
                 failures = failures.saturating_add(1);
-                warn!("{label} capture unavailable on display {active_display} ({error}); retrying in 1s");
+                warn!(
+                    "{label} capture unavailable on display {active_display} ({error}); retrying in 1s"
+                );
                 if let Some(status) = capture_open_failure_status(failures, active_display, &error)
                 {
                     sharing_state.set_video(status);
@@ -2634,7 +2755,22 @@ fn run_encode_loop(
         for encoded in packet_buf.drain(..) {
             // The final viewer may leave between receiver_count and send.
             // The next loop iteration will idle until another viewer arrives.
-            let _ = packet_tx.send(encoded);
+            let span = lumina_core::stage_trace::Span::start(
+                lumina_core::stage_trace::Stage::CapturePublish,
+                0,
+                encoded.timestamp_us,
+            );
+            let keyframe = u64::from(encoded.is_keyframe);
+            let bytes = encoded.data.len() as u64;
+            let result = packet_tx.send(encoded);
+            span.finish(
+                if result.is_ok() {
+                    lumina_core::stage_trace::Outcome::Success
+                } else {
+                    lumina_core::stage_trace::Outcome::Rejected
+                },
+                [keyframe, bytes, capture_us, encode_us],
+            );
         }
         // Readiness rule (see `video_status_after_encode`): `ready` means
         // encoded output was actually produced and delivered — never merely
@@ -2702,6 +2838,468 @@ fn sample_permissions() -> control::HostPermissions {
 
 #[cfg(test)]
 mod tests {
+    struct SupervisedDirectPeer {
+        client_connection: lumina_transport::quic::QuicConnection,
+        client_control: lumina_transport::quic::ControlStream,
+        host_connection: lumina_transport::quic::QuicConnection,
+        host_control: lumina_transport::quic::ControlStream,
+        _supervisor: TrustSupervisorGuard,
+    }
+
+    async fn supervised_direct_peer(
+        server: Arc<QuicServer>,
+        trust: Arc<trust_store::LiveTrustState>,
+        credential: &[u8],
+    ) -> SupervisedDirectPeer {
+        let accepting = server.clone();
+        let host = tokio::spawn(async move {
+            let connection = accepting.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            let (_authenticated, admitted_grant) =
+                authenticate_direct_control(&mut control, &trust)
+                    .await
+                    .unwrap();
+            let guard = spawn_trust_supervisor(
+                trust,
+                admitted_grant,
+                "actual-direct-grant-fixture".into(),
+                connection.clone(),
+            );
+            (connection, control, guard)
+        });
+        let client = lumina_transport::QuicClient::new(
+            QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            },
+            server.identity(),
+        )
+        .unwrap();
+        let client_connection = client.connect(server.local_addr().unwrap()).await.unwrap();
+        let mut client_control = client_connection.open_control_stream().await.unwrap();
+        lumina_transport::client_handshake(&mut client_control, credential)
+            .await
+            .unwrap();
+        let (host_connection, host_control, supervisor) = host.await.unwrap();
+        assert!(client_control.crypto_enabled() && host_control.crypto_enabled());
+        SupervisedDirectPeer {
+            client_connection,
+            client_control,
+            host_connection,
+            host_control,
+            _supervisor: supervisor,
+        }
+    }
+
+    async fn direct_grant_change_retires_only_its_admitted_peer(rotate: bool) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = Arc::new(
+            QuicServer::new(QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            })
+            .unwrap(),
+        );
+        let root = std::env::temp_dir().join(format!(
+            "lumina-direct-grant-change-{}-{rotate}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("trust.json");
+        let mut store =
+            DeviceTrustStore::load_or_migrate(&path, server.identity().cert().as_ref(), None)
+                .unwrap();
+        let affected_secret = generate_device_credential().unwrap();
+        let unaffected_secret = generate_device_credential().unwrap();
+        let scopes = vec!["view".into(), "input".into()];
+        store
+            .enroll("affected", "Affected", &affected_secret, &scopes)
+            .unwrap();
+        store
+            .enroll("unaffected", "Unaffected", &unaffected_secret, &scopes)
+            .unwrap();
+        let trust = Arc::new(trust_store::LiveTrustState::new(store, None));
+        let mut affected =
+            supervised_direct_peer(server.clone(), trust.clone(), affected_secret.as_bytes()).await;
+        let mut unaffected =
+            supervised_direct_peer(server.clone(), trust, unaffected_secret.as_bytes()).await;
+        let mut editor =
+            DeviceTrustStore::load_or_migrate(&path, server.identity().cert().as_ref(), None)
+                .unwrap();
+        if rotate {
+            editor
+                .rotate("affected", &generate_device_credential().unwrap())
+                .unwrap();
+        } else {
+            editor
+                .enroll("affected", "Affected", &affected_secret, &["view".into()])
+                .unwrap();
+        }
+        let retirement = tokio::time::timeout(
+            Duration::from_secs(3),
+            affected.client_control.recv_message(),
+        )
+        .await;
+        assert!(retirement.is_ok_and(|result| result.is_err()), "an authenticated peer parked on controls must retire when its admitted credential or scopes change");
+        // The unaffected peer still transfers an actual encrypted record.
+        unaffected
+            .host_control
+            .send_message(&lumina_core::control::ControlMessage {
+                kind: lumina_core::control::MSG_DESKTOP_IDLE,
+                payload: vec![],
+            })
+            .await
+            .unwrap();
+        let response = tokio::time::timeout(
+            Duration::from_secs(1),
+            unaffected.client_control.recv_message(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(response.kind, lumina_core::control::MSG_DESKTOP_IDLE);
+        affected.host_connection.close(0, b"fixture complete");
+        affected.client_connection.close(0, b"fixture complete");
+        unaffected.host_connection.close(0, b"fixture complete");
+        unaffected.client_connection.close(0, b"fixture complete");
+        drop((affected, unaffected));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn direct_peer_rotation_retires_only_the_affected_parked_session() {
+        direct_grant_change_retires_only_its_admitted_peer(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn direct_peer_scope_reduction_retires_only_the_affected_parked_session() {
+        direct_grant_change_retires_only_its_admitted_peer(false).await;
+    }
+
+    #[test]
+    fn application_cli_can_require_pairing_without_an_endpoint_password() {
+        let parsed = Args::try_parse_from([
+            "lumina-host-agent",
+            "--require-pairing",
+            "--relay-routing-password-file",
+            "/tmp/unused-routing-only-secret",
+        ]);
+        assert!(
+            parsed.is_ok(),
+            "application sharing must accept the modern pairing and independent routing options"
+        );
+        let args = parsed.unwrap();
+        assert!(args.require_pairing);
+        assert!(args.device_password.is_none() && args.device_password_file.is_none());
+    }
+
+    #[test]
+    fn pairing_export_keeps_endpoint_identity_and_routing_credentials_separate() {
+        let identity = tls::generate_self_signed().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("lumina-routed-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let routing = root.join("routing-only");
+        let output = root.join("pairing.lumina");
+        sharing_service::write_test_private_file(&routing, b"relay-known-routing-secret");
+        let args = Args::try_parse_from([
+            "lumina-host-agent",
+            "--pairing-device-id",
+            "independent-viewer",
+            "--advertise-address",
+            "192.0.2.1:4433",
+            "--export-pairing",
+            output.to_str().unwrap(),
+            "--relay",
+            "https://relay.example.test/",
+            "--relay-device-id",
+            "123456789",
+            "--relay-routing-password-file",
+            routing.to_str().unwrap(),
+            "--allow-theme",
+        ])
+        .unwrap();
+        let mut store = DeviceTrustStore::load_or_migrate(
+            root.join("trust.json"),
+            identity.cert().as_ref(),
+            None,
+        )
+        .unwrap();
+        export_pairing_profile(&args, &identity, &mut store).unwrap();
+        let file = std::fs::read_to_string(&output).unwrap();
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(file.trim().strip_prefix("lumina://host?data=").unwrap())
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["relayDeviceId"].as_str(), Some("123456789"));
+        assert_eq!(
+            payload["relayUrl"].as_str(),
+            Some("https://relay.example.test/")
+        );
+        assert!(payload["relayRoutingPassword"].as_str() == Some("relay-known-routing-secret"));
+        let enrolled = store.active_credentials();
+        assert_eq!(enrolled.len(), 1);
+        assert_eq!(enrolled[0].device_id, "independent-viewer");
+        assert!(payload["credential"].as_str().unwrap().as_bytes() == enrolled[0].credential);
+        assert!(payload["credential"] != payload["relayRoutingPassword"]);
+        assert!(
+            payload["certificate"].as_str().unwrap()
+                == base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref())
+        );
+        let permissions = payload["permissions"].as_array().unwrap();
+        assert!(permissions.contains(&serde_json::json!("theme")));
+        assert!(!permissions.contains(&serde_json::json!("app_launch")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(output).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_routing_cannot_leave_an_enrolled_partial_pairing() {
+        let identity = tls::generate_self_signed().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("lumina-invalid-route-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let output = root.join("pairing.lumina");
+        let mut args = Args::try_parse_from([
+            "lumina-host-agent",
+            "--pairing-device-id",
+            "independent-viewer",
+            "--advertise-address",
+            "127.0.0.1:4433",
+            "--export-pairing",
+            output.to_str().unwrap(),
+            "--relay",
+            "https://relay.example.test/",
+            "--relay-device-id",
+            "123456789",
+        ])
+        .unwrap();
+        let mut store = DeviceTrustStore::load_or_migrate(
+            root.join("trust.json"),
+            identity.cert().as_ref(),
+            None,
+        )
+        .unwrap();
+        for (id, url) in [
+            ("123", "https://relay.example.test/"),
+            ("123456789", "http://localhost.attacker.test/"),
+            ("123456789", "https://user:password@relay.example.test/"),
+        ] {
+            args.relay_device_id = Some(id.into());
+            args.relay = Some(url.into());
+            assert!(export_pairing_profile(&args, &identity, &mut store).is_err());
+            assert_eq!(store.list().count(), 0);
+            assert!(!output.exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn private_routing_file_is_bounded_and_rejects_public_or_linked_data() {
+        let root = std::env::temp_dir().join(format!("lumina-routing-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("routing");
+        sharing_service::write_test_private_file(&path, &vec![b'x'; 4097]);
+        assert!(read_private_credential(&path).is_err());
+        sharing_service::write_test_private_file(&path, b"routing-only\n");
+        assert!(read_private_credential(&path).is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            symlink(&path, root.join("link")).unwrap();
+            assert!(read_private_credential(&root.join("link")).is_err());
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(read_private_credential(&path).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unpaired_application_listener_rejects_empty_credentials() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = Arc::new(
+            QuicServer::new(QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            })
+            .unwrap(),
+        );
+        let root =
+            std::env::temp_dir().join(format!("lumina-unpaired-listener-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = DeviceTrustStore::load_or_migrate(
+            root.join("trust.json"),
+            server.identity().cert().as_ref(),
+            None,
+        )
+        .unwrap();
+        let mut args = Args::try_parse_from(["lumina-host-agent", "--require-pairing"]).unwrap();
+        assert!(!anonymous_development_allowed(&args, &store).unwrap());
+        args.moq_relay = Some("https://moq.example.test/".into());
+        assert!(anonymous_development_allowed(&args, &store).is_err());
+        args.moq_relay = None;
+        args.require_pairing = false;
+        assert!(
+            anonymous_development_allowed(&args, &store).is_err(),
+            "a bare LAN listener never starts anonymously"
+        );
+        args.bind = "127.0.0.1:4433".parse().unwrap();
+        assert!(anonymous_development_allowed(&args, &store).unwrap());
+        let trust = Arc::new(trust_store::LiveTrustState::new(store, None));
+        let (accepted, id, encrypted) = real_direct_authentication(server, trust, b"").await;
+        assert!(!accepted && id.is_none() && !encrypted);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pairing_export_refuses_the_legacy_relay_known_secret() {
+        let identity = tls::generate_self_signed().unwrap();
+        let root =
+            std::env::temp_dir().join(format!("lumina-legacy-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let output = root.join("pairing.lumina");
+        let args = Args::try_parse_from([
+            "lumina-host-agent",
+            "--device-password",
+            "relay-known-routing-secret",
+            "--advertise-address",
+            "127.0.0.1:4433",
+            "--export-pairing",
+            output.to_str().unwrap(),
+        ])
+        .unwrap();
+        let mut store = DeviceTrustStore::load_or_migrate(
+            root.join("trust.json"),
+            identity.cert().as_ref(),
+            args.device_password.as_deref(),
+        )
+        .unwrap();
+        assert!(
+            export_pairing_profile(&args, &identity, &mut store).is_err(),
+            "pairing export must require independent device enrollment"
+        );
+        assert!(!output.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    async fn real_direct_authentication(
+        server: Arc<lumina_transport::QuicServer>,
+        trust: Arc<trust_store::LiveTrustState>,
+        credential: &[u8],
+    ) -> (bool, Option<String>, bool) {
+        let accepting = server.clone();
+        let host = tokio::spawn(async move {
+            let connection = accepting.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            let result = authenticate_direct_control(&mut control, &trust).await;
+            let id = result
+                .as_ref()
+                .ok()
+                .map(|(auth, _)| auth.credential_id.clone());
+            if result.is_err() {
+                connection.close(0, b"pairing required");
+            }
+            (connection, control, id)
+        });
+        let client = lumina_transport::QuicClient::new(
+            QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            },
+            server.identity(),
+        )
+        .unwrap();
+        let connection = client.connect(server.local_addr().unwrap()).await.unwrap();
+        let mut control = connection.open_control_stream().await.unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            lumina_transport::client_handshake(&mut control, credential),
+        )
+        .await
+        .expect("the actual direct listener must complete or reject authentication");
+        let (host_connection, host_control, id) = host.await.unwrap();
+        let encrypted = host_control.crypto_enabled() && control.crypto_enabled();
+        host_connection.close(0, b"fixture complete");
+        (result.is_ok(), id, encrypted)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn direct_listener_rejects_relay_known_legacy_but_accepts_independent_pairing() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = Arc::new(
+            QuicServer::new(QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            })
+            .unwrap(),
+        );
+        let root =
+            std::env::temp_dir().join(format!("lumina-direct-pairing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = DeviceTrustStore::load_or_migrate(
+            root.join("device-trust.json"),
+            server.identity().cert().as_ref(),
+            Some("relay-known-routing-secret"),
+        )
+        .unwrap();
+        let independent = generate_device_credential().unwrap();
+        store
+            .enroll(
+                "independent-viewer",
+                "Viewer",
+                &independent,
+                &["view".into()],
+            )
+            .unwrap();
+        // Renaming a migrated credential is not independent enrollment.
+        store
+            .enroll(
+                "renamed-legacy",
+                "Old viewer",
+                "relay-known-routing-secret",
+                &["view".into()],
+            )
+            .unwrap();
+        let trust = Arc::new(trust_store::LiveTrustState::new(store, None));
+        let (accepted, id, encrypted) =
+            real_direct_authentication(server.clone(), trust.clone(), independent.as_bytes()).await;
+        assert!(accepted && encrypted);
+        assert_eq!(id.as_deref(), Some("independent-viewer"));
+        let (accepted, id, encrypted) = real_direct_authentication(
+            server.clone(),
+            trust.clone(),
+            b"relay-known-routing-secret",
+        )
+        .await;
+        assert!(
+            !accepted && id.is_none() && !encrypted,
+            "relay-known legacy credentials must not authenticate the production direct listener"
+        );
+        let mut editor = DeviceTrustStore::load_or_migrate(
+            root.join("device-trust.json"),
+            server.identity().cert().as_ref(),
+            None,
+        )
+        .unwrap();
+        editor.revoke(trust_store::LEGACY_DEVICE_ID).unwrap();
+        let (accepted, id, encrypted) =
+            real_direct_authentication(server, trust, b"relay-known-routing-secret").await;
+        assert!(
+            !accepted && id.is_none() && !encrypted,
+            "revoking the retained legacy record cannot revive a renamed copy"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn viewer_failure_is_scoped_and_capture_recovery_requires_encoded_delivery() {
         let host = SharingState::new(None, serde_json::json!({}));
@@ -3565,7 +4163,11 @@ mod tests {
         let supervisor = tokio::spawn(run_trust_supervisor(
             Duration::from_millis(20),
             live.clone(),
-            "phone-a".to_owned(),
+            TrustedCredential {
+                device_id: "phone-a".into(),
+                credential: b"secret-a".to_vec(),
+                scopes: vec!["view".into(), "input".into()],
+            },
             "sess-a".to_owned(),
             {
                 let closed = closed.clone();
@@ -3597,7 +4199,11 @@ mod tests {
         let supervisor_b = tokio::spawn(run_trust_supervisor(
             Duration::from_millis(20),
             live.clone(),
-            "phone-b".to_owned(),
+            TrustedCredential {
+                device_id: "phone-b".into(),
+                credential: b"secret-b".to_vec(),
+                scopes: vec!["view".into(), "input".into()],
+            },
             "sess-b".to_owned(),
             {
                 let closed_b = closed_b.clone();
@@ -3617,6 +4223,35 @@ mod tests {
         supervisor_b.abort();
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn quick_share_cli_enrolls_an_explicit_device_and_exports_private_pairing() {
+        let args = Args::try_parse_from([
+            "lumina-host-agent",
+            "--identity-dir",
+            "private/identity",
+            "--trust-store",
+            "private/trust.json",
+            "--cert-out",
+            "private/cert.der",
+            "--export-pairing",
+            "private/pairing.lumina",
+            "--advertise-address",
+            "127.0.0.1:4433",
+            "--pairing-device-id",
+            "quick-share",
+            "--pairing-device-name",
+            "Quick share viewer",
+        ])
+        .unwrap();
+        assert_eq!(args.pairing_device_id.as_deref(), Some("quick-share"));
+        assert_eq!(
+            args.export_pairing,
+            Some(PathBuf::from("private/pairing.lumina"))
+        );
+        assert_eq!(args.identity_dir, PathBuf::from("private/identity"));
+        assert_eq!(args.trust_store, PathBuf::from("private/trust.json"));
     }
 
     #[test]

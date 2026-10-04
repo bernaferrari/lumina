@@ -181,6 +181,7 @@ fn collect(base: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf
     }
 }
 
+#[cfg(test)]
 fn entry_fields(raw: &str, desktop: &str) -> Option<(String, String)> {
     let locale = std::env::var("LC_MESSAGES")
         .or_else(|_| std::env::var("LANG"))

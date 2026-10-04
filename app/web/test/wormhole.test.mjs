@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateShareUrl, parseShareCode, isSupportCode } from "../src/wormhole.js";
+import { generateShareUrl, parseShareCode, isSupportCode, generateEndpointShareUrl, parseEndpointShare } from "../src/wormhole.js";
 
 // Code lives in the URL fragment (never sent to a server), appended as #code=.
 assert.equal(
@@ -52,3 +52,20 @@ assert.equal(isSupportCode("1234567"), false);
 assert.equal(isSupportCode("ABCDEF"), false);
 
 console.log("wormhole.test.mjs ok");
+
+const endpointSecret = Buffer.alloc(32, 0x77).toString("base64");
+const invitationUrl = new URL(generateEndpointShareUrl("https://viewer.example/app?old=1", "123456", "123456789", endpointSecret));
+assert.equal(invitationUrl.origin, "https://viewer.example");
+assert.equal(invitationUrl.pathname, "/app");
+assert.equal(invitationUrl.search, "", "endpoint secret must not enter HTTP query parameters");
+assert.deepEqual(parseEndpointShare(invitationUrl.hash), { code: "123456", deviceId: "123456789", credential: endpointSecret });
+assert.equal(parseEndpointShare("#code=123456"), null, "relay-provided support code cannot authenticate an endpoint");
+assert.equal(parseEndpointShare(invitationUrl.hash + "&key=duplicate"), null);
+assert.equal(parseEndpointShare(invitationUrl.hash.replace("device=123456789", "device=1")), null);
+assert.throws(() => generateEndpointShareUrl("http://viewer.example", "123456", "123456789", endpointSecret), /secure/);
+assert.throws(() => generateEndpointShareUrl("https://viewer.example", "123456", "123456789", "relay-minted"), /Invalid/);
+
+const separateOrigin = new URL(generateEndpointShareUrl("https://trusted-viewer.example/app", "123456", "123456789", endpointSecret, "https://routing-relay.example"));
+assert.equal(separateOrigin.origin, "https://trusted-viewer.example");
+assert.equal(parseEndpointShare(separateOrigin.hash).relayUrl, "https://routing-relay.example");
+assert.equal(separateOrigin.search, "");

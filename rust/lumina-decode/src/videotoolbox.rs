@@ -1,11 +1,11 @@
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 use crate::RetainedPixelBuffer;
 use crate::{DecodedFrame, DecodedPixelBuffer};
 
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 mod ffi {
     use std::os::raw::c_int;
 
@@ -55,19 +55,19 @@ mod ffi {
 
 #[allow(dead_code)]
 pub struct VideoToolboxDecoder {
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     handle: *mut std::ffi::c_void,
     codec: VideoCodec,
     width: u32,
     height: u32,
     rgba_scratch: Vec<u8>,
-    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
     _unused: (),
 }
 
 impl VideoToolboxDecoder {
     pub fn available(codec: VideoCodec) -> bool {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let codec_id = codec_id_for(codec);
             if codec_id == 0 {
@@ -75,7 +75,7 @@ impl VideoToolboxDecoder {
             }
             unsafe { ffi::vt_decode_codec_available(codec_id) != 0 }
         }
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             let _ = codec;
             false
@@ -91,7 +91,7 @@ impl VideoToolboxDecoder {
             )));
         }
 
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let codec_id = codec_id_for(codec);
             let init_width = i32::try_from(width).unwrap_or(0);
@@ -116,11 +116,11 @@ impl VideoToolboxDecoder {
             })
         }
 
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             let _ = (width, height);
             Err(LuminaError::Codec(
-                "VideoToolbox decode only available on macOS".into(),
+                "VideoToolbox decode only available on Apple platforms".into(),
             ))
         }
     }
@@ -132,7 +132,7 @@ impl VideoToolboxDecoder {
         if self.width == width && self.height == height {
             return Ok(());
         }
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let w = i32::try_from(width).unwrap_or(i32::MAX);
             let h = i32::try_from(height).unwrap_or(i32::MAX);
@@ -161,7 +161,7 @@ impl VideoToolboxDecoder {
         timestamp_us: u64,
         keyframe: bool,
     ) -> Result<Option<DecodedFrame>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let mut out_rgba: *mut u8 = std::ptr::null_mut();
             let mut out_len: usize = 0;
@@ -214,7 +214,7 @@ impl VideoToolboxDecoder {
             }))
         }
 
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             let _ = (payload, timestamp_us, keyframe);
             Ok(None)
@@ -230,7 +230,7 @@ impl VideoToolboxDecoder {
         timestamp_us: u64,
         keyframe: bool,
     ) -> Result<Option<DecodedPixelBuffer>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         {
             let mut out_pixel_buffer: *mut std::ffi::c_void = std::ptr::null_mut();
             let mut out_width: i32 = 0;
@@ -273,7 +273,7 @@ impl VideoToolboxDecoder {
             )))
         }
 
-        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
         {
             let _ = (payload, timestamp_us, keyframe);
             Ok(None)
@@ -283,14 +283,14 @@ impl VideoToolboxDecoder {
 
 impl Drop for VideoToolboxDecoder {
     fn drop(&mut self) {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
         if !self.handle.is_null() {
             unsafe { ffi::vt_decode_destroy(self.handle) };
         }
     }
 }
 
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 fn codec_id_for(codec: VideoCodec) -> i32 {
     match codec {
         VideoCodec::Av1 => 1,
@@ -301,7 +301,7 @@ fn codec_id_for(codec: VideoCodec) -> i32 {
     }
 }
 
-#[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+#[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
 #[allow(dead_code)]
 fn codec_id_for(_codec: VideoCodec) -> i32 {
     0
@@ -309,7 +309,7 @@ fn codec_id_for(_codec: VideoCodec) -> i32 {
 
 /// Releases a retained `CVImageBufferRef` produced by [`VideoToolboxDecoder::decode_zero_copy`].
 /// No-op for a null pointer. Only the macOS VideoToolbox path ever retains a buffer.
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 pub(crate) fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
     if !ptr.is_null() {
         // SAFETY: `ptr` is a CVImageBufferRef retained by `vt_decode_frame_zero_copy`.
@@ -318,7 +318,7 @@ pub(crate) fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
 }
 
 /// CPU readback of a retained `CVPixelBuffer` to a tight RGBA8888 plane.
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+#[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
 pub(crate) fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8>)> {
     if ptr.is_null() {
         return None;

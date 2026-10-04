@@ -15,7 +15,7 @@ use vpx_sys::*;
 use crate::fast_av1::tune_from_metrics;
 use crate::motion::MotionMetrics;
 use crate::video::{EncodedVideoFrame, VideoEncoderConfig};
-use crate::yuv::{rgba_to_yuv420_with_matrix, Yuv420Frame};
+use crate::yuv::{rgba_to_yuv420_with_matrix, ColorMatrix, Yuv420Frame};
 
 unsafe extern "C" {
     fn lumina_vpx_codec_enc_init(
@@ -65,6 +65,7 @@ pub struct VpxEncoder {
 
 impl VpxEncoder {
     pub fn new(config: VideoEncoderConfig) -> Result<Self> {
+        config.color_matrix.require_supported()?;
         let codec = config.codec;
         if !matches!(codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
             return Err(LuminaError::Codec(format!(
@@ -113,7 +114,7 @@ impl VpxEncoder {
             self.motion_bucket = Some(bucket);
         }
 
-        let yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
+        let yuv = rgba_to_yuv420_with_matrix(frame, self.color_matrix())?;
         let i420 = pack_i420(&yuv);
         let flags = if force_keyframe {
             VPX_EFLAG_FORCE_KF as c_long
@@ -125,7 +126,7 @@ impl VpxEncoder {
 
         let image = MaybeUninit::zeroed();
         let mut image = unsafe { image.assume_init() };
-        let image_ptr = call_vpx_ptr!(vpx_img_wrap(
+        call_vpx_ptr!(vpx_img_wrap(
             &mut image,
             vpx_img_fmt::VPX_IMG_FMT_I420,
             self.width as _,
@@ -133,9 +134,15 @@ impl VpxEncoder {
             1,
             i420.as_ptr() as _,
         ))?;
+        image.cs = if self.color_matrix() == ColorMatrix::Bt709 {
+            vpx_color_space::VPX_CS_BT_709
+        } else {
+            vpx_color_space::VPX_CS_BT_601
+        };
+        image.range = vpx_color_range::VPX_CR_STUDIO_RANGE;
         call_vpx!(vpx_codec_encode(
             &mut self.ctx,
-            image_ptr,
+            &image,
             pts,
             1,
             flags,
@@ -147,6 +154,14 @@ impl VpxEncoder {
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         collect_packets(&mut self.ctx, self.width, self.height, self.codec)
+    }
+
+    fn color_matrix(&self) -> ColorMatrix {
+        if self.codec == VideoCodec::Vp8 {
+            ColorMatrix::Bt601
+        } else {
+            self.config.color_matrix
+        }
     }
 
     fn init_context(
@@ -183,6 +198,20 @@ impl VpxEncoder {
         ))?;
 
         if self.codec == VideoCodec::Vp9 {
+            call_vpx!(vpx_codec_control_(
+                &mut self.ctx,
+                VP9E_SET_COLOR_SPACE as _,
+                if self.color_matrix() == ColorMatrix::Bt709 {
+                    vpx_color_space::VPX_CS_BT_709 as c_int
+                } else {
+                    vpx_color_space::VPX_CS_BT_601 as c_int
+                },
+            ))?;
+            call_vpx!(vpx_codec_control_(
+                &mut self.ctx,
+                VP9E_SET_COLOR_RANGE as _,
+                vpx_color_range::VPX_CR_STUDIO_RANGE as c_int,
+            ))?;
             call_vpx!(vpx_codec_control_(
                 &mut self.ctx,
                 VP9E_SET_ROW_MT as _,

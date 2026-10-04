@@ -288,18 +288,18 @@ async fn run_cycle(
                 if sequence % 7 == 6 {
                     tokio::time::sleep(Duration::from_millis(2)).await;
                 }
-                let payload = encryptor
-                    .encrypt(&plaintext)
+                let mut packet = VideoPacket {
+                    timestamp_us: u64::try_from(sequence + 1).unwrap_or(u64::MAX) * 16_667,
+                    width: 1_280,
+                    height: 720,
+                    keyframe: sequence == 0,
+                    encrypted: true,
+                    payload: plaintext.clone(),
+                };
+                lumina_crypto::encrypt_video_packet(&mut encryptor, &mut packet, &[])
                     .map_err(|error| error.to_string())?;
                 video
-                    .send_packet(&VideoPacket {
-                        timestamp_us: u64::try_from(sequence + 1).unwrap_or(u64::MAX) * 16_667,
-                        width: 1_280,
-                        height: 720,
-                        keyframe: sequence == 0,
-                        encrypted: true,
-                        payload,
-                    })
+                    .send_packet(&packet)
                     .await
                     .map_err(|error| error.to_string())?;
             }
@@ -370,8 +370,7 @@ async fn run_cycle(
                 .recv_packet()
                 .await
                 .map_err(|error| error.to_string())?;
-            let plaintext = decryptor
-                .decrypt_packet(&packet.payload)
+            let plaintext = lumina_crypto::decrypt_video_packet(&mut decryptor, &packet)
                 .map_err(|error| error.to_string())?;
             if plaintext.len() != PAYLOAD_BYTES || plaintext.iter().any(|byte| *byte != 0xA5) {
                 return Err(format!("video payload {sequence} was corrupted"));

@@ -374,7 +374,7 @@ internal fun SettingsChoice(
         Row(
             modifier.heightIn(min = 44.dp).background(background)
                 .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { if (!selected) onClick() })
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content,

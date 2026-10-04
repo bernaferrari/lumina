@@ -15,6 +15,8 @@ import com.lumina.connectivity.usecase.ConnectToHostUseCase
 import com.lumina.connectivity.wireguard.WireGuardProbe
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.DeviceTrustRecord
+import com.lumina.domain.model.DeviceTrustStatus
 import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.Platform
@@ -23,6 +25,7 @@ import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import com.sun.net.httpserver.HttpServer
@@ -44,7 +47,7 @@ class RelayOnboardingIntegrationTest {
     private val vncDiscovery = VncDiscovery { error("VNC scan unavailable in tests") }
 
     @Test
-    fun supportAuthorizationReachesTheSessionWithoutAMissingPasswordOrSecondMint() = runBlocking {
+    fun supportRoutingUsesIndependentLocalPairingWithoutASecondMint() = runBlocking {
         val requests = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/devices/support-connect") { exchange ->
@@ -72,13 +75,25 @@ class RelayOnboardingIntegrationTest {
         server.start()
         try {
             val url = "http://127.0.0.1:${server.address.port}"
-            val config = TestConfig(LuminaConfig().let { it.copy(connectivity = it.connectivity.copy(relayUrl = url)) })
+            val config = TestConfig(
+                LuminaConfig().let {
+                    it.copy(
+                        connectivity = it.connectivity.copy(relayUrl = url),
+                        security = it.security.copy(pairingCertificates = mapOf("123456789" to "locally-pinned-certificate")),
+                    )
+                },
+            )
             val registry = KtorRelayDeviceRegistry(config)
             val authorized = registry.connectWithSupportCode(url, "123456")
             assertNull(registry.takeSupportConnection("http://127.0.0.1:1", authorized.deviceId), "Authorization is relay-scoped")
             assertNull(registry.takeSupportConnection(url, "987654321"), "Authorization is device-scoped")
             val resolver = DefaultHostEndpointResolver(config, HostRegistry(), registry, TailscaleProbe(), WireGuardProbe())
-            val connect = ConnectToHostUseCase(config, NegotiateCapabilitiesUseCase(config), resolver)
+            val connect = ConnectToHostUseCase(
+                config,
+                NegotiateCapabilitiesUseCase(config),
+                resolver,
+                deviceTrustRepository = LocallyPairedRelayTrust(),
+            )
             val session = connect(
                 ConnectionProfile(
                     id = "support",
@@ -91,8 +106,8 @@ class RelayOnboardingIntegrationTest {
             )
             assertEquals(authorized.sessionId, session.sessionId)
             assertEquals(authorized.token, session.relayToken)
-            assertEquals("test-support-secret", session.e2eeCredential)
-            assertEquals(authorized.hostCertB64, session.hostCertB64)
+            assertEquals("locally-owned-endpoint-credential", session.e2eeCredential)
+            assertEquals("locally-pinned-certificate", session.hostCertB64)
             assertEquals(authorized.iceServers, session.iceServers)
             assertEquals(TransportType.WEBRTC, session.agreed.transport)
             assertEquals(1, requests.get(), "Resolving must use the minted support session, not ask for a device password")
@@ -436,4 +451,28 @@ private class TestConfig(initial: LuminaConfig) : ConfigRepository {
     }
     override suspend fun loadFromYaml(yaml: String) = flow.value
     override suspend fun exportToYaml() = ""
+}
+
+/** Independent local pairing fixture. HTTP response credentials have no authority here. */
+private class LocallyPairedRelayTrust : DeviceTrustRepository {
+    private val record =
+        DeviceTrustRecord(
+            hostId = "123456789",
+            deviceId = "paired-laptop",
+            displayName = "Laptop",
+            createdAtEpochMs = 1,
+            updatedAtEpochMs = 1,
+        )
+    override suspend fun list(hostId: String) = listOf(record).filter { it.hostId == hostId }
+    override suspend fun get(hostId: String, deviceId: String) = record.takeIf { it.hostId == hostId && it.deviceId == deviceId }
+    override suspend fun credentialForHost(hostId: String) =
+        record.takeIf { it.hostId == hostId && it.status == DeviceTrustStatus.ACTIVE }?.let { "locally-owned-endpoint-credential" }
+    override suspend fun credentialForDevice(hostId: String, deviceId: String) =
+        get(hostId, deviceId)?.let { "locally-owned-endpoint-credential" }
+    override suspend fun enroll(record: DeviceTrustRecord, credential: String): DeviceTrustRecord = error("read-only local fixture")
+    override suspend fun restore(record: DeviceTrustRecord?, credential: String?, hostId: String, deviceId: String): Unit =
+        error("read-only local fixture")
+    override suspend fun revoke(hostId: String, deviceId: String): DeviceTrustRecord = error("read-only local fixture")
+    override suspend fun delete(hostId: String, deviceId: String): Unit = error("read-only local fixture")
+    override suspend fun rotate(hostId: String, deviceId: String, credential: String): DeviceTrustRecord = error("read-only local fixture")
 }

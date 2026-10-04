@@ -5,9 +5,22 @@ import { buildConnectUrl } from "../extension/connection.js";
 globalThis.location = { protocol: "https:" };
 assert.equal(connectionRequest({ host: "" }).field, "host-input");
 assert.equal(connectionRequest({ host: "not a computer" }).field, "host-input");
-assert.equal(connectionRequest({ host: "123 456 789" }).field, "relay-password");
-assert.deepEqual(connectionRequest({ host: "123-456-789", password: "secret" }).target,
-  { mode: "relay", deviceId: "123456789", label: "123456789" });
+assert.equal(connectionRequest({ host: "123 456 789" }).field, "host-input");
+assert.equal(connectionRequest({ host: "123-456-789", password: "secret" }).field, "host-input");
+const pairing = { version: 1, name: "Office", deviceId: "confirmed-device", credential: "independent-endpoint-fixture-credential", certificate: btoa(String.fromCharCode(0x30) + "x".repeat(63)), relayDeviceId: "123456789" };
+const link = "lumina://host?data=" + Buffer.from(JSON.stringify(pairing)).toString("base64url");
+assert.equal(connectionRequest({ host: link }).field, "relay-password");
+assert.equal(connectionRequest({ host: link, password: "routing-only" }).target.credential, pairing.credential);
+assert.equal(connectionRequest({ host: link, password: "routing-only" }).target.deviceId, "123456789");
+const complete = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...pairing, relayRoutingPassword: "routing-only", relayUrl: "https://independent-relay.example", expiresAtEpochMs: Date.now() + 300_000 })).toString("base64url");
+assert.equal(connectionRequest({ host: complete }).password, "routing-only");
+assert.equal(connectionRequest({ host: complete }).target.relayUrl, "https://independent-relay.example");
+const expired = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...pairing, expiresAtEpochMs: 1 })).toString("base64url");
+assert.equal(connectionRequest({ host: expired, password: "routing-only" }).field, "host-input");
+for (const field of ["credential", "certificate", "relayDeviceId"]) {
+  const invalid = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...pairing, [field]: "invalid" })).toString("base64url");
+  assert.equal(connectionRequest({ host: invalid, password: "routing-only" }).field, "host-input");
+}
 assert.equal(connectionRequest({ host: "office.local" }).wsUrl, "wss://office.local:8090");
 assert.equal(connectionRequest({ host: "office.local", advanced: true, gateway: "https://example.com" }).field, "ws-url");
 assert.equal(connectionRequest({ host: "office.local", advanced: true, gateway: "wss://user:pass@example.com" }).field, "ws-url");

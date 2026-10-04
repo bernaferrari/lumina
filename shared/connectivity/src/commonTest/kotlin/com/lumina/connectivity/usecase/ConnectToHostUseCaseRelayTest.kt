@@ -4,6 +4,8 @@ import com.lumina.domain.connectivity.HostEndpointResolver
 import com.lumina.domain.model.AuthenticatedReachability
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectivityPath
+import com.lumina.domain.model.DeviceTrustRecord
+import com.lumina.domain.model.DeviceTrustStatus
 import com.lumina.domain.model.HostPresenceOutcome
 import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.LuminaConfig
@@ -11,12 +13,14 @@ import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ConnectToHostUseCaseRelayTest {
@@ -120,6 +124,7 @@ class ConnectToHostUseCaseRelayTest {
                 LuminaConfig().viewer.copy(
                     relayConnectPassword = "secret",
                 ),
+                security = LuminaConfig().security.copy(pairingCertificates = mapOf("123456789" to "owner-confirmed-certificate")),
             )
         val resolver =
             FakeHostEndpointResolver(
@@ -128,6 +133,8 @@ class ConnectToHostUseCaseRelayTest {
                     relayEndpoint = "https://relay.example/v1/signal/sess_1",
                     relaySessionId = "sess_1",
                     relayToken = "tok_abc",
+                    hostCertB64 = "relay-minted-certificate",
+                    sessionCredential = "relay-minted-session-secret",
                     path = ConnectivityPath.RELAY,
                 ),
             )
@@ -136,6 +143,7 @@ class ConnectToHostUseCaseRelayTest {
                 configRepository = FakeConfigRepository(config),
                 negotiateCapabilities = NegotiateCapabilitiesUseCase(FakeConfigRepository(config)),
                 endpointResolver = resolver,
+                deviceTrustRepository = RelayTrustFixture(listOf(pairedRelayGrant()), "owner-only-pairing-secret"),
             )
 
         val hostCaps = StreamQualityProfiles.hostCapability().copy(transport = TransportType.QUIC)
@@ -159,11 +167,58 @@ class ConnectToHostUseCaseRelayTest {
         assertEquals(TransportType.WEBRTC, session.agreed.transport)
         assertEquals("sess_1", session.sessionId)
         assertEquals("tok_abc", session.relayToken)
+        assertEquals("owner-only-pairing-secret", session.e2eeCredential)
+        assertEquals("owner-confirmed-certificate", session.hostCertB64)
         assertNull(session.hostAddress)
         assertEquals(ConnectivityPath.RELAY, session.connectionPath)
         assertEquals(HostRouteKind.PRODUCT_RELAY, session.hostPresence.routeKind)
         assertEquals(AuthenticatedReachability.UNKNOWN, session.hostPresence.authenticatedReachability)
         assertEquals(HostPresenceOutcome.UNKNOWN, session.hostPresence.outcome)
+    }
+
+    @Test
+    fun relayRoutingCredentialsNeverReplaceIndependentPairing() = runBlocking {
+        val paired = pairedRelayGrant()
+        val defaults = LuminaConfig()
+        val config = defaults.copy(
+            security = defaults.security.copy(pairingCertificates = mapOf(paired.hostId to "confirmed-pin")),
+            viewer = defaults.viewer.copy(relayConnectPassword = "relay-known-password"),
+            connectivity = defaults.connectivity.copy(relayDevicePassword = "relay-known-host-password"),
+        )
+        val resolver = FakeHostEndpointResolver(
+            ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = "https://relay.example",
+                relaySessionId = "session",
+                relayToken = "relay-minted-token",
+                sessionCredential = "relay-minted-session-secret",
+                hostCertB64 = "relay-minted-pin",
+                path = ConnectivityPath.RELAY,
+            ),
+        )
+        val invalidTrust = listOf(
+            null,
+            RelayTrustFixture(emptyList(), "owner-secret"),
+            RelayTrustFixture(listOf(paired.copy(deviceId = "legacy")), "owner-secret"),
+            RelayTrustFixture(listOf(paired.copy(deviceId = "anonymous")), "owner-secret"),
+            RelayTrustFixture(listOf(paired.copy(status = DeviceTrustStatus.REVOKED)), "owner-secret"),
+            RelayTrustFixture(listOf(paired, paired.copy(deviceId = "second-device")), "owner-secret"),
+            RelayTrustFixture(listOf(paired), "relay-known-password"),
+            RelayTrustFixture(listOf(paired), "relay-known-host-password"),
+        )
+        for (trust in invalidTrust) {
+            val repository = FakeConfigRepository(config)
+            val useCase =
+                ConnectToHostUseCase(repository, NegotiateCapabilitiesUseCase(repository), resolver, deviceTrustRepository = trust)
+            val error = assertFailsWith<IllegalArgumentException> {
+                useCase(
+                    ConnectionProfile(id = "relay", name = "Relay", hostId = paired.hostId),
+                    StreamQualityProfiles.hostCapability(),
+                    StreamQualityProfiles.clientCapability(config.streaming),
+                )
+            }
+            assertEquals("Pair this computer with its pairing link before connecting through a relay.", error.message)
+        }
     }
 
     @Test
@@ -203,6 +258,31 @@ class ConnectToHostUseCaseRelayTest {
         assertEquals(HostRouteKind.LAN, session.hostPresence.routeKind)
         assertEquals(HostPresenceOutcome.UNKNOWN, session.hostPresence.outcome)
     }
+}
+
+private fun pairedRelayGrant() = DeviceTrustRecord(
+    hostId = "123456789",
+    deviceId = "locally-paired-viewer",
+    displayName = "My laptop",
+    createdAtEpochMs = 1L,
+    updatedAtEpochMs = 1L,
+)
+
+private class RelayTrustFixture(private val records: List<DeviceTrustRecord>, private val credential: String) : DeviceTrustRepository {
+    override suspend fun list(hostId: String) = records.filter { it.hostId == hostId }
+    override suspend fun get(hostId: String, deviceId: String) = records.singleOrNull { it.hostId == hostId && it.deviceId == deviceId }
+    override suspend fun credentialForHost(hostId: String) =
+        list(hostId).singleOrNull { it.status == DeviceTrustStatus.ACTIVE }?.let { credential }
+    override suspend fun credentialForDevice(hostId: String, deviceId: String) = get(hostId, deviceId)?.takeIf {
+        it.status ==
+            DeviceTrustStatus.ACTIVE
+    }?.let { credential }
+    override suspend fun enroll(record: DeviceTrustRecord, credential: String): DeviceTrustRecord = error("read-only fixture")
+    override suspend fun restore(record: DeviceTrustRecord?, credential: String?, hostId: String, deviceId: String): Unit =
+        error("read-only fixture")
+    override suspend fun revoke(hostId: String, deviceId: String): DeviceTrustRecord = error("read-only fixture")
+    override suspend fun delete(hostId: String, deviceId: String): Unit = error("read-only fixture")
+    override suspend fun rotate(hostId: String, deviceId: String, credential: String): DeviceTrustRecord = error("read-only fixture")
 }
 
 private class FakeConfigRepository(private val config: LuminaConfig) : ConfigRepository {

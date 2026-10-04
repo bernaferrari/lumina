@@ -3,9 +3,10 @@ use std::ptr;
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
+use lumina_core::frame_layout::FrameLayout;
 use vpx_sys::*;
 
-use crate::video::yuv420_to_rgba_into;
+use crate::yuv::{i420_to_rgba as convert_i420, Matrix, Plane, Range};
 
 pub struct VpxDecoder {
     ctx: vpx_codec_ctx_t,
@@ -63,11 +64,9 @@ impl VpxDecoder {
         let image = unsafe { &*image_ptr };
         let width = image.d_w;
         let height = image.d_h;
-
-        let needed = usize::try_from(u64::from(width) * u64::from(height) * 4)
-            .map_err(|_| LuminaError::Codec("rgba buffer overflow".into()))?;
+        let (strides, lengths, needed) = image_layout(image)?;
         rgba_buffer.resize(needed, 0);
-        i420_to_rgba(image, rgba_buffer)?;
+        i420_to_rgba(image, strides, lengths, rgba_buffer)?;
 
         Ok(Some(super::DecodedFrame {
             width,
@@ -86,7 +85,7 @@ impl Drop for VpxDecoder {
     }
 }
 
-fn i420_to_rgba(image: &vpx_image_t, rgba: &mut [u8]) -> Result<()> {
+fn image_layout(image: &vpx_image_t) -> Result<([usize; 3], [usize; 3], usize)> {
     if image.fmt != vpx_img_fmt::VPX_IMG_FMT_I420 {
         return Err(LuminaError::Codec(format!(
             "unsupported vpx pixel format {:?}",
@@ -98,28 +97,84 @@ fn i420_to_rgba(image: &vpx_image_t, rgba: &mut [u8]) -> Result<()> {
         usize::try_from(image.d_w).map_err(|_| LuminaError::Codec("width overflow".into()))?;
     let height =
         usize::try_from(image.d_h).map_err(|_| LuminaError::Codec("height overflow".into()))?;
-    let y_stride = usize::try_from(image.stride[0])
-        .map_err(|_| LuminaError::Codec("y stride overflow".into()))?;
-    let u_stride = usize::try_from(image.stride[1])
-        .map_err(|_| LuminaError::Codec("u stride overflow".into()))?;
-    let v_stride = usize::try_from(image.stride[2])
-        .map_err(|_| LuminaError::Codec("v stride overflow".into()))?;
+    let rgba_stride = image
+        .d_w
+        .checked_mul(4)
+        .ok_or_else(|| LuminaError::Codec("RGBA stride overflow".into()))?;
+    let needed = FrameLayout::rgba(image.d_w, image.d_h, rgba_stride, usize::MAX)?.total_bytes();
+    let mut strides = [0; 3];
+    let mut lengths = [0; 3];
+    for (index, (row_width, rows)) in [
+        (width, height),
+        (width.div_ceil(2), height.div_ceil(2)),
+        (width.div_ceil(2), height.div_ceil(2)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let stride = usize::try_from(image.stride[index])
+            .map_err(|_| LuminaError::Codec("decoded plane stride is negative".into()))?;
+        let length = rows
+            .checked_sub(1)
+            .and_then(|rows| rows.checked_mul(stride))
+            .and_then(|offset| offset.checked_add(row_width))
+            .filter(|length| *length <= lumina_core::frame_layout::MAX_FRAME_BYTES)
+            .ok_or_else(|| LuminaError::Codec("decoded plane size is invalid".into()))?;
+        if stride < row_width || image.planes[index].is_null() {
+            return Err(LuminaError::Codec(
+                "decoded plane pointer or stride is invalid".into(),
+            ));
+        }
+        strides[index] = stride;
+        lengths[index] = length;
+    }
+    Ok((strides, lengths, needed))
+}
 
-    let y_plane =
-        unsafe { std::slice::from_raw_parts(image.planes[0], y_stride.saturating_mul(height)) };
-    let u_plane =
-        unsafe { std::slice::from_raw_parts(image.planes[1], u_stride.saturating_mul(height / 2)) };
-    let v_plane =
-        unsafe { std::slice::from_raw_parts(image.planes[2], v_stride.saturating_mul(height / 2)) };
+fn i420_to_rgba(
+    image: &vpx_image_t,
+    strides: [usize; 3],
+    lengths: [usize; 3],
+    rgba: &mut [u8],
+) -> Result<()> {
+    let matrix = match image.cs {
+        vpx_color_space::VPX_CS_BT_709 => Matrix::Bt709,
+        // VP8 has a fixed BT.601 coding matrix; its metadata is UNKNOWN.
+        vpx_color_space::VPX_CS_UNKNOWN
+        | vpx_color_space::VPX_CS_BT_601
+        | vpx_color_space::VPX_CS_SMPTE_170 => Matrix::Bt601,
+        _ => return Err(LuminaError::Codec("unsupported VPx color matrix".into())),
+    };
+    let range = match image.range {
+        vpx_color_range::VPX_CR_STUDIO_RANGE => Range::Limited,
+        vpx_color_range::VPX_CR_FULL_RANGE => Range::Full,
+    };
+    // SAFETY: libvpx owns each I420 plane until the next decoder operation.
+    // image_layout checked non-null pointers and bounded minimal lengths before
+    // allocation or slicing. Only visible row bytes are included on the last row.
+    let [y_plane, u_plane, v_plane] = std::array::from_fn(|index| unsafe {
+        std::slice::from_raw_parts(image.planes[index], lengths[index])
+    });
 
-    yuv420_to_rgba_into(
-        y_plane,
-        u_plane,
-        v_plane,
-        y_stride,
-        u_stride,
-        u32::try_from(width).unwrap_or(u32::MAX),
-        u32::try_from(height).unwrap_or(u32::MAX),
+    convert_i420(
+        [
+            Plane {
+                bytes: y_plane,
+                stride: strides[0],
+            },
+            Plane {
+                bytes: u_plane,
+                stride: strides[1],
+            },
+            Plane {
+                bytes: v_plane,
+                stride: strides[2],
+            },
+        ],
+        image.d_w,
+        image.d_h,
+        matrix,
+        range,
         rgba,
     )
 }
@@ -149,3 +204,40 @@ macro_rules! call_vpx_ptr {
 
 use call_vpx;
 use call_vpx_ptr;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(width: u32, height: u32) -> vpx_image_t {
+        let mut image: vpx_image_t = unsafe { MaybeUninit::zeroed().assume_init() };
+        image.fmt = vpx_img_fmt::VPX_IMG_FMT_I420;
+        image.d_w = width;
+        image.d_h = height;
+        image
+    }
+
+    #[test]
+    fn native_plane_layout_borrows_only_last_visible_bytes_with_distinct_strides() {
+        let mut image = image(3, 3);
+        let mut y = [16; 11];
+        let mut u = [128; 5];
+        let mut v = [128; 6];
+        image.planes[..3].copy_from_slice(&[y.as_mut_ptr(), u.as_mut_ptr(), v.as_mut_ptr()]);
+        image.stride[..3].copy_from_slice(&[4, 3, 4]);
+        assert_eq!(image_layout(&image).unwrap(), ([4, 3, 4], [11, 5, 6], 36));
+    }
+
+    #[test]
+    fn malformed_native_geometry_and_null_planes_are_rejected_before_slicing() {
+        for (width, height) in [(0, 2), (2, 0), (u32::MAX, 2), (8192, 8192), (2, 2)] {
+            let image = image(width, height);
+            assert!(image_layout(&image).is_err());
+        }
+        let mut image = image(2, 2);
+        let mut pixels = [128; 16];
+        image.planes[..3].fill(pixels.as_mut_ptr());
+        image.stride[..3].copy_from_slice(&[2, -1, 1]);
+        assert!(image_layout(&image).is_err());
+    }
+}

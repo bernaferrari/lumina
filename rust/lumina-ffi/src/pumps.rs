@@ -28,8 +28,18 @@ use crate::types::{
 };
 
 /// Recovery never blocks the video reader and retains the current session lease.
-fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::time::Instant>) {
+fn request_video_recovery(
+    transport: &TransportLease,
+    last: &mut Option<std::time::Instant>,
+    trace_owner: u64,
+) {
+    let trace = lumina_core::stage_trace::Span::start(
+        lumina_core::stage_trace::Stage::RecoveryEnqueue,
+        trace_owner,
+        0,
+    );
     if last.is_some_and(|time| time.elapsed() < Duration::from_millis(500)) {
+        trace.finish(lumina_core::stage_trace::Outcome::Rejected, [1, 0, 0, 0]);
         return;
     }
     *last = Some(std::time::Instant::now());
@@ -39,6 +49,7 @@ fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::tim
         .with_session(&session, |state| state.control_stream.clone())
         .flatten();
     if let Some(sender) = sender {
+        trace.finish(lumina_core::stage_trace::Outcome::Success, [0; 4]);
         tokio::spawn(async move {
             let _ = tokio::time::timeout(Duration::from_millis(400), async {
                 let mut sender = sender.lock().await;
@@ -55,6 +66,8 @@ fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::tim
             })
             .await;
         });
+    } else {
+        trace.finish(lumina_core::stage_trace::Outcome::Rejected, [2, 0, 0, 0]);
     }
 }
 
@@ -69,6 +82,7 @@ fn spawn_packet_pump<F>(
 {
     use lumina_transport::StreamMetricsSampler;
 
+    let trace_owner = stream.trace_owner();
     let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
     let receive_queue = queue.clone();
     let receive_transport = transport.clone();
@@ -87,7 +101,11 @@ fn spawn_packet_pump<F>(
                     Ok(VideoEvent::Packet(packet)) => packet,
                     Ok(VideoEvent::Discontinuity) => {
                         receive_queue.invalidate();
-                        request_video_recovery(&receive_transport, &mut last_recovery_request);
+                        request_video_recovery(
+                            &receive_transport,
+                            &mut last_recovery_request,
+                            trace_owner,
+                        );
                         continue;
                     }
                     Err(_) => break,
@@ -95,17 +113,36 @@ fn spawn_packet_pump<F>(
                 if !crate::engine::transport_is_current(&receive_transport) {
                     break;
                 }
+                let decrypt_trace = lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::Decrypt,
+                    trace_owner,
+                    packet.timestamp_us,
+                );
                 let authenticated = if let Some(decryptor) = decryptor.as_ref() {
                     crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor)
                 } else {
                     !packet.encrypted
                 };
+                decrypt_trace.finish(
+                    if authenticated {
+                        lumina_core::stage_trace::Outcome::Success
+                    } else {
+                        lumina_core::stage_trace::Outcome::Rejected
+                    },
+                    [0; 4],
+                );
                 if !authenticated {
                     receive_queue.invalidate();
                 }
                 let keyframe = packet.keyframe;
-                if !(authenticated && receive_queue.push(packet, keyframe)) {
-                    request_video_recovery(&receive_transport, &mut last_recovery_request);
+                let pts = packet.timestamp_us;
+                if !(authenticated && receive_queue.push_traced(packet, keyframe, trace_owner, pts))
+                {
+                    request_video_recovery(
+                        &receive_transport,
+                        &mut last_recovery_request,
+                        trace_owner,
+                    );
                 }
             }
             receive_queue.close();
@@ -117,6 +154,15 @@ fn spawn_packet_pump<F>(
         let mut last_timestamp = None;
 
         while let Some((packet, depth)) = queue.wait_take() {
+            lumina_core::stage_trace::Span::start(
+                lumina_core::stage_trace::Stage::QueuePop,
+                trace_owner,
+                packet.timestamp_us,
+            )
+            .finish(
+                lumina_core::stage_trace::Outcome::Success,
+                [depth as u64, 0, 0, 0],
+            );
             if !crate::engine::transport_is_current(&transport) {
                 break;
             }
@@ -383,6 +429,7 @@ pub(crate) fn start_frame_pump_for(
 
     #[cfg(feature = "software-decode")]
     {
+        let trace_owner = stream.trace_owner();
         let queue = Arc::new(lumina_transport::latest::EncodedQueue::default());
         let receive_queue = Arc::clone(&queue);
         let receive_transport = transport.clone();
@@ -403,7 +450,11 @@ pub(crate) fn start_frame_pump_for(
                         Ok(VideoEvent::Packet(packet)) => packet,
                         Ok(VideoEvent::Discontinuity) => {
                             receive_queue.invalidate();
-                            request_video_recovery(&receive_transport, &mut last_recovery_request);
+                            request_video_recovery(
+                                &receive_transport,
+                                &mut last_recovery_request,
+                                trace_owner,
+                            );
                             continue;
                         }
                         Err(_) => break,
@@ -411,17 +462,37 @@ pub(crate) fn start_frame_pump_for(
                     if !crate::engine::transport_is_current(&receive_transport) {
                         break;
                     }
+                    let decrypt_trace = lumina_core::stage_trace::Span::start(
+                        lumina_core::stage_trace::Stage::Decrypt,
+                        trace_owner,
+                        packet.timestamp_us,
+                    );
                     let authenticated = if let Some(decryptor) = decryptor.as_deref() {
                         crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor)
                     } else {
                         !packet.encrypted
                     };
+                    decrypt_trace.finish(
+                        if authenticated {
+                            lumina_core::stage_trace::Outcome::Success
+                        } else {
+                            lumina_core::stage_trace::Outcome::Rejected
+                        },
+                        [0; 4],
+                    );
                     if !authenticated {
                         receive_queue.invalidate();
                     }
                     let keyframe = packet.keyframe;
-                    if !(authenticated && receive_queue.push(packet, keyframe)) {
-                        request_video_recovery(&receive_transport, &mut last_recovery_request);
+                    let pts = packet.timestamp_us;
+                    if !(authenticated
+                        && receive_queue.push_traced(packet, keyframe, trace_owner, pts))
+                    {
+                        request_video_recovery(
+                            &receive_transport,
+                            &mut last_recovery_request,
+                            trace_owner,
+                        );
                     }
                 }
             });
@@ -434,7 +505,17 @@ pub(crate) fn start_frame_pump_for(
             };
             let mut pump_state =
                 crate::viewer_pump::DecodePumpState::for_session(transport.session());
+            pump_state.trace_owner = trace_owner;
             while let Some((mut packet, depth)) = queue.wait_take() {
+                lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::QueuePop,
+                    trace_owner,
+                    packet.timestamp_us,
+                )
+                .finish(
+                    lumina_core::stage_trace::Outcome::Success,
+                    [depth as u64, 0, 0, 0],
+                );
                 if !crate::engine::transport_is_current(&transport) {
                     break;
                 }
@@ -776,7 +857,10 @@ pub(crate) fn start_control_pump_for(
                             .unwrap_or(false);
                         if switched_sides {
                             match message.parse_input_json() {
-                                Ok(json) => crate::host::host_forward_input(json),
+                                Ok(json) => crate::host::host_forward_viewer_input(
+                                    json,
+                                    transport.clone(),
+                                ),
                                 Err(error) => {
                                     tracing::warn!("invalid reversed input on viewer: {error}")
                                 }

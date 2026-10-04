@@ -16,7 +16,10 @@ use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::{engine::ENGINE, LuminaFfiError};
+use crate::{
+    engine::{SessionLease, ENGINE},
+    LuminaFfiError,
+};
 
 /// SOCKS5 protocol version.
 const SOCKS_VERSION: u8 = 0x05;
@@ -35,7 +38,13 @@ const REPLY_SUCCESS: [u8; 10] = [SOCKS_VERSION, 0x00, 0x00, ATYP_IPV4, 0, 0, 0, 
 const REPLY_CMD_NOT_SUPPORTED: [u8; 10] = [SOCKS_VERSION, 0x07, 0x00, ATYP_IPV4, 0, 0, 0, 0, 0, 0];
 
 /// Active tunnels keyed by id (`socks_{port}`), each with a shutdown flag.
-static TUNNELS: std::sync::LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+struct ViewerTunnel {
+    owner: SessionLease,
+    shutdown: Arc<AtomicBool>,
+    task: tokio::task::AbortHandle,
+}
+
+static TUNNELS: std::sync::LazyLock<Mutex<HashMap<String, ViewerTunnel>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn tunnel_id(local_port: u16) -> String {
@@ -50,68 +59,150 @@ fn tunnel_id(local_port: u16) -> String {
 /// [`LuminaFfiError::NotInitialized`] otherwise.
 #[uniffi::export]
 pub fn tcp_tunnel_open(local_port: u16) -> Result<String, LuminaFfiError> {
-    let (connection, runtime) = {
-        let state = ENGINE.lock();
-        let connection = state
-            .quic_connection
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (connection, runtime)
-    };
+    let owner = ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    tcp_tunnel_open_for(&owner, local_port)
+}
 
-    // Bind synchronously so port-in-use surfaces as an error immediately,
-    // then hand the socket to tokio via `from_std` (requires non-blocking).
+pub(crate) fn tcp_tunnel_open_for(
+    owner: &SessionLease,
+    local_port: u16,
+) -> Result<String, LuminaFfiError> {
+    let (connection, runtime) = ENGINE
+        .lock()
+        .with_session(owner, |state| {
+            let connection = state
+                .quic_connection
+                .clone()
+                .ok_or(LuminaFfiError::NotInitialized)?;
+            let runtime = state
+                .runtime
+                .clone()
+                .ok_or(LuminaFfiError::NotInitialized)?;
+            Ok::<_, LuminaFfiError>((connection, runtime))
+        })
+        .ok_or(LuminaFfiError::NotInitialized)??;
     let std_listener = std::net::TcpListener::bind(("127.0.0.1", local_port))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let bound_port = std_listener
+        .local_addr()
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?
+        .port();
     std_listener
         .set_nonblocking(true)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let listener =
-        TcpListener::from_std(std_listener).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-
-    let id = tunnel_id(local_port);
+    let listener = {
+        let _entered = runtime.enter();
+        TcpListener::from_std(std_listener).map_err(|_| LuminaFfiError::ConnectionFailed)?
+    };
+    let id = format!("{}_{}", owner.generation(), tunnel_id(bound_port));
     let shutdown = Arc::new(AtomicBool::new(false));
+    let mut tunnels = TUNNELS.lock();
+    if tunnels
+        .values()
+        .filter(|entry| entry.owner.same_identity(owner))
+        .count()
+        >= 16
+        || tunnels.contains_key(&id)
     {
-        let mut tunnels = TUNNELS.lock();
-        if tunnels.contains_key(&id) {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
-        tunnels.insert(id.clone(), shutdown.clone());
+        return Err(LuminaFfiError::AlreadyConnected);
     }
-
     let id_for_cleanup = id.clone();
-    runtime.spawn(async move {
-        accept_socks5_loop(listener, connection, shutdown).await;
-        TUNNELS.lock().remove(&id_for_cleanup);
+    let task_shutdown = Arc::clone(&shutdown);
+    let task = runtime.spawn(async move {
+        accept_socks5_loop(listener, connection, Arc::clone(&task_shutdown)).await;
+        let mut tunnels = TUNNELS.lock();
+        if tunnels
+            .get(&id_for_cleanup)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.shutdown, &task_shutdown))
+        {
+            tunnels.remove(&id_for_cleanup);
+        }
     });
-
+    tunnels.insert(
+        id.clone(),
+        ViewerTunnel {
+            owner: owner.clone(),
+            shutdown,
+            task: task.abort_handle(),
+        },
+    );
+    drop(tunnels);
+    // A disconnect may have raced setup after resources were cloned.
+    if !ENGINE.lock().owns_session(owner) {
+        clear_tunnels_for(owner);
+        return Err(LuminaFfiError::NotInitialized);
+    }
     Ok(id)
 }
 
-/// Close a tunnel opened with [`tcp_tunnel_open`] by id. No-op if unknown.
 #[uniffi::export]
 pub fn tcp_tunnel_close(tunnel_id: String) {
-    if let Some(shutdown) = TUNNELS.lock().remove(&tunnel_id) {
-        shutdown.store(true, Ordering::SeqCst);
+    let owner = ENGINE.lock().current_session();
+    if let Some(owner) = owner {
+        let _ = tcp_tunnel_close_for(&owner, tunnel_id);
     }
 }
 
-/// List the ids of currently active tunnels.
-#[uniffi::export]
-pub fn tcp_tunnel_list() -> Vec<String> {
-    TUNNELS.lock().keys().cloned().collect()
+pub(crate) fn tcp_tunnel_close_for(
+    owner: &SessionLease,
+    tunnel_id: String,
+) -> Result<(), LuminaFfiError> {
+    if !ENGINE.lock().owns_session(owner) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    let mut tunnels = TUNNELS.lock();
+    if tunnels
+        .get(&tunnel_id)
+        .is_some_and(|entry| !entry.owner.same_identity(owner))
+    {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    if let Some(tunnel) = tunnels.remove(&tunnel_id) {
+        tunnel.shutdown.store(true, Ordering::SeqCst);
+        tunnel.task.abort();
+    }
+    Ok(())
 }
 
-/// Drop every active tunnel (set shutdown + clear the registry). Called on
-/// session disconnect, where dropping the runtime aborts the listener tasks.
+#[uniffi::export]
+pub fn tcp_tunnel_list() -> Vec<String> {
+    let Some(owner) = ENGINE.lock().current_session() else {
+        return Vec::new();
+    };
+    tcp_tunnel_list_for(&owner).unwrap_or_default()
+}
+
+pub(crate) fn tcp_tunnel_list_for(owner: &SessionLease) -> Result<Vec<String>, LuminaFfiError> {
+    if !ENGINE.lock().owns_session(owner) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    Ok(TUNNELS
+        .lock()
+        .iter()
+        .filter(|(_, entry)| entry.owner.same_identity(owner))
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub(crate) fn clear_tunnels_for(owner: &SessionLease) {
+    TUNNELS.lock().retain(|_, entry| {
+        if entry.owner.same_identity(owner) {
+            entry.shutdown.store(true, Ordering::SeqCst);
+            entry.task.abort();
+            false
+        } else {
+            true
+        }
+    });
+}
+
 pub(crate) fn clear_all_tunnels() {
-    let tunnels = std::mem::take(&mut *TUNNELS.lock());
-    for shutdown in tunnels.values() {
-        shutdown.store(true, Ordering::SeqCst);
+    for entry in std::mem::take(&mut *TUNNELS.lock()).into_values() {
+        entry.shutdown.store(true, Ordering::SeqCst);
+        entry.task.abort();
     }
 }
 
@@ -120,11 +211,16 @@ async fn accept_socks5_loop(
     connection: lumina_transport::quic::QuicConnection,
     shutdown: Arc<AtomicBool>,
 ) {
+    let mut children = tokio::task::JoinSet::new();
     loop {
         if shutdown.load(Ordering::SeqCst) {
             break;
         }
-        let tcp = match listener.accept().await {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            _ = children.join_next(), if !children.is_empty() => continue,
+        };
+        let tcp = match accepted {
             Ok((stream, _)) => stream,
             Err(error) => {
                 tracing::warn!("socks5 accept failed: {error}");
@@ -132,7 +228,7 @@ async fn accept_socks5_loop(
             }
         };
         let conn = connection.clone();
-        tokio::spawn(async move {
+        children.spawn(async move {
             if let Err(error) = handle_socks5(tcp, conn).await {
                 tracing::debug!("socks5 connection ended: {error}");
             }

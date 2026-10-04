@@ -1,6 +1,4 @@
-/** Adaptive WebCodecs decoder — H265 → H264 → AV1 → VP9 → VP8 fallback chain.
- *  Mirrors the Rust negotiation rank (H265 > H264 > AV1 > VP9 > VP8): H.265 first where the
- *  browser exposes it, then universally-HW H.264, then the AV1/VP9/VP8 family. */
+/** WebCodecs decoder for the authenticated host encoder codec. */
 
 import { VIDEO_CODEC_STRINGS } from "./protocol.js";
 
@@ -45,9 +43,10 @@ async function pickSupportedCodec(codecs, width, height) {
   return null;
 }
 
-export class Av1Decoder {
-  constructor(onFrame) {
+export class StreamDecoder {
+  constructor(onFrame, codec = null) {
     this.onFrame = onFrame;
+    this.selectedCodec = codec;
     this.decoder = null;
     this.configured = false;
     this.activeCodec = null;
@@ -58,8 +57,17 @@ export class Av1Decoder {
     this.supported = typeof VideoDecoder !== "undefined";
   }
 
+  setCodec(codec) {
+    if (codec != null && !CODEC_CANDIDATES.some(candidate => candidate.label === codec)) {
+      throw new Error("The computer selected an unsupported video codec. Update both devices.");
+    }
+    if (codec === this.selectedCodec) return;
+    this.close();
+    this.selectedCodec = codec;
+  }
+
   async ensure(width, height) {
-    if (!this.supported) return false;
+    if (!this.supported || !this.selectedCodec) return false;
     if (
       this.decoder &&
       this.configured &&
@@ -69,9 +77,11 @@ export class Av1Decoder {
       return true;
     }
 
+    const selected = this.selectedCodec;
     this.close();
+    this.selectedCodec = selected;
 
-    for (const candidate of CODEC_CANDIDATES) {
+    for (const candidate of CODEC_CANDIDATES.filter(candidate => candidate.label === selected)) {
       const chosen = await pickSupportedCodec(candidate.codecs, width, height);
       if (!chosen) continue;
 
@@ -141,6 +151,7 @@ export class Av1Decoder {
   }
 
   close() {
+    this.selectedCodec = null;
     this.pendingChunks = [];
     this.needsKeyframe = false;
     if (this.decoder) {

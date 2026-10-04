@@ -15,6 +15,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,9 +32,22 @@ import kotlin.test.assertTrue
 class NativeStreamPerformanceHostAcceptanceTest {
     @Test fun comparisonMeasuresBothModesAndRestoresTheWorkingStream() = runBlocking {
         val address = System.getenv("LUMINA_ACCEPTANCE_HOST")
-        val identityDirectory = System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")
-        assumeTrue("Requires an explicitly configured isolated native host", address != null && identityDirectory != null)
-        val identity = Path.of(requireNotNull(identityDirectory))
+        val pairingFile = System.getenv("LUMINA_ACCEPTANCE_PAIRING_FILE")
+        assumeTrue(
+            "Requires an explicitly configured isolated native host and private pairing export",
+            address != null && pairingFile != null,
+        )
+        val link = Files.readString(Path.of(requireNotNull(pairingFile))).trim()
+        require(link.startsWith("lumina://host?data=")) { "Use a private pairing export from the isolated host" }
+        val invitation = Json.parseToJsonElement(
+            java.util.Base64.getUrlDecoder().decode(link.substringAfter("data=")).decodeToString(),
+        ).jsonObject
+        require(invitation.getValue("version").jsonPrimitive.content == "1")
+        require(invitation.getValue("deviceId").jsonPrimitive.content !in setOf("legacy", "anonymous"))
+        require(invitation.getValue("permissions").jsonArray.any { it.jsonPrimitive.content == "view" })
+        val credential = invitation.getValue("credential").jsonPrimitive.content.also { require(it.length >= 32) }
+        val certificate = Files.createTempFile("lumina-performance-invitation-", ".der")
+        Files.write(certificate, java.util.Base64.getDecoder().decode(invitation.getValue("certificate").jsonPrimitive.content))
         NativeLibraryLoader.ensureLoaded()
         val engine = LuminaProtocolEngine(RustEngineBridge())
         val backend = NativeStreamPerformanceBackend({ engine }, { true })
@@ -48,8 +65,8 @@ class NativeStreamPerformanceHostAcceptanceTest {
                     clientCapabilities = caps,
                     agreed = caps,
                     hostAddress = requireNotNull(address),
-                    certPath = identity.resolve("cert.der").toString(),
-                    e2eeCredential = Files.readString(identity.resolve("credential")).trim(),
+                    certPath = certificate.toString(),
+                    e2eeCredential = credential,
                 ),
             ).getOrThrow()
             val original = withTimeout(15_000) { backend.capabilities() }
@@ -76,7 +93,11 @@ class NativeStreamPerformanceHostAcceptanceTest {
             comparison.stop()
             desktopRefresh?.cancel()
             picture.cancel()
-            engine.disconnect().getOrThrow()
+            try {
+                engine.disconnect().getOrThrow()
+            } finally {
+                Files.deleteIfExists(certificate)
+            }
         }
     }
 }

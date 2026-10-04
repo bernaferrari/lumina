@@ -26,7 +26,7 @@ use ring::rand::SecureRandom;
 
 use crate::keys::{KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
 
-pub const HANDSHAKE_VERSION: u8 = 1;
+pub const HANDSHAKE_VERSION: u8 = 2;
 pub const HANDSHAKE_RANDOM_LEN: usize = 32;
 
 /// A peer that failed authentication (host-side abort reason).
@@ -114,6 +114,18 @@ pub fn transcript(client: &ClientHello, server: &ServerHello) -> Result<Vec<u8>>
     let cr = b64_decode(&client.random)?;
     let sp = b64_decode(&server.pubkey)?;
     let sr = b64_decode(&server.random)?;
+    if client.version != HANDSHAKE_VERSION || server.version != HANDSHAKE_VERSION {
+        return Err(LuminaError::NegotiationFailed(
+            "Update Lumina on both devices to establish this secure connection".into(),
+        ));
+    }
+    if cp.len() != 32
+        || sp.len() != 32
+        || cr.len() != HANDSHAKE_RANDOM_LEN
+        || sr.len() != HANDSHAKE_RANDOM_LEN
+    {
+        return Err(LuminaError::Auth("invalid handshake hello".into()));
+    }
     let mut t = Vec::with_capacity(2 + cp.len() + cr.len() + sp.len() + sr.len());
     t.push(client.version);
     t.extend_from_slice(&cp);

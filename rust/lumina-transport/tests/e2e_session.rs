@@ -82,14 +82,15 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
         let mut video = connection.open_video_stream().await.unwrap();
         let mut seal = Encryptor::new(&secret.key(LABEL_VIDEO_S2C));
         let original = (0..100_000).map(|i| (i % 251) as u8).collect::<Vec<_>>();
-        let packet = VideoPacket {
+        let mut packet = VideoPacket {
             timestamp_us: 7,
             width: 1920,
             height: 1080,
             keyframe: true,
             encrypted: true,
-            payload: seal.encrypt(&original).unwrap(),
+            payload: original,
         };
+        lumina_crypto::encrypt_video_packet(&mut seal, &mut packet, &[]).unwrap();
         let media = tokio::spawn(async move {
             assert!(video.send_packet(&packet).await.unwrap());
             video
@@ -128,9 +129,11 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
         .unwrap();
     assert!(packet.encrypted && packet.keyframe);
     assert_eq!(
-        Decryptor::new(&secret.key(LABEL_VIDEO_S2C))
-            .decrypt_packet(&packet.payload)
-            .unwrap(),
+        lumina_crypto::decrypt_video_packet(
+            &mut Decryptor::new(&secret.key(LABEL_VIDEO_S2C)),
+            &packet
+        )
+        .unwrap(),
         (0..100_000).map(|i| (i % 251) as u8).collect::<Vec<_>>()
     );
     assert_eq!(
@@ -447,16 +450,15 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         // Seal the synthetic payload with the host→viewer video channel key.
         let mut seal = Encryptor::new(&secret.key(LABEL_VIDEO_S2C));
         let plaintext = synthetic_payload();
-        let ciphertext = seal.encrypt(&plaintext).expect("encrypt frame");
-
-        let packet = VideoPacket {
+        let mut packet = VideoPacket {
             timestamp_us: 1,
             width: 320,
             height: 180,
             keyframe: true,
             encrypted: true,
-            payload: ciphertext,
+            payload: plaintext,
         };
+        lumina_crypto::encrypt_video_packet(&mut seal, &mut packet, &[]).expect("encrypt frame");
         eprintln!("HOST: sending video packet...");
         video.send_packet(&packet).await.expect("send packet");
         eprintln!("HOST: video packet sent");
@@ -494,7 +496,8 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         let packet = video.recv_packet().await.expect("recv packet");
 
         let mut open = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
-        let plaintext = open.decrypt_packet(&packet.payload).expect("decrypt frame");
+        let plaintext =
+            lumina_crypto::decrypt_video_packet(&mut open, &packet).expect("decrypt frame");
 
         (secret, packet, plaintext)
     };

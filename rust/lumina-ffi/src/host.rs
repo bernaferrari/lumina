@@ -5,18 +5,19 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use lumina_core::control::{
     AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
     MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
-    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
+    MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
 };
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
+use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
 use lumina_transport::tls;
 use parking_lot::Mutex;
@@ -26,7 +27,7 @@ use crate::{LuminaEncodedPacket, LuminaFfiError};
 
 #[uniffi::export(callback_interface)]
 pub trait HostInputCallback: Send + Sync {
-    fn on_input_json(&self, json: String);
+    fn on_input_json(&self, json: String, admission: Arc<NativeHostInputAdmission>);
 }
 
 /// Depth of the reversed-input marshal queue. Input events are high-rate
@@ -34,34 +35,52 @@ pub trait HostInputCallback: Send + Sync {
 /// busy, and drops the *oldest* pending event (with a counter) at capacity so
 /// the freshest gesture always reaches the host app next.
 const HOST_INPUT_QUEUE_CAPACITY: usize = 256;
+const HOST_INPUT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Bounded mailbox: one parking_lot mutex + condvar over a deque, with a
 /// dropped-events counter. Producers only ever lock-push-notify (they never
 /// block); the single drain thread waits on the condvar.
 struct HostInputQueue {
-    events: Mutex<VecDeque<String>>,
+    events: Mutex<VecDeque<HostInputEvent>>,
     ready: parking_lot::Condvar,
     dropped: AtomicU64,
+    queued_bytes: AtomicUsize,
 }
 
 impl HostInputQueue {
-    fn push(&self, json: String) {
+    fn push(&self, event: HostInputEvent) {
         let mut events = self.events.lock();
-        if events.len() >= HOST_INPUT_QUEUE_CAPACITY {
+        if event.json.len() > HOST_INPUT_QUEUE_BYTES {
+            return;
+        }
+        while events.len() >= HOST_INPUT_QUEUE_CAPACITY
+            || self
+                .queued_bytes
+                .load(Ordering::Relaxed)
+                .saturating_add(event.json.len())
+                > HOST_INPUT_QUEUE_BYTES
+        {
             // Drop-oldest: the freshest gesture must be the next one the
             // host app sees, and the counter keeps the loss observable.
-            events.pop_front();
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            if let Some(old) = events.pop_front() {
+                self.queued_bytes
+                    .fetch_sub(old.json.len(), Ordering::Relaxed);
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
         }
-        events.push_back(json);
+        self.queued_bytes
+            .fetch_add(event.json.len(), Ordering::Relaxed);
+        events.push_back(event);
         self.ready.notify_one();
     }
 
-    fn pop(&self) -> String {
+    fn pop(&self) -> HostInputEvent {
         let mut events = self.events.lock();
         loop {
-            if let Some(json) = events.pop_front() {
-                return json;
+            if let Some(event) = events.pop_front() {
+                self.queued_bytes
+                    .fetch_sub(event.json.len(), Ordering::Relaxed);
+                return event;
             }
             self.ready.wait(&mut events);
         }
@@ -86,6 +105,7 @@ static HOST_INPUT_QUEUE: std::sync::LazyLock<Arc<HostInputQueue>> =
             events: Mutex::new(VecDeque::new()),
             ready: parking_lot::Condvar::new(),
             dropped: AtomicU64::new(0),
+            queued_bytes: AtomicUsize::new(0),
         })
     });
 
@@ -100,7 +120,7 @@ fn ensure_host_input_drain_thread() {
     }
     let queue = Arc::clone(&HOST_INPUT_QUEUE);
     thread::spawn(move || loop {
-        let json = queue.pop();
+        let event = queue.pop();
         let dropped = queue.take_dropped();
         if dropped > 0 {
             tracing::warn!(
@@ -108,30 +128,37 @@ fn ensure_host_input_drain_thread() {
                 HOST_INPUT_QUEUE_CAPACITY
             );
         }
-        if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
-            callback.on_input_json(json);
+        let callback = HOST_INPUT_CALLBACK.lock().clone();
+        if let Some(callback) = callback.filter(|_| event.authority.is_current()) {
+            callback.on_input_json(
+                event.json,
+                Arc::new(NativeHostInputAdmission {
+                    authority: event.authority,
+                }),
+            );
         } else {
             tracing::debug!("host input dropped (no injector registered)");
         }
     });
 }
 
-/// Set the host's expected E2EE credential (device password / access code).
-/// `None` => ECDHE-only (attended / transport-authenticated direct sessions).
-#[uniffi::export]
-pub fn set_host_credential(credential: Option<String>) {
-    HOST.lock().host_credential = credential.map(String::into_bytes);
-}
-
-/// Internal read of the expected E2EE credential for host-side handshakes
-/// (webrtc_connect_host); empty slice => ECDHE-only session.
-pub(crate) fn host_session_credential() -> Vec<u8> {
-    HOST.lock().host_credential.clone().unwrap_or_default()
-}
+mod input_admission;
+mod media;
+pub use input_admission::NativeHostInputAdmission;
+pub use media::configure_host_video;
+use media::HostVideoReady;
+pub(crate) use media::{host_apply_granted_stream_config, host_video_readiness};
+mod grants;
+pub use grants::{create_host_invitation, host_relay_authorization, revoke_host_invitation};
+use grants::{current_host_grant, revoke_grant_locked, HostLifetime};
+pub(crate) use grants::{host_grant_is_current, resolve_host_grant, HostGrantSnapshot};
 
 const PACKET_QUEUE_DEPTH: usize = 4;
 
 struct HostSession {
+    connection: lumina_transport::quic::QuicConnection,
+    grant: HostGrantSnapshot,
+    lifetime: Arc<HostLifetime>,
     packets: crate::host_packets::HostPackets,
     encryptor: Mutex<Encryptor>,
 }
@@ -146,14 +173,15 @@ pub struct HostStreamConfig {
 
 struct HostEngineState {
     session: Option<HostSession>,
-    encryptor: Option<Mutex<Encryptor>>,
     running: AtomicBool,
     stream_max_width: AtomicU32,
     stream_max_height: AtomicU32,
     stream_bitrate_kbps: AtomicU32,
     stream_max_fps: AtomicU32,
-    /// Expected E2EE credential (device password / access code).
-    host_credential: Option<Vec<u8>>,
+    host_grant: Option<HostGrantSnapshot>,
+    host_certificate: Option<Vec<u8>>,
+    video_ready: Option<HostVideoReady>,
+    listener_lifetime: Option<Arc<HostLifetime>>,
     /// Switch-sides flag: when true the host stops injecting incoming input
     /// locally (reverse control — the host is now the controller, not controlled).
     switched_sides: AtomicBool,
@@ -166,27 +194,41 @@ struct HostEngineState {
     /// getters) so MSG_SELECT_DISPLAY actually retargets capture on both the
     /// QUIC and WebRTC app-host paths.
     selected_display: AtomicUsize,
+    keyframe_requested: AtomicBool,
 }
 
 impl Default for HostEngineState {
     fn default() -> Self {
         Self {
             session: None,
-            encryptor: None,
             running: AtomicBool::new(false),
             stream_max_width: AtomicU32::new(1920),
             stream_max_height: AtomicU32::new(1080),
             stream_bitrate_kbps: AtomicU32::new(12_000),
             stream_max_fps: AtomicU32::new(60),
-            host_credential: None,
+            host_grant: None,
+            host_certificate: None,
+            video_ready: None,
+            listener_lifetime: None,
             switched_sides: AtomicBool::new(false),
             session_generation: AtomicU64::new(0),
             selected_display: AtomicUsize::new(0),
+            keyframe_requested: AtomicBool::new(false),
         }
     }
 }
 
 impl HostEngineState {
+    fn owns_grant(&self, grant: &HostGrantSnapshot) -> bool {
+        self.running.load(Ordering::SeqCst)
+            && !grant.stop.stopped.load(Ordering::SeqCst)
+            && Instant::now() < grant.deadline
+            && grant.allows("view")
+            && self.host_grant.as_ref().is_some_and(|current| {
+                current.id == grant.id && Arc::ptr_eq(&current.stop, &grant.stop)
+            })
+    }
+
     fn stream_config(&self) -> HostStreamConfig {
         HostStreamConfig {
             max_width: self.stream_max_width.load(Ordering::SeqCst),
@@ -203,7 +245,10 @@ impl HostEngineState {
         if self.session_generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        self.session = None;
+        if let Some(session) = self.session.take() {
+            session.lifetime.stop();
+            session.connection.close(0, b"host session ended");
+        }
         *HOST_AUDIO_TX.lock() = None;
     }
 
@@ -214,13 +259,25 @@ impl HostEngineState {
         bitrate_kbps: u32,
         max_fps: u32,
     ) {
+        let limit = self
+            .video_ready
+            .map(|ready| ready.limits)
+            .unwrap_or(HostStreamConfig {
+                max_width: 1920,
+                max_height: 1080,
+                bitrate_kbps: 12_000,
+                max_fps: 60,
+            });
         self.stream_max_width
-            .store(max_width.max(320), Ordering::SeqCst);
+            .store(max_width.clamp(320, limit.max_width), Ordering::SeqCst);
         self.stream_max_height
-            .store(max_height.max(240), Ordering::SeqCst);
-        self.stream_bitrate_kbps
-            .store(bitrate_kbps.max(1_000), Ordering::SeqCst);
-        self.stream_max_fps.store(max_fps.max(1), Ordering::SeqCst);
+            .store(max_height.clamp(240, limit.max_height), Ordering::SeqCst);
+        self.stream_bitrate_kbps.store(
+            bitrate_kbps.clamp(1_000, limit.bitrate_kbps),
+            Ordering::SeqCst,
+        );
+        self.stream_max_fps
+            .store(max_fps.clamp(1, limit.max_fps), Ordering::SeqCst);
     }
 }
 
@@ -231,30 +288,193 @@ static HOST_AUDIO_TX: std::sync::LazyLock<
     Mutex<Option<tokio::sync::mpsc::Sender<AudioFramePayload>>>,
 > = std::sync::LazyLock::new(|| Mutex::new(None));
 
-pub(crate) fn host_forward_input(json: String) {
-    // The Kotlin callback may block arbitrarily (UI thread hops, gesture
-    // coalescing). Network/pump threads must never call it synchronously:
-    // they only enqueue here, and the dedicated drain thread invokes the
-    // callback.
-    ensure_host_input_drain_thread();
-    HOST_INPUT_QUEUE.push(json);
+struct HostInputEvent {
+    json: String,
+    authority: HostInputAuthority,
 }
 
-/// Toggle the host's reverse-control flag and report the new state. When
-/// active the host stops injecting incoming input locally (it becomes the
-/// controller rather than the controlled).
-pub(crate) fn host_apply_switch_sides() -> bool {
-    let enabled = {
-        let host = HOST.lock();
-        let next = !host.switched_sides.load(Ordering::SeqCst);
-        host.switched_sides.store(next, Ordering::SeqCst);
-        next
-    };
-    tracing::info!(
-        "host switch-sides: input reversed ({})",
-        if enabled { "active" } else { "inactive" }
+enum HostInputAuthority {
+    Grant {
+        grant: HostGrantSnapshot,
+        scope: &'static str,
+        connection: HostInputConnection,
+    },
+    ViewerTransport(crate::transport_registry::TransportLease),
+}
+
+enum HostInputConnection {
+    Direct {
+        generation: u64,
+        lifetime: Arc<HostLifetime>,
+    },
+    Transport(crate::transport_registry::TransportLease),
+}
+
+impl HostInputConnection {
+    fn is_current(&self) -> bool {
+        match self {
+            Self::Direct {
+                generation,
+                lifetime,
+            } => {
+                !lifetime.stopped.load(Ordering::SeqCst)
+                    && HOST.lock().session_generation.load(Ordering::SeqCst) == *generation
+            }
+            Self::Transport(transport) => crate::engine::transport_is_current(transport),
+        }
+    }
+}
+
+impl HostInputAuthority {
+    fn permits_json(&self, json: &str) -> bool {
+        if json.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return false;
+        };
+        let Some(kind) = value.get("type").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
+        if matches!(
+            self,
+            Self::Grant {
+                scope: "clipboard",
+                ..
+            }
+        ) {
+            return kind == "clipboard";
+        }
+        match kind {
+            "mouse_move" | "mouse_button" | "mouse_scroll" | "key" | "touch" | "stylus" => {
+                json.len() <= 64 * 1024
+            }
+            "text" | "paste_text" => value
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|text| {
+                    !text.is_empty() && text.len() <= 16 * 1024 && !text.contains('\0')
+                }),
+            _ => false,
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        match self {
+            Self::Grant {
+                grant,
+                scope,
+                connection,
+            } => grant.allows(scope) && host_grant_is_current(grant) && connection.is_current(),
+            Self::ViewerTransport(transport) => crate::engine::transport_is_current(transport),
+        }
+    }
+}
+
+fn enqueue_host_input(json: String, authority: HostInputAuthority) {
+    // Recheck at callback delivery: queued controls must not outlive the
+    // invitation or authenticated reverse-control transport that accepted them.
+    if authority.is_current() && authority.permits_json(&json) {
+        ensure_host_input_drain_thread();
+        HOST_INPUT_QUEUE.push(HostInputEvent { json, authority });
+    }
+}
+
+pub(crate) fn host_forward_granted_transport_input(
+    json: String,
+    grant: &HostGrantSnapshot,
+    transport: crate::transport_registry::TransportLease,
+) {
+    enqueue_host_input(
+        json,
+        HostInputAuthority::Grant {
+            grant: grant.clone(),
+            scope: "input",
+            connection: HostInputConnection::Transport(transport),
+        },
     );
-    enabled
+}
+
+pub(crate) fn host_forward_granted_transport_clipboard(
+    text: String,
+    grant: &HostGrantSnapshot,
+    transport: crate::transport_registry::TransportLease,
+) {
+    enqueue_host_input(
+        serde_json::json!({"type":"clipboard", "text":text}).to_string(),
+        HostInputAuthority::Grant {
+            grant: grant.clone(),
+            scope: "clipboard",
+            connection: HostInputConnection::Transport(transport),
+        },
+    );
+}
+
+fn host_forward_granted_control(
+    json: String,
+    grant: &HostGrantSnapshot,
+    scope: &'static str,
+    generation: u64,
+    lifetime: &Arc<HostLifetime>,
+) {
+    enqueue_host_input(
+        json,
+        HostInputAuthority::Grant {
+            grant: grant.clone(),
+            scope,
+            connection: HostInputConnection::Direct {
+                generation,
+                lifetime: lifetime.clone(),
+            },
+        },
+    );
+}
+
+pub(crate) fn host_forward_viewer_input(
+    json: String,
+    transport: crate::transport_registry::TransportLease,
+) {
+    enqueue_host_input(json, HostInputAuthority::ViewerTransport(transport));
+}
+
+fn apply_direct_capture_control(
+    grant: &HostGrantSnapshot,
+    generation: u64,
+    lifetime: &Arc<HostLifetime>,
+    kind: u8,
+) -> lumina_core::error::Result<()> {
+    let host = HOST.lock();
+    let scope = if kind == MSG_SWITCH_SIDES {
+        "input"
+    } else {
+        "view"
+    };
+    if !host.owns_grant(grant)
+        || !grant.allows(scope)
+        || host.session_generation.load(Ordering::SeqCst) != generation
+        || lifetime.stopped.load(Ordering::SeqCst)
+        || !host
+            .session
+            .as_ref()
+            .is_some_and(|session| Arc::ptr_eq(&session.lifetime, lifetime))
+    {
+        return Err(lumina_core::error::LuminaError::Auth(
+            "Host permission ended.".into(),
+        ));
+    }
+    match kind {
+        MSG_SWITCH_SIDES => {
+            let enabled = !host.switched_sides.load(Ordering::SeqCst);
+            host.switched_sides.store(enabled, Ordering::SeqCst);
+            tracing::info!(
+                "host switch-sides: input reversed ({})",
+                if enabled { "active" } else { "inactive" }
+            );
+        }
+        MSG_REQUEST_KEYFRAME => host.keyframe_requested.store(true, Ordering::SeqCst),
+        _ => unreachable!("only direct capture mutations are dispatched here"),
+    }
+    Ok(())
 }
 
 /// Whether reverse control is active on the host.
@@ -263,31 +483,11 @@ pub fn host_switched_sides() -> bool {
     HOST.lock().switched_sides.load(Ordering::SeqCst)
 }
 
-pub(crate) fn host_apply_stream_config(
-    max_width: u32,
-    max_height: u32,
-    bitrate_kbps: u32,
-    max_fps: u32,
-    color_space: &str,
-) {
-    HOST.lock()
-        .apply_stream_config(max_width, max_height, bitrate_kbps, max_fps);
-    tracing::info!(
-        "host stream config {max_width}x{max_height} {bitrate_kbps}kbps {max_fps}fps {color_space}"
-    );
-}
-
 /// Validate a viewer display selection against the advertised display list.
 /// An unknown count (0 — no list published, the usual app-host case) accepts:
 /// the app-side capture applies the selection against its real displays.
 pub(crate) fn display_selection_is_valid(index: usize, display_count: usize) -> bool {
     display_count == 0 || index < display_count
-}
-
-/// Apply a viewer's display selection to the shared host capture state.
-pub(crate) fn host_apply_selected_display(index: usize) {
-    HOST.lock().selected_display.store(index, Ordering::SeqCst);
-    tracing::info!("host capture display set to {index}");
 }
 
 /// Index of the display the viewer selected for capture. The app-side capture
@@ -302,15 +502,23 @@ async fn run_host_control_loop(
     mut stream: ControlStream,
     displays: Vec<DisplayInfo>,
     session_generation: u64,
+    grant: HostGrantSnapshot,
+    mut audio_rx: tokio::sync::mpsc::Receiver<AudioFramePayload>,
+    session_lifetime: Arc<HostLifetime>,
 ) -> lumina_core::error::Result<()> {
-    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel(8);
-    *HOST_AUDIO_TX.lock() = Some(audio_tx);
-
     // On ANY exit (send/recv error, or the audio channel closing), drop the
     // installed session so host_is_viewer_connected() reports false and
     // host_send_video_packet stops hitting a disconnected channel — unless a
     // newer viewer has already replaced this session.
-    let result = run_host_control_loop_inner(&mut stream, &displays, &mut audio_rx).await;
+    let result = run_host_control_loop_inner(
+        &mut stream,
+        &displays,
+        &mut audio_rx,
+        session_generation,
+        &grant,
+        &session_lifetime,
+    )
+    .await;
     HOST.lock().clear_session_if_current(session_generation);
     result
 }
@@ -319,6 +527,9 @@ async fn run_host_control_loop_inner(
     stream: &mut ControlStream,
     displays: &[DisplayInfo],
     audio_rx: &mut tokio::sync::mpsc::Receiver<AudioFramePayload>,
+    session_generation: u64,
+    grant: &HostGrantSnapshot,
+    session_lifetime: &Arc<HostLifetime>,
 ) -> lumina_core::error::Result<()> {
     stream
         .send_message(&ControlMessage::display_list(displays))
@@ -326,6 +537,8 @@ async fn run_host_control_loop_inner(
 
     loop {
         tokio::select! {
+            biased;
+            _ = grant.cancelled() => return Err(lumina_core::error::LuminaError::Auth("Host permission ended.".into())),
             audio = audio_rx.recv() => {
                 match audio {
                     Some(frame) => {
@@ -338,6 +551,20 @@ async fn run_host_control_loop_inner(
             }
             message_result = stream.recv_message() => {
                 let message = message_result?;
+                let scope = match message.kind {
+                    MSG_INPUT | MSG_SWITCH_SIDES => "input",
+                    MSG_CLIPBOARD => "clipboard",
+                    MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK => "file_transfer",
+                    MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_DISPLAY_LIST |
+                    MSG_COLLAB_CURSOR | MSG_COLLAB_PARTICIPANT | MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO | MSG_REQUEST_KEYFRAME => "view",
+                    _ => return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into())),
+                };
+                if !host_grant_is_current(grant) || !grant.allows(scope) ||
+                    HOST.lock().session_generation.load(Ordering::SeqCst) != session_generation {
+                    return Err(lumina_core::error::LuminaError::Auth("Host permission ended.".into()));
+                }
+                #[cfg(test)]
+                let _dispatch_guard = tests::pause_admitted_control(message.kind).await;
                 match message.kind {
             MSG_LIST_DISPLAYS => {
                 stream
@@ -348,8 +575,12 @@ async fn run_host_control_loop_inner(
                 if let Ok(text) = message.clipboard_text() {
                     if !text.is_empty() {
                         tracing::info!("host clipboard from viewer ({} chars)", text.len());
-                        host_forward_input(
+                        host_forward_granted_control(
                             serde_json::json!({ "type": "clipboard", "text": text }).to_string(),
+                            grant,
+                            "clipboard",
+                            session_generation,
+                            session_lifetime,
                         );
                     }
                 }
@@ -357,7 +588,10 @@ async fn run_host_control_loop_inner(
             MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
                 Ok(index) => {
                     if display_selection_is_valid(index, displays.len()) {
-                        host_apply_selected_display(index);
+                        let state = HOST.lock();
+                        if state.owns_grant(grant) && state.session_generation.load(Ordering::SeqCst) == session_generation {
+                            state.selected_display.store(index, Ordering::SeqCst);
+                        }
                     } else {
                         tracing::warn!(
                             "rejecting out-of-range display selection {index} (have {})",
@@ -369,27 +603,31 @@ async fn run_host_control_loop_inner(
                     tracing::warn!("invalid display selection on mobile host: {error}")
                 }
             },
+            MSG_REQUEST_KEYFRAME => apply_direct_capture_control(grant, session_generation, session_lifetime, message.kind)?,
             MSG_STREAM_CONFIG => match message.parse_stream_config() {
-                Ok(config) => host_apply_stream_config(
-                    config.max_width,
-                    config.max_height,
-                    config.bitrate_kbps,
-                    config.max_fps,
-                    &config.color_space,
-                ),
+                Ok(config) => {
+                    let state = HOST.lock();
+                    if state.owns_grant(grant) && state.session_generation.load(Ordering::SeqCst) == session_generation
+                        && state.session.as_ref().is_some_and(|session|
+                            !session.lifetime.stopped.load(Ordering::SeqCst)
+                            && Arc::ptr_eq(&session.grant.stop, &grant.stop))
+                    {
+                        state.apply_stream_config(config.max_width, config.max_height, config.bitrate_kbps, config.max_fps);
+                    }
+                },
                 Err(error) => tracing::warn!("invalid stream config on mobile host: {error}"),
             },
             MSG_INPUT => match message.parse_input_json() {
                 Ok(json) => {
                     // Reverse control active: stop injecting input locally.
                     if !HOST.lock().switched_sides.load(Ordering::SeqCst) {
-                        host_forward_input(json);
+                        host_forward_granted_control(json, grant, "input", session_generation, session_lifetime);
                     }
                 }
                 Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
             },
             MSG_SWITCH_SIDES => {
-                host_apply_switch_sides();
+                apply_direct_capture_control(grant, session_generation, session_lifetime, message.kind)?;
             },
             MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
                 Ok(cursor) => {
@@ -457,166 +695,37 @@ async fn run_host_control_loop_inner(
     }
 }
 
-fn spawn_packet_sender(
-    runtime: Arc<tokio::runtime::Runtime>,
-    video_stream: VideoStream,
-    packet_rx: std::sync::mpsc::Receiver<VideoPacket>,
-) {
-    runtime.spawn(async move {
-        let mut stream = video_stream;
-        while let Ok(packet) = packet_rx.recv() {
-            if stream.send_packet(&packet).await.is_err() {
-                break;
-            }
-        }
-    });
-}
+mod listener;
 
 #[uniffi::export]
 pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(), LuminaFfiError> {
-    let state = HOST.lock();
-    if state.running.load(Ordering::SeqCst) {
-        return Err(LuminaFfiError::AlreadyConnected);
-    }
-    drop(state);
-
     let bind: SocketAddr = bind_addr
         .parse()
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let cert_path = PathBuf::from(cert_path);
-
-    let server = QuicServer::new(QuicConfig {
-        bind_addr: bind,
-        ..Default::default()
-    })
-    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // Serialize listener creation with stop/restart, including the certificate write.
+    let mut state = HOST.lock();
+    if state.running.load(Ordering::SeqCst) {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    let runtime =
+        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
+    let server = {
+        let _entered = runtime.enter();
+        QuicServer::new(QuicConfig {
+            bind_addr: bind,
+            ..Default::default()
+        })
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?
+    };
     tls::write_certificate(&cert_path, server.identity())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    {
-        let host_state = HOST.lock();
-        host_state.running.store(true, Ordering::SeqCst);
-    }
-    let running = Arc::new(AtomicBool::new(true));
-    running.store(true, Ordering::SeqCst);
-
-    thread::spawn(move || {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => Arc::new(runtime),
-            Err(error) => {
-                tracing::error!("mobile host failed to create async runtime: {error}");
-                HOST.lock().running.store(false, Ordering::SeqCst);
-                return;
-            }
-        };
-        let runtime_loop = runtime.clone();
-
-        runtime.block_on(async move {
-            while running.load(Ordering::SeqCst) {
-                let connection = match server.accept().await {
-                    Ok(connection) => connection,
-                    Err(error) => {
-                        tracing::warn!("host accept failed: {error}");
-                        continue;
-                    }
-                };
-
-                tracing::info!(
-                    "viewer connected to mobile host from {}",
-                    connection.remote_address()
-                );
-
-                let mut control_stream = match tokio::time::timeout(
-                    std::time::Duration::from_secs(3),
-                    connection.accept_control_stream(),
-                )
-                .await
-                {
-                    Ok(Ok(stream)) => stream,
-                    Ok(Err(error)) => {
-                        tracing::warn!("host control stream failed: {error}");
-                        continue;
-                    }
-                    Err(_) => {
-                        tracing::warn!("host control stream timed out");
-                        continue;
-                    }
-                };
-
-                // Authenticated E2EE handshake: refuse control (and continue)
-                // if the viewer cannot prove it knows the host credential.
-                let expected_credential = HOST.lock().host_credential.clone().unwrap_or_default();
-                let video_key =
-                    match server_handshake(&mut control_stream, &expected_credential).await {
-                        Ok(secret) => secret.key(LABEL_VIDEO_S2C),
-                        Err(error) => {
-                            tracing::warn!("viewer E2EE handshake failed; dropping: {error}");
-                            continue;
-                        }
-                    };
-                match lumina_transport::session_intent::server(&mut control_stream).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        // The embedded host has no semantic desktop adapter yet.
-                        connection.close(1, b"companion mode requires the Linux host agent");
-                        continue;
-                    }
-                    Err(error) => {
-                        tracing::warn!("session media negotiation failed: {error}");
-                        connection.close(1, b"session negotiation failed");
-                        continue;
-                    }
-                }
-                let video_stream = match connection.open_video_stream().await {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        tracing::warn!("host video stream failed: {error}");
-                        continue;
-                    }
-                };
-
-                let displays = vec![DisplayInfo {
-                    index: 0,
-                    width: 1080,
-                    height: 1920,
-                    name: "Android Screen".into(),
-                    primary: true,
-                }];
-
-                let session_generation = {
-                    let host_state = HOST.lock();
-                    host_state.session_generation.fetch_add(1, Ordering::SeqCst);
-                    host_state.session_generation.load(Ordering::SeqCst)
-                };
-                let control_clone = control_stream;
-                tokio::spawn(async move {
-                    if let Err(error) =
-                        run_host_control_loop(control_clone, displays, session_generation).await
-                    {
-                        tracing::warn!("host control loop ended: {error}");
-                    }
-                });
-
-                // Mobile hosting intentionally does not expose arbitrary TCP
-                // tunnels. Unlike the desktop agent, this FFI surface has no
-                // explicit host-side `allow_tunnels` policy or approval UI, so
-                // accepting tunnel streams here would silently turn a phone
-                // into a network proxy for every authenticated viewer.
-
-                let (packet_tx, packet_rx) = sync_channel(PACKET_QUEUE_DEPTH);
-                spawn_packet_sender(runtime_loop.clone(), video_stream, packet_rx);
-
-                let mut host_state = HOST.lock();
-                host_state.session = Some(HostSession {
-                    packets: crate::host_packets::HostPackets::new(packet_tx),
-                    encryptor: Mutex::new(Encryptor::new(&video_key)),
-                });
-                drop(host_state);
-
-                tracing::info!("host session ready (cert at {})", cert_path.display());
-            }
-        });
-    });
-
+    let lifetime = Arc::new(HostLifetime::default());
+    state.host_certificate = Some(server.identity().cert().as_ref().to_vec());
+    state.listener_lifetime = Some(lifetime.clone());
+    state.running.store(true, Ordering::SeqCst);
+    drop(state);
+    listener::spawn_listener(runtime, server, lifetime);
     Ok(())
 }
 
@@ -624,20 +733,32 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
 pub fn stop_host() -> Result<(), LuminaFfiError> {
     let mut state = HOST.lock();
     state.running.store(false, Ordering::SeqCst);
-    state.session = None;
-    state.encryptor = None;
-    // The expected E2EE credential is session configuration, not engine
-    // identity: drop it with the rest of the host mode so it cannot outlive
-    // a stopped host.
-    state.host_credential = None;
-    #[cfg(feature = "webrtc")]
-    crate::webrtc_transport::webrtc_disconnect();
+    revoke_grant_locked(&mut state);
+    if let Some(lifetime) = state.listener_lifetime.take() {
+        lifetime.stop();
+    }
+    state.host_certificate = None;
+    state.video_ready = None;
+    state.keyframe_requested.store(false, Ordering::SeqCst);
     Ok(())
 }
 
 #[uniffi::export]
 pub fn host_is_viewer_connected() -> bool {
-    HOST.lock().session.is_some()
+    let direct_connected = HOST.lock().session.as_ref().is_some_and(|session| {
+        !session.lifetime.stopped.load(Ordering::SeqCst)
+            && !session.grant.stop.stopped.load(Ordering::SeqCst)
+            && Instant::now() < session.grant.deadline
+            && session.grant.allows("view")
+    });
+    #[cfg(feature = "webrtc")]
+    {
+        direct_connected || crate::webrtc_transport::webrtc_host_is_connected()
+    }
+    #[cfg(not(feature = "webrtc"))]
+    {
+        direct_connected
+    }
 }
 
 #[uniffi::export]
@@ -648,62 +769,74 @@ pub fn host_stream_config() -> HostStreamConfig {
 #[uniffi::export]
 pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaFfiError> {
     let mut state = HOST.lock();
-    let mut payload = packet.payload;
-    let encrypted = if let Some(encryptor) = state
-        .session
-        .as_ref()
-        .map(|session| &session.encryptor)
-        .or(state.encryptor.as_ref())
-    {
-        let ciphertext = encrypt_video_payload(&mut encryptor.lock(), &payload)
-            .map_err(|_| LuminaFfiError::Transport)?;
-        if !payload.is_empty() {
-            payload = ciphertext;
-        }
-        !payload.is_empty()
-    } else {
+    if !state.running.load(Ordering::SeqCst) {
         return Err(LuminaFfiError::NotInitialized);
-    };
-
-    let video_packet = VideoPacket {
+    }
+    let mut video_packet = VideoPacket {
         width: packet.width,
         height: packet.height,
         timestamp_us: packet.timestamp_us,
         keyframe: packet.keyframe,
-        encrypted,
-        payload,
+        encrypted: false,
+        payload: packet.payload,
     };
-
     if let Some(session) = state.session.as_mut() {
+        if session.lifetime.stopped.load(Ordering::SeqCst)
+            || session.grant.stop.stopped.load(Ordering::SeqCst)
+            || Instant::now() >= session.grant.deadline
+            || !session.grant.allows("view")
+        {
+            // Capture remains active while invitations or viewers change.
+            return Ok(());
+        }
+        encrypt_video_packet(&mut session.encryptor.lock(), &mut video_packet, &[])
+            .map_err(|_| LuminaFfiError::Transport)?;
         return match session.packets.send(video_packet) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Ok(()),
+            Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
             Err(TrySendError::Disconnected(_)) => {
-                // The viewer's packet sender is gone: drop the session (only
-                // if no newer one was installed) so hostIsViewerConnected()
-                // reports false instead of failing every frame forever.
                 let generation = state.session_generation.load(Ordering::SeqCst);
                 state.clear_session_if_current(generation);
                 Err(LuminaFfiError::Transport)
             }
         };
     }
-
+    drop(state);
     #[cfg(feature = "webrtc")]
     {
-        let encoded = video_packet.encode();
-        crate::webrtc_transport::host_send_video(&encoded)
+        capture_publication_result(crate::webrtc_transport::webrtc_host_send_video_packet(
+            video_packet,
+        ))
     }
-
     #[cfg(not(feature = "webrtc"))]
-    {
-        Err(LuminaFfiError::NotInitialized)
+    Ok(())
+}
+
+// No admitted peer is an expected capture state. Keep encoding and transport
+// failures visible; only an absent or retired authority drops this packet.
+#[cfg(feature = "webrtc")]
+fn capture_publication_result(result: Result<(), LuminaFfiError>) -> Result<(), LuminaFfiError> {
+    match result {
+        Err(LuminaFfiError::NotInitialized | LuminaFfiError::AuthFailed)
+            if HOST.lock().running.load(Ordering::SeqCst) =>
+        {
+            Ok(())
+        }
+        result => result,
     }
 }
 
 #[uniffi::export]
 pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
     if samples.is_empty() {
+        return Ok(());
+    }
+    if !HOST.lock().running.load(Ordering::SeqCst) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    let Some(grant) = current_host_grant() else {
+        return Ok(());
+    };
+    if !grant.allows("view") {
         return Ok(());
     }
     let frame = AudioFramePayload {
@@ -723,8 +856,9 @@ pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
 
     #[cfg(feature = "webrtc")]
     {
-        crate::webrtc_transport::send_control(ControlMessage::audio_frame(&frame))
-            .map_err(|_| LuminaFfiError::Transport)
+        capture_publication_result(crate::webrtc_transport::webrtc_host_send_control(
+            &ControlMessage::audio_frame(&frame),
+        ))
     }
 
     #[cfg(not(feature = "webrtc"))]
@@ -734,6 +868,40 @@ pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod grants_tests;
+
+    struct ControlDispatchPause {
+        entered: tokio::sync::Semaphore,
+        resume: tokio::sync::Semaphore,
+        finished: tokio::sync::Semaphore,
+    }
+    pub(super) struct ControlDispatchGuard(Arc<ControlDispatchPause>);
+    impl Drop for ControlDispatchGuard {
+        fn drop(&mut self) {
+            self.0.finished.add_permits(1);
+        }
+    }
+    static CONTROL_DISPATCH_PAUSE: Mutex<Option<(u8, Arc<ControlDispatchPause>)>> =
+        Mutex::new(None);
+
+    pub(super) async fn pause_admitted_control(kind: u8) -> Option<ControlDispatchGuard> {
+        let pause = {
+            let mut pending = CONTROL_DISPATCH_PAUSE.lock();
+            if pending.as_ref().is_some_and(|(wanted, _)| *wanted == kind) {
+                pending.take().map(|(_, pause)| pause)
+            } else {
+                None
+            }
+        };
+        if let Some(pause) = pause {
+            pause.entered.add_permits(1);
+            let permit = pause.resume.acquire().await.unwrap();
+            permit.forget();
+            return Some(ControlDispatchGuard(pause));
+        }
+        None
+    }
 
     #[test]
     fn display_selection_validation_matches_advertised_list() {
@@ -745,10 +913,99 @@ mod tests {
     }
 
     #[test]
-    fn select_display_updates_shared_capture_state() {
-        host_apply_selected_display(1);
-        assert_eq!(host_selected_display(), 1);
-        host_apply_selected_display(0);
-        assert_eq!(host_selected_display(), 0);
+    fn host_without_owner_invitation_rejects_direct_handshake() {
+        const CHILD: &str = "LUMINA_EMBEDDED_HOST_GRANT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "host::tests::host_without_owner_invitation_rejects_direct_handshake",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "actual embedded host child failed: {}",
+                format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            );
+            return;
+        }
+        let reserve = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = reserve.local_addr().unwrap();
+        drop(reserve);
+        let cert = std::env::temp_dir().join(format!(
+            "lumina-embedded-host-grant-{}.der",
+            std::process::id()
+        ));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        start_host(address.to_string(), cert.to_string_lossy().into_owned(), 60).unwrap();
+        let authenticated_without_invitation = runtime.block_on(async {
+            let client = lumina_transport::quic::QuicClient::with_trusted_cert(
+                QuicConfig {
+                    bind_addr: "127.0.0.1:0".parse().unwrap(),
+                    ..QuicConfig::default()
+                },
+                &tls::load_certificate(&cert).unwrap(),
+            )
+            .unwrap();
+            let connection = client.connect(address).await.unwrap();
+            let Ok(mut control) = connection.open_control_stream().await else {
+                return false;
+            };
+            tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                lumina_transport::client_handshake(&mut control, &[]),
+            )
+            .await
+            .is_ok_and(|result| result.is_ok())
+        });
+        let _ = stop_host();
+        let _ = std::fs::remove_file(cert);
+        assert!(
+            !authenticated_without_invitation,
+            "Embedded host authenticated a viewer without an owner-created invitation"
+        );
     }
+}
+
+/// Capture consumes a recovery request only from the current host authority.
+#[uniffi::export]
+pub fn host_take_keyframe_request() -> bool {
+    let state = HOST.lock();
+    let active = state.running.load(Ordering::SeqCst)
+        && state.host_grant.as_ref().is_some_and(|grant| {
+            !grant.stop.stopped.load(Ordering::SeqCst)
+                && Instant::now() < grant.deadline
+                && grant.allows("view")
+        });
+    active && state.keyframe_requested.swap(false, Ordering::SeqCst)
+}
+
+pub(crate) fn host_request_granted_keyframe(
+    grant: &HostGrantSnapshot,
+) -> Result<(), LuminaFfiError> {
+    let state = HOST.lock();
+    if !state.owns_grant(grant) {
+        return Err(LuminaFfiError::AuthFailed);
+    }
+    state.keyframe_requested.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+pub(crate) fn host_apply_granted_selected_display(
+    grant: &HostGrantSnapshot,
+    index: usize,
+) -> Result<(), LuminaFfiError> {
+    let state = HOST.lock();
+    if !state.owns_grant(grant) {
+        return Err(LuminaFfiError::AuthFailed);
+    }
+    state.selected_display.store(index, Ordering::SeqCst);
+    Ok(())
 }

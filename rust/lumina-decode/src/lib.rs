@@ -1,5 +1,7 @@
 pub mod present;
 pub mod video;
+#[cfg(any(feature = "dav1d", feature = "vpx", test))]
+mod yuv;
 
 #[cfg(feature = "vpx")]
 mod vpx;

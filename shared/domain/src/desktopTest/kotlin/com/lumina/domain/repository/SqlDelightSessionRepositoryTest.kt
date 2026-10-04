@@ -9,10 +9,22 @@ import com.lumina.domain.security.CredentialVault
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SqlDelightSessionRepositoryTest {
+    @Test
+    fun relayRoutingPasswordIsSealedInActualProfileStorage() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val original = profile("paired").copy(relayRoutingPassword = "private-routing-fixture")
+        repository.saveProfile(original)
+        val raw = db.connectionProfilesQueries.selectProfileById(original.id).executeAsOne().profile_json
+        assertFalse(raw.contains("private-routing-fixture"), "Routing credentials must never enter profile JSON as plaintext")
+        assertEquals(original, SqlDelightSessionRepository(db).getProfiles().single())
+    }
+
     private fun newDatabase(): LuminaDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)

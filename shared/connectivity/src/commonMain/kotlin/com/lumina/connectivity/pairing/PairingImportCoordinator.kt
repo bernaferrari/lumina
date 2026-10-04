@@ -15,6 +15,8 @@ import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +27,7 @@ import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Clock
 
 data class PairingPreview(
     val name: String,
@@ -39,12 +42,16 @@ data class PairingPreview(
 private data class PairingPayload(
     val version: Int,
     val name: String,
-    val address: String,
+    val address: String? = null,
     val certificate: String,
     val credential: String,
     val deviceId: String? = null,
     val deviceName: String? = null,
     val permissions: Set<String> = setOf("view"),
+    val relayDeviceId: String? = null,
+    val expiresAtEpochMs: Long? = null,
+    val relayUrl: String? = null,
+    val relayRoutingPassword: String? = null,
 )
 
 data class ParsedPairing(
@@ -55,9 +62,14 @@ data class ParsedPairing(
     val credential: String?,
     val deviceId: String = "legacy",
     val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
+    val relayDeviceId: String? = null,
+    val expiresAtEpochMs: Long? = null,
+    val relayUrl: String? = null,
+    val relayRoutingPassword: String? = null,
+    val directP2P: Boolean = true,
 ) {
     val hostId: String get() = "cert_${CertificateFingerprint.sha256Hex(certificateDer)}"
-    val address: String get() = formatHostPort(host, port)
+    val address: String get() = if (directP2P) formatHostPort(host, port) else "Relay connection"
     val fingerprint: String get() = CertificateFingerprint.sha256Hex(certificateDer)
 }
 
@@ -222,9 +234,9 @@ class PairingImportCoordinator(
         displayName = parsed.name,
         platform = Platform.LINUX,
         online = false,
-        address = parsed.host,
+        address = parsed.host.takeIf { parsed.directP2P },
         port = parsed.port,
-        path = ConnectivityPath.PRECONNECT,
+        path = if (parsed.directP2P) ConnectivityPath.PRECONNECT else ConnectivityPath.RELAY,
     )
 
     private fun profileFor(parsed: ParsedPairing): ConnectionProfile = ConnectionProfile(
@@ -232,7 +244,11 @@ class PairingImportCoordinator(
         name = parsed.name,
         hostId = parsed.hostId,
         preferredTransport = com.lumina.domain.model.TransportType.QUIC,
-        directP2P = true,
+        relayDeviceId = parsed.relayDeviceId,
+        relayUrl = parsed.relayUrl,
+        relayRoutingPassword = parsed.relayRoutingPassword,
+        pairingExpiresAtEpochMs = parsed.expiresAtEpochMs,
+        directP2P = parsed.directP2P,
     )
 
     private fun profileId(hostId: String): String = "pairing_$hostId"
@@ -248,7 +264,7 @@ class PairingImportCoordinator(
             preconnectHosts = (
                 config.connectivity.preconnectHosts
                     .filterNot { it.substringBefore('@') == parsed.hostId } +
-                    "${parsed.hostId}@${parsed.address}"
+                    listOfNotNull("${parsed.hostId}@${parsed.address}".takeIf { parsed.directP2P })
                 ).distinct(),
         ),
     )
@@ -347,9 +363,11 @@ class PairingImportCoordinator(
     )
 }
 
+private class PairingInvitationExpiredException : IllegalArgumentException("Invitation expired. Ask the owner for a new invitation.")
+
 internal object PairingImportParser {
     @OptIn(ExperimentalEncodingApi::class)
-    fun parse(raw: String): Result<ParsedPairing> {
+    fun parse(raw: String, nowEpochMs: Long = Clock.System.now().toEpochMilliseconds()): Result<ParsedPairing> {
         val result = runCatching {
             require(raw.length in 1..16_384) { "Pairing link is too large" }
             val value = raw.trim()
@@ -364,9 +382,30 @@ internal object PairingImportParser {
             val payload = Json.decodeFromString<PairingPayload>(jsonBytes.decodeToString())
             require(payload.version == 1) { "Unsupported pairing version" }
             val name = payload.name.trim().also { require(it.length in 1..128 && it.none { c -> c.isISOControl() }) }
-            val parsed = parseHostPort(payload.address, 4433) ?: error("Invalid pairing address")
-            require(parsed.host.length <= 255 && parsed.port in 1..65535) { "Invalid pairing endpoint" }
-            require(parsed.host.none { it.isWhitespace() || it in "/\\" }) { "Invalid pairing hostname" }
+            val relayDeviceId = payload.relayDeviceId?.also {
+                require(com.lumina.connectivity.relay.isRelayDeviceId(it)) { "Invalid relay routing id" }
+            }
+            val relayUrl = payload.relayUrl?.let { raw ->
+                require(raw.length <= 2048)
+                val url = Url(raw)
+                require(
+                    url.protocol == URLProtocol.HTTPS ||
+                        (url.protocol == URLProtocol.HTTP && url.host in setOf("localhost", "127.0.0.1", "::1")),
+                )
+                require(url.user.isNullOrEmpty() && url.password.isNullOrEmpty() && url.fragment.isEmpty() && url.parameters.isEmpty())
+                raw.trimEnd('/')
+            }
+            val relayRoutingPassword = payload.relayRoutingPassword?.also {
+                require(relayDeviceId != null && it.length in 1..512 && it.none(Char::isISOControl))
+                require(it != payload.credential) { "Endpoint credential must be independent of routing" }
+            }
+            val parsed = payload.address?.let { parseHostPort(it, 4433) ?: error("Invalid pairing address") }
+            require(parsed != null || relayDeviceId != null) { "Pairing endpoint is missing" }
+            if (parsed != null) {
+                require(parsed.host.length <= 255 && parsed.port in 1..65535) { "Invalid pairing endpoint" }
+                require(parsed.host.none { it.isWhitespace() || it in "/\\" }) { "Invalid pairing hostname" }
+            }
+            payload.expiresAtEpochMs?.let { if (it <= nowEpochMs) throw PairingInvitationExpiredException() }
             val cert = decodeCertificate(payload.certificate)
             require(cert.size in 64..16_384 && cert.first() == 0x30.toByte() && CertificateFingerprint.isX509Der(cert)) {
                 "Invalid certificate"
@@ -384,10 +423,15 @@ internal object PairingImportParser {
                 DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
                     ?: error("Unknown pairing permission")
             }.toSet()
-            ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, permissions)
+            ParsedPairing(
+                name, parsed?.host.orEmpty(), parsed?.port ?: 4433, cert, credential, deviceId, permissions,
+                relayDeviceId, payload.expiresAtEpochMs, relayUrl, relayRoutingPassword, directP2P = parsed != null,
+            )
         }.fold(
             onSuccess = { Result.success(it) },
-            onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },
+            onFailure = {
+                Result.failure(if (it is PairingInvitationExpiredException) it else IllegalArgumentException("Invalid pairing link"))
+            },
         )
         return result
     }

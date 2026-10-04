@@ -46,8 +46,13 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
                PATH=f"{commands}:{os.environ['PATH']}", WAYLAND_DISPLAY="wayland-test")
     args = ["bash", str(script), f"--binary={fake}", "--bind=100.64.0.1:4455", "--address=100.64.0.1:4455",
             f"--pairing={home / 'pair.txt'}"]
-    subprocess.run(args, env=env, check=True, capture_output=True)
+    # Upgrades preserve old local data for inspection/revocation, but never
+    # install a listener that accepts the relay-known legacy credential.
     credential = home / ".config/lumina/host-password"
+    credential.parent.mkdir(parents=True)
+    credential.write_bytes(b"retained-legacy-data-that-is-not-authority")
+    credential.chmod(0o600)
+    subprocess.run(args, env=env, check=True, capture_output=True)
     before = credential.read_bytes()
     assert len(before) > 32 and credential.stat().st_mode & 0o777 == 0o600
     metadata_path = home / ".config/lumina/install-metadata.json"
@@ -65,7 +70,8 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert "Restart=on-failure\nRestartSec=10s" in service
     escaped_trust_store = str(trust_store).replace("$", "$$").replace("%", "%%")
     assert f'--trust-store "{escaped_trust_store}"' in service
-    assert "--device-password-file" in service and before.decode() not in service
+    assert "--require-pairing" in service, "application service must require independent pairing"
+    assert "--device-password" not in service and before.decode() not in service
     calls = log.read_text()
     assert calls.index("host-export") < calls.index("systemctl --user restart")
     assert "import-environment" in calls and "WAYLAND_DISPLAY" in calls

@@ -76,22 +76,26 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
             session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
                 ?: session.certPath?.let(::resolveHostCertPath)
                 ?: resolveHostCertPath("host-cert.der")
-        // Prove knowledge of the shared E2EE credential during the Rust-side
-        // handshake; null keeps the ECDHE-only fallback. Must be set before
-        // webrtcConnect runs the handshake.
-        bridge.setSessionCredential(session.e2eeCredential)
-        bridge.webrtcConnect(
-            signalingUrl = signalingUrl,
+        // Own and validate the runtime before installing credentials or
+        // negotiating. Each factory viewer has a private bridge/handle.
+        bridge.initialize(
             sessionId = session.sessionId,
-            sessionToken = session.relayToken,
-            certPath = certPath,
-            stunUrl =
-            session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
-                Json.encodeToString(servers)
-            },
+            relayEndpoint = session.relayEndpoint,
+            capabilitiesJson = bridge.serializeCapabilities(session.agreed, session.hostAddress, certPath),
         )
         nativeSessionOpen = true
         try {
+            bridge.setSessionCredential(session.e2eeCredential)
+            bridge.webrtcConnect(
+                signalingUrl = signalingUrl,
+                sessionId = session.sessionId,
+                sessionToken = session.relayToken,
+                certPath = certPath,
+                stunUrl =
+                session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
+                    Json.encodeToString(servers)
+                },
+            )
             bridge.startWebrtcFramePump(
                 frameCallback = { frame ->
                     connectionGeneration.publishIfCurrent(generation) { streams.emitFrame(frame) }
@@ -200,9 +204,15 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         _displays.value = emptyList()
         runCatching { bridge.stopAudio() }
             .onFailure { println("WARN [WebRtcProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
-        runCatching { bridge.webrtcDisconnect() }
-            .onFailure { println("WARN [WebRtcProtocolEngine] webrtcDisconnect failed during disconnect: ${it.message}") }
-        nativeSessionOpen = false
+        try {
+            bridge.webrtcDisconnect()
+        } finally {
+            try {
+                bridge.disconnect()
+            } finally {
+                nativeSessionOpen = false
+            }
+        }
     }
 
     private fun emitFileProgress(progress: FileTransferProgress) {

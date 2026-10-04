@@ -10,10 +10,12 @@ import com.lumina.domain.platform.migrateLegacyLuminaFlexDirectory
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.ui.di.startLuminaKoin
 import com.lumina.ui.platform.DesktopHostLauncher
+import com.lumina.ui.platform.DesktopWindowController
 import com.lumina.ui.platform.LuminaDesktopShell
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.awt.Desktop
+import java.awt.EventQueue
 import java.io.File
 import java.time.Instant
 
@@ -22,34 +24,42 @@ private data class DesktopLink(val uri: String? = null, val revision: Int = 0)
 fun main(args: Array<String>) {
     configureDesktopRendering()
     installDesktopCrashLog()
-    val links = MutableStateFlow(DesktopLink(args.firstOrNull { it.startsWith("lumina://", ignoreCase = true) }))
+    // Run before the local invitation endpoint creates a directory under ~/.lumina.
+    migrateLegacyLuminaFlexDirectory()
+    val links = MutableStateFlow(DesktopLink())
+    val activate: (String?) -> Unit = { uri ->
+        if (uri != null) links.update { DesktopLink(uri, it.revision + 1) }
+        EventQueue.invokeLater { DesktopWindowController.showAndFocus() }
+    }
+    val instance = DesktopInvitationInstance.launch(DesktopInvitationInstance.runtimeDirectory(), args, activate) ?: return
     if (Desktop.isDesktopSupported()) {
         val desktop = Desktop.getDesktop()
         if (desktop.isSupported(Desktop.Action.APP_OPEN_URI)) {
             desktop.setOpenURIHandler { event ->
-                links.update { DesktopLink(event.uri.toString(), it.revision + 1) }
+                DesktopInvitationInstance.parseDesktopInvitation(event.uri.toString())?.let(activate)
             }
         }
     }
-    application {
-        val link by links.collectAsState()
-        // One-time LuminaFlex → Lumina rename migration: must run before anything
-        // resolves paths under ~/.lumina (config, DB, credential key).
-        migrateLegacyLuminaFlexDirectory()
-        NativeLibraryLoader.ensureLoaded()
-        startLuminaKoin()
-        // The sharing host agent lives in :host-agent, which only this app can see.
-        DesktopHostLauncher.install(DesktopHostAgentLauncher)
+    try {
+        application {
+            val link by links.collectAsState()
+            NativeLibraryLoader.ensureLoaded()
+            startLuminaKoin()
+            // The sharing host agent lives in :host-agent, which only this app can see.
+            DesktopHostLauncher.install(DesktopHostAgentLauncher)
 
-        val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
+            val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
 
-        LuminaDesktopShell(
-            windowState = windowState,
-            defaultSize = DpSize(1280.dp, 800.dp),
-            onQuit = ::exitApplication,
-            initialDeepLink = link.uri,
-            deepLinkRevision = link.revision,
-        )
+            LuminaDesktopShell(
+                windowState = windowState,
+                defaultSize = DpSize(1280.dp, 800.dp),
+                onQuit = ::exitApplication,
+                initialDeepLink = link.uri,
+                deepLinkRevision = link.revision,
+            )
+        }
+    } finally {
+        instance.close()
     }
 }
 

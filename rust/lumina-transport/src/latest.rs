@@ -146,18 +146,64 @@ impl<T> Default for EncodedQueue<T> {
 
 impl<T> EncodedQueue<T> {
     pub fn push(&self, frame: T, keyframe: bool) -> bool {
+        self.push_inner(frame, keyframe, None)
+    }
+
+    /// Record exact admission state while preserving the same queue policy.
+    pub fn push_traced(&self, frame: T, keyframe: bool, owner: u64, pts: u64) -> bool {
+        self.push_inner(
+            frame,
+            keyframe,
+            Some(lumina_core::stage_trace::Span::start(
+                lumina_core::stage_trace::Stage::QueueAdmit,
+                owner,
+                pts,
+            )),
+        )
+    }
+
+    fn push_inner(
+        &self,
+        frame: T,
+        keyframe: bool,
+        trace: Option<lumina_core::stage_trace::Span>,
+    ) -> bool {
         let mut state = self.state.lock();
         if state.closed {
+            if let Some(trace) = trace {
+                trace.finish(
+                    lumina_core::stage_trace::Outcome::Rejected,
+                    [
+                        state.frames.len() as u64,
+                        0,
+                        u64::from(state.needs_keyframe),
+                        1,
+                    ],
+                );
+            }
             return false;
         }
-        if state.frames.len() == ENCODED_QUEUE_CAPACITY {
+        let overflow = state.frames.len() == ENCODED_QUEUE_CAPACITY;
+        if overflow {
             state.frames.clear();
             state.needs_keyframe = true;
         }
         if !accept_encoded_frame(&mut state.needs_keyframe, keyframe) {
+            if let Some(trace) = trace {
+                trace.finish(
+                    lumina_core::stage_trace::Outcome::Rejected,
+                    [state.frames.len() as u64, u64::from(overflow), 1, 0],
+                );
+            }
             return false;
         }
         state.frames.push_back(frame);
+        if let Some(trace) = trace {
+            trace.finish(
+                lumina_core::stage_trace::Outcome::Success,
+                [state.frames.len() as u64, u64::from(overflow), 0, 0],
+            );
+        }
         drop(state);
         self.notify.notify_one();
         true

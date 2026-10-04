@@ -1,5 +1,5 @@
 import { connectionRequest, showFieldError, clearFieldError } from "./connect-form.js";
-import { Av1Decoder, probeDecoderSupport } from "./decoder.js";
+import { StreamDecoder, probeDecoderSupport } from "./decoder.js";
 import { LatestVideoSlot } from "./latest-slot.js";
 import { StreamCanvas } from "./canvas.js";
 import {
@@ -25,7 +25,7 @@ import {
   rememberRelayDevice,
   getRecentRelayDevices,
 } from "./connect.js";
-import { connectToRelayDevice, listRelayDevices, relayBaseUrl } from "./relay.js";
+import { connectToRelayDevice, listRelayDevices, relayBaseUrl, setRelayBaseUrl } from "./relay.js";
 import {
   consumeSsoFragment,
   fetchSsoConfig,
@@ -58,10 +58,10 @@ import { createSessionFiles, setupDragDrop } from "./session-files.js";
 import { createSessionDisplays } from "./session-displays.js";
 import {
   parseShareCode,
+  parseEndpointShare,
   connectSupportCode,
   createSupportCode,
-  generateShareUrl,
-  getStoredHostRegistration,
+  generateEndpointShareUrl,
 } from "./wormhole.js";
 import { renderQrSvg } from "./qr.js";
 import { WebHost } from "./host.js";
@@ -130,6 +130,7 @@ const els = {
   relayPassword: $("relay-password"),
   pathChip: $("path-chip"),
   wsUrl: $("ws-url"),
+  relayUrl: $("relay-url"),
   advanced: $("advanced"),
   smoothScaling: $("smooth-scaling"),
   btnPaste: $("btn-paste"),
@@ -171,7 +172,7 @@ const els = {
 };
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
-const decoder = new Av1Decoder((frame) => stream.present(frame));
+const decoder = new StreamDecoder((frame) => stream.present(frame));
 const latestVideoSlot = new LatestVideoSlot();
 
 const sessionControl = createSessionControl({ getState: () => state });
@@ -304,7 +305,7 @@ function setPathChip(label) {
 }
 
 function updateRelayPasswordVisibility() {
-  const show = isRelayDeviceId(els.hostInput.value.trim().replace(/[ -]/g, ""));
+  const show = els.hostInput.value.trim().startsWith("lumina://host?");
   els.relayPasswordRow.hidden = !show;
   if (!show) clearFieldError(els.relayPassword, $("relay-password-error"));
 }
@@ -373,6 +374,14 @@ function handleJsonMessage(data) {
       }).catch((error) => console.warn("gateway e2ee event failed", error));
       break;
     case "connected":
+      try {
+        if (!data.video_codec) throw new Error("Missing video codec");
+        decoder.setCodec(data.video_codec);
+      } catch {
+        disconnect();
+        setStatus("Update Lumina on the computer to use this video connection.", "error");
+        return;
+      }
       state.connected = true;
       stopAutoReconnect();
       enableAudioSupport();
@@ -427,14 +436,14 @@ async function prepareE2ee(password) {
 
 async function decodePacket(packet) {
   if (!packet.encrypted) {
-    return packet;
+    return state.webrtc && state.e2eeReady ? null : packet;
   }
   if (!state.sessionCryptoKey) {
     showOverlay("Encrypted stream — waiting for session keys…", true);
     return null;
   }
   try {
-    const plain = await decryptVideoPayload(state.sessionCryptoKey, packet.payload);
+    const plain = await decryptVideoPayload(state.sessionCryptoKey, packet.payload, packet);
     return {
       ...packet,
       encrypted: false,
@@ -461,15 +470,8 @@ async function ensureCodecs() {
 // ({ sessionId, token, relayEndpoint, iceServers }) that the viewer signs in
 // with; the difference is only how that session was obtained.
 async function connectRelaySession(session) {
-  const password = state.lastRelayPassword || els.relayPassword?.value?.trim() || "";
-  // Password key is the fallback when native FS handshake is unavailable.
-  if (password) {
-    try {
-      await prepareE2ee(password);
-    } catch (error) {
-      console.warn("password e2ee prepare failed", error);
-    }
-  }
+  const password = state.lastEndpointPairing?.credential;
+  if (!password) throw new Error("Use this computer's pairing link to connect securely.");
 
   const viewer = new LuminaWebRtcViewer({
     relayEndpoint: session.relayEndpoint,
@@ -497,35 +499,31 @@ async function connectRelaySession(session) {
     onFileEvent: (event) => {
       handleSessionEvent(event);
     },
-    onE2ee: ({ mode, videoKey }) => {
+    onE2ee: ({ mode, videoKey, videoCodec }) => {
       // Identity guard: a viewer that was already replaced (or torn down) must
       // not touch session state — its handshake result is stale.
       if (viewer !== state.webrtc || viewer.closed) return;
       state.e2eeMode = mode;
       if (mode === "webrtc-native-fs" && videoKey) {
+        decoder.setCodec(videoCodec);
         state.sessionCryptoKey = videoKey;
         state.e2eeReady = true;
         state.ecdheActive = true;
+        state.connected = true;
+        stopAutoReconnect();
+        enableAudioSupport();
         setStatus("Connected via relay · native FS E2EE", "ok");
         setPathChip("Relay · FS");
-      } else if (mode === "password-browser") {
-        state.e2eeReady = Boolean(state.sessionCryptoKey);
-        setPathChip("Relay");
+        showOverlay("Waiting for video…", true);
+        sendControlFrame(encodeControlListDisplays());
+        els.canvas.focus();
       }
     },
     onConnectionState: (connectionState) => {
       // Identity guard: only the viewer that still owns the session reacts.
       if (viewer !== state.webrtc || viewer.closed) return;
       if (connectionState === "connected") {
-        state.connected = true;
-        stopAutoReconnect();
-        enableAudioSupport();
-        if (state.e2eeMode !== "webrtc-native-fs") {
-          setStatus("Connected via relay", "ok");
-        }
-        showOverlay("Waiting for video…", true);
-        sendControlFrame(encodeControlListDisplays());
-        els.canvas.focus();
+        setStatus("Verifying computer…", "connecting");
       }
       if (connectionState === "failed" || connectionState === "disconnected") {
         state.connected = false;
@@ -586,7 +584,7 @@ function beginRelayConnect({ hostLabel, pathChip, overlay, mode = "relay" }) {
   setPathChip(pathChip);
 }
 
-async function connectRelay(deviceId, password) {
+async function connectRelay(deviceId, password, pairing = state.lastEndpointPairing) {
   if (!isRelayDeviceId(deviceId) || !password) {
     showFieldError(els.relayPassword, $("relay-password-error"), "Enter the password shown on the computer you want to control.");
     els.relayPasswordRow.hidden = false;
@@ -594,9 +592,19 @@ async function connectRelay(deviceId, password) {
     return;
   }
   if (!(await ensureCodecs())) return;
+  if (!pairing || pairing.deviceId !== deviceId || pairing.credential === password ||
+      (pairing.expiresAtEpochMs !== undefined && pairing.expiresAtEpochMs <= Date.now())) {
+    showFieldError(els.hostInput, $("host-input-error"), "Paste the pairing link from this computer, then connect.");
+    return;
+  }
 
+  if (pairing.relayUrl) {
+    setRelayBaseUrl(pairing.relayUrl);
+    if (els.relayUrl) els.relayUrl.value = pairing.relayUrl;
+  }
   rememberRelayDevice(deviceId);
   state.lastRelayPassword = password;
+  state.lastEndpointPairing = pairing;
   beginRelayConnect({
     hostLabel: deviceId,
     pathChip: "Relay",
@@ -605,7 +613,6 @@ async function connectRelay(deviceId, password) {
   });
 
   try {
-    await prepareE2ee(password);
     // FIX: the previous code built the WebRTC viewer from an undefined
     // `session`. Actually obtain one from the relay connect endpoint first,
     // then sign in through the shared path used by both flows below.
@@ -625,6 +632,10 @@ async function connectRelay(deviceId, password) {
 // or long-lived password required. The relay mints a **per-session e2eeSecret**
 // so the helper can decrypt video without learning the device password.
 async function connectWormhole(code) {
+  if (!state.lastEndpointPairing) {
+    showFieldError(els.hostInput, $("host-input-error"), "Ask the computer owner for its pairing link, then paste it here.");
+    return;
+  }
   if (!(await ensureCodecs())) return;
 
   beginRelayConnect({
@@ -636,19 +647,7 @@ async function connectWormhole(code) {
 
   try {
     const session = await connectSupportCode(relayBaseUrl(), code);
-    // Session-scoped secret from the relay (not the device password).
-    if (session?.e2eeSecret) {
-      state.lastRelayPassword = session.e2eeSecret;
-      try {
-        await prepareE2ee(session.e2eeSecret);
-      } catch (error) {
-        console.warn("wormhole e2ee prepare failed", error);
-      }
-    } else {
-      setStatus("Relay did not provide session E2EE secret", "error");
-      showOverlay("This relay is too old for encrypted wormhole sessions", true);
-      return;
-    }
+    if (session?.deviceId !== state.lastEndpointPairing.deviceId) throw new Error("This invitation is for another computer. Use its pairing link.");
     await connectRelaySession(session);
   } catch (error) {
     console.warn("wormhole connect failed", error);
@@ -657,12 +656,12 @@ async function connectWormhole(code) {
   }
 }
 
-// Host-side "Share this computer": mint a one-time support code from a stored
-// relay registration and present the share URL + QR code for hand-off.
+// Relay routing codes never substitute for the screen owner's credential.
 async function openShareDialog() {
-  const registration = getStoredHostRegistration();
+  const sharingHost = webHost;
+  const registration = sharingHost?.capturing ? { deviceId: sharingHost.deviceId, token: sharingHost.token } : null;
   if (!registration) {
-    setStatus("Register this device with a relay to share a code", "error");
+    setStatus("Start sharing your screen, then create an invitation link.", "error");
     return;
   }
   els.shareDialog.showModal();
@@ -672,12 +671,14 @@ async function openShareDialog() {
   setShareStatus("Generating support code…");
 
   try {
-    const { code } = await createSupportCode(relayBaseUrl(), registration.deviceId, registration.token);
-    const url = generateShareUrl(relayBaseUrl(), code);
+    const { code, expiresInSec } = await createSupportCode(relayBaseUrl(), registration.deviceId, registration.token);
+    if (webHost !== sharingHost || !sharingHost.capturing) return;
+    const invitation = sharingHost.createInvitation(expiresInSec);
+    const url = generateEndpointShareUrl(location.origin + location.pathname, code, registration.deviceId, invitation.credential, relayBaseUrl());
     els.shareCodeText.textContent = code;
     els.shareUrl.value = url;
     els.shareQr.innerHTML = renderQrSvg(url);
-    setShareStatus("Share the link or code — it expires in a few minutes.");
+    setShareStatus("Send this invitation link to your viewer. Screen access expires in a few minutes. Creating another link revokes the previous invitation.");
   } catch (error) {
     console.warn("support code failed", error);
     setShareStatus(error.message || "Could not generate a support code", true);
@@ -1028,6 +1029,11 @@ function bindChrome() {
     event.preventDefault();
     if (submitting) return;
     clearErrors();
+    try { setRelayBaseUrl(els.relayUrl?.value || ""); }
+    catch (error) {
+      showFieldError(els.relayUrl, $("relay-url-error"), error.message);
+      return;
+    }
     const result = request();
     if (result.error) {
       const input = $(result.field);
@@ -1041,7 +1047,7 @@ function bindChrome() {
     button.disabled = true;
     button.textContent = "Connecting…";
     try {
-      if (result.target.mode === "relay") await connectRelay(result.target.deviceId, result.password);
+      if (result.target.mode === "paired-relay") await connectRelay(result.target.deviceId, result.password, result.target);
       else await connect(result.wsUrl, result.target.host);
     } catch {
       setStatus("Couldn’t connect. Check that sharing is on and the computer is reachable, then try again.", "error");
@@ -1065,6 +1071,15 @@ function bindChrome() {
     }
     if (parsed?.mode === "gateway" && parsed.wsUrl) {
       els.wsUrl.value = parsed.wsUrl;
+    }
+  });
+  els.relayUrl?.addEventListener("change", () => {
+    try {
+      setRelayBaseUrl(els.relayUrl.value);
+      clearFieldError(els.relayUrl, $("relay-url-error"));
+      localStorage.setItem("lumina.relayBaseUrl", els.relayUrl.value);
+    } catch (error) {
+      showFieldError(els.relayUrl, $("relay-url-error"), error.message);
     }
   });
 
@@ -1206,8 +1221,9 @@ async function startScreenShare() {
 }
 
 function stopScreenShare() {
-  webHost?.stop();
+  const host = webHost;
   webHost = null;
+  host?.stop();
   els.hostCard.hidden = true;
   els.connectCard.hidden = false;
   els.btnScreenShare.disabled = false;
@@ -1264,16 +1280,7 @@ function updateHostUI(state) {
 
 els.btnScreenShare?.addEventListener("click", startScreenShare);
 els.btnStopShare?.addEventListener("click", stopScreenShare);
-els.btnCopyDeviceId?.addEventListener("click", async () => {
-  const id = webHost?.getDeviceId();
-  if (!id) return;
-  try {
-    await navigator.clipboard.writeText(id);
-    setHostStatus("Device ID copied — share it for view-only access");
-  } catch {
-    setHostStatus("Copy failed — select the device ID manually", true);
-  }
-});
+els.btnCopyDeviceId?.addEventListener("click", openShareDialog);
 document.querySelectorAll("[data-quality]").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("[data-quality]").forEach((b) => {
@@ -1687,9 +1694,16 @@ function bootstrap() {
   }
   updateRelayPasswordVisibility();
 
-  // Zero-install wormhole: a `#code=XXXXXX` share link auto-connects. Read it
-  // early so it can short-circuit the normal connect screen below.
+  // Keep the endpoint credential only in memory and strip it before HTTP calls.
+  const invitation = parseEndpointShare(location.hash);
   const wormholeCode = parseShareCode(location.hash);
+  if (invitation) state.lastEndpointPairing = invitation;
+  if (invitation || wormholeCode) history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const relay = invitation?.relayUrl || localStorage.getItem("lumina.relayBaseUrl") || "";
+    setRelayBaseUrl(relay);
+    if (els.relayUrl) els.relayUrl.value = relay;
+  } catch { setRelayBaseUrl(""); }
 
   renderRecentHosts();
   renderRelayDevices();
@@ -1704,7 +1718,6 @@ function bootstrap() {
   if (wormholeCode) {
     // The code is one-time — strip it from the URL so a refresh doesn't replay
     // a dead code into "invalid or expired".
-    history.replaceState(null, "", location.pathname + location.search);
     connectWormhole(wormholeCode);
     return;
   }

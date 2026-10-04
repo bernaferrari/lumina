@@ -121,8 +121,10 @@ val signLuminaMacNativeResources = tasks.register<Exec>("signLuminaMacNativeReso
     inputs.property("signingKeychain", keychain.orElse(""))
     doFirst {
         check(identity.isPresent) { "macOS signing requires an explicit Developer ID Application identity" }
-        commandLine("python3", script.absolutePath, "sign-native", "--identity", identity.get(),
-            "--host", stagedHost.get().absolutePath, "--library", stagedLibrary.get().absolutePath)
+        commandLine(
+            "python3", script.absolutePath, "sign-native", "--identity", identity.get(),
+            "--host", stagedHost.get().absolutePath, "--library", stagedLibrary.get().absolutePath,
+        )
         keychain.orNull?.let { args("--keychain", it) }
     }
 }
@@ -136,7 +138,10 @@ compose.desktop {
             // JDBC is required at startup; native/reflection libraries also use
             // instrumentation, management, authentication, and Unsafe APIs.
             modules("java.instrument", "java.management", "java.sql", "jdk.security.auth", "jdk.unsupported")
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            // Linux and Windows need protocol resource overrides that Compose's
+            // public DSL cannot pass to jpackage. Their tasks below package this
+            // same app image through the supported jpackage CLI instead.
+            targetFormats(TargetFormat.Dmg)
             packageName = "Lumina"
             // Runtime identity keeps this canonical version on every platform.
             packageVersion = luminaReleaseVersion
@@ -164,6 +169,50 @@ compose.desktop {
             }
         }
     }
+}
+
+val luminaPackagingJavaHome = compose.desktop.application.javaHome
+val luminaInvitationPackager = luminaProjectRoot.resolve("scripts/package-desktop-invitations.py")
+val luminaInvitationResources = layout.projectDirectory.dir("distribution")
+val luminaDesktopAppImage = layout.buildDirectory.dir("compose/binaries/main/app/Lumina")
+
+fun registerInvitationPackage(taskName: String, platform: String, extension: String) = tasks.register<Exec>(taskName) {
+    group = "distribution"
+    description = "Package the Lumina app image with $platform invitation URL registration"
+    dependsOn("createDistributable")
+    val supported = if (platform == "windows") luminaOsName.contains("win") else luminaOsName.contains("linux")
+    val destination = layout.buildDirectory.dir("compose/binaries/main/$extension")
+    onlyIf { supported }
+    inputs.file(luminaInvitationPackager)
+    inputs.dir(luminaInvitationResources)
+    inputs.dir(luminaDesktopAppImage)
+    inputs.file(File(luminaPackagingJavaHome, "jmods/jdk.jpackage.jmod"))
+    inputs.property("packageVersion", luminaReleaseVersion)
+    outputs.dir(destination)
+    commandLine(
+        "python3", luminaInvitationPackager.absolutePath,
+        "--platform", platform,
+        "--app-image", luminaDesktopAppImage.get().asFile.absolutePath,
+        "--output-dir", destination.get().asFile.absolutePath,
+        "--version", luminaReleaseVersion,
+        "--java-home", luminaPackagingJavaHome,
+    )
+}
+
+val packageLuminaDeb = registerInvitationPackage("packageLuminaDeb", "linux", "deb")
+val packageLuminaMsi = registerInvitationPackage("packageLuminaMsi", "windows", "msi")
+// Conventional Compose task names also use the invitation-aware installer path.
+tasks.register("packageDeb") {
+    group = "distribution"
+    dependsOn(packageLuminaDeb)
+}
+tasks.register("packageMsi") {
+    group = "distribution"
+    dependsOn(packageLuminaMsi)
+}
+tasks.matching { it.name == "packageDistributionForCurrentOS" }.configureEach {
+    if (luminaOsName.contains("linux")) dependsOn(packageLuminaDeb)
+    if (luminaOsName.contains("win")) dependsOn(packageLuminaMsi)
 }
 
 // Ensure binaries are staged before any package* task.

@@ -44,14 +44,14 @@ credentials. Development installs that omit it create an owner-only
 
 **Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose` / `demo-relay`.
 
-**Web viewer + forward-secret host path:** start the local bridge with the device password so the gateway runs the native X25519 handshake:
+**Web viewer through a trusted local bridge:** export a private pairing profile for an enrolled device, then let the gateway read that file. Its certificate pin and private credential authenticate the native host:
 
 ```bash
 cargo run -p lumina-web-gateway --manifest-path rust/Cargo.toml -- \
-  --host 127.0.0.1:4433 --device-password "$DEVICE_PASSWORD"
+  --pairing-file "$HOME/.lumina/quick-share/pairing.lumina"
 ```
 
-Browser then connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`).
+The browser connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`). The gateway machine and browser hop must be trusted. An access token and allowed origin are required for remote gateway access; its default loopback bind avoids that exposure.
 
 **First-run (desktop):** when no saved config exists, the app seeds connectivity from `config/default.yaml` in the working directory (relay URL, STUN/TURN). Export current settings: `ConfigRepository.exportToYaml()` (operators / future UI).
 
@@ -107,8 +107,8 @@ CLI-only host bundle (no Gradle):
 ```bash
 SKIP_GRADLE=1 ./scripts/package-desktop.sh
 ./dist/lumina-host-bundle/share-screen.sh
-# override the generated device password with your own:
-DEVICE_PASSWORD=secret ./dist/lumina-host-bundle/share-screen.sh
+# if the LAN address cannot be detected, provide this computer's reachable address:
+ADVERTISE_ADDRESS=192.168.1.20:4433 ./dist/lumina-host-bundle/share-screen.sh
 ```
 
 `SKIP_RUST=1` is only safe when current release binaries already exist. Gradle
@@ -116,6 +116,11 @@ packaging still verifies those binaries and fails when they are absent.
 On Linux it also requires a current `build/native-cpu` payload (or
 `LUMINA_CPU_STAGE`); the CPU package rejects a missing launcher, wrong version
 or failed synthetic H.264 encoder probe before creating its archive.
+
+First run saves a private pairing profile at `~/.lumina/quick-share/pairing.lumina`.
+Import it in Lumina on the viewing device using a trusted transfer. The profile
+contains credentials; share it only with the authorized viewer. The host
+identity, independently enrolled device and profile are reused on later runs.
 
 For local QA before signing/notarization:
 

@@ -54,13 +54,21 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun sendWhiteboard(pathsJson: String)
 
-    fun setHostCredential(credential: String?)
-
     fun setSessionCredential(credential: String?)
 
     fun startHost(bindAddr: String, certPath: String, fps: Int)
 
     fun stopHost()
+
+    fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int)
+
+    fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String
+
+    fun hostRelayAuthorization(sessionToken: String): String
+
+    fun revokeHostInvitation()
+
+    fun hostTakeKeyframeRequest(): Boolean
 
     fun hostIsViewerConnected(): Boolean
 
@@ -161,6 +169,9 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 /** Sends Unicode text to the remote host via the FFI text-input path. */
 expect fun RustEngineBridge.sendTextInput(text: String)
 
+/** Configuration announces geometry to attach a surface; it is never a decoded picture. */
+enum class VideoFrameKind { DecodedPicture, SurfaceConfiguration }
+
 data class RustVideoFrame(
     val width: Int,
     val height: Int,
@@ -168,6 +179,7 @@ data class RustVideoFrame(
     val data: ByteArray,
     val stride: Int,
     val nativeSessionGeneration: Long = 0L,
+    val kind: VideoFrameKind = VideoFrameKind.DecodedPicture,
 )
 
 data class RustStreamMetrics(

@@ -1,32 +1,39 @@
-//! Viewer-side VPN tunnel: creates a local TUN device, opens a QUIC bi-stream
-//! bridged to the host, and forwards IP packets both ways.
-//!
-//! Start flow:
-//! 1. send [`MSG_VPN_START`](lumina_core::control::MSG_VPN_START) so the host
-//!    creates its TUN and opens a host-initiated bi-stream;
-//! 2. accept that stream (host-initiated, so it never collides with the
-//!    viewer-initiated SOCKS5 tunnel lane);
-//! 3. create the viewer TUN device (needs root/admin);
-//! 4. spawn [`lumina_transport::vpn::VpnTunnel::bridge`].
-//!
-use lumina_core::control::ControlMessage;
+//! Viewer-side VPN tunnels belong to an explicit native QUIC session.
 
+use crate::engine::{SessionLease, ENGINE};
+use crate::errors::LuminaFfiError;
+#[cfg(feature = "vpn")]
+use lumina_core::control::ControlMessage;
+use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use parking_lot::Mutex;
+struct ViewerVpn {
+    owner: SessionLease,
+    shutdown: Arc<AtomicBool>,
+    task: Option<tokio::task::AbortHandle>,
+}
 
-use crate::engine::{send_control_message, ENGINE};
-use crate::errors::LuminaFfiError;
+static VPN: std::sync::LazyLock<Mutex<HashMap<u64, ViewerVpn>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Whether a viewer VPN tunnel is currently active (and its shutdown flag).
-static VPN: std::sync::LazyLock<Mutex<Option<Arc<AtomicBool>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(None));
-
-/// Start a VPN tunnel with the given JSON [`VpnConfig`] (tunnel_name, mtu,
-/// subnet). Requires an active session and root/admin privileges.
 #[uniffi::export]
 pub fn start_vpn_tunnel(config_json: String) -> Result<(), LuminaFfiError> {
+    let owner = ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    start_vpn_tunnel_for(&owner, config_json)
+}
+
+pub(crate) fn start_vpn_tunnel_for(
+    owner: &SessionLease,
+    config_json: String,
+) -> Result<(), LuminaFfiError> {
+    if !ENGINE.lock().owns_session(owner) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
     #[cfg(not(feature = "vpn"))]
     {
         let _ = config_json;
@@ -34,90 +41,155 @@ pub fn start_vpn_tunnel(config_json: String) -> Result<(), LuminaFfiError> {
             "VPN tunneling is not compiled into this build (requires the vpn feature)".into(),
         ))
     }
-
     #[cfg(feature = "vpn")]
     {
         use lumina_core::control::VpnConfig;
         use lumina_transport::vpn::VpnTunnel;
-
         let config: VpnConfig = serde_json::from_str(&config_json).map_err(|error| {
             LuminaFfiError::InvalidInput(format!("invalid VPN config JSON: {error}"))
         })?;
-
-        // Already running?
-        if VPN.lock().is_some() {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
-
-        let (runtime, control, connection) = {
-            let state = ENGINE.lock();
-            let runtime = state
-                .runtime
-                .clone()
-                .ok_or(LuminaFfiError::NotInitialized)?;
-            let control = state
-                .control_stream
-                .clone()
-                .ok_or(LuminaFfiError::NotInitialized)?;
-            let connection = state
-                .quic_connection
-                .clone()
-                .ok_or(LuminaFfiError::NotInitialized)?;
-            (runtime, control, connection)
-        };
-
-        // Ask the host to create its TUN and open the VPN bi-stream.
-        send_control_message(&runtime, &control, ControlMessage::vpn_start(&config))?;
-
-        // Create the viewer TUN device (privileged — fails cleanly otherwise).
-        let tunnel = match VpnTunnel::create(&config, false) {
-            Ok(t) => t,
-            Err(error) => {
-                tracing::warn!("viewer VPN TUN creation failed (needs root/admin): {error}");
-                let _ = send_control_message(&runtime, &control, ControlMessage::vpn_stop());
-                return Err(LuminaFfiError::InvalidInput(format!(
-                    "VPN TUN device creation failed (needs root/admin): {error}"
-                )));
-            }
-        };
-
-        // Accept the host-initiated VPN bi-stream.
-        let (send, recv) = runtime
-            .block_on(connection.accept_bi_stream())
-            .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-
+        let (runtime, connection) = ENGINE
+            .lock()
+            .with_session(owner, |state| {
+                let runtime = state
+                    .runtime
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                let connection = state
+                    .quic_connection
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                Ok::<_, LuminaFfiError>((runtime, connection))
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??;
         let shutdown = Arc::new(AtomicBool::new(false));
-        VPN.lock().get_or_insert_with(|| shutdown.clone());
-
-        runtime.spawn(async move {
-            tunnel.bridge(recv, send, shutdown).await;
-            tracing::info!("viewer VPN forwarding loop ended");
+        {
+            let mut registry = VPN.lock();
+            if registry.contains_key(&owner.generation()) {
+                return Err(LuminaFfiError::AlreadyConnected);
+            }
+            registry.insert(
+                owner.generation(),
+                ViewerVpn {
+                    owner: owner.clone(),
+                    shutdown: Arc::clone(&shutdown),
+                    task: None,
+                },
+            );
+        }
+        let mut guard = VpnStartGuard {
+            owner: owner.clone(),
+            shutdown: Arc::clone(&shutdown),
+            armed: true,
+        };
+        crate::engine::dispatch_control_message_for(owner, ControlMessage::vpn_start(&config))?;
+        let tunnel = VpnTunnel::create(&config, false).map_err(|error| {
+            let _ = crate::engine::dispatch_control_message_for(owner, ControlMessage::vpn_stop());
+            LuminaFfiError::InvalidInput(format!(
+                "VPN TUN device creation failed (needs root/admin): {error}"
+            ))
+        })?;
+        let (send, recv) = runtime
+            .block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    connection.accept_bi_stream(),
+                )
+                .await
+            })
+            .map_err(|_| LuminaFfiError::ConnectionFailed)?
+            .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+        if !ENGINE.lock().owns_session(owner) || shutdown.load(Ordering::SeqCst) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        let task_shutdown = Arc::clone(&shutdown);
+        let task_owner = owner.clone();
+        let task = runtime.spawn(async move {
+            tunnel.bridge(recv, send, Arc::clone(&task_shutdown)).await;
+            let mut registry = VPN.lock();
+            if registry
+                .get(&task_owner.generation())
+                .is_some_and(|entry| Arc::ptr_eq(&entry.shutdown, &task_shutdown))
+            {
+                registry.remove(&task_owner.generation());
+            }
         });
-
+        let mut registry = VPN.lock();
+        let Some(entry) = registry.get_mut(&owner.generation()).filter(|entry| {
+            entry.owner.same_identity(owner) && Arc::ptr_eq(&entry.shutdown, &shutdown)
+        }) else {
+            task.abort();
+            return Err(LuminaFfiError::NotInitialized);
+        };
+        entry.task = Some(task.abort_handle());
+        guard.armed = false;
         Ok(())
     }
 }
 
-/// Stop an active VPN tunnel and notify the host to tear down its end.
-#[uniffi::export]
-pub fn stop_vpn_tunnel() {
-    if let Some(shutdown) = VPN.lock().take() {
-        shutdown.store(true, Ordering::SeqCst);
-    }
-    // Notify the host even if the viewer had no local TUN (e.g. start failed
-    // after the host already created its device).
-    if let (Some(runtime), Some(control)) = {
-        let state = ENGINE.lock();
-        (state.runtime.clone(), state.control_stream.clone())
-    } {
-        let _ = send_control_message(&runtime, &control, ControlMessage::vpn_stop());
+#[cfg(feature = "vpn")]
+struct VpnStartGuard {
+    owner: SessionLease,
+    shutdown: Arc<AtomicBool>,
+    armed: bool,
+}
+#[cfg(feature = "vpn")]
+impl Drop for VpnStartGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut registry = VPN.lock();
+        if registry
+            .get(&self.owner.generation())
+            .is_some_and(|entry| Arc::ptr_eq(&entry.shutdown, &self.shutdown))
+        {
+            if let Some(entry) = registry.remove(&self.owner.generation()) {
+                stop_entry(entry);
+            }
+        }
     }
 }
 
-/// Drop the viewer VPN registry on session disconnect (the runtime is dropped,
-/// aborting the forwarding task).
+fn stop_entry(entry: ViewerVpn) {
+    entry.shutdown.store(true, Ordering::SeqCst);
+    if let Some(task) = entry.task {
+        task.abort();
+    }
+}
+
+#[uniffi::export]
+pub fn stop_vpn_tunnel() {
+    let owner = ENGINE.lock().current_session();
+    if let Some(owner) = owner {
+        let _ = stop_vpn_tunnel_for(&owner);
+    }
+}
+
+pub(crate) fn stop_vpn_tunnel_for(owner: &SessionLease) -> Result<(), LuminaFfiError> {
+    if !ENGINE.lock().owns_session(owner) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    clear_vpn_for(owner);
+    #[cfg(feature = "vpn")]
+    crate::engine::dispatch_control_message_for(owner, ControlMessage::vpn_stop())?;
+    Ok(())
+}
+
+pub(crate) fn clear_vpn_for(owner: &SessionLease) {
+    let mut registry = VPN.lock();
+    if registry
+        .get(&owner.generation())
+        .is_some_and(|entry| entry.owner.same_identity(owner))
+    {
+        if let Some(entry) = registry.remove(&owner.generation()) {
+            stop_entry(entry);
+        }
+    }
+}
+
 pub(crate) fn clear_vpn() {
-    if let Some(shutdown) = VPN.lock().take() {
-        shutdown.store(true, Ordering::SeqCst);
+    for entry in std::mem::take(&mut *VPN.lock()).into_values() {
+        stop_entry(entry);
     }
 }

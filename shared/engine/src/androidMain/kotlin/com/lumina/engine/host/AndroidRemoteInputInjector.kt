@@ -27,8 +27,8 @@ class AndroidRemoteInputInjector : AccessibilityService() {
             "mouse_move" -> {
                 val x = root["x"]?.jsonPrimitive?.intOrNull ?: return
                 val y = root["y"]?.jsonPrimitive?.intOrNull ?: return
-                lastX = x
-                lastY = y
+                lastX = (x.toDouble() * screenWidth() / captureWidth.coerceAtLeast(1)).toInt().coerceIn(0, screenWidth() - 1)
+                lastY = (y.toDouble() * screenHeight() / captureHeight.coerceAtLeast(1)).toInt().coerceIn(0, screenHeight() - 1)
             }
             "mouse_button" -> {
                 val button = root["button"]?.jsonPrimitive?.intOrNull ?: 0
@@ -161,6 +161,17 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         private var lastY = 0
         private var touchDownX = 0
         private var touchDownY = 0
+
+        @Volatile
+        private var captureWidth = 1
+
+        @Volatile
+        private var captureHeight = 1
+
+        fun setCaptureSize(width: Int, height: Int) {
+            captureWidth = width.coerceAtLeast(1)
+            captureHeight = height.coerceAtLeast(1)
+        }
 
         fun inject(json: String) {
             instance?.injectInputJson(json)

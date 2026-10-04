@@ -5,6 +5,7 @@ import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
+import com.lumina.engine.rust.VideoFrameKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -243,17 +244,22 @@ data class VideoFrame(
     val stride: Int,
     val format: PixelFormat = PixelFormat.RGBA,
     val nativeSessionGeneration: Long = 0L,
+    val kind: VideoFrameKind = VideoFrameKind.DecodedPicture,
 ) {
+    val isDecodedPicture: Boolean get() = kind == VideoFrameKind.DecodedPicture
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is VideoFrame) return false
         return width == other.width &&
             height == other.height &&
             timestampUs == other.timestampUs &&
-            nativeSessionGeneration == other.nativeSessionGeneration
+            nativeSessionGeneration == other.nativeSessionGeneration &&
+            kind == other.kind
     }
 
-    override fun hashCode(): Int = 31 * (31 * width + height + timestampUs.hashCode()) + nativeSessionGeneration.hashCode()
+    override fun hashCode(): Int =
+        31 * (31 * width + height + timestampUs.hashCode()) + nativeSessionGeneration.hashCode() + kind.hashCode()
 }
 
 enum class PixelFormat { RGBA, NV12, BGRA }

@@ -8,6 +8,10 @@ import { probeChaCha20Poly1305 } from "./crypto-probe.js";
 
 /** @typedef {{ kind: 'webcrypto', key: CryptoKey } | { kind: 'raw', key: Uint8Array }} SessionKeyHandle */
 
+// The key object owns receive ordering. Serializing WebCrypto operations prevents
+// two asynchronous decrypts from admitting the same sequence before either commits.
+const receiveStates = new WeakMap();
+
 let webcryptoChaCha = null;
 
 /**
@@ -52,28 +56,32 @@ export async function importSessionKeyHandle(rawKey) {
  * @param {ArrayBuffer | Uint8Array} blob
  * @returns {Promise<Uint8Array>}
  */
-export async function decryptWithSessionKey(handle, blob) {
+export async function decryptWithSessionKey(handle, blob, aad = new Uint8Array(0)) {
+  if (!handle || typeof handle !== "object") throw new Error("missing session key");
+  const record = blob instanceof Uint8Array ? new Uint8Array(blob) : new Uint8Array(blob ?? 0);
+  if (record.byteLength < 29) throw new Error("Nonempty authenticated video record required");
+  if (record.subarray(0, 4).some(byte => byte !== 0)) throw new Error("Invalid video nonce");
+  const sequence = new DataView(record.buffer, record.byteOffset, 12).getBigUint64(4, true);
+  let state = receiveStates.get(handle);
+  if (!state) {
+    state = { highest: null, tail: Promise.resolve() };
+    receiveStates.set(handle, state);
+  }
+  const operation = state.tail.then(async () => {
+    if (state.highest !== null && sequence <= state.highest) throw new Error("Video replay rejected");
+    const plaintext = await decryptRecord(handle, record, new Uint8Array(aad));
+    state.highest = sequence; // Failed authentication must not consume a valid record.
+    return plaintext;
+  });
+  state.tail = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+async function decryptRecord(handle, blob, aad) {
   if (!handle) {
     throw new Error("missing session key");
   }
-  if (!blob || blob.byteLength < 13) {
-    return new Uint8Array(0);
-  }
-
-  // Legacy CryptoKey path (callers that still hold a bare CryptoKey).
-  if (typeof CryptoKey !== "undefined" && handle instanceof CryptoKey) {
-    const view = blob instanceof ArrayBuffer ? blob : blob.buffer;
-    const offset = blob.byteOffset ?? 0;
-    const length = blob.byteLength ?? blob.length;
-    const nonce = new Uint8Array(view, offset, 12);
-    const ciphertext = new Uint8Array(view, offset + 12, length - 12);
-    const plain = await crypto.subtle.decrypt(
-      { name: "ChaCha20-Poly1305", iv: nonce },
-      handle,
-      ciphertext,
-    );
-    return new Uint8Array(plain);
-  }
+  if (!blob || blob.byteLength < 28) throw new Error("Authenticated video record required");
 
   if (handle.kind === "webcrypto") {
     const view = blob instanceof ArrayBuffer ? blob : blob.buffer;
@@ -82,7 +90,7 @@ export async function decryptWithSessionKey(handle, blob) {
     const nonce = new Uint8Array(view, offset, 12);
     const ciphertext = new Uint8Array(view, offset + 12, length - 12);
     const plain = await crypto.subtle.decrypt(
-      { name: "ChaCha20-Poly1305", iv: nonce },
+      { name: "ChaCha20-Poly1305", iv: nonce, additionalData: aad },
       handle.key,
       ciphertext,
     );
@@ -93,7 +101,7 @@ export async function decryptWithSessionKey(handle, blob) {
     const record = blob instanceof Uint8Array
       ? blob
       : new Uint8Array(blob);
-    return decryptVideoRecordJs(handle.key, record);
+    return decryptVideoRecordJs(handle.key, record, aad);
   }
 
   throw new Error("unknown session key handle");

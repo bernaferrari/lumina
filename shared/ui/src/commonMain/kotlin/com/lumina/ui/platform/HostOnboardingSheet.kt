@@ -210,12 +210,8 @@ fun HostOnboardingSheet(
                         Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
                         Text(
                             text =
-                            "Start sharing when you're ready. Viewers can find this device on your network" +
-                                if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
-                                    " or connect with your 9-digit ID and password."
-                                } else {
-                                    "."
-                                } + " You can stop sharing anytime from the home screen.",
+                            "Start sharing, then copy a private invitation for the other device. " +
+                                "You can revoke access or stop sharing anytime from the home screen.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -264,7 +260,6 @@ fun HostOnboardingSheet(
                                     HostOnboardingStep.PinSetup -> onSetPinRequested?.invoke()
                                     HostOnboardingStep.Relay -> {
                                         if (!relayDeviceId.isNullOrBlank()) {
-                                            writeClipboardText(connectionDetails(relayDeviceId, relayDevicePassword))
                                             currentStep = HostOnboardingPolicy.nextAfter(step, steps)
                                         }
                                     }
@@ -284,7 +279,7 @@ fun HostOnboardingSheet(
                             Text(
                                 when (step) {
                                     HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
-                                    HostOnboardingStep.Relay -> "Copy details and continue"
+                                    HostOnboardingStep.Relay -> stringResource(Res.string.continue_label)
                                     HostOnboardingStep.Permissions ->
                                         permissionStep?.actionLabel
                                             ?: if (onOpenRemoteControlSettings != null) {
@@ -331,7 +326,7 @@ fun HostOnboardingSheet(
 private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String?, isRegisteringRelay: Boolean) {
     Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
     Text(
-        text = stringResource(Res.string.onb_relay_share_body),
+        text = "The relay helps your devices find each other. Access is granted by your private invitation after you start sharing.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -352,14 +347,6 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
                 fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                 color = MaterialTheme.colorScheme.primary,
             )
-            if (!relayDevicePassword.isNullOrBlank()) {
-                Text(
-                    text = "Password: $relayDevicePassword",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
         else -> {
             Text(
@@ -379,13 +366,4 @@ private fun PermissionStepContent(step: HostOnboardingPermissionStep?, remoteCon
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-}
-
-private fun connectionDetails(deviceId: String, password: String?): String = buildString {
-    append("Device ID: ")
-    append(deviceId)
-    if (!password.isNullOrBlank()) {
-        append("\nPassword: ")
-        append(password)
-    }
 }

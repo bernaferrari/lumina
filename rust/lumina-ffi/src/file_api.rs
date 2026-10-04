@@ -19,6 +19,11 @@ pub(crate) fn fetch_remote_directory_for(
     session: &SessionLease,
     path: String,
 ) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
+    #[cfg(feature = "webrtc")]
+    if crate::webrtc_transport::is_connected_for(session) {
+        return crate::webrtc_transport::fetch_remote_directory_for(session, path)
+            .map(to_remote_listing);
+    }
     let (runtime, control, response) = {
         let mut registry = ENGINE.lock();
         registry
@@ -59,27 +64,19 @@ pub(crate) fn request_remote_file_download_for(
     session: &SessionLease,
     path: String,
 ) -> Result<String, LuminaFfiError> {
-    let (runtime, control, transfer_id) = {
-        let mut registry = ENGINE.lock();
-        registry
-            .with_session_mut(session, |state| {
-                let runtime = state
-                    .runtime
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?;
-                let control = state
-                    .control_stream
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?;
-                let transfer_id = format!("xfer_{}", state.next_transfer_id);
-                state.next_transfer_id += 1;
-                Ok::<_, LuminaFfiError>((runtime, control, transfer_id))
-            })
-            .ok_or(LuminaFfiError::NotInitialized)??
-    };
-    send_control_message(
-        &runtime,
-        &control,
+    let transfer_id = ENGINE
+        .lock()
+        .with_session_mut(session, |state| {
+            let id = format!("xfer_{}_{}", session.generation(), state.next_transfer_id);
+            state.next_transfer_id = state
+                .next_transfer_id
+                .checked_add(1)
+                .ok_or(LuminaFfiError::FileTransfer)?;
+            Ok::<_, LuminaFfiError>(id)
+        })
+        .ok_or(LuminaFfiError::NotInitialized)??;
+    crate::engine::dispatch_control_message_for(
+        session,
         ControlMessage::file_download_request(path, transfer_id.clone()),
     )?;
     Ok(transfer_id)
@@ -94,20 +91,16 @@ pub(crate) fn start_file_transfer_for(
     if !Path::new(&path).is_file() {
         return Err(LuminaFfiError::FileTransfer);
     }
-    let (runtime, control, transfer_id, file_name, total_bytes, file_callback) = {
+    let (transfer_id, file_name, total_bytes, file_callback) = {
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(session, |state| {
-                let runtime = state
-                    .runtime
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?;
-                let control = state
-                    .control_stream
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?;
-                let transfer_id = format!("xfer_{}", state.next_transfer_id);
-                state.next_transfer_id += 1;
+                let transfer_id =
+                    format!("xfer_{}_{}", session.generation(), state.next_transfer_id);
+                state.next_transfer_id = state
+                    .next_transfer_id
+                    .checked_add(1)
+                    .ok_or(LuminaFfiError::FileTransfer)?;
                 let file_name = Path::new(&path)
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -118,8 +111,6 @@ pub(crate) fn start_file_transfer_for(
                     .len();
                 state.upload_totals.insert(transfer_id.clone(), total_bytes);
                 Ok::<_, LuminaFfiError>((
-                    runtime,
-                    control,
                     transfer_id,
                     file_name,
                     total_bytes,
@@ -136,18 +127,26 @@ pub(crate) fn start_file_transfer_for(
         direction,
         remote_path,
     };
+    #[cfg(feature = "webrtc")]
+    let chunk_size = if crate::webrtc_transport::is_connected_for(session) {
+        FILE_CHUNK_SIZE / 2
+    } else {
+        FILE_CHUNK_SIZE
+    };
+    #[cfg(not(feature = "webrtc"))]
+    let chunk_size = FILE_CHUNK_SIZE;
     let upload_path = path;
     let chunk_transfer_id = transfer_id.clone();
     let owner = session.clone();
     thread::spawn(move || {
         let result: Result<(), LuminaFfiError> = (|| {
             let mut file = File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
-            let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+            let mut buffer = vec![0u8; chunk_size];
             let send_owned = |message: ControlMessage| {
                 if !ENGINE.lock().owns_session(&owner) {
                     return Err(LuminaFfiError::NotInitialized);
                 }
-                send_control_message(&runtime, &control, message)
+                crate::engine::dispatch_control_message_for(&owner, message)
             };
             send_owned(ControlMessage::file_start(&start))?;
             let mut offset = 0u64;

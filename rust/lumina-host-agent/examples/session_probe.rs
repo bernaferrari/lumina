@@ -50,7 +50,7 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
         if index == 0 {
             anyhow::ensure!(packet.keyframe, "first host packet was not a keyframe");
         }
-        let plaintext = decryptor.decrypt_packet(&packet.payload)?;
+        let plaintext = lumina_crypto::decrypt_video_packet(&mut decryptor, &packet)?;
         anyhow::ensure!(!plaintext.is_empty(), "decrypted frame is empty");
         if let Some(decoded) = decoder.decode(
             &plaintext,

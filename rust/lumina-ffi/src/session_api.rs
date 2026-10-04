@@ -177,6 +177,13 @@ impl NativeViewerSession {
         Ok(Arc::new(Self { lease }))
     }
 
+    #[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
+    pub fn create_mobile_video_decoder(
+        &self,
+    ) -> Result<Arc<crate::NativeMobileVideoDecoder>, LuminaFfiError> {
+        crate::NativeMobileVideoDecoder::for_owner(self.lease.clone())
+    }
+
     /// Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
     /// the platform saver; the returned stride always describes raw pixels.
     pub fn capture_screenshot(&self) -> Result<crate::types::LuminaVideoFrame, LuminaFfiError> {
@@ -204,6 +211,8 @@ impl NativeViewerSession {
         );
         #[cfg(feature = "webrtc")]
         crate::webrtc_transport::disconnect_for_session(&self.lease);
+        crate::tunnel::clear_tunnels_for(&self.lease);
+        crate::vpn::clear_vpn_for(&self.lease);
         let mut registry = ENGINE.lock();
         if !registry.close_session(&self.lease) {
             return Err(LuminaFfiError::NotInitialized);
@@ -231,6 +240,10 @@ impl NativeViewerSession {
     }
 
     pub fn is_connected(&self) -> bool {
+        #[cfg(feature = "webrtc")]
+        if crate::webrtc_transport::is_connected_for(&self.lease) {
+            return true;
+        }
         ENGINE
             .lock()
             .with_session(&self.lease, |state| state.connection.is_connected())
@@ -245,7 +258,194 @@ impl NativeViewerSession {
             .flatten()
     }
 
+    pub fn negotiated_video_codec(&self) -> Option<String> {
+        self.is_connected()
+            .then(|| {
+                ENGINE.lock().with_session(&self.lease, |state| {
+                    match state.negotiated_caps.video_codec {
+                        VideoCodec::Av1 => "AV1",
+                        VideoCodec::Vp9 => "VP9",
+                        VideoCodec::Vp8 => "VP8",
+                        VideoCodec::H265 => "H265",
+                        VideoCodec::H264 => "H264",
+                    }
+                    .to_owned()
+                })
+            })
+            .flatten()
+    }
+
+    pub fn fetch_displays(&self) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+        #[cfg(feature = "webrtc")]
+        if crate::webrtc_transport::is_connected_for(&self.lease) {
+            return crate::webrtc_transport::fetch_displays_for(&self.lease);
+        }
+        fetch_displays_for(&self.lease)
+    }
+
+    pub fn send_chat(&self, text: String) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::chat(text, false))
+    }
+
+    pub fn send_whiteboard(&self, paths_json: String) -> Result<(), LuminaFfiError> {
+        let paths: Vec<lumina_core::control::WhiteboardPath> =
+            serde_json::from_str(&paths_json).map_err(|_| LuminaFfiError::Transport)?;
+        dispatch_control_message_for(&self.lease, ControlMessage::whiteboard(&paths))
+    }
+
+    pub fn request_switch_sides(&self) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::switch_sides())?;
+        ENGINE
+            .lock()
+            .with_session_mut(&self.lease, |state| {
+                state.switched_sides = !state.switched_sides
+            })
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    pub fn send_session_transfer(
+        &self,
+        transfer_id: String,
+        from_device: String,
+        to_device: String,
+        message: Option<String>,
+    ) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(
+            &self.lease,
+            ControlMessage::session_transfer(&lumina_core::control::SessionTransferPayload {
+                transfer_id,
+                from_device,
+                to_device,
+                message,
+            }),
+        )
+    }
+
+    pub fn start_vpn_tunnel(&self, config_json: String) -> Result<(), LuminaFfiError> {
+        crate::vpn::start_vpn_tunnel_for(&self.lease, config_json)
+    }
+
+    pub fn stop_vpn_tunnel(&self) -> Result<(), LuminaFfiError> {
+        crate::vpn::stop_vpn_tunnel_for(&self.lease)
+    }
+
+    pub fn tcp_tunnel_open(&self, local_port: u16) -> Result<String, LuminaFfiError> {
+        crate::tunnel::tcp_tunnel_open_for(&self.lease, local_port)
+    }
+
+    pub fn tcp_tunnel_close(&self, tunnel_id: String) -> Result<(), LuminaFfiError> {
+        crate::tunnel::tcp_tunnel_close_for(&self.lease, tunnel_id)
+    }
+
+    pub fn tcp_tunnel_list(&self) -> Result<Vec<String>, LuminaFfiError> {
+        crate::tunnel::tcp_tunnel_list_for(&self.lease)
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_connect_viewer(
+        &self,
+        signaling_url: String,
+        session_id: String,
+        session_token: Option<String>,
+        cert_path: String,
+        stun_url: Option<String>,
+    ) -> Result<(), LuminaFfiError> {
+        self.require_session_id(&session_id)?;
+        crate::webrtc_transport::webrtc_connect_viewer_for(
+            self.lease.clone(),
+            signaling_url,
+            session_id,
+            session_token,
+            cert_path,
+            stun_url,
+        )
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_connect_host(
+        &self,
+        signaling_url: String,
+        session_id: String,
+        session_token: Option<String>,
+        stun_url: Option<String>,
+    ) -> Result<(), LuminaFfiError> {
+        self.require_session_id(&session_id)?;
+        crate::webrtc_transport::webrtc_connect_host_for(
+            self.lease.clone(),
+            signaling_url,
+            session_id,
+            session_token,
+            stun_url,
+        )
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_disconnect(&self) -> Result<(), LuminaFfiError> {
+        self.require_session_id_alive()?;
+        crate::webrtc_transport::disconnect_for_session(&self.lease);
+        Ok(())
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_is_connected(&self) -> bool {
+        crate::webrtc_transport::is_connected_for(&self.lease)
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_stop_pumps(&self) {
+        crate::webrtc_transport::stop_pumps_for(&self.lease);
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_start_encoded_frame_pump(
+        &self,
+        callback: Box<dyn EncodedPacketCallback>,
+        metrics_callback: Box<dyn MetricsCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::webrtc_transport::webrtc_start_encoded_frame_pump_for(
+            self.lease.clone(),
+            callback,
+            metrics_callback,
+        )
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_start_frame_pump(
+        &self,
+        frame_callback: Box<dyn FrameCallback>,
+        metrics_callback: Box<dyn MetricsCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::webrtc_transport::webrtc_start_frame_pump_for(
+            self.lease.clone(),
+            frame_callback,
+            metrics_callback,
+        )
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub fn webrtc_start_control_pump(
+        &self,
+        clipboard_callback: Box<dyn ClipboardCallback>,
+        file_callback: Box<dyn FileTransferCallback>,
+        collab_callback: Box<dyn CollabCallback>,
+        audio_callback: Box<dyn AudioCallback>,
+        chat_callback: Box<dyn ChatCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::webrtc_transport::webrtc_start_control_pump_for(
+            self.lease.clone(),
+            clipboard_callback,
+            file_callback,
+            collab_callback,
+            audio_callback,
+            chat_callback,
+        )
+    }
+
     pub fn displays(&self) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+        #[cfg(feature = "webrtc")]
+        if crate::webrtc_transport::is_connected_for(&self.lease) {
+            return crate::webrtc_transport::get_displays_for(&self.lease);
+        }
         ENGINE
             .lock()
             .with_session(&self.lease, |state| state.displays.clone())
@@ -484,6 +684,34 @@ impl NativeViewerSession {
     }
 }
 
+impl NativeViewerSession {
+    #[cfg(feature = "webrtc")]
+    fn require_session_id_alive(&self) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .owns_session(&self.lease)
+            .then_some(())
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    #[cfg(feature = "webrtc")]
+    fn require_session_id(&self, session_id: &str) -> Result<(), LuminaFfiError> {
+        let matches = ENGINE
+            .lock()
+            .with_session(&self.lease, |state| {
+                state.session_id.as_deref() == Some(session_id)
+            })
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        if matches {
+            Ok(())
+        } else {
+            Err(LuminaFfiError::InvalidInput(
+                "session id does not match the native owner".into(),
+            ))
+        }
+    }
+}
+
 impl Drop for NativeViewerSession {
     fn drop(&mut self) {
         crate::companion_api::clear_pending_companion_for_session(
@@ -493,6 +721,8 @@ impl Drop for NativeViewerSession {
         );
         #[cfg(feature = "webrtc")]
         crate::webrtc_transport::disconnect_for_session(&self.lease);
+        crate::tunnel::clear_tunnels_for(&self.lease);
+        crate::vpn::clear_vpn_for(&self.lease);
         let _ = ENGINE.lock().close_session(&self.lease);
     }
 }
@@ -1154,6 +1384,42 @@ pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
         })?;
     let converted = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
     ENGINE.lock().displays = converted.clone();
+    Ok(converted)
+}
+
+fn fetch_displays_for(
+    session: &crate::engine::SessionLease,
+) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    let response = ENGINE
+        .lock()
+        .with_session_mut(session, |state| {
+            let (sender, response) = std::sync::mpsc::channel();
+            if state.pending_display_response.is_some() {
+                return Err(LuminaFfiError::AlreadyConnected);
+            }
+            state.pending_display_response = Some(sender);
+            Ok(response)
+        })
+        .ok_or(LuminaFfiError::NotInitialized)??;
+    if let Err(error) = dispatch_control_message_for(session, ControlMessage::list_displays()) {
+        let _ = ENGINE
+            .lock()
+            .with_session_mut(session, |state| state.pending_display_response = None);
+        return Err(error);
+    }
+    let displays = response
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|_| {
+            let _ = ENGINE
+                .lock()
+                .with_session_mut(session, |state| state.pending_display_response = None);
+            LuminaFfiError::Transport
+        })?;
+    let converted = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
+    ENGINE
+        .lock()
+        .with_session_mut(session, |state| state.displays = converted.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
     Ok(converted)
 }
 

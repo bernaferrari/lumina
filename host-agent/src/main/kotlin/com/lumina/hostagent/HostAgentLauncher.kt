@@ -35,6 +35,8 @@ object HostAgentLauncher {
         val nearbyEnabled: Boolean = true,
         val identityDir: String? = null,
         val trustStore: String? = null,
+        /** Application sharing never admits an unpaired or migration-password viewer. */
+        val requirePairing: Boolean = true,
         val devicePasswordFile: String? = null,
         val sharingState: String? = null,
         /** Auto-disconnect after this many idle minutes; 0 = unlimited (omit flag). */
@@ -182,6 +184,7 @@ object HostAgentLauncher {
             add(token)
         }
         if (!config.nearbyEnabled) add("--no-nearby")
+        if (config.requirePairing) add("--require-pairing")
         listOf(
             "--relay-device-token-file" to config.relayDeviceTokenFile,
             "--identity-dir" to config.identityDir,

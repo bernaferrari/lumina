@@ -8,11 +8,14 @@
  * "lumina-video" data channel in the same Lumina packet format.
  */
 
-import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES } from "./protocol.js";
+import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES, authenticatedVideoHeader } from "./protocol.js";
 import { fragmentVideoFrame } from "./video-fragment.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
 import { isApplicableIceEntry } from "./webrtc.js";
+import { ControlRecords, EncryptedRecordSender } from "./control-records.js";
+import { bytesToBase64, parseControlEnvelope, MSG_HANDSHAKE, performNativeServerHandshake } from "./native-handshake.js";
+import { acceptVideoSession, createSessionInbox } from "./session-intent.js";
 
 const SIGNAL_POLL_MS = 200;
 const SESSION_POLL_MS = 1000;
@@ -23,6 +26,13 @@ const QUALITY_PRESETS = {
   balanced: { bitrate: 4_000_000, fps: 30 },
   "data-saver": { bitrate: 1_500_000, fps: 15 },
 };
+
+function bitstreamOptions(name) {
+  // Lumina carries no out-of-band decoder description; key chunks need parameter sets.
+  if (name === "H264") return { avc: { format: "annexb" } };
+  if (name === "H265") return { hevc: { format: "annexb" } };
+  return {};
+}
 
 /**
  * Pick the best codec the browser's VideoEncoder supports.
@@ -41,6 +51,7 @@ async function pickEncoderCodec({ width, height, bitrate, framerate }) {
           height,
           bitrate,
           framerate,
+          ...bitstreamOptions(name),
         });
         if (support.supported) {
           return { name, codec };
@@ -65,7 +76,7 @@ async function pickEncoderCodec({ width, height, bitrate, framerate }) {
  *   [21..25) payload_len (u32)
  *   [25..]   payload
  */
-function buildVideoPacket(width, height, timestampUs, keyframe, payload) {
+function buildVideoPacket(width, height, timestampUs, keyframe, payload, encrypted = false) {
   const headerLen = 25;
   const packet = new Uint8Array(headerLen + payload.byteLength);
   const view = new DataView(packet.buffer);
@@ -75,7 +86,7 @@ function buildVideoPacket(width, height, timestampUs, keyframe, payload) {
   packet[2] = 0x4e; // N
   packet[3] = 0x31; // 1
   // flags: bit 0 = keyframe
-  view.setUint8(4, keyframe ? 0x01 : 0x00);
+  view.setUint8(4, (keyframe ? 0x01 : 0x00) | (encrypted ? 0x02 : 0));
   // timestamp (u64 LE)
   view.setBigInt64(5, BigInt(timestampUs), true);
   // width, height (u32 LE)
@@ -135,6 +146,19 @@ export class WebHost {
     this.bitrate = DEFAULT_BITRATE;
     this.fps = DEFAULT_FPS;
     this.capturing = false;
+    // Never supplied to registration or signaling: only the owner's invitation.
+    this.endpointCredential = null;
+    this.controlRecords = null;
+    this.videoRecords = null;
+    this.handshakeInbox = null;
+    this.sessionInbox = null;
+    this.negotiatedProfile = null;
+    this.encodedSize = null;
+    this.invitationDeadline = 0;
+    this.invitationTimer = null;
+    this.viewerWaitPromise = null;
+    this.cancelViewerWait = null;
+    this.retiredSessions = new Set();
   }
 
   /**
@@ -270,10 +294,12 @@ export class WebHost {
    */
   async waitForViewer() {
     if (!this.deviceId) throw new Error("Not registered");
+    if (this.viewerWaitPromise) return this.viewerWaitPromise;
     this.onState("waiting");
     this.onStatus(`Device ID: ${this.deviceId} — waiting for viewer…`);
 
-    return new Promise((resolve) => {
+    this.viewerWaitPromise = new Promise((resolve, reject) => {
+      this.cancelViewerWait = () => reject(new Error("Screen sharing stopped"));
       this.sessionPollTimer = setInterval(async () => {
         try {
           const response = await fetch(
@@ -283,17 +309,22 @@ export class WebHost {
           if (response.status === 204 || response.status === 404) return;
           if (!response.ok) return;
           const data = await response.json();
-          if (data.sessionId || data.session_id) {
+          const sessionId = data.sessionId || data.session_id;
+          if (sessionId && !this.retiredSessions.has(sessionId) && this.capturing) {
             clearInterval(this.sessionPollTimer);
             this.sessionPollTimer = null;
-            this.currentSessionId = data.sessionId || data.session_id;
+            this.currentSessionId = sessionId;
             resolve(data);
           }
         } catch {
           // network error — keep polling
         }
       }, SESSION_POLL_MS);
+    }).finally(() => {
+      this.viewerWaitPromise = null;
+      this.cancelViewerWait = null;
     });
+    return this.viewerWaitPromise;
   }
 
   /**
@@ -322,16 +353,62 @@ export class WebHost {
     this.pc = new RTCPeerConnection({ iceServers: iceConfig });
 
     const pc = this.pc;
-    let streaming = false;
+    const inbox = createHandshakeInbox((buffer) => {
+      if (this.pc !== pc || this.controlChannel?.readyState !== "open") return false;
+      this.controlChannel.send(buffer);
+      return true;
+    });
+    this.handshakeInbox = inbox;
+    let authenticating = false;
     const startWhenReady = () => {
-      if (this.pc !== pc || streaming || pc.connectionState !== "connected"
+      if (this.pc !== pc || authenticating || pc.connectionState !== "connected"
           || this.videoChannel?.readyState !== "open"
           || this.controlChannel?.readyState !== "open") return;
-      streaming = true;
-      this.onViewer(true);
-      this.onState("streaming");
-      this.onStatus("Viewer connected — streaming");
-      this.startEncodingLoop();
+      authenticating = true;
+      if (!this.invitationIsCurrent()) {
+        this.retireViewerTransport();
+        this.onStatus("Create an invitation link to let a viewer watch your screen.", true);
+        return;
+      }
+      const credential = this.endpointCredential;
+      this.onStatus("Verifying invitation…");
+      performNativeServerHandshake(inbox, credential).then(async (keys) => {
+        if (this.pc !== pc) return;
+        if (!keys || credential !== this.endpointCredential || !this.invitationIsCurrent()) {
+          this.retireViewerTransport();
+          this.onStatus("This viewer needs your invitation link. Share a fresh invitation to try again.", true);
+          this.onState("waiting");
+          this.resumeViewerPolling();
+          return;
+        }
+        this.controlRecords = new ControlRecords(keys.controlSendRaw, keys.controlRaw);
+        this.videoRecords = new EncryptedRecordSender(keys.videoRaw, MAX_VIDEO_PAYLOAD_BYTES - 28);
+        this.sessionInbox = createSessionInbox();
+        inbox.close();
+        this.handshakeInbox = null;
+        const request = await this.sessionInbox.wait();
+        if (this.pc !== pc || credential !== this.endpointCredential || !this.invitationIsCurrent()) return;
+        if (!request) throw new Error("Update Lumina on the viewing device to use this video connection.");
+        const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
+        const { profile, response } = acceptVideoSession(request, this.codecChoice?.name, {
+          max_width: settings?.width || 1920, max_height: settings?.height || 1080,
+          max_fps: this.fps, bitrate_kbps: Math.floor(this.bitrate / 1000), color_space: "SRGB",
+        });
+        this.negotiatedProfile = profile;
+        this.controlChannel.send(this.controlRecords.seal(response));
+        this.sessionInbox.close();
+        this.sessionInbox = null;
+        this.onViewer(true);
+        this.onState("streaming");
+        this.onStatus("Viewer verified — streaming");
+        this.startEncodingLoop();
+      }).catch(() => {
+        if (this.pc !== pc) return;
+        this.retireViewerTransport();
+        this.onStatus("Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
+        this.onState("waiting");
+        this.resumeViewerPolling();
+      });
     };
 
     // The viewer's offer creates the two channels. Bind those endpoints so
@@ -348,7 +425,16 @@ export class WebHost {
         channel.onmessage = (event) => {
           if (this.pc !== pc || this.controlChannel !== channel) return;
           if (event.data instanceof ArrayBuffer) {
-            this.handleControlInput(event.data);
+            if (this.controlRecords && this.sessionInbox) {
+              try {
+                if (!this.sessionInbox.receive(this.controlRecords.open(event.data))) this.retireViewerTransport();
+              } catch { this.retireViewerTransport(); }
+            } else if (this.controlRecords) this.handleControlInput(event.data);
+            else if (!inbox.receive(event.data)) {
+              this.retireViewerTransport();
+              this.onStatus("Viewer could not be verified. Share your invitation link to try again.", true);
+              this.resumeViewerPolling();
+            }
           }
         };
       } else {
@@ -367,10 +453,10 @@ export class WebHost {
         startWhenReady();
       }
       if (st === "disconnected" || st === "failed" || st === "closed") {
-        streaming = false;
         this.onViewer(false);
         this.onStatus("Viewer disconnected");
-        this.stopEncodingLoop();
+        this.retireViewerTransport();
+        this.resumeViewerPolling();
       }
     };
 
@@ -510,7 +596,7 @@ export class WebHost {
    * @returns {void}
    */
   startEncodingLoop() {
-    if (this.frameLoopActive) return;
+    if (this.frameLoopActive || !this.negotiatedProfile || !this.codecChoice) return;
     this.frameLoopActive = true;
     const pc = this.pc;
 
@@ -538,16 +624,11 @@ export class WebHost {
     });
     this.encoder = encoder;
 
-    const settings = track.getSettings();
-    encoder.configure({
-      codec: this.codecChoice.codec,
-      width: settings.width || 1920,
-      height: settings.height || 1080,
-      bitrate: this.bitrate,
-      framerate: this.fps,
-      latencyMode: "realtime",
-      keyInterval: this.fps * 2, // keyframe every 2 seconds
-    });
+    const config = this.encoderConfiguration();
+    this.encodedSize = { width: config.width, height: config.height };
+    encoder.configure(config);
+    let scaleCanvas = null;
+    let lastEncodedTimestamp = -Infinity;
 
     this.onStatus(`Encoding with ${this.codecChoice.name} at ${(this.bitrate / 1_000_000).toFixed(1)} Mbps`);
 
@@ -560,12 +641,23 @@ export class WebHost {
             frame.close();
             break;
           }
-          if (encoder.state === "configured") {
-            const keyFrame = this.forceKeyframe;
-            if (this.forceKeyframe) this.forceKeyframe = false;
-            encoder.encode(frame, { keyFrame });
-          }
-          frame.close();
+          try {
+            if (encoder.state === "configured" && encoder.encodeQueueSize <= 1
+                && frame.timestamp - lastEncodedTimestamp >= 1_000_000 / Math.min(this.fps, this.negotiatedProfile.max_fps)) {
+              const keyFrame = this.forceKeyframe;
+              if (this.forceKeyframe) this.forceKeyframe = false;
+              let encodedFrame = frame;
+              try {
+                if (frame.displayWidth !== config.width || frame.displayHeight !== config.height) {
+                  scaleCanvas ??= new OffscreenCanvas(config.width, config.height);
+                  scaleCanvas.getContext("2d").drawImage(frame, 0, 0, config.width, config.height);
+                  encodedFrame = new VideoFrame(scaleCanvas, { timestamp: frame.timestamp });
+                }
+                encoder.encode(encodedFrame, { keyFrame });
+                lastEncodedTimestamp = frame.timestamp;
+              } finally { if (encodedFrame !== frame) encodedFrame.close(); }
+            }
+          } finally { frame.close(); }
         }
       } catch (e) {
         if (this.frameLoopActive && this.pc === pc && this.encoder === encoder) {
@@ -610,8 +702,9 @@ export class WebHost {
    * @returns {void}
    */
   sendEncodedChunk(chunk, metadata) {
-    if (!this.videoChannel || this.videoChannel.readyState !== "open") return;
-    if (chunk.byteLength > MAX_VIDEO_PAYLOAD_BYTES) {
+    if (!this.invitationIsCurrent()) return;
+    if (!this.videoRecords || !this.controlRecords || this.videoChannel?.readyState !== "open") return;
+    if (chunk.byteLength > MAX_VIDEO_PAYLOAD_BYTES - 28) {
       this.onStatus("This video frame is too large to send", true);
       return;
     }
@@ -620,13 +713,15 @@ export class WebHost {
     chunk.copyTo(data);
 
     const track = this.displayStream?.getVideoTracks()[0];
-    const settings = track?.getSettings();
+    const settings = this.encodedSize ?? track?.getSettings();
     const width = settings?.width || 1920;
     const height = settings?.height || 1080;
     const timestamp = chunk.timestamp;
     const keyframe = metadata?.type === "key" || chunk.type === "key";
 
-    const packet = buildVideoPacket(width, height, timestamp, keyframe, data);
+    const header = authenticatedVideoHeader({ width, height, timestampUs: timestamp, keyframe, encrypted: true }, data.byteLength + 28);
+    const payload = this.videoRecords.seal(data, header);
+    const packet = buildVideoPacket(width, height, timestamp, keyframe, payload, true);
 
     for (const fragment of fragmentVideoFrame(packet)) this.videoChannel.send(fragment);
   }
@@ -642,7 +737,9 @@ export class WebHost {
    */
   async handleControlInput(buffer) {
     try {
-      const event = await decodeControlMessage(buffer);
+      if (!this.invitationIsCurrent()) return;
+      if (!this.controlRecords) return;
+      const event = await decodeControlMessage(this.controlRecords.open(buffer));
       if (!event) return;
       // For a web host, control input is informational — we can't inject
       // it into the OS from a browser. But we CAN log it for the user.
@@ -672,6 +769,23 @@ export class WebHost {
     this.forceKeyframe = true;
   }
 
+  encoderConfiguration() {
+    const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
+    const profile = this.negotiatedProfile;
+    const sourceWidth = settings?.width || 1920;
+    const sourceHeight = settings?.height || 1080;
+    const scale = Math.min(1, profile.max_width / sourceWidth, profile.max_height / sourceHeight);
+    return {
+      codec: this.codecChoice.codec,
+      width: Math.max(2, Math.floor(sourceWidth * scale / 2) * 2),
+      height: Math.max(2, Math.floor(sourceHeight * scale / 2) * 2),
+      bitrate: Math.min(this.bitrate, profile.bitrate_kbps * 1000),
+      framerate: Math.min(this.fps, profile.max_fps),
+      latencyMode: "realtime",
+      ...bitstreamOptions(this.codecChoice.name),
+    };
+  }
+
   /**
    * Update the encoder bitrate (live quality change). Reconfigures a
    * configured encoder; otherwise only stores the new target for next capture.
@@ -682,15 +796,7 @@ export class WebHost {
   setBitrate(bps) {
     this.bitrate = bps;
     if (this.encoder?.state === "configured") {
-      const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
-      this.encoder.configure({
-        codec: this.codecChoice.codec,
-        width: settings?.width || 1920,
-        height: settings?.height || 1080,
-        bitrate: bps,
-        framerate: this.fps,
-        latencyMode: "realtime",
-      });
+      this.encoder.configure(this.encoderConfiguration());
     }
   }
 
@@ -711,6 +817,10 @@ export class WebHost {
 
   /** Retire one viewer's resources while retaining the captured screen. */
   retireViewerTransport() {
+    this.sessionInbox?.close();
+    this.sessionInbox = null;
+    this.negotiatedProfile = null;
+    this.encodedSize = null;
     if (this.signalPollTimer) {
       clearInterval(this.signalPollTimer);
       this.signalPollTimer = null;
@@ -718,6 +828,16 @@ export class WebHost {
     // Invalidate callbacks before closing resources, which can emit events.
     const pc = this.pc;
     this.pc = null;
+    if (this.currentSessionId) {
+      this.retiredSessions.add(this.currentSessionId);
+      if (this.retiredSessions.size > 64) this.retiredSessions.delete(this.retiredSessions.values().next().value);
+    }
+    this.handshakeInbox?.close();
+    this.handshakeInbox = null;
+    this.controlRecords?.clear();
+    this.videoRecords?.clear();
+    this.controlRecords = null;
+    this.videoRecords = null;
     this.stopEncodingLoop();
     this.videoChannel?.close();
     this.controlChannel?.close();
@@ -734,6 +854,10 @@ export class WebHost {
    * @returns {void}
    */
   stop() {
+    if (this.invitationTimer) clearTimeout(this.invitationTimer);
+    this.invitationTimer = null;
+    this.invitationDeadline = 0;
+    this.cancelViewerWait?.();
     this.retireViewerTransport();
     if (this.sessionPollTimer) {
       clearInterval(this.sessionPollTimer);
@@ -742,6 +866,8 @@ export class WebHost {
     this.displayStream?.getTracks().forEach((t) => t.stop());
     this.displayStream = null;
     this.capturing = false;
+    this.endpointCredential = null;
+    this.retiredSessions.clear();
     this.onState("stopped");
     this.onStatus("Stopped");
   }
@@ -754,4 +880,87 @@ export class WebHost {
   getDeviceId() {
     return this.deviceId;
   }
+
+  getInvitation() {
+    if (!this.capturing || !this.invitationIsCurrent() || !this.deviceId || !this.token) return null;
+    return { deviceId: this.deviceId, token: this.token, credential: this.endpointCredential };
+  }
+
+  /** Fresh owner authorization; relay code expiry never grants a longer lifetime. */
+  createInvitation(lifetimeSeconds = 300) {
+    if (!this.capturing || !this.deviceId || !this.token) throw new Error("Start sharing your screen first.");
+    const lifetimeMs = Math.min(300, Math.max(1, Number(lifetimeSeconds) || 300)) * 1000;
+    this.retireViewerTransport();
+    if (this.invitationTimer) clearTimeout(this.invitationTimer);
+    this.endpointCredential = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
+    this.invitationDeadline = performance.now() + lifetimeMs;
+    const credential = this.endpointCredential;
+    this.invitationTimer = setTimeout(() => {
+      if (credential === this.endpointCredential) this.revokeInvitation();
+    }, lifetimeMs);
+    this.resumeViewerPolling();
+    return this.getInvitation();
+  }
+
+  invitationIsCurrent() {
+    if (!this.endpointCredential) return false;
+    if (performance.now() < this.invitationDeadline) return true;
+    this.revokeInvitation();
+    return false;
+  }
+
+  revokeInvitation() {
+    if (this.invitationTimer) clearTimeout(this.invitationTimer);
+    this.invitationTimer = null;
+    this.invitationDeadline = 0;
+    this.endpointCredential = null;
+    this.retireViewerTransport();
+    this.onViewer(false);
+    this.onState("waiting");
+    this.onStatus("Invitation expired. Create a new invitation link to keep sharing.");
+  }
+
+  resumeViewerPolling() {
+    if (!this.capturing || this.pc || this.viewerWaitPromise || !this.invitationIsCurrent()) return;
+    this.waitForViewer().then(session => {
+      if (this.capturing && !this.pc) return this.acceptSession(session);
+    }).catch(() => {});
+  }
+}
+
+/** Bound untrusted pre-auth traffic and settle every waiter on retirement. */
+function createHandshakeInbox(send) {
+  const queue = [];
+  const waiters = [];
+  let closed = false;
+  return {
+    send,
+    receive(buffer) {
+      if (closed || buffer.byteLength > 4096 || parseControlEnvelope(buffer)?.kind !== MSG_HANDSHAKE) return false;
+      const waiter = waiters.shift();
+      if (waiter) waiter.finish(buffer);
+      else if (queue.length < 4) queue.push(buffer);
+      else return false;
+      return true;
+    },
+    waitForBinary(timeoutMs) {
+      if (queue.length) return Promise.resolve(queue.shift());
+      if (closed) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const waiter = { finish: (value) => {
+          clearTimeout(timer);
+          const index = waiters.indexOf(waiter);
+          if (index >= 0) waiters.splice(index, 1);
+          resolve(value);
+        } };
+        const timer = setTimeout(() => waiter.finish(null), timeoutMs);
+        waiters.push(waiter);
+      });
+    },
+    close() {
+      closed = true;
+      queue.length = 0;
+      for (const waiter of waiters.splice(0)) waiter.finish(null);
+    },
+  };
 }

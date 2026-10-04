@@ -1,17 +1,21 @@
 package com.lumina.ui.relay
 
 import com.lumina.connectivity.relay.RelayDeviceRegistry
+import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.engine.rust.ConnectionFailureKind
+import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.ui.platform.isLocalHostRunning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
@@ -28,6 +32,9 @@ class RelayHostSessionWatcher(
 ) {
     private var job: Job? = null
     private var activeSessionId: String? = null
+    private var activeBridge: RustEngineBridge? = null
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError = _lastError.asStateFlow()
 
     /** Failed accept attempts per pending session id; reset on success. */
     private val sessionAttempts = LinkedHashMap<String, SessionAttempts>()
@@ -51,12 +58,16 @@ class RelayHostSessionWatcher(
     fun stop() {
         job?.cancel()
         job = null
-        activeSessionId = null
+        retireActiveSession()
+        _lastError.value = null
         sessionAttempts.clear()
     }
 
     private suspend fun pollPendingSession() {
-        if (!isLocalHostRunning()) return
+        if (!isLocalHostRunning()) {
+            retireActiveSession()
+            return
+        }
 
         val config = configRepository.getConfig()
         val relayUrl =
@@ -73,7 +84,7 @@ class RelayHostSessionWatcher(
                 ?.takeIf { it.isNotEmpty() } ?: return
 
         val pending = relayDeviceRegistry.fetchPendingSession(relayUrl, deviceId, token) ?: return
-        if (pending.sessionId == activeSessionId) return
+        if (pending.sessionId == activeSessionId && activeBridge?.webrtcIsConnected() == true) return
         if (pending.agreedTransport != null && !pending.agreedTransport.equals("WEBRTC", ignoreCase = true)) return
 
         val attempts = sessionAttempts.getOrPut(pending.sessionId) { SessionAttempts() }
@@ -86,30 +97,60 @@ class RelayHostSessionWatcher(
         val iceServers = pending.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
         val stunUrl = iceServers.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
 
+        var owner: RustEngineBridge? = null
         try {
-            rustBridge.webrtcConnectHost(
+            // Only the locally running capture owner can authorize this session.
+            // Signaling credentials and relay-minted secrets are routing data.
+            val authorization = rustBridge.hostRelayAuthorization(pending.sessionToken)
+            owner = rustBridge.newViewerBridge()
+            owner.initialize(
+                sessionId = pending.sessionId,
+                relayEndpoint = pending.relayEndpoint,
+                capabilitiesJson = owner.serializeCapabilities(StreamQualityProfiles.hostCapability(), null, null),
+            )
+            owner.webrtcConnectHost(
                 signalingUrl = pending.relayEndpoint,
                 sessionId = pending.sessionId,
-                sessionToken = encodeRelayHostAuthorization(
-                    pending.sessionToken,
-                    pending.e2eeSecret ?: config.connectivity.relayDevicePassword,
-                ),
+                sessionToken = authorization,
                 stunUrl = stunUrl,
             )
+            retireActiveSession()
+            activeBridge = owner
+            owner = null
             activeSessionId = pending.sessionId
+            _lastError.value = null
             sessionAttempts.remove(pending.sessionId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            val failure = RustBridgeErrorMapping.classify(error)
+            _lastError.value = when (failure) {
+                ConnectionFailureKind.Auth -> "The viewer couldn’t be verified. Copy a new private invitation."
+                is ConnectionFailureKind.Negotiation, ConnectionFailureKind.Unsupported ->
+                    "Update Lumina on both devices, then copy a new invitation."
+                ConnectionFailureKind.Timeout, ConnectionFailureKind.Unreachable, ConnectionFailureKind.Relay,
+                ConnectionFailureKind.HostNotFound, ConnectionFailureKind.Refused, ConnectionFailureKind.Transient,
+                ->
+                    "The viewer couldn’t connect. Check both devices’ network connection and try again."
+                else -> "Copy a private invitation while sharing is on, then ask the viewer to reconnect."
+            }
             attempts.failures += 1
             val backoff = backoffFor(attempts.failures)
             attempts.retryNotBefore = TimeSource.Monotonic.markNow() + backoff
             println(
-                "RelayHostSessionWatcher: accepting relay session ${pending.sessionId} failed " +
-                    "(attempt ${attempts.failures}/$MAX_SESSION_ATTEMPTS), next retry in ${backoff.inWholeSeconds}s: " +
-                    (error.message ?: error::class.simpleName.orEmpty()),
+                "RelayHostSessionWatcher: viewer acceptance failed " +
+                    "(attempt ${attempts.failures}/$MAX_SESSION_ATTEMPTS), retry in ${backoff.inWholeSeconds}s; " +
+                    "category=${failure::class.simpleName}",
             )
+        } finally {
+            owner?.let { runCatching { it.disconnect() } }
         }
+    }
+
+    private fun retireActiveSession() {
+        activeBridge?.let { runCatching { it.disconnect() } }
+        activeBridge = null
+        activeSessionId = null
     }
 
     private fun backoffFor(failures: Int): Duration = minOf(BACKOFF_BASE * (1 shl (failures - 1)), BACKOFF_CAP)
@@ -121,13 +162,6 @@ class RelayHostSessionWatcher(
         }
     }
 }
-
-/** Pass credentials with this connection, never through shared viewer/LAN host state. */
-internal fun encodeRelayHostAuthorization(token: String, credential: String?): String =
-    credential?.let { Json.encodeToString(RelayHostAuthorization(luminaHostAuth = 1, sessionToken = token, credential = it)) } ?: token
-
-@Serializable
-private data class RelayHostAuthorization(val luminaHostAuth: Int, val sessionToken: String, val credential: String)
 
 /** Exponential retry cadence for a failing session accept: 2s, 4s, 8s… capped at 60s. */
 private val BACKOFF_BASE: Duration = 2.seconds

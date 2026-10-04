@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove host + gateway start with a matching device password (native FS path)
+# Prove the protected pairing profile authenticates host + local gateway
 # and advertise e2ee_mode=gateway-native-fs over WebSocket.
 set -euo pipefail
 
@@ -8,36 +8,39 @@ cd "$ROOT"
 
 HOST_BIND="${HOST_BIND:-127.0.0.1:14433}"
 WS_BIND="${WS_BIND:-127.0.0.1:18090}"
-CERT_PATH="${CERT_PATH:-/tmp/lumina-fs-smoke-cert.der}"
-PASSWORD="${DEVICE_PASSWORD:-lumina-fs-smoke}"
-# Never pass the secret on argv (visible in `ps` output): persist it in a 0600
-# file for the host's --device-password-file; the gateway reads
-# LUMINA_DEVICE_PASSWORD from the environment.
-LUMINA_DIR="${HOME}/.lumina"
-PASSWORD_FILE="${LUMINA_DIR}/gateway-fs-smoke-password"
-mkdir -p "$LUMINA_DIR"
-chmod 700 "$LUMINA_DIR"
-umask 077
-printf '%s\n' "$PASSWORD" > "$PASSWORD_FILE"
-chmod 600 "$PASSWORD_FILE"
-WS_HOST="${WS_BIND%:*}"
-WS_PORT="${WS_BIND##*:}"
-
-echo "==> Build host + gateway"
-cargo build -p lumina-host-agent -p lumina-web-gateway --manifest-path rust/Cargo.toml
-
-HOST_BIN="rust/target/debug/lumina-host-agent"
-GATEWAY_BIN="rust/target/debug/lumina-web-gateway"
-
+SMOKE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lumina-gateway-pairing.XXXXXX")"
+LUMINA_SHARING_DIR="$SMOKE_DIR"
+CERT_PATH="$SMOKE_DIR/host-cert.der"
 HOST_PID=""
 GW_PID=""
 cleanup() {
   [[ -n "${GW_PID}" ]] && kill "$GW_PID" 2>/dev/null || true
   [[ -n "${HOST_PID}" ]] && kill "$HOST_PID" 2>/dev/null || true
-  rm -f "$CERT_PATH"
+  rm -rf "$SMOKE_DIR"
 }
 trap cleanup EXIT INT TERM
 
+WS_HOST="${WS_BIND%:*}"
+WS_PORT="${WS_BIND##*:}"
+
+echo "==> Build host + gateway"
+HOST_FEATURES=()
+case "$(uname -s)" in
+  Darwin) HOST_FEATURES=(--features macos-hw) ;;
+  Linux) HOST_FEATURES=(--features linux-software-h264) ;;
+esac
+cargo build --locked -j2 -p lumina-host-agent -p lumina-web-gateway "${HOST_FEATURES[@]}" --manifest-path rust/Cargo.toml
+
+HOST_BIN="rust/target/debug/lumina-host-agent"
+GATEWAY_BIN="rust/target/debug/lumina-web-gateway"
+
+HOST_COMMAND=("$HOST_BIN")
+if [[ "$(uname -s)" == Linux ]]; then
+  ./scripts/build-native-cpu-host.sh
+  HOST_COMMAND=("${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-cpu-launch" "${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-host-agent" --codec h264 --encoder cpu)
+fi
+source "$ROOT/scripts/prepare-host-pairing.sh"
+prepare_host_pairing
 wait_file() {
   local path="$1" label="$2" tries="${3:-40}"
   local i
@@ -66,14 +69,8 @@ wait_tcp() {
   return 1
 }
 
-echo "==> Start host with --device-password-file on ${HOST_BIND}"
-rm -f "$CERT_PATH"
-RUST_LOG=info "$HOST_BIN" \
-  --bind "$HOST_BIND" \
-  --device-password-file "$PASSWORD_FILE" \
-  --cert-out "$CERT_PATH" \
-  --fps 15 \
-  --bitrate-kbps 2000 &
+echo "==> Start paired host on ${HOST_BIND}"
+RUST_LOG=info "${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" --bind "$HOST_BIND" --fps 15 --bitrate-kbps 2000 &
 HOST_PID=$!
 wait_file "$CERT_PATH" "host cert" 40
 if ! kill -0 "$HOST_PID" 2>/dev/null; then
@@ -81,16 +78,13 @@ if ! kill -0 "$HOST_PID" 2>/dev/null; then
   exit 1
 fi
 
-echo "==> Start gateway with matching password on ${WS_BIND}"
-RUST_LOG=info LUMINA_DEVICE_PASSWORD="$PASSWORD" "$GATEWAY_BIN" \
-  --host "$HOST_BIND" \
-  --cert "$CERT_PATH" \
-  --ws-bind "$WS_BIND" \
+echo "==> Start privately paired gateway on ${WS_BIND}"
+RUST_LOG=info "$GATEWAY_BIN" --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
 GW_PID=$!
 wait_tcp 127.0.0.1 "$WS_PORT" "web gateway" 40
 
 echo "==> WebSocket probe for e2ee_mode=gateway-native-fs"
-python3 - <<'PY'
+WS_HOST="$WS_HOST" WS_PORT="$WS_PORT" python3 - <<'PY'
 import base64, json, os, socket, struct, sys, time
 
 host = os.environ.get("WS_HOST", "127.0.0.1")
@@ -185,8 +179,8 @@ while time.time() < deadline:
         continue
     mode = msg.get("e2ee_mode")
     print("recv", msg.get("type"), mode)
-    if mode == "gateway-native-fs":
-        print("PASS: e2ee_mode=gateway-native-fs")
+    if msg.get("type") == "connected" and mode == "gateway-native-fs" and msg.get("video_codec") and msg.get("video_profile"):
+        print("PASS: authenticated native session and negotiated video codec/profile")
         sock.close()
         sys.exit(0)
 

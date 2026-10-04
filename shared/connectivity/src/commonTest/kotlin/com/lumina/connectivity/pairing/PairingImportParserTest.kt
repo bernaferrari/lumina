@@ -23,18 +23,69 @@ internal val validPairingCertificate = Base64.Default.decode(
 )
 
 internal fun pairingTestLink(
-    address: String = "100.107.85.3:4433",
+    address: String? = "100.107.85.3:4433",
     certificate: ByteArray = validPairingCertificate,
     version: Int = 1,
     credential: String = "secret",
+    relayDeviceId: String? = null,
+    expiresAtEpochMs: Long? = null,
+    deviceId: String? = null,
+    permissions: String = "[\"view\"]",
+    relayUrl: String? = null,
+    relayRoutingPassword: String? = null,
 ): String {
-    val json = "{\"version\":$version,\"name\":\"Omarchy\",\"address\":\"$address\",\"certificate\":\"${Base64.Default.encode(
-        certificate,
-    )}\",\"credential\":\"$credential\"}"
+    val json =
+        "{\"version\":$version,\"name\":\"Omarchy\",\"certificate\":\"${Base64.Default.encode(
+            certificate,
+        )}\",\"credential\":\"$credential\",\"permissions\":$permissions" +
+            (address?.let { ",\"address\":\"$it\"" }.orEmpty()) +
+            (relayDeviceId?.let { ",\"relayDeviceId\":\"$it\"" }.orEmpty()) +
+            (deviceId?.let { ",\"deviceId\":\"$it\"" }.orEmpty()) +
+            (expiresAtEpochMs?.let { ",\"expiresAtEpochMs\":$it" }.orEmpty()) +
+            (relayUrl?.let { ",\"relayUrl\":\"$it\"" }.orEmpty()) +
+            (relayRoutingPassword?.let { ",\"relayRoutingPassword\":\"$it\"" }.orEmpty()) + "}"
     return "lumina://host?data=${Base64.UrlSafe.encode(json.encodeToByteArray())}"
 }
 
 class PairingImportParserTest {
+
+    @Test
+    fun ownerInvitationCanUseOnlyARelayRouteAndExpiresWithGuidance() {
+        val link = pairingTestLink(
+            address = null,
+            relayDeviceId = "123456789",
+            expiresAtEpochMs = 3000,
+            deviceId = "owner-invitation",
+            relayUrl = "https://relay.example.test",
+            relayRoutingPassword = "routing-password",
+        )
+        val parsed = PairingImportParser.parse(link, nowEpochMs = 1000).getOrThrow()
+        assertFalse(parsed.directP2P)
+        assertEquals("", parsed.host)
+        assertEquals("123456789", parsed.relayDeviceId)
+        assertEquals("https://relay.example.test", parsed.relayUrl)
+        assertEquals("routing-password", parsed.relayRoutingPassword)
+        assertEquals(3000L, parsed.expiresAtEpochMs)
+        assertTrue(PairingImportParser.parse(link, nowEpochMs = 3000).exceptionOrNull()?.message?.contains("Invitation expired") == true)
+        assertFalse(PairingImportParser.parse(pairingTestLink(address = null), nowEpochMs = 1000).isSuccess)
+        assertFalse(
+            PairingImportParser.parse(
+                pairingTestLink(address = null, relayDeviceId = "123456789", relayRoutingPassword = "secret"),
+                nowEpochMs = 1000,
+            ).isSuccess,
+        )
+    }
+
+    @Test
+    fun pairedRelayRoutingKeepsCertificateIdentityAndRejectsMalformedCodes() {
+        val direct = PairingImportParser.parse(pairingTestLink()).getOrThrow()
+        val relay = PairingImportParser.parse(pairingTestLink(relayDeviceId = "123456789")).getOrThrow()
+        assertEquals(direct.hostId, relay.hostId)
+        assertEquals("123456789", relay.relayDeviceId)
+        for (invalid in listOf("123", "12345678a", "1234567890")) {
+            assertFalse(PairingImportParser.parse(pairingTestLink(relayDeviceId = invalid)).isSuccess)
+        }
+    }
 
     @Test
     fun parsesPreviewPayloadAndStableIdentity() {

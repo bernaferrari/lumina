@@ -12,7 +12,6 @@ import com.lumina.engine.runtime.RuntimeIdentityGate
 import com.lumina.engine.runtime.RuntimeIdentityProvider
 import com.lumina.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
-import uniffi.lumina_ffi.EncodedPacketCallback
 
 @Singleton
 actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
@@ -29,20 +28,25 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     @Volatile
     private var videoCodec = VideoCodec.AV1
 
-    /**
-     * Set while no native session owns the decoder: pump packets observed after a release are
-     * dropped instead of recreating a decoder for a dead session. The lock is held only for
-     * get/release, never for decode itself.
-     */
     @Volatile
-    private var decoderReleased = true
+    private var viewerSession: NativeViewerSessionAdapter? = null
+    private val sessionLock = Any()
+    private val webRtc = RustEngineBridgeWebRtc(::requireViewerSession)
 
-    private fun videoDecoder(): PlatformVideoDecoder? = synchronized(decoderLock) {
-        if (decoderReleased) {
-            null
-        } else {
-            decoder ?: createPlatformVideoDecoder(videoCodec).also { decoder = it }
-        }
+    private fun requireViewerSession(): NativeViewerSessionAdapter = synchronized(sessionLock) {
+        checkNotNull(viewerSession) { "Native viewer session is not initialized or has ended" }
+    }
+
+    private fun decodeOwnedPacket(
+        ownerGeneration: Long,
+        packet: uniffi.lumina_ffi.LuminaEncodedPacket,
+        callback: (RustVideoFrame) -> Unit,
+    ): RustVideoFrame? = synchronized(decoderLock) {
+        if (viewerSession?.generation != ownerGeneration) return@synchronized null
+        val selected = decoder ?: createPlatformVideoDecoder(videoCodec, ownerGeneration) { frame ->
+            if (viewerSession?.generation == ownerGeneration) callback(frame.copy(nativeSessionGeneration = ownerGeneration))
+        }.also { decoder = it }
+        selected.decode(packet.toEncodedVideoPacket())?.copy(nativeSessionGeneration = ownerGeneration)
     }
 
     init {
@@ -61,25 +65,34 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
             provider = expectedRuntimeIdentityProvider,
             nativeIdentity = { runtimeIdentity() },
             initializeNative = {
-                UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+                synchronized(sessionLock) {
+                    val previous = viewerSession
+                    viewerSession = null
+                    synchronized(decoderLock) {
+                        decoder?.release()
+                        decoder = null
+                        videoCodec = parseVideoCodec(capabilitiesJson)
+                    }
+                    try {
+                        viewerSession = NativeViewerSessionAdapter.open(sessionId, relayEndpoint, capabilitiesJson)
+                    } finally {
+                        previous?.close()
+                    }
+                }
             },
         )
-        synchronized(decoderLock) {
-            decoder?.release()
-            decoder = null
-            // A fresh native session invalidates any decoder left over from the
-            // previous one (released above) and re-arms packet admission for the
-            // new session, whose packets only flow after connect + pump setup.
-            videoCodec = parseVideoCodec(capabilitiesJson)
-            decoderReleased = false
-        }
     }
 
     actual fun connect() {
-        UniffiBridgeCore.connect()
+        val owner = requireViewerSession()
+        owner.connect()
+        if (owner.negotiatedVideoCodec() != null) useNegotiatedDecoder(owner)
+    }
+
+    private fun useNegotiatedDecoder(owner: NativeViewerSessionAdapter) {
         synchronized(decoderLock) {
-            val selected = UniffiBridgeCore.negotiatedVideoCodec()
-            if (selected != null) {
+            if (viewerSession === owner) {
+                val selected = checkNotNull(owner.negotiatedVideoCodec()) { "The host did not select a video codec" }
                 decoder?.release()
                 decoder = null
                 videoCodec = VideoCodec.valueOf(selected)
@@ -88,38 +101,39 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun disconnect() {
-        // Stop the native encoded-frame pump before touching the decoder so a
-        // late packet callback cannot resurrect (or decode into) a decoder for
-        // a session that is going away. No-op when no WebRTC pump is running.
-        RustEngineBridgeWebRtc.stopEncodedFramePump()
-        // Deny new packet admission first, then release and drop the decoder,
-        // all under the lock so a racing onPacket can neither recreate nor use
-        // a released decoder.
-        synchronized(decoderLock) {
-            decoderReleased = true
-            decoder?.release()
-            decoder = null
+        val owner = synchronized(sessionLock) {
+            viewerSession?.also {
+                viewerSession = null
+                synchronized(decoderLock) {
+                    decoder?.release()
+                    decoder = null
+                }
+            }
+        } ?: return
+        try {
+            owner.stopWebrtcPumps()
+            owner.disconnect()
+        } finally {
+            owner.close()
         }
-        UniffiBridgeCore.disconnect()
     }
 
     actual fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
-        UniffiBridgeCore.startCursorPump(callback)
+        requireViewerSession().startCursorPump(callback)
     }
 
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        uniffi.lumina_ffi.startEncodedFramePump(
-            object : EncodedPacketCallback {
-                override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    val decoder = videoDecoder() ?: return
-                    decoder.decode(packet.toEncodedVideoPacket())?.let(callback)
-                }
-            },
-        )
+        val owner = requireViewerSession()
+        val ownerGeneration = owner.generation
+        owner.startEncodedFramePump { packet ->
+            decodeOwnedPacket(ownerGeneration, packet, callback)?.let { frame ->
+                if (viewerSession?.generation == ownerGeneration) callback(frame)
+            }
+        }
     }
 
     actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
-        UniffiBridgeCore.startMetricsPump(callback)
+        requireViewerSession().startMetricsPump(callback)
     }
 
     actual fun startControlPump(
@@ -131,7 +145,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
-        UniffiBridgeCore.startControlPump(
+        requireViewerSession().startControlPump(
             clipboardTextCallback,
             clipboardImageCallback,
             fileProgressCallback,
@@ -143,15 +157,20 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-        UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
+        requireViewerSession().sendCollabCursor(participantId, name, x, y, active)
     }
 
-    actual fun setHostCredential(credential: String?) {
-        UniffiBridgeCore.setHostCredential(credential)
+    actual fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int) {
+        UniffiBridgeCore.configureHostVideo(codec, maxWidth, maxHeight, bitrateKbps, maxFps)
     }
+
+    actual fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String =
+        UniffiBridgeCore.createHostInvitation(lifetimeSeconds, permissions)
+    actual fun hostRelayAuthorization(sessionToken: String): String = UniffiBridgeCore.hostRelayAuthorization(sessionToken)
+    actual fun revokeHostInvitation() = UniffiBridgeCore.revokeHostInvitation()
 
     actual fun setSessionCredential(credential: String?) {
-        UniffiBridgeCore.setSessionCredential(credential)
+        requireViewerSession().setCredential(credential)
     }
 
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
@@ -165,6 +184,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     actual fun stopHost() {
         UniffiBridgeCore.stopHost()
     }
+
+    actual fun hostTakeKeyframeRequest(): Boolean = UniffiBridgeCore.hostTakeKeyframeRequest()
 
     actual fun hostIsViewerConnected(): Boolean = UniffiBridgeCore.hostIsViewerConnected()
 
@@ -187,66 +208,66 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual fun sendInput(serialized: String) {
-        UniffiBridgeCore.sendInput(serialized)
+        requireViewerSession().sendInput(serialized)
     }
 
-    actual fun connectedEndpoint(): String? = UniffiBridgeCore.connectedEndpoint()
+    actual fun connectedEndpoint(): String? = requireViewerSession().connectedEndpoint()
 
-    actual fun desktopCompanionRequest(actionJson: String): String = UniffiBridgeCore.companionRequest(actionJson)
+    actual fun desktopCompanionRequest(actionJson: String): String = requireViewerSession().desktopCompanionRequest(actionJson)
 
     actual fun sendPowerAction(action: String) {
-        UniffiBridgeCore.sendPowerAction(action)
+        requireViewerSession().sendPowerAction(action)
     }
 
     actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
-        UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        requireViewerSession().sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
     }
 
     actual fun sendClipboard(text: String) {
-        UniffiBridgeCore.sendClipboard(text)
+        requireViewerSession().sendClipboard(text)
     }
 
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
-        UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
+        requireViewerSession().sendClipboardPayload(text, mimeType, imageData)
     }
 
     actual fun sendWhiteboard(pathsJson: String) {
-        UniffiBridgeCore.sendWhiteboard(pathsJson)
+        requireViewerSession().sendWhiteboard(pathsJson)
     }
 
     actual fun sendChat(text: String) {
-        UniffiBridgeCore.sendChat(text)
+        requireViewerSession().sendChat(text)
     }
 
-    actual fun captureScreenshot(): RustVideoFrame = UniffiBridgeCore.captureScreenshot()
+    actual fun captureScreenshot(): RustVideoFrame = requireViewerSession().captureScreenshot()
 
     actual fun requestSwitchSides() {
-        UniffiBridgeCore.requestSwitchSides()
+        requireViewerSession().requestSwitchSides()
     }
 
     actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
-        UniffiBridgeCore.sendSessionTransfer(transferId, fromDevice, toDevice, message)
+        requireViewerSession().sendSessionTransfer(transferId, fromDevice, toDevice, message)
     }
 
     actual fun startVpnTunnel(configJson: String) {
-        UniffiBridgeCore.startVpnTunnel(configJson)
+        requireViewerSession().startVpnTunnel(configJson)
     }
 
     actual fun stopVpnTunnel() {
-        UniffiBridgeCore.stopVpnTunnel()
+        requireViewerSession().stopVpnTunnel()
     }
 
     actual fun setReverseScroll(enabled: Boolean) {
-        UniffiBridgeCore.setReverseScroll(enabled)
+        requireViewerSession().setReverseScroll(enabled)
     }
 
-    actual fun tcpTunnelOpen(localPort: Int): String = UniffiBridgeCore.tcpTunnelOpen(localPort)
+    actual fun tcpTunnelOpen(localPort: Int): String = requireViewerSession().tcpTunnelOpen(localPort)
 
     actual fun tcpTunnelClose(tunnelId: String) {
-        UniffiBridgeCore.tcpTunnelClose(tunnelId)
+        requireViewerSession().tcpTunnelClose(tunnelId)
     }
 
-    actual fun tcpTunnelList(): List<String> = UniffiBridgeCore.tcpTunnelList()
+    actual fun tcpTunnelList(): List<String> = requireViewerSession().tcpTunnelList()
 
     actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = UniffiBridgeCore.secretSeal(key, plaintext)
 
@@ -256,33 +277,37 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         UniffiBridgeCore.setIncomingDirectory(path)
     }
 
-    actual fun startFileTransfer(path: String, direction: String): String = UniffiBridgeCore.startFileTransfer(path, direction)
+    actual fun startFileTransfer(path: String, direction: String): String = requireViewerSession().startFileTransfer(path, direction, null)
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
-        UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
+        requireViewerSession().startFileTransfer(path, direction, remotePath)
 
-    actual fun fetchRemoteDirectory(path: String) = UniffiBridgeCore.fetchRemoteDirectory(path)
+    actual fun fetchRemoteDirectory(path: String) = requireViewerSession().fetchRemoteDirectory(path)
 
-    actual fun requestRemoteFileDownload(path: String): String = UniffiBridgeCore.requestRemoteFileDownload(path)
+    actual fun requestRemoteFileDownload(path: String): String = requireViewerSession().requestRemoteFileDownload(path)
 
-    actual fun getDisplays(): List<RemoteDisplay> = UniffiBridgeCore.getDisplays()
+    actual fun getDisplays(): List<RemoteDisplay> = requireViewerSession().displays()
 
-    actual fun fetchDisplays(): List<RemoteDisplay> = UniffiBridgeCore.fetchDisplays()
+    actual fun fetchDisplays(): List<RemoteDisplay> = requireViewerSession().fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
-        UniffiBridgeCore.selectDisplay(index)
+        requireViewerSession().selectDisplay(index)
     }
 
     actual fun startAudio() {
-        UniffiBridgeCore.startAudio()
+        requireViewerSession().startAudio()
     }
 
     actual fun stopAudio() {
-        UniffiBridgeCore.stopAudio()
+        requireViewerSession().stopAudio()
     }
 
     actual fun sendAudio(samples: ByteArray) {
-        UniffiBridgeCore.sendAudio(samples)
+        requireViewerSession().sendAudio(samples)
+    }
+
+    internal fun sendTextInputForAndroid(text: String) {
+        requireViewerSession().sendTextInput(text)
     }
 
     actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
@@ -292,50 +317,32 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun certFingerprint(certPath: String): String = UniffiBridgeCore.certFingerprint(certPath)
 
-    actual fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) =
-        RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) {
+        val owner = requireViewerSession()
+        webRtc.connect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
+        useNegotiatedDecoder(owner)
+    }
 
     actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) =
-        RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, sessionToken, stunUrl)
+        webRtc.connectHost(signalingUrl, sessionId, sessionToken, stunUrl)
 
-    actual fun webrtcDisconnect() = RustEngineBridgeWebRtc.disconnect()
+    actual fun webrtcDisconnect() = webRtc.disconnect()
 
-    actual fun webrtcIsConnected(): Boolean = RustEngineBridgeWebRtc.isConnected()
+    actual fun webrtcIsConnected(): Boolean = webRtc.isConnected()
 
-    actual fun webrtcSendInput(serialized: String) = RustEngineBridgeWebRtc.sendInput(serialized)
+    actual fun webrtcSendInput(serialized: String) = webRtc.sendInput(serialized)
 
     actual fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
-        uniffi.lumina_ffi.webrtcStartEncodedFramePump(
-            object : EncodedPacketCallback {
-                override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    val decoder = videoDecoder() ?: return
-                    decoder.decode(packet.toEncodedVideoPacket())?.let(frameCallback)
+        val owner = requireViewerSession()
+        val ownerGeneration = owner.generation
+        owner.startWebrtcEncodedFramePump(
+            callback = { packet ->
+                decodeOwnedPacket(ownerGeneration, packet, frameCallback)?.let { frame ->
+                    if (viewerSession?.generation == ownerGeneration) frameCallback(frame)
                 }
             },
-            object : uniffi.lumina_ffi.MetricsCallback {
-                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
-                    metricsCallback(
-                        RustStreamMetrics(
-                            latencyMs = metrics.latencyMs,
-                            fps = metrics.fps,
-                            bitrateKbps = metrics.bitrateKbps,
-                            packetLoss = metrics.packetLoss,
-                            jitterMs = metrics.jitterMs,
-                            deliveredFrames = metrics.deliveredFrames.toLong(),
-                            deliveredFps = metrics.deliveredFps,
-                            decodedFrames = metrics.decodedFrames.toLong(),
-                            decodedFps = metrics.decodedFps,
-                            presentedFrames = metrics.presentedFrames.toLong(),
-                            presentedFps = metrics.presentedFps,
-                            frameAgeMs = metrics.frameAgeMs,
-                            queueDepth = metrics.queueDepth.toInt(),
-                            queueCapacity = metrics.queueCapacity.toInt(),
-                            backpressureMs = metrics.backpressureMs,
-                            backpressureEvents = metrics.backpressureEvents.toLong(),
-                            desktopIdleHealthy = metrics.desktopIdleHealthy,
-                        ),
-                    )
-                }
+            metricsCallback = { metrics ->
+                if (viewerSession?.generation == ownerGeneration) metricsCallback(metrics)
             },
         )
     }
@@ -348,7 +355,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
         chatCallback: (String, Boolean, Long) -> Unit,
-    ) = RustEngineBridgeWebRtc.startControlPump(
+    ) = webRtc.startControlPump(
         clipboardTextCallback,
         clipboardImageCallback,
         fileProgressCallback,
@@ -360,7 +367,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {
-    UniffiBridgeCore.sendTextInput(text)
+    sendTextInputForAndroid(text)
 }
 
 private fun uniffi.lumina_ffi.LuminaEncodedPacket.toEncodedVideoPacket(): EncodedVideoPacket = EncodedVideoPacket(

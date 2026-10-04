@@ -64,12 +64,13 @@ export function parseVideoPacket(buffer) {
   if (magic !== "LMN1") return null;
 
   const flags = view.getUint8(4);
+  if (flags & ~3) return null;
   const timestampUs = Number(view.getBigUint64(5, true));
   const width = view.getUint32(13, true);
   const height = view.getUint32(17, true);
   const payloadLen = view.getUint32(21, true);
-  if (payloadLen > MAX_VIDEO_PAYLOAD_BYTES
-      || buffer.byteLength < VIDEO_PACKET_HEADER_BYTES + payloadLen) return null;
+  if (!Number.isSafeInteger(timestampUs) || payloadLen > MAX_VIDEO_PAYLOAD_BYTES
+      || buffer.byteLength !== VIDEO_PACKET_HEADER_BYTES + payloadLen) return null;
 
   return {
     keyframe: (flags & 0x01) !== 0,
@@ -79,6 +80,20 @@ export function parseVideoPacket(buffer) {
     height,
     payload: buffer.slice(25, 25 + payloadLen),
   };
+}
+
+/** Matches VideoPacket::authenticated_header on native peers. */
+export function authenticatedVideoHeader(packet, payloadLength = packet.payload.byteLength) {
+  if (!Number.isSafeInteger(packet.timestampUs) || packet.timestampUs < 0 || payloadLength > MAX_VIDEO_PAYLOAD_BYTES) throw new Error("Invalid authenticated video header");
+  const header = new Uint8Array(VIDEO_PACKET_HEADER_BYTES);
+  header.set([0x4c, 0x4d, 0x4e, 0x31]);
+  const view = new DataView(header.buffer);
+  view.setUint8(4, (packet.keyframe ? 1 : 0) | (packet.encrypted ? 2 : 0));
+  view.setBigUint64(5, BigInt(packet.timestampUs), true);
+  view.setUint32(13, packet.width, true);
+  view.setUint32(17, packet.height, true);
+  view.setUint32(21, payloadLength, true);
+  return header;
 }
 
 /**

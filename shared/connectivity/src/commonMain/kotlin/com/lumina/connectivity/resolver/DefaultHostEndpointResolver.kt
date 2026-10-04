@@ -80,15 +80,16 @@ class DefaultHostEndpointResolver(
                     relayEndpoint = connection.relayEndpoint,
                     relaySessionId = connection.sessionId,
                     relayToken = connection.token,
-                    sessionCredential = connection.sessionSecret,
+                    // A relay secret cannot authenticate the remote computer.
+                    sessionCredential = null,
                     relayTransport = com.lumina.domain.model.TransportType.WEBRTC,
-                    hostCertB64 = connection.hostCertB64,
+                    hostCertB64 = pairingCertificate,
                     iceServers = connection.iceServers.ifEmpty { connectivity.iceServersFromConfig() },
                     path = ConnectivityPath.RELAY,
                 )
             }
             val password =
-                config.viewer.relayConnectPassword
+                profile.relayRoutingPassword ?: config.viewer.relayConnectPassword
                     ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
             require(!password.isNullOrBlank()) {
                 "Relay device password required for $hostId"
@@ -109,7 +110,7 @@ class DefaultHostEndpointResolver(
                 relayEndpoint = connection.relayEndpoint,
                 relaySessionId = connection.sessionId,
                 relayToken = connection.token,
-                hostCertB64 = connection.hostCertB64,
+                hostCertB64 = pairingCertificate,
                 iceServers = iceServers,
                 path = ConnectivityPath.RELAY,
             )
@@ -126,7 +127,7 @@ class DefaultHostEndpointResolver(
                 entry.displayName.equals(hostId, ignoreCase = true) ||
                 (registered != null && entry.displayName.equals(registered.displayName, ignoreCase = true))
         }
-        if (pairingCertificate != null) {
+        if (pairingCertificate != null && connectivity.directP2P && profile.directP2P) {
             connectivity.preconnectHosts
                 .mapNotNull { parsePreconnectEntry(it, defaultPort) }
                 .firstOrNull(preconnectMatchesHost)
@@ -158,8 +159,9 @@ class DefaultHostEndpointResolver(
             .mapNotNull { parsePreconnectEntry(it, defaultPort) }
             .firstOrNull(preconnectMatchesHost)
         val cachedEndpointAvailable = registered?.address?.isNotBlank() == true || cachedPreconnect != null
-        if (!connectivity.directP2P && !profile.tailscaleEnabled) {
+        if ((!connectivity.directP2P || !profile.directP2P) && !profile.tailscaleEnabled) {
             return relayFallbackOrThrow(
+                profile = profile,
                 hostId = hostId,
                 relayUrl = relayUrl,
                 relayFallback = connectivity.relayFallback,
@@ -208,6 +210,7 @@ class DefaultHostEndpointResolver(
                         // diagnosis runs LAZILY: a relay fallback never pays
                         // for (or silently drops) a `tailscale status` spawn.
                         return relayFallbackOrThrow(
+                            profile = profile,
                             hostId = hostId,
                             relayUrl = relayUrl,
                             relayFallback = connectivity.relayFallback,
@@ -243,6 +246,7 @@ class DefaultHostEndpointResolver(
                     )
                 }
             return relayFallbackOrThrow(
+                profile = profile,
                 hostId = hostId,
                 relayUrl = relayUrl,
                 relayFallback = connectivity.relayFallback,
@@ -323,6 +327,7 @@ class DefaultHostEndpointResolver(
 
         if (!connectivity.directP2P) {
             return relayFallbackOrThrow(
+                profile = profile,
                 hostId = hostId,
                 relayUrl = relayUrl,
                 relayFallback = connectivity.relayFallback,
@@ -428,6 +433,7 @@ class DefaultHostEndpointResolver(
     }
 
     private suspend fun relayFallbackOrThrow(
+        profile: ConnectionProfile,
         hostId: String,
         relayUrl: String?,
         relayFallback: Boolean,
@@ -438,6 +444,28 @@ class DefaultHostEndpointResolver(
         detail: (suspend () -> String?)? = null,
     ): ResolvedEndpoint {
         if (relayUrl != null && relayFallback) {
+            profile.relayDeviceId?.let { routingId ->
+                require(isRelayDeviceId(routingId)) { "Invalid paired relay routing id" }
+                val config = configRepository.getConfig()
+                val password = profile.relayRoutingPassword ?: config.viewer.relayConnectPassword
+                    ?: config.connectivity.relayDevicePassword?.takeIf { routingId == config.connectivity.relayDeviceId }
+                require(!password.isNullOrBlank()) { "Enter this computer's relay routing password." }
+                val connection = relayDeviceRegistry.connectToDevice(
+                    relayUrl,
+                    routingId,
+                    password,
+                    SessionTransportPolicy.relayTransportWireName(config, profile),
+                )
+                return ResolvedEndpoint(
+                    hostAddress = null,
+                    relayEndpoint = connection.relayEndpoint,
+                    relaySessionId = connection.sessionId,
+                    relayToken = connection.token,
+                    hostCertB64 = config.security.pairingCertificates[hostId],
+                    iceServers = connection.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() },
+                    path = ConnectivityPath.RELAY,
+                )
+            }
             return ResolvedEndpoint(
                 hostAddress = null,
                 relayEndpoint = relayUrl,
