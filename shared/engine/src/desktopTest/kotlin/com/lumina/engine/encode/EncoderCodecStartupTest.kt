@@ -1,5 +1,6 @@
 package com.lumina.engine.encode
 
+import com.lumina.engine.codec.openStartedCodec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -12,7 +13,7 @@ class EncoderCodecStartupTest {
         val configureFailure = IllegalStateException("configuration rejected")
         var releases = 0
         val failure = assertFailsWith<IllegalStateException> {
-            openStartedEncoder(
+            openStartedCodec(
                 open = { resource },
                 configureAndStart = { throw configureFailure },
                 releaseOnFailure = {
@@ -31,7 +32,7 @@ class EncoderCodecStartupTest {
         var configured = false
         var releases = 0
         val failure = assertFailsWith<IllegalStateException> {
-            openStartedEncoder(
+            openStartedCodec(
                 open = { Any() },
                 configureAndStart = {
                     configured = true
@@ -53,7 +54,7 @@ class EncoderCodecStartupTest {
         val resource = Any()
         var starts = 0
         var releases = 0
-        val started = openStartedEncoder(
+        val started = openStartedCodec(
             open = { resource },
             configureAndStart = { starts++ },
             releaseOnFailure = { releases++ },
@@ -68,7 +69,7 @@ class EncoderCodecStartupTest {
         var starts = 0
         var releases = 0
         val failure = assertFailsWith<IllegalStateException> {
-            openStartedEncoder<Any>(
+            openStartedCodec<Any>(
                 open = { throw openFailure },
                 configureAndStart = { starts++ },
                 releaseOnFailure = { releases++ },

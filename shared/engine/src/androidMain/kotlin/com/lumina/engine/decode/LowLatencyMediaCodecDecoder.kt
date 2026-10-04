@@ -3,276 +3,253 @@ package com.lumina.engine.decode
 import android.graphics.ImageFormat
 import android.media.Image
 import android.media.MediaCodec
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import com.lumina.engine.codec.openStartedCodec
 import com.lumina.engine.rust.RustVideoFrame
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
-/**
- * Dedicated-thread MediaCodec decoder with low-latency format keys.
- * Surface output avoids RGBA readback; buffer output is only for emergency fallback.
- */
+/** Dedicated codec worker with bounded reference-chain admission and owned surfaces. */
 internal class LowLatencyMediaCodecDecoder(
     private val mimeType: String,
     private val renderToSurface: Boolean,
     private val onPresentedFrame: (RustVideoFrame) -> Unit = {},
+    private val onRecoveryNeeded: () -> Unit = {},
 ) {
     private val codecThread = HandlerThread("LuminaMediaCodec").apply { start() }
     private val codecHandler = Handler(codecThread.looper)
-
-    @Volatile
+    private val mailbox = DecoderPacketMailbox(renderToSurface)
+    private val retired = CountDownLatch(1)
+    private val recoveryLock = Any()
+    private var lastRecoveryRequestMs = Long.MIN_VALUE
     private var codec: MediaCodec? = null
-
-    @Volatile
+    private var codecEpoch = 0L
     private var outputSurface: Surface? = null
-
-    @Volatile
     private var configuredWidth = 0
-
-    @Volatile
     private var configuredHeight = 0
-
-    @Volatile
-    private var released = false
-
     private var rgbaScratch: ByteArray? = null
-    private var outputDrainScheduled = false
     private var outputDrainDeadlineMs = 0L
-    private var drainEpoch = 0L
-    private val pendingInput = AtomicReference<EncodedVideoPacket?>(null)
-    private val bootstrapKeyframe = AtomicReference<EncodedVideoPacket?>(null)
-    val hasOutputSurface: Boolean get() = outputSurface != null
+    private var retryWork: DecoderPacketMailbox.Work? = null
+    private var retryStartedMs = 0L
+    private val codecWake = Runnable { runCodecWake() }
+
+    val hasOutputSurface: Boolean get() = mailbox.hasSurface
 
     fun retainBootstrapKeyframe(packet: EncodedVideoPacket) {
-        if (released || !packet.keyframe) return
-        codecHandler.post {
-            if (released) return@post
-            // Serialize retention with attachment: a UI attachment that won the
-            // race must decode this first keyframe, rather than leave it stranded.
-            if (outputSurface != null) decodeOnCodecThread(packet) else bootstrapKeyframe.set(packet)
-        }
+        admit(mailbox.offer(packet))
     }
 
     fun attachOutputSurface(surface: Surface) {
-        runOnCodecThread {
-            // Re-attaching the same surface must not recreate the codec: the
-            // presentation layer re-attaches on recomposition, and every
-            // release/recreate drops in-flight frames.
-            if (outputSurface === surface) return@runOnCodecThread
-            outputSurface = surface
-            releaseCodecLocked()
-            bootstrapKeyframe.getAndSet(null)?.let { decodeOnCodecThread(it) }
-        }
+        admit(mailbox.attach(surface))
     }
 
     fun detachOutputSurface() {
-        runOnCodecThread {
-            outputSurface = null
-            releaseCodecLocked()
-        }
+        admit(mailbox.attach(null))
     }
 
     fun decode(packet: EncodedVideoPacket): RustVideoFrame? {
-        if (released) return null
-        if (renderToSurface && outputSurface == null) return null
-
-        val result = AtomicReference<RustVideoFrame?>(null)
-        val latch = CountDownLatch(1)
-        codecHandler.post {
-            if (released) {
-                latch.countDown()
-                return@post
-            }
-            result.set(decodeOnCodecThread(packet))
-            latch.countDown()
+        val admission = mailbox.offer(packet)
+        admit(admission)
+        val work = admission.work ?: return null
+        // Surface rendering already reports presentation asynchronously. Waiting
+        // per packet only moves the native FIFO into the Android Handler queue.
+        if (renderToSurface) return null
+        val frame = work.await(DECODE_WAIT_MS)
+        if (!work.isCompleted) {
+            work.finish()
+            admit(mailbox.invalidate(work))
         }
-        latch.await(DECODE_WAIT_MS, TimeUnit.MILLISECONDS)
-        return result.get()
+        return frame
     }
 
     fun release() {
-        released = true
-        bootstrapKeyframe.set(null)
-        pendingInput.set(null)
-        val latch = CountDownLatch(1)
-        codecHandler.post {
-            releaseCodecLocked()
-            latch.countDown()
-        }
-        latch.await(500, TimeUnit.MILLISECONDS)
-        codecThread.quitSafely()
+        admit(mailbox.retire())
+        // A late codec call retains its cleanup worker. The worker quits its own
+        // looper after retiring the exact codec; a caller timeout cannot lose it.
+        if (Thread.currentThread() !== codecThread) retired.await(RELEASE_WAIT_MS, TimeUnit.MILLISECONDS)
     }
 
-    private fun decodeOnCodecThread(packet: EncodedVideoPacket): RustVideoFrame? {
-        ensureCodecLocked(packet.width, packet.height)
-        val mediaCodec = codec ?: return null
+    private fun admit(admission: DecoderPacketMailbox.Admission) {
+        if (admission.schedule) codecHandler.post(codecWake)
+        if (admission.recover) requestRecovery()
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            drainLateOutputBuffers(mediaCodec, drop = true)
-        }
-
-        val inputIndex = mediaCodec.dequeueInputBuffer(INPUT_TIMEOUT_US)
-        if (inputIndex >= 0) {
-            val inputBuffer = mediaCodec.getInputBuffer(inputIndex) ?: return drainOutputLocked(mediaCodec)
-            val payload = packet.payload
-            if (payload.size > inputBuffer.capacity()) {
-                return drainOutputLocked(mediaCodec)
+    private fun requestRecovery() {
+        val now = android.os.SystemClock.uptimeMillis()
+        val request = synchronized(recoveryLock) {
+            if (lastRecoveryRequestMs != Long.MIN_VALUE && now - lastRecoveryRequestMs < RECOVERY_INTERVAL_MS) {
+                false
+            } else {
+                lastRecoveryRequestMs = now
+                true
             }
-            inputBuffer.clear()
-            inputBuffer.put(payload)
-            val flags = if (packet.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-            mediaCodec.queueInputBuffer(
-                inputIndex,
-                0,
-                payload.size,
-                packet.timestampUs,
-                flags,
-            )
-        } else {
-            pendingInput.set(packet)
         }
-
-        scheduleOutputDrain(mediaCodec)
-        return drainOutputLocked(mediaCodec, packet)
+        if (request) runCatching { onRecoveryNeeded() }
     }
 
-    private fun drainOutputLocked(mediaCodec: MediaCodec, packet: EncodedVideoPacket? = null): RustVideoFrame? {
-        val bufferInfo = MediaCodec.BufferInfo()
-        var renderedFrame: RustVideoFrame? = null
+    private fun runCodecWake() {
+        var continueDraining = false
+        var work: DecoderPacketMailbox.Work? = null
+        var processed = 0
+        try {
+            while (true) {
+                if (processed++ == MAX_WORK_PER_WAKE) break
+                val snapshot = mailbox.take()
+                if (codecEpoch != snapshot.epoch) {
+                    releaseCodecLocked()
+                    codecEpoch = snapshot.epoch
+                    outputSurface = snapshot.surface as Surface?
+                }
+                if (snapshot.retired) {
+                    releaseCodecLocked()
+                    retired.countDown()
+                    codecThread.quitSafely()
+                    return
+                }
+                work = snapshot.work
+                if (work == null) {
+                    codec?.let { drainOutputLocked(it) }
+                    continueDraining = renderToSurface &&
+                        codec != null &&
+                        android.os.SystemClock.uptimeMillis() < outputDrainDeadlineMs
+                    break
+                }
+                if (!mailbox.isCurrent(work.epoch, snapshot.surface)) {
+                    work.finish()
+                    continue
+                }
+                ensureCodecLocked(work.packet.width, work.packet.height, snapshot.epoch, snapshot.surface)
+                val active = codec
+                if (active == null) {
+                    work.finish()
+                    admit(mailbox.invalidate(work.epoch))
+                    continue
+                }
+                // Output frames may be coalesced; encoded reference packets may
+                // only be discarded together with their dependent chain.
+                drainOutputLocked(active)
+                val inputIndex = active.dequeueInputBuffer(INPUT_TIMEOUT_US)
+                if (inputIndex < 0) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (retryWork !== work) {
+                        retryWork = work
+                        retryStartedMs = now
+                    }
+                    if (now - retryStartedMs >= INPUT_RETRY_DEADLINE_MS) {
+                        work.finish()
+                        admit(mailbox.invalidate(work.epoch))
+                    } else {
+                        admit(mailbox.retry(work))
+                        continueDraining = true
+                        break
+                    }
+                    continue
+                }
+                retryWork = null
+                // Any failure after dequeuing retires this codec. This returns
+                // the owned index even when no input ByteBuffer is available.
+                val input = checkNotNull(active.getInputBuffer(inputIndex))
+                check(work.packet.payload.size <= input.capacity()) { "Encoded picture exceeds decoder input capacity" }
+                input.clear()
+                input.put(work.packet.payload)
+                active.queueInputBuffer(
+                    inputIndex,
+                    0,
+                    work.packet.payload.size,
+                    work.packet.timestampUs,
+                    if (work.packet.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0,
+                )
+                outputDrainDeadlineMs = android.os.SystemClock.uptimeMillis() + OUTPUT_DRAIN_MS
+                val frame = drainOutputLocked(active)
+                work.finish(if (mailbox.isCurrent(work.epoch, snapshot.surface)) frame else null)
+            }
+        } catch (_: Exception) {
+            work?.finish()
+            val failedEpoch = codecEpoch
+            releaseCodecLocked()
+            admit(mailbox.invalidate(failedEpoch))
+        } finally {
+            if (mailbox.finishWake(continueDraining)) codecHandler.postDelayed(codecWake, DRAIN_INTERVAL_MS)
+        }
+    }
 
-        while (true) {
-            val outputIndex = mediaCodec.dequeueOutputBuffer(bufferInfo, OUTPUT_TIMEOUT_US)
+    private fun ensureCodecLocked(width: Int, height: Int, epoch: Long, surfaceIdentity: Any?) {
+        if (codec != null && configuredWidth == width && configuredHeight == height) return
+        releaseCodecLocked()
+        codecEpoch = epoch
+        outputSurface = surfaceIdentity as Surface?
+        val format = AndroidMediaCodecSupport.createLowLatencyDecodeFormat(mimeType, width, height)
+        val created = openStartedCodec(
+            open = { AndroidMediaCodecSupport.openDecoder(mimeType, width, height) },
+            configureAndStart = { active ->
+                active.configure(format, outputSurface, null, 0)
+                active.start()
+                if (renderToSurface) {
+                    active.setOnFrameRenderedListener({ source, timestampUs, _ ->
+                        try {
+                            mailbox.publishIfCurrent(epoch, surfaceIdentity) {
+                                if (codec === source) {
+                                    onPresentedFrame(RustVideoFrame(width, height, timestampUs, ByteArray(0), 0))
+                                }
+                            }
+                        } catch (_: Exception) {
+                            admit(mailbox.invalidate(epoch))
+                        }
+                    }, codecHandler)
+                }
+            },
+            releaseOnFailure = { it.release() },
+        )
+        codec = created
+        configuredWidth = width
+        configuredHeight = height
+    }
+
+    private fun drainOutputLocked(active: MediaCodec): RustVideoFrame? {
+        val info = MediaCodec.BufferInfo()
+        var latest: RustVideoFrame? = null
+        repeat(MAX_OUTPUTS_PER_DRAIN) {
+            val index = active.dequeueOutputBuffer(info, OUTPUT_TIMEOUT_US)
             when {
-                outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
-                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
-                outputIndex < 0 -> continue
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return latest
+                index < 0 -> return@repeat
                 else -> {
                     val pictureFlags = MediaCodec.BUFFER_FLAG_END_OF_STREAM or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
-                    val shouldRender = (bufferInfo.flags and pictureFlags) == 0 && (renderToSurface || bufferInfo.size > 0)
-                    if (renderToSurface && outputSurface != null) {
-                        mediaCodec.releaseOutputBuffer(outputIndex, shouldRender)
+                    val picture = info.flags and pictureFlags == 0 && (renderToSurface || info.size > 0)
+                    if (renderToSurface) {
+                        active.releaseOutputBuffer(index, picture && mailbox.isCurrent(codecEpoch, outputSurface))
                     } else {
-                        renderedFrame = try {
-                            mediaCodec.getOutputImage(outputIndex)?.toRgbaFrame(
-                                width = configuredWidth,
-                                height = configuredHeight,
-                                timestampUs = bufferInfo.presentationTimeUs,
-                            )
+                        try {
+                            if (picture && mailbox.isCurrent(codecEpoch, outputSurface)) {
+                                active.getOutputImage(index)?.let { image ->
+                                    try {
+                                        latest = image.toRgbaFrame(configuredWidth, configuredHeight, info.presentationTimeUs) ?: latest
+                                    } finally {
+                                        image.close()
+                                    }
+                                }
+                            }
                         } finally {
-                            mediaCodec.releaseOutputBuffer(outputIndex, false)
-                        } ?: renderedFrame
+                            active.releaseOutputBuffer(index, false)
+                        }
                     }
                 }
             }
         }
-
-        pendingInput.getAndSet(null)?.let { queued ->
-            val inputIndex = mediaCodec.dequeueInputBuffer(0)
-            if (inputIndex >= 0) {
-                val inputBuffer = mediaCodec.getInputBuffer(inputIndex) ?: return renderedFrame
-                val payload = queued.payload
-                if (payload.size <= inputBuffer.capacity()) {
-                    inputBuffer.clear()
-                    inputBuffer.put(payload)
-                    val flags = if (queued.keyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                    mediaCodec.queueInputBuffer(
-                        inputIndex,
-                        0,
-                        payload.size,
-                        queued.timestampUs,
-                        flags,
-                    )
-                }
-            }
-        }
-
-        return renderedFrame
-    }
-
-    private fun drainLateOutputBuffers(mediaCodec: MediaCodec, drop: Boolean) {
-        val bufferInfo = MediaCodec.BufferInfo()
-        while (true) {
-            val outputIndex = mediaCodec.dequeueOutputBuffer(bufferInfo, 0)
-            if (outputIndex < 0) break
-            if (renderToSurface && outputSurface != null) {
-                val pictureFlags = MediaCodec.BUFFER_FLAG_END_OF_STREAM or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
-                mediaCodec.releaseOutputBuffer(outputIndex, !drop && (bufferInfo.flags and pictureFlags) == 0)
-            } else {
-                mediaCodec.releaseOutputBuffer(outputIndex, false)
-            }
-        }
-    }
-
-    private fun ensureCodecLocked(width: Int, height: Int) {
-        val surface = if (renderToSurface) outputSurface else null
-        if (codec != null && configuredWidth == width && configuredHeight == height) {
-            if (!renderToSurface || surface != null) return
-        }
-        releaseCodecLocked()
-
-        val format = AndroidMediaCodecSupport.createLowLatencyDecodeFormat(mimeType, width, height)
-        val created =
-            runCatching {
-                AndroidMediaCodecSupport.openDecoder(mimeType, width, height).apply {
-                    configure(format, surface, null, 0)
-                    start()
-                }
-            }.getOrNull() ?: return
-
-        codec = created
-        configuredWidth = width
-        configuredHeight = height
-        if (renderToSurface) {
-            created.setOnFrameRenderedListener({ source, timestampUs, _ ->
-                if (!released && codec === source && outputSurface != null) {
-                    onPresentedFrame(RustVideoFrame(width, height, timestampUs, ByteArray(0), 0))
-                }
-            }, codecHandler)
-        }
-    }
-
-    private fun scheduleOutputDrain(expectedCodec: MediaCodec) {
-        if (!renderToSurface) return
-        outputDrainDeadlineMs = android.os.SystemClock.uptimeMillis() + 100
-        if (outputDrainScheduled) return
-        outputDrainScheduled = true
-        val epoch = drainEpoch
-        val drain = object : Runnable {
-            override fun run() {
-                if (released || drainEpoch != epoch || codec !== expectedCodec) return
-                drainLateOutputBuffers(expectedCodec, drop = false)
-                if (android.os.SystemClock.uptimeMillis() < outputDrainDeadlineMs) {
-                    codecHandler.postDelayed(this, 3)
-                } else {
-                    outputDrainScheduled = false
-                }
-            }
-        }
-        codecHandler.postDelayed(drain, 3)
+        return latest
     }
 
     private fun releaseCodecLocked() {
-        drainEpoch++
-        outputDrainScheduled = false
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
+        val previous = codec
         codec = null
+        retryWork = null
+        outputDrainDeadlineMs = 0
         configuredWidth = 0
         configuredHeight = 0
-        pendingInput.set(null)
-    }
-
-    private fun runOnCodecThread(block: () -> Unit) {
-        val latch = CountDownLatch(1)
-        codecHandler.post {
-            block()
-            latch.countDown()
-        }
-        latch.await(500, TimeUnit.MILLISECONDS)
+        runCatching { previous?.stop() }
+        runCatching { previous?.release() }
     }
 
     private fun Image.toRgbaFrame(width: Int, height: Int, timestampUs: Long): RustVideoFrame? {
@@ -332,7 +309,14 @@ internal class LowLatencyMediaCodecDecoder(
 
     private companion object {
         const val INPUT_TIMEOUT_US = 2_000L
-        const val OUTPUT_TIMEOUT_US = 3_000L
-        const val DECODE_WAIT_MS = 20L
+        const val OUTPUT_TIMEOUT_US = 0L
+        const val DECODE_WAIT_MS = 500L
+        const val RELEASE_WAIT_MS = 500L
+        const val INPUT_RETRY_DEADLINE_MS = 100L
+        const val OUTPUT_DRAIN_MS = 100L
+        const val DRAIN_INTERVAL_MS = 3L
+        const val RECOVERY_INTERVAL_MS = 500L
+        const val MAX_WORK_PER_WAKE = 4
+        const val MAX_OUTPUTS_PER_DRAIN = 32
     }
 }

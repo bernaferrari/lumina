@@ -42,10 +42,17 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         packet: uniffi.lumina_ffi.LuminaEncodedPacket,
         callback: (RustVideoFrame) -> Unit,
     ): RustVideoFrame? = synchronized(decoderLock) {
-        if (viewerSession?.generation != ownerGeneration) return@synchronized null
-        val selected = decoder ?: createPlatformVideoDecoder(videoCodec, ownerGeneration) { frame ->
-            if (viewerSession?.generation == ownerGeneration) callback(frame.copy(nativeSessionGeneration = ownerGeneration))
-        }.also { decoder = it }
+        val owner = viewerSession?.takeIf { it.generation == ownerGeneration } ?: return@synchronized null
+        val selected = decoder ?: createPlatformVideoDecoder(
+            videoCodec,
+            ownerGeneration,
+            onRecoveryNeeded = {
+                if (viewerSession === owner) runCatching { owner.requestVideoRecovery() }
+            },
+            onDecodedFrame = { frame ->
+                if (viewerSession === owner) callback(frame.copy(nativeSessionGeneration = ownerGeneration))
+            },
+        ).also { decoder = it }
         selected.decode(packet.toEncodedVideoPacket())?.copy(nativeSessionGeneration = ownerGeneration)
     }
 

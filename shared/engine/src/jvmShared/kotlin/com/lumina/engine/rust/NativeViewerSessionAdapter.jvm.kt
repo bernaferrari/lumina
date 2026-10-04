@@ -118,6 +118,8 @@ internal class NativeViewerSessionAdapter private constructor(private val native
 
     fun connect() = ffiJvmCall { native.connect() }
 
+    fun requestVideoRecovery() = ffiJvmCall { native.requestVideoRecovery() }
+
     fun connectedEndpoint(): String? = native.connectedEndpoint()
 
     fun disconnect() = native.disconnect()

@@ -152,6 +152,7 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
 #[derive(uniffi::Object)]
 pub struct NativeViewerSession {
     lease: crate::engine::SessionLease,
+    video_recovery: Arc<crate::video_recovery::RecoveryGate>,
 }
 
 #[uniffi::export]
@@ -174,7 +175,10 @@ impl NativeViewerSession {
             let _ = ENGINE.lock().close_session(&lease);
             return Err(error);
         }
-        Ok(Arc::new(Self { lease }))
+        Ok(Arc::new(Self {
+            lease,
+            video_recovery: Arc::new(crate::video_recovery::RecoveryGate::default()),
+        }))
     }
 
     #[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
@@ -199,6 +203,12 @@ impl NativeViewerSession {
     /// Connect this exact session without changing the active legacy facade.
     pub fn connect(&self) -> Result<(), LuminaFfiError> {
         connect_for_session(self.lease.clone())
+    }
+
+    /// Admit one asynchronous keyframe request for this viewer. Bursts are
+    /// coalesced; retirement cancels queued work without selecting a new peer.
+    pub fn request_video_recovery(&self) -> Result<(), LuminaFfiError> {
+        crate::video_recovery::request(&self.lease, &self.video_recovery)
     }
 
     /// Close only this session. A stale handle returns the normal typed
@@ -1306,9 +1316,10 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                 let session_lease = session.lease();
                 session.control_generation = session_lease.generation();
                 session.quic_connection = Some(quic_connection);
-                session
+                let control_transport = session
                     .install_transport(&session_lease, NativeTransportKind::Quic)
                     .ok_or(LuminaFfiError::ConnectionFailed)?;
+                session.control_transport = Some(control_transport);
                 session.displays = displays;
                 if let Some(codec) = selected_video_codec {
                     session.negotiated_caps.video_codec = codec;

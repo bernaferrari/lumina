@@ -7,9 +7,9 @@ import com.lumina.engine.rust.RustVideoFrame
  * Software-style RGBA readback path — only when no presentation surface is available.
  * Prefer [AndroidSurfaceVideoDecoder] on Android clients.
  */
-class AndroidHardwareVideoDecoder(preferredCodec: VideoCodec = VideoCodec.AV1) : PlatformVideoDecoder {
+class AndroidHardwareVideoDecoder(preferredCodec: VideoCodec = VideoCodec.AV1, onRecoveryNeeded: () -> Unit = {}) : PlatformVideoDecoder {
     private val mimeType = AndroidMediaCodecSupport.findDecoderMime(preferredCodec)
-    private val decoder = LowLatencyMediaCodecDecoder(mimeType, renderToSurface = false)
+    private val decoder = LowLatencyMediaCodecDecoder(mimeType, renderToSurface = false, onRecoveryNeeded = onRecoveryNeeded)
 
     override fun decode(packet: EncodedVideoPacket): RustVideoFrame? = decoder.decode(packet)
 

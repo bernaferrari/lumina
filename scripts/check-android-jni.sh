@@ -61,6 +61,7 @@ critical = {
     "uniffi_lumina_ffi_fn_method_nativehostinputadmission_is_current",
     "uniffi_lumina_ffi_fn_method_nativemobilevideodecoder_release",
     "uniffi_lumina_ffi_fn_method_nativeviewersession_webrtc_connect_viewer",
+    "uniffi_lumina_ffi_fn_method_nativeviewersession_request_video_recovery",
 }
 if not critical.issubset(required):
     reject("generated Kotlin bindings omit current owned host/viewer APIs")

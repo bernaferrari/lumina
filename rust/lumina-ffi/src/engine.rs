@@ -46,6 +46,7 @@ pub(crate) struct EngineState {
     /// forbidden; this tokio mutex is the seam that lets sends queue as
     /// runtime tasks under a bounded timeout instead.
     pub(crate) control_stream: Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
+    pub(crate) control_transport: Option<TransportLease>,
     pub(crate) control_receiver: Option<ControlRecvHalf>,
     /// Identifies the published control stream so an old receive pump cannot
     /// clear requests belonging to a replacement session.
@@ -111,6 +112,7 @@ impl Default for EngineState {
             runtime: None,
             video_stream: None,
             control_stream: None,
+            control_transport: None,
             control_receiver: None,
             control_generation: 0,
             pending_display_response: None,
@@ -264,6 +266,7 @@ impl EngineState {
         self.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
         self.video_stream = None;
         self.control_stream = None;
+        self.control_transport = None;
         self.control_receiver = None;
         self.pending_display_response = None;
         self.pending_directory_response = None;

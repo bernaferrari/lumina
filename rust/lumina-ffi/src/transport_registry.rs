@@ -26,9 +26,14 @@ pub(crate) struct TransportLease {
     kind: NativeTransportKind,
     generation: u64,
     active: Arc<AtomicBool>,
+    retired: Arc<tokio::sync::Notify>,
 }
 
 impl TransportLease {
+    pub(crate) fn kind(&self) -> NativeTransportKind {
+        self.kind
+    }
+
     pub(crate) fn session(&self) -> SessionLease {
         self.session.clone()
     }
@@ -41,8 +46,19 @@ impl TransportLease {
         self.session.is_active() && self.active.load(Ordering::Acquire)
     }
 
+    pub(crate) async fn cancelled(&self) {
+        let notified = self.retired.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !self.is_active() {
+            return;
+        }
+        notified.await;
+    }
+
     fn invalidate(&self) {
         self.active.store(false, Ordering::Release);
+        self.retired.notify_waiters();
     }
 }
 
@@ -91,6 +107,7 @@ impl TransportRegistry {
             kind,
             generation,
             active: Arc::new(AtomicBool::new(true)),
+            retired: Arc::new(tokio::sync::Notify::new()),
         };
         self.transports.insert(
             generation,

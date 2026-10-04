@@ -384,6 +384,48 @@ pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError
     send_control_for(&session, message)
 }
 
+pub(crate) struct WebRtcRecoverySender {
+    connection: Arc<WebRtcConnection>,
+}
+
+impl WebRtcRecoverySender {
+    pub(crate) async fn send(&self, message: &ControlMessage, transport: &TransportLease) {
+        if crate::engine::transport_is_current(transport) {
+            let _ = self.connection.send_control(&message.encode()).await;
+        }
+    }
+}
+
+pub(crate) fn video_recovery_sender_for(
+    session: &crate::engine::SessionLease,
+    transport: &TransportLease,
+) -> Result<(Arc<Runtime>, WebRtcRecoverySender), LuminaFfiError> {
+    let registry = WEBRTC.lock();
+    let state = registry
+        .state_for(session)
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    if state.role == Some(WebRtcRole::Host)
+        || state
+            .transport
+            .as_ref()
+            .is_none_or(|current| current.generation() != transport.generation())
+    {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    Ok((
+        state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?,
+        WebRtcRecoverySender {
+            connection: state
+                .connection
+                .clone()
+                .ok_or(LuminaFfiError::NotInitialized)?,
+        },
+    ))
+}
+
 pub(crate) fn send_control_for(
     session: &crate::engine::SessionLease,
     message: ControlMessage,
@@ -1905,11 +1947,22 @@ mod tests {
             state.connection = Some(viewer);
             state.runtime = Some(Arc::clone(&self.runtime));
             state.transport = Some(transport);
+            state.role = Some(WebRtcRole::Viewer);
             (session, peer)
         }
 
         fn quic_owner(
             &mut self,
+        ) -> (
+            crate::engine::SessionLease,
+            std::sync::mpsc::Receiver<ControlMessage>,
+        ) {
+            self.quic_owner_for(None)
+        }
+
+        fn quic_owner_for(
+            &mut self,
+            owner_id: Option<&str>,
         ) -> (
             crate::engine::SessionLease,
             std::sync::mpsc::Receiver<ControlMessage>,
@@ -1940,9 +1993,11 @@ mod tests {
                 (connection, control, received_rx)
             });
             let mut registry = crate::engine::ENGINE.lock();
-            let session = registry.create_session();
+            let session = owner_id
+                .and_then(|id| registry.session_by_id(id))
+                .unwrap_or_else(|| registry.create_session());
             self.sessions.push(session.clone());
-            registry
+            let transport = registry
                 .install_transport(&session, NativeTransportKind::Quic)
                 .unwrap();
             registry
@@ -1950,6 +2005,7 @@ mod tests {
                     state.runtime = Some(Arc::clone(&self.runtime));
                     state.quic_connection = Some(connection);
                     state.control_stream = Some(Arc::new(tokio::sync::Mutex::new(control)));
+                    state.control_transport = Some(transport);
                 })
                 .unwrap();
             (session, received)
@@ -2723,6 +2779,248 @@ mod tests {
         assert!(quic_peer
             .recv_timeout(std::time::Duration::from_millis(100))
             .is_err());
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_video_recovery_does_not_block_behind_a_held_control_writer() {
+        let _guard = crate::engine::lock_engine_tests();
+        let handle = crate::session_api::NativeViewerSession::open(
+            "held-recovery-owner".into(),
+            None,
+            "{}".into(),
+        )
+        .unwrap();
+        let mut peers = ControlPeers::new();
+        let (session, received) = peers.quic_owner_for(Some("held-recovery-owner"));
+        let control = crate::engine::ENGINE
+            .lock()
+            .with_session(&session, |state| state.control_stream.clone())
+            .flatten()
+            .unwrap();
+        let held = peers.runtime.block_on(control.lock());
+        let (done, observed) = std::sync::mpsc::channel();
+        let requester_handle = Arc::clone(&handle);
+        let requester = std::thread::spawn(move || {
+            let result = requester_handle.request_video_recovery();
+            done.send(result).unwrap();
+        });
+        let admitted = observed.recv_timeout(std::time::Duration::from_millis(150));
+        drop(held);
+        requester.join().unwrap();
+        assert!(
+            admitted.is_ok(),
+            "recovery admission blocked the decoder behind a busy writer"
+        );
+        admitted.unwrap().unwrap();
+        for _ in 0..256 {
+            handle.request_video_recovery().unwrap();
+        }
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .kind,
+            lumina_core::control::MSG_REQUEST_KEYFRAME
+        );
+        assert!(
+            received
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "recovery storm queued a second request"
+        );
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
+        let _guard = crate::engine::lock_engine_tests();
+        let quic =
+            crate::NativeViewerSession::open("recovery-quic".into(), None, "{}".into()).unwrap();
+        let webrtc =
+            crate::NativeViewerSession::open("recovery-webrtc".into(), None, "{}".into()).unwrap();
+        let mut peers = ControlPeers::new();
+        let (quic_session, received) = peers.quic_owner_for(Some("recovery-quic"));
+        let (webrtc_session, peer) = peers.webrtc_owner("recovery-webrtc");
+        assert!(crate::ENGINE.lock().activate_session(&webrtc_session));
+        quic.request_video_recovery().unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .kind,
+            lumina_core::control::MSG_REQUEST_KEYFRAME
+        );
+        peers.assert_no_webrtc_control(&peer);
+        assert!(crate::ENGINE.lock().activate_session(&quic_session));
+        webrtc.request_video_recovery().unwrap();
+        assert_eq!(
+            peers.runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(1), peer.recv_control())
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }),
+            ControlMessage {
+                kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+                payload: Vec::new()
+            }
+            .encode()
+        );
+        for _ in 0..256 {
+            webrtc.request_video_recovery().unwrap();
+        }
+        peers.assert_no_webrtc_control(&peer);
+        std::thread::sleep(crate::video_recovery::RECOVERY_INTERVAL);
+        webrtc.request_video_recovery().unwrap();
+        assert_eq!(
+            peers.runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(1), peer.recv_control())
+                    .await
+                    .unwrap()
+                    .unwrap()
+            }),
+            ControlMessage {
+                kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+                payload: Vec::new()
+            }
+            .encode()
+        );
+        assert!(received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+
+        quic.disconnect().unwrap();
+        assert!(matches!(
+            quic.request_video_recovery(),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        let replacement =
+            crate::NativeViewerSession::open("recovery-quic".into(), None, "{}".into()).unwrap();
+        let (_, replacement_received) = peers.quic_owner_for(Some("recovery-quic"));
+        assert!(matches!(
+            quic.request_video_recovery(),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(replacement_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+        replacement.request_video_recovery().unwrap();
+        assert_eq!(
+            replacement_received
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .kind,
+            lumina_core::control::MSG_REQUEST_KEYFRAME
+        );
+
+        // A relay host owner cannot ask its viewer to recover a host picture.
+        WEBRTC.lock().state_for_mut(&webrtc_session).unwrap().role = Some(WebRtcRole::Host);
+        assert!(matches!(
+            webrtc.request_video_recovery(),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        peers.assert_no_webrtc_control(&peer);
+
+        WEBRTC.lock().state_for_mut(&webrtc_session).unwrap().role = Some(WebRtcRole::Viewer);
+        let (_, older_quic) = peers.quic_owner_for(Some("recovery-webrtc"));
+        crate::ENGINE
+            .lock()
+            .install_transport(&webrtc_session, NativeTransportKind::WebRtc)
+            .unwrap();
+        assert!(
+            matches!(
+                webrtc.request_video_recovery(),
+                Err(LuminaFfiError::NotInitialized)
+            ),
+            "an unpublished replacement WebRTC transport must not use an older QUIC writer"
+        );
+        assert!(older_quic
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+        peers.assert_no_webrtc_control(&peer);
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_video_recovery_cancels_replaced_writer_and_rejects_unpublished_resources() {
+        let _guard = crate::engine::lock_engine_tests();
+        let handle =
+            crate::NativeViewerSession::open("recovery-replaced".into(), None, "{}".into())
+                .unwrap();
+        let mut peers = ControlPeers::new();
+        let (session, old_received) = peers.quic_owner_for(Some("recovery-replaced"));
+        let control = crate::ENGINE
+            .lock()
+            .with_session(&session, |state| state.control_stream.clone())
+            .flatten()
+            .unwrap();
+        let held = peers.runtime.block_on(control.lock());
+        handle.request_video_recovery().unwrap();
+        crate::ENGINE
+            .lock()
+            .install_transport(&session, NativeTransportKind::Quic)
+            .unwrap();
+        assert!(
+            matches!(
+                handle.request_video_recovery(),
+                Err(LuminaFfiError::NotInitialized)
+            ),
+            "replacement lease must not authorize its predecessor's writer"
+        );
+        drop(held);
+        assert!(old_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+        let (_, replacement_received) = peers.quic_owner_for(Some("recovery-replaced"));
+        std::thread::sleep(crate::video_recovery::RECOVERY_INTERVAL);
+        handle.request_video_recovery().unwrap();
+        assert_eq!(
+            replacement_received
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .kind,
+            lumina_core::control::MSG_REQUEST_KEYFRAME
+        );
+        assert!(old_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_video_recovery_deadline_releases_admission_without_queued_requests() {
+        let _guard = crate::engine::lock_engine_tests();
+        let handle =
+            crate::NativeViewerSession::open("recovery-deadline".into(), None, "{}".into())
+                .unwrap();
+        let mut peers = ControlPeers::new();
+        let (session, received) = peers.quic_owner_for(Some("recovery-deadline"));
+        let control = crate::ENGINE
+            .lock()
+            .with_session(&session, |state| state.control_stream.clone())
+            .flatten()
+            .unwrap();
+        let held = peers.runtime.block_on(control.lock());
+        for _ in 0..512 {
+            handle.request_video_recovery().unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+        assert!(
+            received
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "expired recovery must not send after the writer becomes available"
+        );
+        handle.request_video_recovery().unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .kind,
+            lumina_core::control::MSG_REQUEST_KEYFRAME
+        );
     }
 
     #[cfg(not(feature = "str0m-webrtc"))]

@@ -8,10 +8,20 @@ import com.lumina.engine.rust.VideoFrameKind
 /**
  * Hardware decode directly to a [Surface] (SurfaceView path) — zero-copy, no RGBA fallback.
  */
-class AndroidSurfaceVideoDecoder(preferredCodec: VideoCodec, nativeSessionGeneration: Long, onDecodedFrame: (RustVideoFrame) -> Unit) :
-    PlatformVideoDecoder {
+class AndroidSurfaceVideoDecoder(
+    preferredCodec: VideoCodec,
+    nativeSessionGeneration: Long,
+    onDecodedFrame: (RustVideoFrame) -> Unit,
+    onRecoveryNeeded: () -> Unit = {},
+) : PlatformVideoDecoder {
     private val mimeType = AndroidMediaCodecSupport.findDecoderMime(preferredCodec)
-    private val decoder = LowLatencyMediaCodecDecoder(mimeType, renderToSurface = true, onPresentedFrame = onDecodedFrame)
+    private val decoder =
+        LowLatencyMediaCodecDecoder(
+            mimeType,
+            renderToSurface = true,
+            onPresentedFrame = onDecodedFrame,
+            onRecoveryNeeded = onRecoveryNeeded,
+        )
 
     private val presentation = VideoDecoderSurface.register(
         nativeSessionGeneration,

@@ -1295,6 +1295,12 @@ async fn recv_control_message(
 }
 
 impl ControlSendHalf {
+    /// Cancel a writer whose record future was interrupted. The stream cannot
+    /// safely accept another envelope after a partially written record.
+    pub fn abort_pending_record(&mut self) {
+        let _ = self.send.reset(quinn::VarInt::from_u32(0));
+    }
+
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
         write_control_record(
             &mut self.send,
@@ -1417,6 +1423,73 @@ async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut re
 #[cfg(test)]
 mod outbound_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interrupted_control_record_reset_prevents_envelope_reuse() {
+        let server = QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        // Constrain real peer credit so cancellation interrupts this record,
+        // rather than merely timing an entirely buffered write.
+        let mut transport = quinn::TransportConfig::default();
+        transport.stream_receive_window(32u32.into());
+        transport.receive_window(64u32.into());
+        server.endpoint.set_server_config(Some(
+            tls::server_config_with_transport(server.identity(), Arc::new(transport)).unwrap(),
+        ));
+        let address = server.local_addr().unwrap();
+        let client = QuicClient::new(QuicConfig::client_for(address), server.identity()).unwrap();
+        let (host, viewer) = tokio::join!(server.accept(), client.connect(address));
+        let host = host.unwrap();
+        let viewer = viewer.unwrap();
+        viewer.set_send_buffer_limit(16);
+        let control = viewer.open_control_stream().await.unwrap();
+        let (mut writer, _) = control.into_split();
+        let mut peer = host.accept_control_stream().await.unwrap();
+        let record = ControlMessage {
+            kind: lumina_core::control::MSG_CHAT,
+            payload: vec![0x5a; 128],
+        };
+        assert!(
+            time::timeout(Duration::from_millis(50), writer.send_message(&record))
+                .await
+                .is_err()
+        );
+        assert!(
+            time::timeout(Duration::from_millis(10), peer.recv_message())
+                .await
+                .is_err()
+        );
+        assert!(
+            !peer.recv_buf.is_empty(),
+            "real interrupted record must have a received prefix"
+        );
+        assert!(
+            peer.recv_buf.len() < record.encode().len(),
+            "record must remain incomplete before reset"
+        );
+        writer.abort_pending_record();
+        let recovery = ControlMessage {
+            kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+            payload: Vec::new(),
+        };
+        assert!(
+            time::timeout(Duration::from_secs(1), writer.send_message(&recovery))
+                .await
+                .unwrap()
+                .is_err(),
+            "an interrupted envelope must never accept another control record"
+        );
+        assert!(
+            time::timeout(Duration::from_secs(1), peer.recv_message())
+                .await
+                .unwrap()
+                .is_err(),
+            "peer must observe terminal reset rather than malformed record reuse"
+        );
+    }
 
     struct ReceiptFixture {
         _server: QuicServer,

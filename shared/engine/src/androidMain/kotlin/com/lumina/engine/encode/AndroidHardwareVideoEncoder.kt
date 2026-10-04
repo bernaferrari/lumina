@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.lumina.domain.model.VideoCodec
+import com.lumina.engine.codec.openStartedCodec
 import com.lumina.engine.decode.AndroidMediaCodecSupport
 import uniffi.lumina_ffi.LuminaEncodedPacket
 
@@ -79,7 +80,7 @@ class AndroidHardwareVideoEncoder(
             format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
         }
         packetDrain.reset()
-        codec = openStartedEncoder(
+        codec = openStartedCodec(
             open = {
                 AndroidMediaCodecSupport.openEncoder(
                     mimeType = mimeType,

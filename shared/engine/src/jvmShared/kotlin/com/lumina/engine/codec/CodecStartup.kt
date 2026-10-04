@@ -1,7 +1,7 @@
-package com.lumina.engine.encode
+package com.lumina.engine.codec
 
-/** Own the opened platform codec until startup transfers it to the encoder. */
-internal fun <T> openStartedEncoder(open: () -> T, configureAndStart: (T) -> Unit, releaseOnFailure: (T) -> Unit): T {
+/** Own the opened platform codec until startup transfers it to its owner. */
+internal fun <T> openStartedCodec(open: () -> T, configureAndStart: (T) -> Unit, releaseOnFailure: (T) -> Unit): T {
     val created = open()
     try {
         configureAndStart(created)

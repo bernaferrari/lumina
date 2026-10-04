@@ -29,6 +29,7 @@ mod sunshine_api;
 mod transport_registry;
 mod tunnel;
 mod types;
+mod video_recovery;
 mod viewer_pump;
 mod vnc;
 #[cfg(feature = "vnc-sftp")]
