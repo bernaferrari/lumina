@@ -676,11 +676,11 @@ pub(crate) fn dispatch_control_message_for(
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
     #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        // WebRTC still uses its compatibility facade. Refusing here is safer
-        // than silently sending an explicit handle's input to another active
-        // transport until that backend receives the same session lease seam.
-        return Err(LuminaFfiError::Transport);
+    if crate::webrtc_transport::is_connected_for(session) {
+        // send_control_for revalidates the captured transport after cloning
+        // its resources, so retirement during this check cannot select a
+        // replacement owner or fall through to the active facade.
+        return crate::webrtc_transport::send_control_for(session, message);
     }
     let (runtime, control) = {
         let state = ENGINE.lock();

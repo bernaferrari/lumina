@@ -26,11 +26,14 @@ import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.COMPANION_MAX_TEXT_BYTES
 import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.DeniedProtocolOperation
+import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.protocol.UnavailableProtocolOperation
 import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
@@ -44,6 +47,7 @@ import com.lumina.plugins.LuminaPlugin
 import com.lumina.plugins.PluginLoader
 import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
+import com.lumina.ui.components.session.sessionControlCapabilities
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.LITERAL_MAX_TEXT_BYTES
@@ -135,6 +139,8 @@ class SessionLiteralDispatchTest {
 
         var companionSnapshot: com.lumina.engine.protocol.DesktopCompanionSnapshot? = null
         var correlatedResult: Result<com.lumina.engine.protocol.DesktopCompanionActionResult>? = null
+        val desktopActions = mutableListOf<DesktopCompanionAction>()
+        var desktopActionResult: Result<com.lumina.engine.protocol.DesktopCompanionSnapshot>? = null
 
         override val transport: TransportType = TransportType.VNC
         override val isConnected: Boolean = true
@@ -168,6 +174,13 @@ class SessionLiteralDispatchTest {
             correlatedGate?.await()
             return correlatedResult
                 ?: Result.failure(UnsupportedProtocolOperation("Desktop companion is unavailable for this transport"))
+        }
+
+        override suspend fun invokeDesktopAction(
+            action: DesktopCompanionAction,
+        ): Result<com.lumina.engine.protocol.DesktopCompanionSnapshot> {
+            desktopActions += action
+            return desktopActionResult ?: fetchDesktopCompanion()
         }
 
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
@@ -354,6 +367,81 @@ class SessionLiteralDispatchTest {
             val record = state.companionTextSubmissions["desktop"]!!.single()
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals(SessionTextDeliveryState.Failed("broken pipe"), record.state)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun deniedAppLaunchKeepsEstablishedControlsAndLiteralInputUsable() = runTest {
+        assertLeafFailureKeepsControlsUsable(
+            DeniedProtocolOperation("This device is not allowed to open apps. Extend its app access on the computer."),
+        )
+    }
+
+    @Test fun unsupportedAppLaunchKeepsEstablishedControlsAndLiteralInputUsable() = runTest {
+        assertLeafFailureKeepsControlsUsable(UnsupportedProtocolOperation("This computer does not support opening this app."))
+    }
+
+    private suspend fun TestScope.assertLeafFailureKeepsControlsUsable(error: Throwable) {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture(pasteText = false)
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.engine.desktopActionResult = Result.failure(error)
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
+            val failed = harness.awaitFinalState { harness.engine.desktopActions.size == 1 && !it.companionLoading }
+            assertNull(failed.companionErrorMessage, "A rejected app launch is not a disconnected companion")
+            assertEquals(error.message, failed.companionFeedback?.message)
+            val controls = sessionControlCapabilities(
+                failed.companionSnapshot,
+                failed.watchOnlyMode,
+                failed.companionErrorMessage,
+                sunshineControllerAvailable = false,
+                sunshineStreamLive = false,
+                sessionConnectionAvailable = true,
+            )
+            assertTrue(controls.semanticActionsEnabled)
+            assertTrue(controls.literalInputEnabled)
+
+            // No metadata refresh between the refusal and the next action/input.
+            harness.engine.desktopActionResult = null
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc"))
+            harness.awaitFinalState { harness.engine.desktopActions.size == 2 && !it.companionLoading }
+            harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)))
+            harness.awaitFinalState { harness.engine.sent.size == 2 }
+            assertEquals(listOf<InputEvent>(InputEvent.Key(0x0D, true), InputEvent.Key(0x0D, false)), harness.engine.sent)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun unavailableCompanionActionStillDisablesControlsUntilRecovery() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture()
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.engine.desktopActionResult = Result.failure(UnavailableProtocolOperation("Desktop controls are unavailable."))
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
+            val unavailable = harness.awaitFinalState { it.companionErrorMessage != null && !it.companionLoading }
+            val controls = sessionControlCapabilities(
+                unavailable.companionSnapshot,
+                unavailable.watchOnlyMode,
+                unavailable.companionErrorMessage,
+                sunshineControllerAvailable = true,
+                sunshineStreamLive = true,
+                sessionConnectionAvailable = true,
+            )
+            assertTrue(!controls.semanticActionsEnabled && !controls.literalInputEnabled)
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc")).join()
+            assertEquals(1, harness.engine.desktopActions.size)
+            harness.engine.desktopActionResult = null
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companionErrorMessage == null }
         } finally {
             harness.close()
         }

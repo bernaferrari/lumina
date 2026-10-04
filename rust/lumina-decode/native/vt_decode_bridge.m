@@ -9,6 +9,20 @@
 #import <stdlib.h>
 #import <string.h>
 
+// Preserve integer microseconds, including epoch PTS. Multiplying CMTime.value
+// in signed64 overflows for contemporary epoch values. A negative sentinel
+// lets the Rust caller retain its submitted PTS when CoreMedia returns no valid time.
+static int64_t vt_decode_timestamp_us(CMTime timestamp) {
+    if (!CMTIME_IS_NUMERIC(timestamp) || timestamp.timescale <= 0 || timestamp.value < 0) {
+        return -1;
+    }
+    if (timestamp.timescale == 1000000) {
+        return timestamp.value;
+    }
+    const __int128 micros = (__int128)timestamp.value * 1000000 / timestamp.timescale;
+    return micros <= INT64_MAX ? (int64_t)micros : -1;
+}
+
 struct VtDecodeSession;
 
 /// Per-submission context handed to VT as `sourceFrameRefCon` so the output
@@ -153,12 +167,7 @@ static void vt_decode_output_callback(
         // Zero-copy path: skip the CPU BGRA→RGBA conversion — the buffer stays on the GPU.
         dec->out_width = (int32_t)CVPixelBufferGetWidth(image_buffer);
         dec->out_height = (int32_t)CVPixelBufferGetHeight(image_buffer);
-        if (presentation_time_stamp.timescale > 0) {
-            dec->out_pts_us = (int64_t)((presentation_time_stamp.value * 1000000) /
-                                        presentation_time_stamp.timescale);
-        } else {
-            dec->out_pts_us = (int64_t)presentation_time_stamp.value;
-        }
+        dec->out_pts_us = vt_decode_timestamp_us(presentation_time_stamp);
         dec->has_frame = 1;
         dispatch_semaphore_signal(dec->decode_sem);
         return;
@@ -189,12 +198,7 @@ static void vt_decode_output_callback(
         dec->rgba_len = needed;
         dec->out_width = frame_width;
         dec->out_height = frame_height;
-        if (presentation_time_stamp.timescale > 0) {
-            dec->out_pts_us =
-                (int64_t)((presentation_time_stamp.value * 1000000) / presentation_time_stamp.timescale);
-        } else {
-            dec->out_pts_us = (int64_t)presentation_time_stamp.value;
-        }
+        dec->out_pts_us = vt_decode_timestamp_us(presentation_time_stamp);
         dec->has_frame = 1;
     }
 

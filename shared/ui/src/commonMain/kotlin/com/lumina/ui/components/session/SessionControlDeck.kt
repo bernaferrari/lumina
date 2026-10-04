@@ -102,6 +102,7 @@ internal fun SessionControlDeck(
     fileTransferEnabled: Boolean = true,
     fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
+    actionFailed: Boolean = false,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
     fullScreen: Boolean = false,
@@ -673,18 +674,6 @@ internal fun SessionControlDeck(
                                 if (!immersive) {
                                     HorizontalDivider(thickness = Dp.Hairline, color = scheme.outlineVariant.copy(alpha = 0.6f))
                                 }
-                                if (watchOnly ||
-                                    errorMessage != null
-                                ) {
-                                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected",
-                                            Modifier.weight(1f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                        if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
-                                    }
-                                }
                                 // A wall of "Unknown" helps no one: the diagnostic grid is for developer mode.
                                 // Everyday states (not paired, video off) are explained in the picture itself.
                                 diagnosticReport?.takeIf { diagnosticsAdvanced }?.let { report ->
@@ -785,6 +774,31 @@ internal fun SessionControlDeck(
                                     }
                                 }
                             }
+                            // Availability feedback overlays the picture; it never changes its size or input coordinates.
+                            if (toolPage == null &&
+                                (watchOnly || errorMessage != null) &&
+                                (snapshot?.supported == true || (videoOnly && snapshot != null) || nativeVideo != null)
+                            ) {
+                                NativeVideoOverlay(Alignment.TopCenter) {
+                                    Row(
+                                        Modifier.padding(top = videoAreaTop + 8.dp, start = 12.dp, end = 12.dp)
+                                            .widthIn(max = 560.dp).background(scheme.surfaceContainerHigh)
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .semantics { liveRegion = LiveRegionMode.Polite },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            errorMessage ?: "View only",
+                                            Modifier.weight(1f, fill = false),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (errorMessage != null) scheme.error else scheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
+                                    }
+                                }
+                            }
                             // One panel stays mounted while its docking fraction reserves actual video width.
                             val panelMotion = if (reduceMotion) 0 else 180
                             // Retain Windows through its exit motion, then remove it.
@@ -844,6 +858,8 @@ internal fun SessionControlDeck(
                             }
                             actionStatus?.takeIf { status ->
                                 toolPage == null &&
+                                    errorMessage == null &&
+                                    !watchOnly &&
                                     status.isNotBlank() &&
                                     !status.startsWith("Focused ") &&
                                     !status.startsWith("Switched to ") &&
@@ -856,7 +872,7 @@ internal fun SessionControlDeck(
                                             .background(scheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 8.dp)
                                             .semantics { liveRegion = LiveRegionMode.Polite },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (status.contains("failed", ignoreCase = true)) scheme.error else scheme.onSurfaceVariant,
+                                        color = if (actionFailed) scheme.error else scheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -897,7 +913,7 @@ internal fun SessionControlDeck(
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
                                         Box(
-                                            Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp)
+                                            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp)
                                                 .semantics { liveRegion = LiveRegionMode.Polite },
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
@@ -905,16 +921,12 @@ internal fun SessionControlDeck(
                                                 Text(
                                                     status,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = if (status.contains(
-                                                            "failed",
-                                                            ignoreCase = true,
-                                                        )
-                                                    ) {
+                                                    color = if (actionFailed) {
                                                         scheme.error
                                                     } else {
                                                         scheme.onSurfaceVariant
                                                     },
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }

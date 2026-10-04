@@ -91,6 +91,7 @@ import com.lumina.ui.viewmodel.session.TextSubmissionReservation
 import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
 import com.lumina.ui.viewmodel.session.VideoHealth
 import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
+import com.lumina.ui.viewmodel.session.companionActionFailure
 import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
 import com.lumina.ui.viewmodel.session.dismissTextSubmission
@@ -2266,14 +2267,15 @@ class SessionViewModel(
                     }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
+                    val failure = companionActionFailure(request, error, activeEngine.isConnected)
                     reduce {
                         if (isCurrent()) {
                             state.copy(
-                                companionErrorMessage = error.message ?: "Desktop action could not be applied.",
+                                companionErrorMessage = failure.availabilityError ?: state.companionErrorMessage,
                                 companionFeedback = if (sequence ==
                                     companionActionSequence
                                 ) {
-                                    CompanionActionFeedback("Action failed")
+                                    failure.feedback
                                 } else {
                                     state.companionFeedback
                                 },

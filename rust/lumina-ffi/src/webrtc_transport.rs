@@ -275,9 +275,15 @@ pub(crate) fn is_connected() -> bool {
     let Ok(session) = active_session() else {
         return false;
     };
+    is_connected_for(&session)
+}
+
+/// Resolve only the captured owner. Release WEBRTC before consulting ENGINE
+/// so connection checks retain the same flat lock order as control sends.
+pub(crate) fn is_connected_for(session: &crate::engine::SessionLease) -> bool {
     let transport = WEBRTC
         .lock()
-        .state_for(&session)
+        .state_for(session)
         .and_then(|state| state.connection.as_ref().zip(state.transport.as_ref()))
         .map(|(_, transport)| transport.clone());
     transport.is_some_and(|transport| crate::engine::transport_is_current(&transport))
@@ -299,7 +305,7 @@ pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError
     send_control_for(&session, message)
 }
 
-fn send_control_for(
+pub(crate) fn send_control_for(
     session: &crate::engine::SessionLease,
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
@@ -1439,6 +1445,416 @@ pub fn webrtc_stop_control_pump(session_id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exercises the production dispatch against real local QUIC/WebRTC
+    /// peers. The relay is confined to loopback; no public STUN or host is
+    /// involved. Dropping the fixture retires every registry entry and task,
+    /// including when an assertion fails.
+    #[cfg(not(feature = "str0m-webrtc"))]
+    struct ControlPeers {
+        runtime: Arc<Runtime>,
+        relay_url: String,
+        relay: tokio::task::JoinHandle<()>,
+        sessions: Vec<crate::engine::SessionLease>,
+        previous_active: Option<crate::engine::SessionLease>,
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    impl ControlPeers {
+        fn new() -> Self {
+            let runtime = Arc::new(
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .unwrap(),
+            );
+            let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
+            let listener = listener.unwrap();
+            let relay_url = format!("http://{}", listener.local_addr().unwrap());
+            let signals = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+            let relay = runtime.spawn(async move {
+                let mut requests = tokio::task::JoinSet::new();
+                loop {
+                    tokio::select! {
+                        connection = listener.accept() => {
+                            let Ok((socket, _)) = connection else { break };
+                            let signals = Arc::clone(&signals);
+                            requests.spawn(async move {
+                                let _ = tokio::time::timeout(
+                                    std::time::Duration::from_secs(2),
+                                    serve_control_signal(socket, signals),
+                                ).await;
+                            });
+                        }
+                        _ = requests.join_next(), if !requests.is_empty() => {}
+                    }
+                }
+            });
+            Self {
+                runtime,
+                relay_url,
+                relay,
+                sessions: Vec::new(),
+                previous_active: crate::engine::ENGINE.lock().current_session(),
+            }
+        }
+
+        fn webrtc_owner(
+            &mut self,
+            room: &str,
+        ) -> (crate::engine::SessionLease, Arc<WebRtcConnection>) {
+            let config = WebRtcConfig {
+                signaling_url: self.relay_url.clone(),
+                session_id: room.into(),
+                session_token: None,
+                stun_url: Some("stun:127.0.0.1:9".into()),
+            };
+            let (viewer, peer) = self.runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    let (viewer, peer) = tokio::try_join!(
+                        WebRtcConnection::connect_viewer(config.clone()),
+                        WebRtcConnection::connect_host(config),
+                    )
+                    .expect("local WebRTC peers must negotiate");
+                    let viewer = Arc::new(viewer);
+                    let peer = Arc::new(peer);
+                    // A returned connection must immediately support the
+                    // native handshake. Exercise both directions plus the
+                    // host's video sender before testing registry ownership.
+                    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                        viewer.send_control(b"ready").await.unwrap();
+                        assert_eq!(peer.recv_control().await.unwrap(), b"ready");
+                        peer.send_control(b"host-ready").await.unwrap();
+                        assert_eq!(viewer.recv_control().await.unwrap(), b"host-ready");
+                        assert!(viewer
+                            .send_control(&vec![
+                                0;
+                                lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE + 1
+                            ])
+                            .await
+                            .is_err());
+                        let mut video = viewer.take_video_receiver().unwrap();
+                        assert!(viewer.take_video_receiver().is_err());
+                        let frame = vec![0x5a; 70 * 1024];
+                        peer.send_video(&frame).await.unwrap();
+                        let mut reassembler = FrameReassembler::default();
+                        loop {
+                            let fragment = video.recv().await.unwrap();
+                            assert!(
+                                fragment.len() <= lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE
+                            );
+                            if let Some(received) = reassembler.push(fragment) {
+                                assert_eq!(received, frame);
+                                break;
+                            }
+                        }
+                    })
+                    .await
+                    .expect("local WebRTC channels must deliver control and fragmented video");
+                    (viewer, peer)
+                })
+                .await
+                .expect("local WebRTC pair must connect within the fixture budget")
+            });
+            let (session, transport) = {
+                let mut registry = crate::engine::ENGINE.lock();
+                let session = registry.create_session();
+                self.sessions.push(session.clone());
+                let transport = registry
+                    .install_transport(&session, NativeTransportKind::WebRtc)
+                    .unwrap();
+                (session, transport)
+            };
+            let mut registry = WEBRTC.lock();
+            let state = registry.ensure_state(session.clone()).unwrap();
+            state.connection = Some(viewer);
+            state.runtime = Some(Arc::clone(&self.runtime));
+            state.transport = Some(transport);
+            (session, peer)
+        }
+
+        fn quic_owner(
+            &mut self,
+        ) -> (
+            crate::engine::SessionLease,
+            std::sync::mpsc::Receiver<ControlMessage>,
+        ) {
+            use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
+
+            let (connection, control, received) = self.runtime.block_on(async {
+                let server = QuicServer::new(QuicConfig {
+                    bind_addr: "127.0.0.1:0".parse().unwrap(),
+                    ..QuicConfig::default()
+                })
+                .unwrap();
+                let address = server.local_addr().unwrap();
+                let client =
+                    QuicClient::new(QuicConfig::client_for(address), server.identity()).unwrap();
+                let (received_tx, received_rx) = std::sync::mpsc::channel();
+                self.runtime.spawn(async move {
+                    let connection = server.accept().await.unwrap();
+                    let mut control = connection.accept_control_stream().await.unwrap();
+                    while let Ok(message) = control.recv_message().await {
+                        if received_tx.send(message).is_err() {
+                            break;
+                        }
+                    }
+                });
+                let connection = client.connect(address).await.unwrap();
+                let (control, _) = connection.open_control_stream().await.unwrap().into_split();
+                (connection, control, received_rx)
+            });
+            let mut registry = crate::engine::ENGINE.lock();
+            let session = registry.create_session();
+            self.sessions.push(session.clone());
+            registry
+                .install_transport(&session, NativeTransportKind::Quic)
+                .unwrap();
+            registry
+                .with_session_mut(&session, |state| {
+                    state.runtime = Some(Arc::clone(&self.runtime));
+                    state.quic_connection = Some(connection);
+                    state.control_stream = Some(Arc::new(tokio::sync::Mutex::new(control)));
+                })
+                .unwrap();
+            (session, received)
+        }
+
+        fn assert_no_webrtc_control(&self, peer: &WebRtcConnection) {
+            assert!(self.runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_millis(100), peer.recv_control())
+                    .await
+                    .is_err()
+            }));
+        }
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    impl Drop for ControlPeers {
+        fn drop(&mut self) {
+            self.relay.abort();
+            for session in &self.sessions {
+                // A deliberately retired lease fails state_for, so remove
+                // its test entry by identity even after invalidation.
+                let mut registry = WEBRTC.lock();
+                if registry
+                    .sessions
+                    .get(&session.generation())
+                    .is_some_and(|state| state.session.same_identity(session))
+                {
+                    registry.sessions.remove(&session.generation());
+                }
+                drop(registry);
+                crate::engine::ENGINE.lock().close_session(session);
+            }
+            if let Some(previous) = &self.previous_active {
+                crate::engine::ENGINE.lock().activate_session(previous);
+            }
+        }
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    async fn serve_control_signal(
+        mut socket: tokio::net::TcpStream,
+        signals: Arc<Mutex<Vec<serde_json::Value>>>,
+    ) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut request = Vec::new();
+        let header_end = loop {
+            if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                break end + 4;
+            }
+            if request.len() > 64 * 1024 || socket.read_buf(&mut request).await? == 0 {
+                return Ok(());
+            }
+        };
+        let header = String::from_utf8_lossy(&request[..header_end]);
+        let mut parts = header.lines().next().unwrap().split_whitespace();
+        let method = parts.next().unwrap().to_owned();
+        let target = parts.next().unwrap().to_owned();
+        let content_length: usize = header
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .map(|(_, value)| value.trim().parse().unwrap())
+            .unwrap_or(0);
+        if content_length > 64 * 1024 {
+            return Ok(());
+        }
+        while request.len() < header_end + content_length {
+            if socket.read_buf(&mut request).await? == 0 {
+                return Ok(());
+            }
+        }
+        let (status, body) = if method == "POST" {
+            let envelope: serde_json::Value =
+                serde_json::from_slice(&request[header_end..header_end + content_length])?;
+            signals.lock().push(envelope);
+            (200, serde_json::json!({}))
+        } else {
+            let query: HashMap<_, _> = target
+                .split_once('?')
+                .map(|(_, query)| query)
+                .unwrap_or("")
+                .split('&')
+                .filter_map(|part| part.split_once('='))
+                .collect();
+            let room = query.get("sessionId").copied().unwrap_or("");
+            let role = query.get("role").copied().unwrap_or("");
+            let signals = signals.lock();
+            if role == "ice" {
+                let candidates: Vec<_> = signals
+                    .iter()
+                    .filter(|entry| entry["sessionId"] == room && entry["role"] == role)
+                    .cloned()
+                    .collect();
+                (200, serde_json::json!({"candidates": candidates}))
+            } else if let Some(envelope) = signals
+                .iter()
+                .find(|entry| entry["sessionId"] == room && entry["role"] == role)
+            {
+                (200, envelope.clone())
+            } else {
+                (404, serde_json::json!({}))
+            }
+        };
+        let body = body.to_string();
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                )
+                .as_bytes(),
+            )
+            .await
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn default_webrtc_pair_negotiates_bidirectional_control_and_fragmented_host_video() {
+        let _guard = crate::engine::lock_engine_tests();
+        let mut peers = ControlPeers::new();
+        let (session, _) = peers.webrtc_owner("native-channel-contract");
+        assert!(is_connected_for(&session));
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_control_dispatch_ignores_another_transports_active_facade() {
+        let _guard = crate::engine::lock_engine_tests();
+        let mut peers = ControlPeers::new();
+        let (quic, quic_peer) = peers.quic_owner();
+        let (webrtc, webrtc_peer) = peers.webrtc_owner("cross-transport");
+        assert!(crate::engine::ENGINE.lock().activate_session(&webrtc));
+        assert!(is_connected(), "the unrelated facade must really be WebRTC");
+
+        let quic_command = ControlMessage::input("owned-quic-command");
+        crate::engine::dispatch_control_message_for(&quic, quic_command.clone())
+            .expect("an unrelated WebRTC facade must not disable an owned QUIC send");
+        assert_eq!(
+            quic_peer
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .encode(),
+            quic_command.encode(),
+        );
+        peers.assert_no_webrtc_control(&webrtc_peer);
+
+        assert!(crate::engine::ENGINE.lock().activate_session(&quic));
+        assert!(!is_connected(), "the legacy facade must now refer to QUIC");
+        let webrtc_command = ControlMessage::input("owned-webrtc-command");
+        crate::engine::dispatch_control_message_for(&webrtc, webrtc_command.clone())
+            .expect("an owned WebRTC send must not consult the active QUIC facade");
+        let received = peers.runtime.block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                webrtc_peer.recv_control(),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        });
+        assert_eq!(received, webrtc_command.encode());
+        assert!(quic_peer
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+    }
+
+    #[cfg(not(feature = "str0m-webrtc"))]
+    #[test]
+    fn owned_control_dispatch_rejects_retired_webrtc_instead_of_using_replacement() {
+        let _guard = crate::engine::lock_engine_tests();
+        let mut peers = ControlPeers::new();
+        let (retired, _) = peers.webrtc_owner("retired-owner");
+        assert!(crate::engine::ENGINE.lock().activate_session(&retired));
+        disconnect_for_session(&retired);
+        assert!(crate::engine::ENGINE.lock().close_session(&retired));
+        let (replacement, replacement_peer) = peers.webrtc_owner("replacement-owner");
+        assert!(crate::engine::ENGINE.lock().activate_session(&replacement));
+        assert!(is_connected());
+        assert!(!is_connected_for(&retired));
+        let foreign = crate::engine::SessionLease::new(replacement.generation());
+        assert!(!is_connected_for(&foreign));
+        assert!(matches!(
+            crate::engine::dispatch_control_message_for(
+                &foreign,
+                ControlMessage::input("foreign-generation"),
+            ),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+
+        assert!(matches!(
+            crate::engine::dispatch_control_message_for(
+                &retired,
+                ControlMessage::input("stale-dispatch"),
+            ),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(matches!(
+            send_control_for(&retired, ControlMessage::input("stale-direct-send")),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        peers.assert_no_webrtc_control(&replacement_peer);
+
+        let current = ControlMessage::input("replacement-owned-command");
+        crate::engine::dispatch_control_message_for(&replacement, current.clone()).unwrap();
+        assert_eq!(
+            peers.runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    replacement_peer.recv_control(),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            }),
+            current.encode(),
+        );
+
+        // Keep the session live but replace its transport generation before
+        // WEBRTC can publish replacement resources. Captured old resources
+        // must fail validation rather than sending after retirement.
+        crate::engine::ENGINE
+            .lock()
+            .install_transport(&replacement, NativeTransportKind::WebRtc)
+            .unwrap();
+        assert!(!is_connected_for(&replacement));
+        assert!(matches!(
+            send_control_for(&replacement, ControlMessage::input("retired-transport")),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(matches!(
+            crate::engine::dispatch_control_message_for(
+                &replacement,
+                ControlMessage::input("retired-transport-dispatch"),
+            ),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        peers.assert_no_webrtc_control(&replacement_peer);
+    }
 
     #[test]
     fn explicit_host_authorization_is_connection_local_and_never_overwrites_host_credential() {

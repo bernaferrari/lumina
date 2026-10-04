@@ -286,8 +286,8 @@ class FineControlLayoutTest {
         }
     }
 
-    @Test fun failedCommandExplainsItsReasonInsideToolsAndRefreshDoesNotRerunIt() {
-        val failure = "This device is not allowed to open apps. Allow Apps permission on the computer."
+    @Test fun unavailableControlsExplainTheirReasonInsideToolsWithoutMovingVideoAndRefreshDoesNotRerunTheAction() {
+        val failure = "Desktop controls are unavailable. Reconnect to continue."
         var error by mutableStateOf<String?>(null)
         var status by mutableStateOf<String?>(null)
         var refreshes = 0
@@ -330,14 +330,99 @@ class FineControlLayoutTest {
             click(scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             click(scene.nodes().single { it.named("Run ChatGPT") })
             assertEquals(listOf(action), actions)
+            assertEquals(
+                videoBounds,
+                scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot,
+                "An active error must not move the video before metadata refresh",
+            )
             val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
             val reason = descendants(panel).single { it.text(failure) }
             assertTrue(panel.boundsInRoot.contains(reason.boundsInRoot.center), "The actual action error must be visible inside Tools")
             assertFalse(scene.nodes().any { it.text("Action failed") }, "The generic feedback must not sit behind the modal")
+            click(scene.nodes().single { it.text("Done") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+            assertTrue(scene.nodes().any { it.text(failure) }, "Availability feedback stays accessible over the retained video")
+            assertTrue(
+                scene.nodes().single {
+                    it.text("Keyboard") && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config.contains(SemanticsProperties.Disabled),
+            )
+            click(scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             val beforeRefresh = refreshes
             click(scene.nodes().single { it.text("Refresh controls") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             assertEquals(beforeRefresh + 1, refreshes)
             assertEquals(listOf(action), actions, "Refreshing metadata must never rerun a command")
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun deniedAppFeedbackKeepsKeyboardAndWindowsUsableWithoutRefresh() {
+        val failure = "This device is not allowed to open apps. Extend its app access on the computer."
+        var status by mutableStateOf<String?>(null)
+        var failed by mutableStateOf(false)
+        val launch = DesktopCompanionAction("menu_action", "launch.chatgpt")
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val input = mutableListOf<SunshineInputEvent>()
+        val snapshot = fineControlFixture().copy(
+            menu = listOf(DesktopCompanionMenuItem("chatgpt", label = "ChatGPT", action = launch)),
+        )
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                SessionControlDeck(
+                    true, snapshot, false, null, false,
+                    onRefresh = {}, onDismiss = {}, onDisconnect = {},
+                    onInvokeAction = {
+                        actions += it
+                        status = failure
+                        failed = true
+                    },
+                    actionStatus = status, actionFailed = failed,
+                    sessionInputAvailable = true, onSessionInput = { input += it },
+                    fullScreen = true, sunshineVideoEnabled = true, videoSurface = {}, reduceMotion = true,
+                )
+            }
+        }
+        fun settle() = repeat(3) {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+        }
+        fun click(node: SemanticsNode) {
+            assertNull(node.config.getOrNull(SemanticsProperties.Disabled))
+            val center = node.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            settle()
+        }
+        fun clickText(label: String) = click(
+            scene.nodes().single {
+                it.text(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            },
+        )
+        try {
+            settle()
+            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            clickText("Tools")
+            val menuBounds = scene.nodes().single { it.named("Run ChatGPT") }.boundsInRoot
+            click(scene.nodes().single { it.named("Run ChatGPT") })
+            assertEquals(listOf(launch), actions)
+            val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            val reason = descendants(panel).single { it.text(failure) }
+            assertTrue(panel.boundsInRoot.contains(reason.boundsInRoot.center))
+            assertEquals(menuBounds, scene.nodes().single { it.named("Run ChatGPT") }.boundsInRoot)
+            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+            assertFalse(scene.nodes().any { it.text("Refresh controls") }, "A leaf refusal does not require reconnecting controls")
+            clickText("Done")
+            clickText("Keyboard")
+            // Dismissing the modal restores hover at the cursor; keyboard keycaps themselves must not steer/click the remote.
+            input.clear()
+            click(scene.nodes().single { it.named("Escape") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            assertEquals(listOf<SunshineInputEvent>(SunshineInputEvent.Key(0x1B, true), SunshineInputEvent.Key(0x1B, false)), input)
+            click(scene.nodes().single { it.named("Close keyboard") })
+            clickText("Windows")
+            click(scene.nodes().single { it.named("Open Project terminal, Ghostty") })
+            assertEquals(listOf(launch, DesktopCompanionAction("focus_window", "b").scopedTo(snapshot)), actions)
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
         } finally {
             scene.close()

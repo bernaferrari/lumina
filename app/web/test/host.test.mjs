@@ -2,8 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert";
 
 // Mock browser APIs before importing host.js
+const encoderSupportConfigurations = [];
 globalThis.VideoEncoder = class {
   static isConfigSupported(config) {
+    if (!config.width || !config.height) throw new TypeError("VideoEncoderConfig requires width and height");
+    encoderSupportConfigurations.push(config);
     // Simulate H264 support only
     if (config.codec?.startsWith("avc1")) return Promise.resolve({ supported: true });
     return Promise.resolve({ supported: false });
@@ -95,7 +98,15 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
     // The exact startScreenShare sequence from app.js: register, capture,
     // wait for the relay-polled session, then accept it.
     await host.registerDevice();
-    await host.startCapture({ width: 1280, height: 720, fps: 30, bitrate: 1_000_000 });
+    encoderSupportConfigurations.length = 0;
+    await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 1_000_000 });
+    assert.ok(encoderSupportConfigurations.length > 0);
+    for (const config of encoderSupportConfigurations) {
+      assert.equal(config.width, 1280, "probe uses the actual captured width");
+      assert.equal(config.height, 720, "probe uses the actual captured height");
+      assert.equal(config.bitrate, 1_000_000);
+      assert.equal(config.framerate, 30);
+    }
     const session = await host.waitForViewer();
     await host.acceptSession(session);
 
@@ -105,9 +116,15 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
     assert.equal(host.currentSessionToken, "tok-42", "acceptSession records the session token");
     assert.deepEqual(
       created.channels.map((ch) => ch.label),
-      ["lumina-video", "lumina-control"],
-      "acceptSession builds the transport data channels",
+      [],
+      "acceptSession waits for the viewer's offered data channels",
     );
+    const video = new MockDataChannel("lumina-video");
+    const control = new MockDataChannel("lumina-control");
+    host.pc.ondatachannel({ channel: video });
+    host.pc.ondatachannel({ channel: control });
+    assert.equal(host.videoChannel, video);
+    assert.equal(host.controlChannel, control);
     assert.equal(created.pcConfigs.length, 1, "one peer connection for the session");
   } finally {
     host.stop();

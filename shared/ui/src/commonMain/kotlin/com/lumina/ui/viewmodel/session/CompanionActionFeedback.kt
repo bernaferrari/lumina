@@ -3,8 +3,45 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.engine.protocol.ProtocolOperationFailure
+import com.lumina.engine.protocol.ProtocolOperationFailureKind
+import com.lumina.engine.rust.ConnectionFailureKind
+import com.lumina.engine.rust.RustBridgeErrorMapping
 
-data class CompanionActionFeedback(val message: String, val undo: DesktopCompanionAction? = null)
+data class CompanionActionFeedback(val message: String, val undo: DesktopCompanionAction? = null, val failed: Boolean = false)
+
+internal data class CompanionActionFailure(val feedback: CompanionActionFeedback, val availabilityError: String?)
+
+/** A leaf refusal is an action outcome, not evidence that the established desktop went away. */
+internal fun companionActionFailure(
+    action: DesktopCompanionAction,
+    error: Throwable,
+    connectionAvailable: Boolean,
+): CompanionActionFailure {
+    val operationKind = (error as? ProtocolOperationFailure)?.kind
+    val connectionKind = if (operationKind == null) RustBridgeErrorMapping.classify(error) else null
+    val unavailable = !connectionAvailable ||
+        operationKind == ProtocolOperationFailureKind.UNAVAILABLE ||
+        when (connectionKind) {
+            ConnectionFailureKind.Auth, ConnectionFailureKind.Relay, ConnectionFailureKind.Timeout,
+            ConnectionFailureKind.Refused, ConnectionFailureKind.HostNotFound, ConnectionFailureKind.Unreachable,
+            ConnectionFailureKind.Transient, ConnectionFailureKind.Unsupported, is ConnectionFailureKind.Negotiation,
+            -> true
+            else -> false
+        }
+    val message = when {
+        !connectionAvailable -> "The connection was interrupted. Reconnect to continue."
+        connectionKind != null && unavailable -> "Desktop controls are unavailable. Reconnect to continue."
+        // A host command deadline does not mean its input or video connection failed.
+        operationKind in setOf(ProtocolOperationFailureKind.FAILED, ProtocolOperationFailureKind.UNAVAILABLE) &&
+            RustBridgeErrorMapping.classify(error) == ConnectionFailureKind.Timeout ->
+            "The computer did not finish this command. Check its state before trying again."
+        operationKind != null -> error.message?.takeIf(String::isNotBlank) ?: "This desktop action could not be completed."
+        action.type == "menu_action" -> "The app or command could not be completed."
+        else -> "This desktop action could not be completed."
+    }
+    return CompanionActionFailure(CompanionActionFeedback(message, failed = true), message.takeIf { unavailable })
+}
 
 /** Only observable snapshot changes are described as applied. Key dispatch is merely accepted. */
 internal fun companionActionFeedback(

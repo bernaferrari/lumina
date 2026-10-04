@@ -4,6 +4,49 @@ import com.lumina.engine.protocol.*
 import kotlin.test.*
 
 class CompanionActionFeedbackTest {
+    @Test fun aLeafDenialOrUnsupportedAppDoesNotMarkTheCompanionUnavailable() {
+        val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
+        for (error in listOf(
+            DeniedProtocolOperation("This app is not allowed to access the network."),
+            UnsupportedProtocolOperation("This app was not found on the computer."),
+        )) {
+            val failure = companionActionFailure(action, error, connectionAvailable = true)
+            assertNull(failure.availabilityError, "Typed operation failures take precedence over transport keyword matching")
+            assertEquals(error.message, failure.feedback.message)
+            assertTrue(failure.feedback.failed)
+        }
+    }
+
+    @Test fun aHostCommandTimeoutKeepsHealthyControlsAndUsesPlainFeedback() {
+        val failure = companionActionFailure(
+            DesktopCompanionAction("menu_action", "launch.chatgpt"),
+            FailedProtocolOperation("Timed out waiting for 5000 ms"),
+            connectionAvailable = true,
+        )
+        assertNull(failure.availabilityError)
+        assertEquals("The computer did not finish this command. Check its state before trying again.", failure.feedback.message)
+    }
+
+    @Test fun actualTransportTimeoutOrUnavailableCompanionStillBlocksControls() {
+        for (error in listOf(
+            com.lumina.engine.rust.FfiException("Timed out waiting for 5000 ms", code = "Timeout"),
+            UnavailableProtocolOperation("Desktop controls are unavailable."),
+        )) {
+            val failure = companionActionFailure(DesktopCompanionAction("menu_action", "launch.chatgpt"), error, true)
+            assertEquals(failure.feedback.message, failure.availabilityError)
+            assertFalse(failure.feedback.message.contains("5000"))
+        }
+    }
+
+    @Test fun aDisconnectedOwnerCannotKeepControlsEnabledBecauseItsLastActionWasOnlyDenied() {
+        val failure = companionActionFailure(
+            DesktopCompanionAction("menu_action", "launch.chatgpt"),
+            DeniedProtocolOperation("This app is not allowed."),
+            connectionAvailable = false,
+        )
+        assertEquals("The connection was interrupted. Reconnect to continue.", failure.availabilityError)
+    }
+
     private fun snapshot(
         activeWorkspace: Int = 1,
         windowWorkspace: Int = activeWorkspace,

@@ -17,21 +17,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** Explicit opt-in: run scripts/fixtures/native-visual-input.py on the test host first. */
@@ -55,6 +61,7 @@ class NativeVisualInputAcceptanceTest {
         val frameClockOffsets = mutableMapOf<String, MutableList<Long>>()
         var baselineFrameOffset: Long? = null
         val companionJson = Json { ignoreUnknownKeys = true }
+        val timelineEnabled = System.getenv("LUMINA_ACCEPTANCE_INPUT_TIMELINE") == "1"
         val frames = AtomicInteger()
         val latestMetrics = AtomicReference(StreamMetrics())
         val metricsObserver = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -69,6 +76,7 @@ class NativeVisualInputAcceptanceTest {
         }
         try {
             repeat(2) { connection ->
+                if (timelineEnabled) println("native_input_clock ${Json.encodeToString(clockAnchor(connection, "before_connect"))}")
                 val initial = async(start = CoroutineStart.UNDISPATCHED) {
                     withTimeout(15_000) { engine.observeVideoFrames().first { markerReader.read(it) != null } }
                 }
@@ -120,7 +128,8 @@ class NativeVisualInputAcceptanceTest {
                     // Never deliver test keys to a personal app if focus was changed.
                     val snapshotStarted = System.nanoTime()
                     val snapshot = engine.fetchDesktopCompanion().getOrThrow()
-                    samples.getOrPut("snapshot") { mutableListOf() }.add((System.nanoTime() - snapshotStarted) / 1_000_000)
+                    val snapshotFinished = System.nanoTime()
+                    samples.getOrPut("snapshot") { mutableListOf() }.add((snapshotFinished - snapshotStarted) / 1_000_000)
                     assertTrue(
                         !snapshot.locked &&
                             snapshot.windows.any {
@@ -141,12 +150,35 @@ class NativeVisualInputAcceptanceTest {
                     val modifier = if (kind == "key" && keyboardCase == 4) 0x11 else null
                     val expected = (current + if (modifier != null) 2 else 1) % 256
                     val acknowledgement = async(start = CoroutineStart.UNDISPATCHED) {
-                        val frame = withTimeout(3000) { engine.observeVideoFrames().first { markerReader.read(it) == expected } }
-                        val observed = System.nanoTime()
-                        observed to (observed / 1000 - frame.timestampUs) / 1000
+                        awaitDecodedAcknowledgement(engine.observeVideoFrames(), expected, timelineEnabled, markerReader::read)
                     }
                     val pointerX = if (System.getenv("LUMINA_ACCEPTANCE_FIXED_POINTER") == "1") 962 else 960 + (iteration % 3)
-                    engine.sendInputEvent(InputEvent.MouseMove(pointerX, 701, 1920, 1080)).getOrThrow()
+                    val mouseMoveStarted = if (timelineEnabled) System.nanoTime() else null
+                    var mouseMoveFinished: Long? = null
+                    var mouseMoveSucceeded = false
+                    try {
+                        engine.sendInputEvent(InputEvent.MouseMove(pointerX, 701, 1920, 1080)).getOrThrow()
+                        mouseMoveSucceeded = true
+                    } finally {
+                        if (timelineEnabled) {
+                            mouseMoveFinished = System.nanoTime()
+                            println(
+                                "native_input_stage " + Json.encodeToString(
+                                    InputStage(
+                                        connection,
+                                        iteration,
+                                        kind,
+                                        SendTimeline(
+                                            "mouse_move",
+                                            requireNotNull(mouseMoveStarted),
+                                            requireNotNull(mouseMoveFinished),
+                                            mouseMoveSucceeded,
+                                        ),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
                     val icons = if (connection == 1 && stressIcons) {
                         val references = snapshot.menu.mapNotNull { it.icon }.distinctBy { it.hash }
                         assertTrue(references.isNotEmpty(), "The real host catalog must contain icons")
@@ -161,10 +193,12 @@ class NativeVisualInputAcceptanceTest {
                                 "Visible icon pixels must be delivered",
                             )
                             assertTrue(assets.all { it.dataBase64.isNotEmpty() && it.mimeType == "image/png" })
+                            val finished = System.nanoTime()
                             println(
                                 "native_icons count=${assets.size} base64_bytes=${assets.sumOf { it.dataBase64.length }} " +
-                                    "roundtrip_ms=${(System.nanoTime() - started) / 1_000_000}",
+                                    "roundtrip_ms=${(finished - started) / 1_000_000}",
                             )
+                            if (timelineEnabled) LoadTimeline(started, finished) else null
                         }
                     } else {
                         null
@@ -175,58 +209,98 @@ class NativeVisualInputAcceptanceTest {
                             val wire = bridge.desktopCompanionRequest(Json.encodeToString(DesktopCompanionAction("snapshot")))
                             val response = companionJson.decodeFromString<CompanionWireResponse>(wire)
                             assertTrue(!response.requireSupportedSnapshot().catalogUnchanged)
+                            val finished = System.nanoTime()
                             println(
-                                "native_bulk decoded_json_bytes=${wire.toByteArray().size} roundtrip_ms=${(System.nanoTime() - started) / 1_000_000}",
+                                "native_bulk decoded_json_bytes=${wire.toByteArray().size} roundtrip_ms=${(finished - started) / 1_000_000}",
                             )
+                            if (timelineEnabled) LoadTimeline(started, finished) else null
                         }.also { delay(20) }
                     } else {
                         null
                     }
+                    val sendSteps = if (timelineEnabled) mutableListOf<SendTimeline>() else null
+                    suspend fun sendMeasured(event: InputEvent, step: String) {
+                        val before = if (timelineEnabled) System.nanoTime() else null
+                        var succeeded = false
+                        try {
+                            engine.sendInputEvent(event).getOrThrow()
+                            succeeded = true
+                        } finally {
+                            if (before != null) sendSteps?.add(SendTimeline(step, before, System.nanoTime(), succeeded))
+                        }
+                    }
+                    var sendFinished: Long? = null
+                    var acknowledgedFrame: DecodedAcknowledgement? = null
+                    var catalogLoad: LoadTimeline? = null
+                    var iconLoad: LoadTimeline? = null
+                    var failureType: String? = null
                     val started = System.nanoTime()
-                    when (kind) {
-                        "click" -> {
-                            val button = (iteration / 3) % 3
-                            engine.sendInputEvent(InputEvent.MouseButton(button, true)).getOrThrow()
-                            engine.sendInputEvent(InputEvent.MouseButton(button, false)).getOrThrow()
-                        }
-                        "key" -> {
-                            val code = when (keyboardCase) {
-                                0 -> 0x87 // F24
-                                1, 4 -> 0x41 // A, Ctrl+A
-                                2 -> 0x09 // Tab
-                                else -> 0x1B // Escape
+                    try {
+                        when (kind) {
+                            "click" -> {
+                                val button = (iteration / 3) % 3
+                                sendMeasured(InputEvent.MouseButton(button, true), "button_down")
+                                sendMeasured(InputEvent.MouseButton(button, false), "button_up")
                             }
-                            if (modifier != null) engine.sendInputEvent(InputEvent.Key(modifier, true)).getOrThrow()
-                            engine.sendInputEvent(InputEvent.Key(code, true)).getOrThrow()
-                            engine.sendInputEvent(InputEvent.Key(code, false)).getOrThrow()
-                            if (modifier != null) engine.sendInputEvent(InputEvent.Key(modifier, false)).getOrThrow()
+                            "key" -> {
+                                val code = when (keyboardCase) {
+                                    0 -> 0x87 // F24
+                                    1, 4 -> 0x41 // A, Ctrl+A
+                                    2 -> 0x09 // Tab
+                                    else -> 0x1B // Escape
+                                }
+                                if (modifier != null) sendMeasured(InputEvent.Key(modifier, true), "modifier_down")
+                                sendMeasured(InputEvent.Key(code, true), "key_down")
+                                sendMeasured(InputEvent.Key(code, false), "key_up")
+                                if (modifier != null) sendMeasured(InputEvent.Key(modifier, false), "modifier_up")
+                            }
+                            else -> {
+                                val scroll = if ((iteration / 3) % 2 == 0) InputEvent.MouseScroll(0, 1) else InputEvent.MouseScroll(1, 0)
+                                sendMeasured(scroll, "scroll")
+                            }
                         }
-                        else -> {
-                            val scroll = if ((iteration / 3) % 2 == 0) InputEvent.MouseScroll(0, 1) else InputEvent.MouseScroll(1, 0)
-                            engine.sendInputEvent(scroll).getOrThrow()
+                        sendFinished = if (timelineEnabled) System.nanoTime() else null
+                        val response = acknowledgement.await().also { acknowledgedFrame = it }
+                        val acknowledged = response.observedNs
+                        val frameClockOffset = (acknowledged / 1000 - response.sourceTimestampUs) / 1000
+                        val elapsed = measuredInputMillis(response, started)
+                        val sampleKind = if (bulk != null) "${kind}_bulk" else kind
+                        frameClockOffsets.getOrPut(sampleKind) { mutableListOf() }.add(frameClockOffset)
+                        if (System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
+                            println("native_input kind=$kind bulk=${bulk != null} decoded_ack_ms=$elapsed")
+                            val metrics = latestMetrics.get()
+                            println(
+                                "native_input_metrics queue=${metrics.queueDepth}/${metrics.queueCapacity} decoded_fps=${metrics.decodedFps}",
+                            )
+                        }
+                        samples.getOrPut(sampleKind) { mutableListOf() }.add(elapsed)
+                        catalogLoad = bulk?.await()
+                        iconLoad = icons?.await()
+                        assertTrue(engine.isConnected)
+                    } catch (error: Throwable) {
+                        failureType = error.javaClass.simpleName
+                        throw error
+                    } finally {
+                        if (timelineEnabled) {
+                            println(
+                                "native_input_timeline " + Json.encodeToString(
+                                    InputTimeline(
+                                        connection, iteration, kind, bulk != null, icons != null, current, expected,
+                                        snapshotStarted, snapshotFinished, mouseMoveStarted, mouseMoveFinished,
+                                        started, sendFinished, sendSteps.orEmpty(), acknowledgedFrame,
+                                        catalogLoad, iconLoad, failureType,
+                                    ),
+                                ),
+                            )
                         }
                     }
-                    val (acknowledged, frameClockOffset) = acknowledgement.await()
-                    val elapsed = (acknowledged - started) / 1_000_000
-                    val sampleKind = if (bulk != null) "${kind}_bulk" else kind
-                    frameClockOffsets.getOrPut(sampleKind) { mutableListOf() }.add(frameClockOffset)
-                    if (System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
-                        println("native_input kind=$kind bulk=${bulk != null} decoded_ack_ms=$elapsed")
-                        val metrics = latestMetrics.get()
-                        println(
-                            "native_input_metrics queue=${metrics.queueDepth}/${metrics.queueCapacity} decoded_fps=${metrics.decodedFps}",
-                        )
-                    }
-                    samples.getOrPut(sampleKind) { mutableListOf() }.add(elapsed)
-                    bulk?.await()
-                    icons?.await()
-                    assertTrue(engine.isConnected)
                     delay(1500)
                 }
                 if (System.getenv("LUMINA_ACCEPTANCE_ANIMATED_VIDEO") == "1") {
                     assertTrue(latestMetrics.get().decodedFps > 0, "Moving native video must publish measured decode metrics")
                 }
                 engine.disconnect().getOrThrow()
+                if (timelineEnabled) println("native_input_clock ${Json.encodeToString(clockAnchor(connection, "after_disconnect"))}")
                 println("native_visual connection=$connection acknowledged=$iterations")
                 if (connection == 0) {
                     val baseline = frameClockOffsets.values.flatten().sorted()
@@ -255,6 +329,194 @@ class NativeVisualInputAcceptanceTest {
             markerReader.close()
             engine.disconnect().getOrThrow()
         }
+    }
+
+    private suspend fun awaitDecodedAcknowledgement(
+        frames: Flow<VideoFrame>,
+        expectedCounter: Int,
+        timelineEnabled: Boolean,
+        readCounter: (VideoFrame) -> Int?,
+        monotonic: () -> Long = System::nanoTime,
+    ): DecodedAcknowledgement {
+        var matchedReadStarted: Long? = null
+        var matchedReadFinished: Long? = null
+        val frame = withTimeout(3000) {
+            frames.first {
+                val started = if (timelineEnabled) monotonic() else null
+                val counter = readCounter(it)
+                val finished = if (timelineEnabled) monotonic() else null
+                if (counter == expectedCounter) {
+                    matchedReadStarted = started
+                    matchedReadFinished = finished
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        return DecodedAcknowledgement(
+            monotonic(),
+            frame.timestampUs,
+            expectedCounter,
+            matchedReadStarted,
+            matchedReadFinished,
+            if (matchedReadStarted != null && matchedReadFinished != null) {
+                requireNotNull(matchedReadFinished) - requireNotNull(matchedReadStarted)
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun measuredInputMillis(acknowledgement: DecodedAcknowledgement, batchStartedNs: Long): Long {
+        assertTrue(
+            acknowledgement.observedNs >= batchStartedNs,
+            "Decoded acknowledgement preceded measured input; fixture sequence is invalid",
+        )
+        return (acknowledgement.observedNs - batchStartedNs) / 1_000_000
+    }
+
+    /** Local anchors bracket the wall read; they do not synchronize the two computers. */
+    private fun clockAnchor(
+        connection: Int,
+        phase: String,
+        monotonic: () -> Long = System::nanoTime,
+        wall: () -> Instant = Instant::now,
+    ): ClockAnchor {
+        val before = monotonic()
+        val instant = wall()
+        val after = monotonic()
+        return ClockAnchor(connection, phase, before, instant.epochSecond * 1_000_000_000 + instant.nano, after)
+    }
+
+    @Serializable
+    private data class ClockAnchor(
+        val connection: Int,
+        val phase: String,
+        val viewerMonotonicBeforeNs: Long,
+        val viewerWallUnixNs: Long,
+        val viewerMonotonicAfterNs: Long,
+    )
+
+    @Serializable
+    private data class DecodedAcknowledgement(
+        val observedNs: Long,
+        val sourceTimestampUs: Long,
+        val counter: Int,
+        // The predicate enters immediately before this exact frame's native pixel read.
+        val observerEnteredNs: Long?,
+        val pixelReadFinishedNs: Long?,
+        val pixelReadDurationNs: Long?,
+    )
+
+    @Serializable
+    private data class LoadTimeline(val startedNs: Long, val finishedNs: Long)
+
+    @Serializable
+    private data class SendTimeline(val step: String, val startedNs: Long, val finishedNs: Long, val succeeded: Boolean)
+
+    @Serializable
+    private data class InputStage(val connection: Int, val index: Int, val kind: String, val stage: SendTimeline)
+
+    @Serializable
+    private data class InputTimeline(
+        val connection: Int,
+        val index: Int,
+        val kind: String,
+        val catalogStress: Boolean,
+        val iconStress: Boolean,
+        val beforeCounter: Int,
+        val expectedCounter: Int,
+        val snapshotStartedNs: Long,
+        val snapshotFinishedNs: Long,
+        val mouseMoveStartedNs: Long?,
+        val mouseMoveFinishedNs: Long?,
+        val sendBatchStartedNs: Long,
+        val sendBatchFinishedNs: Long?,
+        val sendSteps: List<SendTimeline>,
+        val acknowledgement: DecodedAcknowledgement?,
+        val catalogLoad: LoadTimeline?,
+        val iconLoad: LoadTimeline?,
+        val failureType: String?,
+    )
+
+    @Test
+    fun timelineRetainsAcknowledgedSourceClockAndFailedSend() {
+        // Host source time deliberately differs from the viewer monotonic clock.
+        val ack = DecodedAcknowledgement(300, 1_791_093_520_000_000, 0, 200, 250, 50)
+        val record = InputTimeline(
+            1, 44, "key", true, true, 254, 0, 10, 20, 30, 40, 100, null,
+            listOf(SendTimeline("modifier_down", 100, 120, true), SendTimeline("key_down", 130, 140, false)),
+            ack, LoadTimeline(50, 400), null, "IOException",
+        )
+        val roundtrip = Json.decodeFromString<InputTimeline>(Json.encodeToString(record))
+        assertEquals(record, roundtrip)
+        assertEquals(ack.sourceTimestampUs, roundtrip.acknowledgement?.sourceTimestampUs)
+        assertEquals(0, roundtrip.expectedCounter) // Ctrl counter wraps; no sample is discarded.
+        assertEquals(false, roundtrip.sendSteps.last().succeeded)
+        assertEquals(50L, roundtrip.acknowledgement?.pixelReadDurationNs)
+    }
+
+    @Test
+    fun timelineClockAnchorBracketsWallReadWithoutMixingClockDomains() {
+        var calls = 0
+        val anchor = clockAnchor(
+            0,
+            "before_connect",
+            monotonic = { if (calls++ == 0) 7 else 11 },
+            wall = { Instant.ofEpochSecond(1_791_093_520, 123) },
+        )
+        assertEquals(7L, anchor.viewerMonotonicBeforeNs)
+        assertEquals(11L, anchor.viewerMonotonicAfterNs)
+        assertEquals(1_791_093_520_000_000_123L, anchor.viewerWallUnixNs)
+        assertEquals(anchor, Json.decodeFromString<ClockAnchor>(Json.encodeToString(anchor)))
+    }
+
+    @Test
+    fun timelinePixelReadBelongsToExactFirstAcknowledgedFrame() = runBlocking {
+        fun frame(timestamp: Long) = VideoFrame(1920, 1080, timestamp, byteArrayOf(), 7680)
+        val sourceTimestamp = 1_791_093_520_000_000L
+        val clock = listOf(10L, 30L, 50L, 80L, 90L).iterator()
+        val inspected = mutableListOf<Long>()
+        val ack = awaitDecodedAcknowledgement(
+            flowOf(frame(1000), frame(sourceTimestamp), frame(sourceTimestamp + 1)),
+            0,
+            true,
+            readCounter = {
+                inspected.add(it.timestampUs)
+                if (it.timestampUs == 1000L) null else 0
+            },
+            monotonic = { clock.next() },
+        )
+        assertEquals(listOf(1000L, sourceTimestamp), inspected)
+        assertEquals(DecodedAcknowledgement(90, sourceTimestamp, 0, 50, 80, 30), ack)
+    }
+
+    @Test
+    fun timelineDisabledAddsNoPixelClockSampling() = runBlocking {
+        var clockReads = 0
+        val frame = VideoFrame(1920, 1080, 1_791_093_520_000_000, byteArrayOf(), 7680)
+        val ack = awaitDecodedAcknowledgement(
+            flowOf(frame),
+            1,
+            false,
+            readCounter = { 1 },
+            monotonic = {
+                clockReads++
+                100
+            },
+        )
+        assertEquals(1, clockReads) // Only the existing acknowledgement endpoint is sampled.
+        assertEquals(DecodedAcknowledgement(100, frame.timestampUs, 1, null, null, null), ack)
+    }
+
+    @Test
+    fun acknowledgementBeforeBatchFailsInsteadOfPassingWithNegativeLatency() {
+        val early = DecodedAcknowledgement(100, 1_791_093_520_000_000, 0, 70, 90, 20)
+        assertFailsWith<AssertionError> { measuredInputMillis(early, 101) }
+        // Retain the complete failed acknowledgement, not a clamped or excluded sample.
+        assertEquals(early, Json.decodeFromString<DecodedAcknowledgement>(Json.encodeToString(early)))
+        assertEquals(0L, measuredInputMillis(early, 100))
     }
 
     private fun report(samples: Map<String, List<Long>>, enforceBudget: Boolean) {

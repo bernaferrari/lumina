@@ -325,7 +325,7 @@ LUMINA_ACCEPTANCE_VISUAL_INPUT=1 \
 LUMINA_ACCEPTANCE_ANIMATED_VIDEO=1 \
 LUMINA_ACCEPTANCE_FIXED_POINTER=1 \
 ./gradlew :shared:engine:desktopTest \
-  --tests '*NativeVisualInputAcceptanceTest' --rerun
+  --tests '*NativeVisualInputAcceptanceTest' --rerun --max-workers=2
 ```
 
 The test sends 45 interactions on each of two connections, including left,
@@ -343,6 +343,40 @@ monotonic clock. Desktop metadata roundtrips are reported separately. This
 does not measure Compose presentation, physical display latency, drag behavior,
 or another remote desktop product. Observe host memory and restart counts
 alongside the test before making a sustained stability claim.
+
+For boundary diagnosis, additionally set `LUMINA_ACCEPTANCE_INPUT_TIMELINE=1`.
+The `native_input_timeline` JSON records identify connection, input index,
+category and expected counter. They retain snapshot, mouse move, each measured
+send, catalog/icon load and acknowledgement times on the **viewer monotonic
+clock**. The acknowledged source timestamp and pixel-read duration come from
+the exact frame whose counter matched. Partial sends and failures are retained;
+the existing input budget and both full interaction sequences are unchanged.
+`native_input_stage` records include mouse-move completion, including failure,
+so initial control acquisition can be distinguished from the measured button
+or key batch. These diagnostic records add observer overhead; they do not
+exclude any slow sample.
+
+The GTK fixture emits category/counter records with host monotonic and UNIX
+wall timestamps, without raw keys, text or coordinates. `draw_complete` is
+emitted once per changed drawn counter, after its Cairo drawing commands; it
+does not establish surface commit, compositor display or physical scanout.
+Several events can precede one drawing, so intermediate counters may have no
+draw record. On Omarchy's active WLR capture backend, source timestamps are host
+UNIX microseconds recorded after screenshot capture and RGBA conversion. Match
+the exact counter before comparing same-host event, draw and capture timestamps.
+
+`native_input_clock` brackets viewer wall-clock reads with monotonic timestamps;
+GTK brackets its own wall-clock reads similarly. These local anchors do not
+establish cross-device synchronization or network clock-error bounds. Wall-clock
+steps must be checked, and precise one-way transport latency must not be inferred
+from subtracting the two computers' clocks. This timeline does not replace
+Compose presentation or physical display measurements.
+
+VideoToolbox must preserve the captured epoch microseconds through decoding.
+`scripts/test-native-decoder-resize.sh` exercises the actual RGBA and zero-copy
+callbacks with epoch, other-timescale and invalid/range cases. A wrapped or
+otherwise invalid decoded source timestamp cannot support draw-to-capture
+attribution, even when the visual acknowledgement and its local timings are valid.
 
 ### CPU/GPU encoder comparison
 

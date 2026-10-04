@@ -512,6 +512,7 @@ fun SessionScreen(
                                 SessionPermissionPolicy.checkFileTransfer(state.permissions),
                             ),
                             actionStatus = state.companionFeedback?.message,
+                            actionFailed = state.companionFeedback?.failed == true,
                             canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                             onUndo = { viewModel.undoDesktopMove() },
                             diagnosticReport = diagnosticReport,

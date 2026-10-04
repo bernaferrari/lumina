@@ -8,7 +8,7 @@ use lumina_core::error::{LuminaError, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Mutex};
-use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelState};
 use webrtc::peer_connection::{
     register_default_interceptors, MediaEngine, PeerConnection, PeerConnectionBuilder,
     PeerConnectionEventHandler, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer,
@@ -18,6 +18,8 @@ use webrtc::peer_connection::{
 
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
+
+type SharedChannel = Arc<Mutex<Option<Arc<dyn DataChannel>>>>;
 
 /// webrtc-rs rejects data-channel sends above this (SctpMaxMessageSize
 /// default); control messages — including file chunks — must stay under it.
@@ -105,14 +107,15 @@ struct SignalEnvelope {
 
 pub struct WebRtcConnection {
     _peer: Arc<dyn PeerConnection>,
+    _rtt_sampler: RttSamplerTask,
     /// Inbound video packets, handed to exactly one consumer via
     /// [`WebRtcConnection::take_video_receiver`]. `Option` + synchronous
     /// `parking_lot` mutex: taking is instantaneous, and a second pump start
     /// fails with a clear error instead of interleaving two decode chains.
     video_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
-    video_tx: Option<Arc<dyn DataChannel>>,
+    video_tx: SharedChannel,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
-    control_tx: Arc<Mutex<Option<Arc<dyn DataChannel>>>>,
+    control_tx: SharedChannel,
     rtt_ms: Arc<AtomicU64>,
 }
 
@@ -132,7 +135,9 @@ impl WebRtcConnection {
     pub async fn send_video(&self, payload: &[u8]) -> Result<()> {
         let channel = self
             .video_tx
-            .as_ref()
+            .lock()
+            .await
+            .clone()
             .ok_or_else(|| LuminaError::Transport("webrtc video channel not ready".into()))?;
         // An encoded frame can exceed the SCTP max message size (large
         // keyframes); unlike control messages that is not a protocol error —
@@ -202,7 +207,7 @@ impl WebRtcConnection {
 struct ConnectionEvents {
     client: Client,
     config: WebRtcConfig,
-    /// Viewer only: the host creates its own channels, so `None` there.
+    /// Answerer only: the viewer creates the negotiated data channels.
     incoming_tx: Option<mpsc::Sender<Arc<dyn DataChannel>>>,
     state_tx: watch::Sender<RTCPeerConnectionState>,
 }
@@ -246,28 +251,32 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     let (video_tx, video_rx) = mpsc::channel(8);
     let (control_in_tx, control_rx) = mpsc::channel(32);
     let control_out = Arc::new(Mutex::new(None::<Arc<dyn DataChannel>>));
-    let mut host_video_out = None::<Arc<dyn DataChannel>>;
+    let host_video_out = Arc::new(Mutex::new(None::<Arc<dyn DataChannel>>));
     let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Unspecified);
     let (incoming_tx, incoming_rx) = mpsc::channel::<Arc<dyn DataChannel>>(8);
 
-    if role != "host" {
+    if role == "host" {
         spawn_incoming_channels(
             incoming_rx,
             video_tx.clone(),
             control_in_tx.clone(),
+            Arc::clone(&host_video_out),
             Arc::clone(&control_out),
         );
     }
     let events = Arc::new(ConnectionEvents {
         client: client.clone(),
         config: config.clone(),
-        incoming_tx: (role != "host").then_some(incoming_tx),
+        incoming_tx: (role == "host").then_some(incoming_tx),
         state_tx,
     });
     let peer =
         build_peer_connection(&parse_ice_servers(config.stun_url.as_deref()), events).await?;
 
-    if role == "host" {
+    // The offerer must create the channels before create_offer: without a
+    // channel the SDP has no SCTP media or ICE credentials. The answerer
+    // binds these same two channels rather than creating duplicate labels.
+    if role == "viewer" {
         let video = peer
             .create_data_channel(VIDEO_LABEL, None)
             .await
@@ -276,7 +285,6 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             .create_data_channel(CONTROL_LABEL, None)
             .await
             .map_err(transport_err)?;
-        host_video_out = Some(Arc::clone(&video));
         {
             let mut guard = control_out.lock().await;
             *guard = Some(Arc::clone(&control));
@@ -342,12 +350,14 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
 
     collect_remote_ice(&client, &config, &peer, &state_rx).await?;
     wait_until_connected(&state_rx).await?;
+    wait_until_channels_open(&control_out, (role == "host").then_some(&host_video_out)).await?;
 
     let rtt_ms = Arc::new(AtomicU64::new(0));
-    spawn_rtt_sampler(Arc::clone(&peer), state_rx.clone(), Arc::clone(&rtt_ms));
+    let rtt_sampler = spawn_rtt_sampler(Arc::clone(&peer), state_rx.clone(), Arc::clone(&rtt_ms));
 
     Ok(WebRtcConnection {
         _peer: peer,
+        _rtt_sampler: rtt_sampler,
         video_rx: parking_lot::Mutex::new(Some(video_rx)),
         video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
@@ -356,18 +366,54 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     })
 }
 
+/// The sampler retains the peer while it is running. Keep its cancellation
+/// guard with the connection so retirement also drops that reference, without
+/// waiting for the next tick or an outstanding stats request.
+struct RttSamplerTask(tokio::task::JoinHandle<()>);
+
+impl Drop for RttSamplerTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn spawn_rtt_sampler(
     peer: Arc<dyn PeerConnection>,
-    state_rx: watch::Receiver<RTCPeerConnectionState>,
+    mut state_rx: watch::Receiver<RTCPeerConnectionState>,
     rtt_ms: Arc<AtomicU64>,
-) {
-    tokio::spawn(async move {
+) -> RttSamplerTask {
+    RttSamplerTask(tokio::spawn(async move {
+        let period = Duration::from_secs(2);
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            if matches!(
+                *state_rx.borrow(),
+                RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
+            ) {
+                break;
+            }
+            tokio::select! {
+                changed = state_rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                _ = ticks.tick() => {}
+            }
             if *state_rx.borrow() != RTCPeerConnectionState::Connected {
                 continue;
             }
-            let report = peer.get_stats(Instant::now(), StatsSelector::None).await;
+            let report = tokio::select! {
+                report = peer.get_stats(Instant::now(), StatsSelector::None) => report,
+                changed = state_rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
             let mut best_rtt = 0.0f64;
             for pair in report.candidate_pairs() {
                 if pair.current_round_trip_time > 0.0 {
@@ -378,7 +424,7 @@ fn spawn_rtt_sampler(
                 rtt_ms.store(best_rtt.to_bits(), Ordering::Relaxed);
             }
         }
-    });
+    }))
 }
 
 async fn build_peer_connection(
@@ -451,25 +497,66 @@ fn spawn_incoming_channels(
     mut incoming_rx: mpsc::Receiver<Arc<dyn DataChannel>>,
     video_tx: mpsc::Sender<Vec<u8>>,
     control_tx: mpsc::Sender<Vec<u8>>,
-    control_out: Arc<Mutex<Option<Arc<dyn DataChannel>>>>,
+    video_out: SharedChannel,
+    control_out: SharedChannel,
 ) {
     tokio::spawn(async move {
         while let Some(channel) = incoming_rx.recv().await {
             let Ok(label) = channel.label().await else {
                 continue;
             };
-            if label == CONTROL_LABEL {
-                let mut guard = control_out.lock().await;
-                *guard = Some(Arc::clone(&channel));
-            }
-            let static_label: &'static str = if label == VIDEO_LABEL {
-                VIDEO_LABEL
-            } else {
-                CONTROL_LABEL
+            let static_label = match label.as_str() {
+                VIDEO_LABEL => {
+                    *video_out.lock().await = Some(Arc::clone(&channel));
+                    VIDEO_LABEL
+                }
+                CONTROL_LABEL => {
+                    *control_out.lock().await = Some(Arc::clone(&channel));
+                    CONTROL_LABEL
+                }
+                _ => continue,
             };
             spawn_channel_pump(channel, static_label, video_tx.clone(), control_tx.clone());
         }
     });
+}
+
+/// ICE connectivity precedes SCTP/DCEP readiness. Callers start the native
+/// handshake immediately after connect returns, so both its control channel
+/// and the host's video channel must actually be open at that boundary.
+async fn wait_until_channels_open(
+    control_out: &SharedChannel,
+    video_out: Option<&SharedChannel>,
+) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let control = control_out.lock().await.clone();
+            let control_open = match control {
+                Some(channel) => {
+                    channel.ready_state().await.map_err(transport_err)? == RTCDataChannelState::Open
+                }
+                None => false,
+            };
+            let video_open = if let Some(video_out) = video_out {
+                let video = video_out.lock().await.clone();
+                match video {
+                    Some(channel) => {
+                        channel.ready_state().await.map_err(transport_err)?
+                            == RTCDataChannelState::Open
+                    }
+                    None => false,
+                }
+            } else {
+                true
+            };
+            if control_open && video_open {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| LuminaError::Transport("webrtc data channels timed out".into()))?
 }
 
 async fn wait_until_connected(state_rx: &watch::Receiver<RTCPeerConnectionState>) -> Result<()> {
@@ -613,4 +700,105 @@ fn require_https_signaling(config: &WebRtcConfig) -> Result<()> {
         "insecure WebRTC signaling URL: must be https:// (got {})",
         config.signaling_url
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoopEvents;
+
+    #[async_trait]
+    impl PeerConnectionEventHandler for NoopEvents {}
+
+    async fn real_peer() -> Arc<dyn PeerConnection> {
+        Arc::new(
+            PeerConnectionBuilder::new()
+                .with_handler(Arc::new(NoopEvents))
+                .with_udp_addrs(vec!["127.0.0.1:0".to_owned()])
+                .build()
+                .await
+                .expect("local peer must initialize"),
+        )
+    }
+
+    fn connection_with_sampler(
+        peer: Arc<dyn PeerConnection>,
+        state_rx: watch::Receiver<RTCPeerConnectionState>,
+    ) -> WebRtcConnection {
+        let (_, video_rx) = mpsc::channel(1);
+        let (_, control_rx) = mpsc::channel(1);
+        let rtt_ms = Arc::new(AtomicU64::new(0));
+        let rtt_sampler = spawn_rtt_sampler(Arc::clone(&peer), state_rx, Arc::clone(&rtt_ms));
+        WebRtcConnection {
+            _peer: peer,
+            _rtt_sampler: rtt_sampler,
+            video_rx: parking_lot::Mutex::new(Some(video_rx)),
+            video_tx: Arc::new(Mutex::new(None)),
+            control_rx: Mutex::new(control_rx),
+            control_tx: Arc::new(Mutex::new(None)),
+            rtt_ms,
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_connection_releases_peer_retained_by_production_rtt_sampler() {
+        let peer = real_peer().await;
+        let retained_peer = Arc::downgrade(&peer);
+        let (_state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+        let connection = connection_with_sampler(peer, state_rx);
+        assert!(retained_peer.upgrade().is_some());
+        drop(connection);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while retained_peer.upgrade().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("retiring the connection must release its sampler's actual peer reference");
+    }
+
+    #[tokio::test]
+    async fn terminal_connection_states_release_sampler_peer_while_guard_remains_alive() {
+        for terminal in [
+            RTCPeerConnectionState::Closed,
+            RTCPeerConnectionState::Failed,
+        ] {
+            let peer = real_peer().await;
+            let retained_peer = Arc::downgrade(&peer);
+            let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Disconnected);
+            let sampler = spawn_rtt_sampler(peer, state_rx, Arc::new(AtomicU64::new(0)));
+            tokio::task::yield_now().await;
+            assert!(retained_peer.upgrade().is_some(), "disconnect can recover");
+            assert!(!sampler.0.is_finished());
+
+            state_tx.send(terminal).expect("sampler must observe state");
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while retained_peer.upgrade().is_some() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("terminal state must release the sampler's peer before its next tick");
+            drop(sampler);
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_state_source_releases_sampler_peer_while_guard_remains_alive() {
+        let peer = real_peer().await;
+        let retained_peer = Arc::downgrade(&peer);
+        let (state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+        let sampler = spawn_rtt_sampler(peer, state_rx, Arc::new(AtomicU64::new(0)));
+        drop(state_tx);
+
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while retained_peer.upgrade().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a closed state source must release the sampler's peer");
+        drop(sampler);
+    }
 }

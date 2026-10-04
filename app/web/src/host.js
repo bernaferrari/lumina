@@ -8,7 +8,8 @@
  * "lumina-video" data channel in the same Lumina packet format.
  */
 
-import { parseVideoPacket, VIDEO_CODEC_STRINGS } from "./protocol.js";
+import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES } from "./protocol.js";
+import { fragmentVideoFrame } from "./video-fragment.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
 import { isApplicableIceEntry } from "./webrtc.js";
@@ -27,7 +28,7 @@ const QUALITY_PRESETS = {
  * Pick the best codec the browser's VideoEncoder supports.
  * Order matches the native negotiation: H265 → H264 → AV1 → VP9 → VP8.
  */
-async function pickEncoderCodec() {
+async function pickEncoderCodec({ width, height, bitrate, framerate }) {
   if (typeof VideoEncoder === "undefined") {
     throw new CodecError("WebCodecs VideoEncoder is not supported in this browser");
   }
@@ -36,8 +37,10 @@ async function pickEncoderCodec() {
       try {
         const support = await VideoEncoder.isConfigSupported({
           codec,
-          bitrate: DEFAULT_BITRATE,
-          framerate: DEFAULT_FPS,
+          width,
+          height,
+          bitrate,
+          framerate,
         });
         if (support.supported) {
           return { name, codec };
@@ -123,6 +126,7 @@ export class WebHost {
     this.sessionPollTimer = null;
     this.signalPollTimer = null;
     this.frameLoopActive = false;
+    this.frameReader = null;
     this.currentSessionId = null;
     this.currentSessionToken = null;
     /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
@@ -241,8 +245,16 @@ export class WebHost {
       this.stop();
     });
 
-    this.codecChoice = await pickEncoderCodec();
-    this.onStatus(`Capturing ${width}x${height} @ ${this.fps}fps — codec: ${this.codecChoice.name}`);
+    const settings = this.displayStream.getVideoTracks()[0]?.getSettings();
+    const capturedWidth = settings?.width || width;
+    const capturedHeight = settings?.height || height;
+    this.codecChoice = await pickEncoderCodec({
+      width: capturedWidth,
+      height: capturedHeight,
+      bitrate: this.bitrate,
+      framerate: this.fps,
+    });
+    this.onStatus(`Capturing ${capturedWidth}x${capturedHeight} @ ${this.fps}fps — codec: ${this.codecChoice.name}`);
     this.capturing = true;
     this.onState("capturing");
   }
@@ -297,6 +309,8 @@ export class WebHost {
     const sessionId = session.sessionId || session.session_id;
     const sessionToken = session.sessionToken || session.session_token;
     if (!sessionToken) throw new Error("Relay did not provide a session credential");
+    this.retireViewerTransport();
+    this.currentSessionId = sessionId;
     this.currentSessionToken = sessionToken;
     // A fresh session starts a fresh ICE cursor.
     this.iceCursor = 0;
@@ -307,33 +321,53 @@ export class WebHost {
 
     this.pc = new RTCPeerConnection({ iceServers: iceConfig });
 
-    // Create data channels — the viewer will receive these via ondatachannel.
-    this.videoChannel = this.pc.createDataChannel("lumina-video", {
-      ordered: false,
-      maxRetransmits: 0,
-    });
-    this.videoChannel.binaryType = "arraybuffer";
-
-    this.controlChannel = this.pc.createDataChannel("lumina-control", {
-      ordered: true,
-    });
-    this.controlChannel.binaryType = "arraybuffer";
-
-    this.controlChannel.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) {
-        this.handleControlInput(event.data);
-      }
+    const pc = this.pc;
+    let streaming = false;
+    const startWhenReady = () => {
+      if (this.pc !== pc || streaming || pc.connectionState !== "connected"
+          || this.videoChannel?.readyState !== "open"
+          || this.controlChannel?.readyState !== "open") return;
+      streaming = true;
+      this.onViewer(true);
+      this.onState("streaming");
+      this.onStatus("Viewer connected — streaming");
+      this.startEncodingLoop();
     };
 
-    this.pc.onconnectionstatechange = () => {
-      const st = this.pc?.connectionState ?? "closed";
+    // The viewer's offer creates the two channels. Bind those endpoints so
+    // native and browser hosts share the same channel ownership contract.
+    pc.ondatachannel = ({ channel }) => {
+      if (this.pc !== pc) {
+        channel.close();
+        return;
+      }
+      if (channel.label === "lumina-video" && !this.videoChannel) {
+        this.videoChannel = channel;
+      } else if (channel.label === "lumina-control" && !this.controlChannel) {
+        this.controlChannel = channel;
+        channel.onmessage = (event) => {
+          if (this.pc !== pc || this.controlChannel !== channel) return;
+          if (event.data instanceof ArrayBuffer) {
+            this.handleControlInput(event.data);
+          }
+        };
+      } else {
+        channel.close();
+        return;
+      }
+      channel.binaryType = "arraybuffer";
+      channel.onopen = startWhenReady;
+      startWhenReady();
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return;
+      const st = pc.connectionState;
       if (st === "connected") {
-        this.onViewer(true);
-        this.onState("streaming");
-        this.onStatus("Viewer connected — streaming");
-        this.startEncodingLoop();
+        startWhenReady();
       }
       if (st === "disconnected" || st === "failed" || st === "closed") {
+        streaming = false;
         this.onViewer(false);
         this.onStatus("Viewer disconnected");
         this.stopEncodingLoop();
@@ -341,7 +375,8 @@ export class WebHost {
     };
 
     // ICE candidate exchange via relay signaling.
-    this.pc.onicecandidate = (event) => {
+    pc.onicecandidate = (event) => {
+      if (this.pc !== pc) return;
       if (!event.candidate) return;
       fetch(`${this.relayBaseUrl}/v1/webrtc/signal`, {
         method: "POST",
@@ -358,7 +393,7 @@ export class WebHost {
     };
 
     // The viewer creates the offer. We poll for it, then answer.
-    this.signalPollTimer = setInterval(() => this.pollViewerOffer(sessionId), SIGNAL_POLL_MS);
+    this.signalPollTimer = setInterval(() => this.pollViewerOffer(sessionId, pc), SIGNAL_POLL_MS);
   }
 
   /**
@@ -371,10 +406,12 @@ export class WebHost {
    * @param {string} sessionId Active relay session ID.
    * @returns {Promise<void>}
    */
-  async pollViewerOffer(sessionId) {
-    if (!this.pc || this.pc.remoteDescription != null) {
+  async pollViewerOffer(sessionId, pc = this.pc) {
+    if (!pc || this.pc !== pc) return;
+    const sessionToken = this.currentSessionToken;
+    if (pc.remoteDescription != null) {
       // Already have the offer — poll for ICE instead.
-      await this.pollRemoteIce(sessionId);
+      await this.pollRemoteIce(sessionId, pc);
       return;
     }
     try {
@@ -382,24 +419,29 @@ export class WebHost {
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "offer");
       const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${this.currentSessionToken}` },
+        headers: { Authorization: `Bearer ${sessionToken}` },
       });
+      if (this.pc !== pc) return;
       if (response.status === 204 || response.status === 404) return;
       if (!response.ok) {
         console.warn(`offer poll: ${url} returned ${response.status}`);
         return;
       }
       const data = await response.json();
+      if (this.pc !== pc) return;
       if (data.sdp) {
-        await this.pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
-        const answer = await this.pc.createAnswer();
-        await this.pc.setLocalDescription(answer);
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        if (this.pc !== pc) return;
+        const answer = await pc.createAnswer();
+        if (this.pc !== pc) return;
+        await pc.setLocalDescription(answer);
+        if (this.pc !== pc) return;
         await fetch(`${this.relayBaseUrl}/v1/webrtc/signal`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             sessionId,
-            token: this.currentSessionToken,
+            token: sessionToken,
             role: "answer",
             sdp: answer.sdp,
           }),
@@ -417,7 +459,8 @@ export class WebHost {
    * @param {string} sessionId Active relay session ID.
    * @returns {Promise<void>}
    */
-  async pollRemoteIce(sessionId) {
+  async pollRemoteIce(sessionId, pc = this.pc) {
+    if (!pc || this.pc !== pc) return;
     let url;
     try {
       url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
@@ -427,15 +470,18 @@ export class WebHost {
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${this.currentSessionToken}` },
       });
+      if (this.pc !== pc) return;
       if (response.status === 204 || response.status === 404) return;
       if (!response.ok) {
         console.warn(`ice poll: ${url} returned ${response.status}`);
         return;
       }
       const data = await response.json();
+      if (this.pc !== pc) return;
       const candidates = data.candidates;
       if (!Array.isArray(candidates)) return;
       for (const entry of candidates) {
+        if (this.pc !== pc) return;
         if (!entry?.candidate) continue;
         // Track the newest server timestamp so later polls only fetch new rows.
         const ts = Number(entry.ts);
@@ -443,7 +489,7 @@ export class WebHost {
         // Only apply the viewer's candidates — the room echoes ours back.
         if (!isApplicableIceEntry(entry, "host")) continue;
         try {
-          await this.pc.addIceCandidate({
+          await pc.addIceCandidate({
             candidate: entry.candidate,
             sdpMid: entry.sdpMid ?? entry.sdp_mid ?? null,
             sdpMLineIndex: entry.sdpMLineIndex ?? entry.sdp_mline_index ?? null,
@@ -466,30 +512,37 @@ export class WebHost {
   startEncodingLoop() {
     if (this.frameLoopActive) return;
     this.frameLoopActive = true;
+    const pc = this.pc;
 
     const track = this.displayStream?.getVideoTracks()[0];
     if (!track) {
+      this.frameLoopActive = false;
       this.onStatus("No video track available", true);
       return;
     }
 
-    const processor = new MediaStreamTrackProcessor(track);
+    const processor = new MediaStreamTrackProcessor({ track });
     const reader = processor.readable.getReader();
+    this.frameReader = reader;
 
-    this.encoder = new VideoEncoder({
+    const encoder = new VideoEncoder({
       output: (chunk, metadata) => {
+        if (this.pc !== pc || this.encoder !== encoder || !this.frameLoopActive) return;
         this.sendEncodedChunk(chunk, metadata);
       },
       error: (e) => {
+        if (this.pc !== pc || this.encoder !== encoder) return;
         this.onStatus(`Encoder error: ${e.message}`, true);
         this.frameLoopActive = false;
       },
     });
+    this.encoder = encoder;
 
-    this.encoder.configure({
+    const settings = track.getSettings();
+    encoder.configure({
       codec: this.codecChoice.codec,
-      width: track.settings.width || 1920,
-      height: track.settings.height || 1080,
+      width: settings.width || 1920,
+      height: settings.height || 1080,
       bitrate: this.bitrate,
       framerate: this.fps,
       latencyMode: "realtime",
@@ -500,22 +553,32 @@ export class WebHost {
 
     const loop = async () => {
       try {
-        while (this.frameLoopActive) {
+        while (this.frameLoopActive && this.pc === pc && this.encoder === encoder) {
           const { value: frame, done } = await reader.read();
           if (done) break;
-          if (this.encoder.state === "configured") {
+          if (!this.frameLoopActive || this.pc !== pc || this.encoder !== encoder) {
+            frame.close();
+            break;
+          }
+          if (encoder.state === "configured") {
             const keyFrame = this.forceKeyframe;
             if (this.forceKeyframe) this.forceKeyframe = false;
-            this.encoder.encode(frame, { keyFrame });
+            encoder.encode(frame, { keyFrame });
           }
           frame.close();
         }
       } catch (e) {
-        if (this.frameLoopActive) {
+        if (this.frameLoopActive && this.pc === pc && this.encoder === encoder) {
           this.onStatus(`Frame read error: ${e.message}`, true);
         }
       } finally {
-        this.frameLoopActive = false;
+        reader.releaseLock();
+        if (this.frameReader === reader) this.frameReader = null;
+        if (this.encoder === encoder) {
+          this.frameLoopActive = false;
+          this.encoder = null;
+          if (encoder.state !== "closed") encoder.close();
+        }
       }
     };
     loop();
@@ -528,12 +591,19 @@ export class WebHost {
    */
   stopEncodingLoop() {
     this.frameLoopActive = false;
+    const reader = this.frameReader;
+    this.frameReader = null;
+    reader?.cancel().catch(() => {});
+    const encoder = this.encoder;
+    this.encoder = null;
+    if (encoder && encoder.state !== "closed") encoder.close();
   }
 
   /**
    * Send an encoded `VideoEncoder` chunk as a Lumina video packet via the
    * video data channel. Drops the packet when the channel is closed or the
-   * packet exceeds the 256 KB SCTP message limit.
+   * payload exceeds the native video limit. Larger valid packets use LMF1
+   * fragments to stay within the WebRTC message budget.
    *
    * @param {EncodedVideoChunk} chunk Encoded output chunk.
    * @param {{ type?: string } | null} metadata Chunk metadata (used to detect keyframes).
@@ -541,6 +611,10 @@ export class WebHost {
    */
   sendEncodedChunk(chunk, metadata) {
     if (!this.videoChannel || this.videoChannel.readyState !== "open") return;
+    if (chunk.byteLength > MAX_VIDEO_PAYLOAD_BYTES) {
+      this.onStatus("This video frame is too large to send", true);
+      return;
+    }
 
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
@@ -554,12 +628,7 @@ export class WebHost {
 
     const packet = buildVideoPacket(width, height, timestamp, keyframe, data);
 
-    // WebRTC SCTP supports up to 256KB per message; our packets are well under that.
-    if (packet.byteLength <= 256 * 1024) {
-      this.videoChannel.send(packet);
-    } else {
-      console.warn(`Large packet (${packet.byteLength} bytes) — skipping`);
-    }
+    for (const fragment of fragmentVideoFrame(packet)) this.videoChannel.send(fragment);
   }
 
   /**
@@ -613,8 +682,11 @@ export class WebHost {
   setBitrate(bps) {
     this.bitrate = bps;
     if (this.encoder?.state === "configured") {
+      const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
       this.encoder.configure({
         codec: this.codecChoice.codec,
+        width: settings?.width || 1920,
+        height: settings?.height || 1080,
         bitrate: bps,
         framerate: this.fps,
         latencyMode: "realtime",
@@ -637,34 +709,39 @@ export class WebHost {
     this.setBitrate(config.bitrate);
   }
 
+  /** Retire one viewer's resources while retaining the captured screen. */
+  retireViewerTransport() {
+    if (this.signalPollTimer) {
+      clearInterval(this.signalPollTimer);
+      this.signalPollTimer = null;
+    }
+    // Invalidate callbacks before closing resources, which can emit events.
+    const pc = this.pc;
+    this.pc = null;
+    this.stopEncodingLoop();
+    this.videoChannel?.close();
+    this.controlChannel?.close();
+    pc?.close();
+    this.videoChannel = null;
+    this.controlChannel = null;
+    this.currentSessionId = null;
+    this.currentSessionToken = null;
+  }
+
   /**
    * Full cleanup — stop capture, encoding, the peer connection, and all timers.
    *
    * @returns {void}
    */
   stop() {
-    this.frameLoopActive = false;
+    this.retireViewerTransport();
     if (this.sessionPollTimer) {
       clearInterval(this.sessionPollTimer);
       this.sessionPollTimer = null;
     }
-    if (this.signalPollTimer) {
-      clearInterval(this.signalPollTimer);
-      this.signalPollTimer = null;
-    }
-    this.videoChannel?.close();
-    this.controlChannel?.close();
-    this.pc?.close();
-    this.videoChannel = null;
-    this.controlChannel = null;
-    this.pc = null;
-    this.encoder?.close();
-    this.encoder = null;
     this.displayStream?.getTracks().forEach((t) => t.stop());
     this.displayStream = null;
     this.capturing = false;
-    this.currentSessionId = null;
-    this.currentSessionToken = null;
     this.onState("stopped");
     this.onStatus("Stopped");
   }

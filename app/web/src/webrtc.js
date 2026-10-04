@@ -1,5 +1,7 @@
 import { decodeControlMessage } from "./control.js";
 import { performNativeClientHandshake } from "./native-handshake.js";
+import { VideoFrameReassembler } from "./video-fragment.js";
+import { assertControlMessageSize } from "./protocol.js";
 
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
@@ -152,6 +154,7 @@ export class LuminaWebRtcViewer {
     this.pollTimer = null;
     this.closed = false;
     this.connected = false;
+    this.videoReassembler = new VideoFrameReassembler();
     /** @type {((buf: ArrayBuffer) => void) | null} */
     this._handshakeWaiter = null;
     /** @type {ArrayBuffer[]} */
@@ -174,6 +177,8 @@ export class LuminaWebRtcViewer {
     this.pc = new RTCPeerConnection({
       iceServers: this.iceServers,
     });
+    const pc = this.pc;
+    this.videoReassembler.reset();
 
     this.pc.onconnectionstatechange = () => {
       const state = this.pc?.connectionState ?? "closed";
@@ -184,14 +189,20 @@ export class LuminaWebRtcViewer {
       }
     };
 
-    this.pc.ondatachannel = (event) => {
-      const channel = event.channel;
+    // The offerer creates the two protocol channels before its SDP offer.
+    // Reliable ordered video also preserves native fragmented-frame order.
+    for (const channel of [
+      this.pc.createDataChannel("lumina-video", { ordered: true }),
+      this.pc.createDataChannel("lumina-control", { ordered: true }),
+    ]) {
       if (channel.label === "lumina-video") {
         this.videoChannel = channel;
         channel.binaryType = "arraybuffer";
         channel.onmessage = (message) => {
+          if (this.closed || this.pc !== pc || this.videoChannel !== channel) return;
           if (message.data instanceof ArrayBuffer) {
-            this.onVideoPacket(message.data);
+            const packet = this.videoReassembler.push(message.data);
+            if (packet) this.onVideoPacket(packet);
           }
         };
       }
@@ -199,6 +210,7 @@ export class LuminaWebRtcViewer {
         this.controlChannel = channel;
         channel.binaryType = "arraybuffer";
         channel.onmessage = (message) => {
+          if (this.closed || this.pc !== pc || this.controlChannel !== channel) return;
           this.handleControlBinary(message.data);
         };
         const notifyOpen = () => {
@@ -211,7 +223,7 @@ export class LuminaWebRtcViewer {
           channel.onopen = notifyOpen;
         }
       }
-    };
+    }
 
     this.pc.onicecandidate = (event) => {
       if (!event.candidate) return;
@@ -375,9 +387,11 @@ export class LuminaWebRtcViewer {
   }
 
   handleControlMessage(buffer) {
-    decodeControlMessage(buffer)
+    const pc = this.pc;
+    if (this.closed || !pc) return;
+    return decodeControlMessage(buffer)
       .then((event) => {
-        if (!event) return;
+        if (!event || this.closed || this.pc !== pc) return;
         switch (event.type) {
           case "clipboard":
             if (event.text) this.onClipboard?.(event.text);
@@ -407,11 +421,13 @@ export class LuminaWebRtcViewer {
         }
       })
       .catch((error) => {
+        if (this.closed || this.pc !== pc) return;
         console.warn("control decode", error);
       });
   }
 
   sendControl(buffer) {
+    assertControlMessageSize(buffer);
     if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
     this.controlChannel.send(buffer);
     return true;
@@ -426,6 +442,7 @@ export class LuminaWebRtcViewer {
    * @returns {Promise<boolean>}
    */
   async sendControlWithBackpressure(buffer) {
+    assertControlMessageSize(buffer);
     const channel = this.controlChannel;
     if (!channel || channel.readyState !== "open") return false;
     if (channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
@@ -446,12 +463,13 @@ export class LuminaWebRtcViewer {
         });
       } else {
         // No bufferedamountlow support — poll with a small await delay.
-        while (channel.readyState === "open" && channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
+        while (!this.closed && this.controlChannel === channel && channel.readyState === "open"
+            && channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
       }
     }
-    if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
+    if (this.closed || this.controlChannel !== channel || channel.readyState !== "open") return false;
     channel.send(buffer);
     return true;
   }
@@ -514,6 +532,7 @@ export class LuminaWebRtcViewer {
 
   disconnect() {
     this.closed = true;
+    this.videoReassembler.reset();
     this._handshakeActive = false;
     // Resolve (not merely drop) any pending handshake/control-open waiters —
     // otherwise connect() awaits a promise that can never settle after the

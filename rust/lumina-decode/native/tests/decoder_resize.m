@@ -3,8 +3,52 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void assert_callback_timestamp(CMTime timestamp, int64_t expected, int zero_copy) {
+    struct VtDecodeSession dec = {0};
+    dec.decode_sem = dispatch_semaphore_create(0);
+    dec.zero_copy = zero_copy;
+    CVPixelBufferRef image = NULL;
+    assert(CVPixelBufferCreate(kCFAllocatorDefault, 16, 16,
+        kCVPixelFormatType_32BGRA, NULL, &image) == kCVReturnSuccess);
+    struct VtDecodeFrameContext *ctx = calloc(1, sizeof(*ctx));
+    assert(ctx != NULL);
+    ctx->dec = &dec;
+    ctx->submit_seq = ++dec.submit_next;
+    dec.submit_seq = ctx->submit_seq;
+    dec.pending_ctx = ctx;
+    vt_decode_output_callback(NULL, ctx, noErr, 0, image, timestamp, kCMTimeInvalid);
+    assert(dispatch_semaphore_wait(dec.decode_sem, DISPATCH_TIME_NOW) == 0);
+    assert(dec.has_frame);
+    if (dec.out_pts_us != expected) {
+        fprintf(stderr, "VT timestamp path=%s value=%lld scale=%d: got %lld, expected %lld\n",
+            zero_copy ? "zero-copy" : "RGBA", (long long)timestamp.value, timestamp.timescale,
+            (long long)dec.out_pts_us, (long long)expected);
+        abort();
+    }
+    CVBufferRelease(dec.retained_pixel_buffer);
+    CVPixelBufferRelease(image);
+    free(dec.rgba_buffer);
+    dispatch_release(dec.decode_sem);
+}
+
 int main(void) {
     @autoreleasepool {
+        for (int zero_copy = 0; zero_copy <= 1; zero_copy++) {
+            // Epoch microseconds overflow a signed64 intermediate multiplied by1e6.
+            assert_callback_timestamp(CMTimeMake(INT64_C(1791094078472692), 1000000),
+                INT64_C(1791094078472692), zero_copy);
+            assert_callback_timestamp(CMTimeMake(INT64_MAX, 1000000), INT64_MAX, zero_copy);
+            assert_callback_timestamp(CMTimeMake(INT64_C(1791094078472692), 1000000000),
+                INT64_C(1791094078472), zero_copy);
+            assert_callback_timestamp(CMTimeMake(1, 60), 16666, zero_copy);
+            assert_callback_timestamp(CMTimeMake(0, 1), 0, zero_copy);
+            // Invalid/range errors use a negative sentinel: Rust keeps the submitted PTS.
+            assert_callback_timestamp(kCMTimeInvalid, -1, zero_copy);
+            assert_callback_timestamp(kCMTimeIndefinite, -1, zero_copy);
+            assert_callback_timestamp(kCMTimePositiveInfinity, -1, zero_copy);
+            assert_callback_timestamp(CMTimeMake(-1, 1000000), -1, zero_copy);
+            assert_callback_timestamp(CMTimeMake(INT64_MAX, 1), -1, zero_copy);
+        }
         struct VtDecodeSession dec = {0};
         dec.decode_sem = dispatch_semaphore_create(0);
         const int widths[] = {1920, 640, 960, 1280, 1920, 640};
@@ -52,7 +96,7 @@ int main(void) {
         CVBufferRelease(dec.retained_pixel_buffer);
         free(dec.rgba_buffer);
         dispatch_release(dec.decode_sem);
-        puts("VideoToolbox resize output: exact RGBA length and pixels verified");
+        puts("VideoToolbox output: epoch timestamps in both paths, exact resized RGBA length and pixels verified");
     }
     return 0;
 }

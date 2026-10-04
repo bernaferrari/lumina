@@ -18,9 +18,19 @@ if not 30 <= FIXTURE_LIFETIME_SECONDS <= 86400:
     raise ValueError("Fixture duration must be between 30 seconds and one day")
 
 
+def event_record(kind, counter):
+    """Bracket this host's wall read with its own monotonic clock, never input contents."""
+    before = time.monotonic_ns()
+    wall = time.time_ns()
+    after = time.monotonic_ns()
+    return dict(event=kind, counter=counter, monotonic_ns=before,
+                wall_unix_ns=wall, monotonic_after_ns=after)
+
+
 class VisualInput(Gtk.Application):
     def do_activate(self):
         self.counter = 0
+        self.last_drawn_counter = None
         self.phase = 0
         window = Gtk.ApplicationWindow(
             application=self, title="Lumina disposable visual input acceptance"
@@ -28,6 +38,7 @@ class VisualInput(Gtk.Application):
         area = Gtk.DrawingArea(focusable=True)
 
         def draw(widget, cr, width, height):
+            drawn_counter = self.counter
             cr.set_source_rgb(0.04, 0.04, 0.04)
             cr.paint()
             if os.getenv("LUMINA_VISUAL_ANIMATE") == "1":
@@ -39,38 +50,45 @@ class VisualInput(Gtk.Application):
                 cr.rectangle((x - 0.025) * width, 0.45 * height, 0.05 * width, 0.1 * height)
                 cr.fill()
             for bit in range(8):
-                on = bool(self.counter & (1 << bit))
+                on = bool(drawn_counter & (1 << bit))
                 cr.set_source_rgb(0.9 if on else 0.05, 0.05, 0.05 if on else 0.9)
                 cr.rectangle((0.2 + bit * 0.075 - 0.025) * width, 0.45 * height, 0.05 * width, 0.1 * height)
                 cr.fill()
+            if self.last_drawn_counter != drawn_counter:
+                # Drawing commands have finished; this is not compositor commit or scanout.
+                print(json.dumps(event_record("draw_complete", drawn_counter)), flush=True)
+                self.last_drawn_counter = drawn_counter
 
-        def acknowledge(kind, **fields):
+        def emit(kind):
+            print(json.dumps(event_record(kind, self.counter)), flush=True)
+
+        def acknowledge(kind):
             self.counter = (self.counter + 1) % 256
-            print(json.dumps(dict(event=kind, counter=self.counter, monotonic_ns=time.monotonic_ns(), **fields)), flush=True)
+            emit(kind)
             area.queue_draw()
 
         clicks = Gtk.GestureClick(button=0)
-        clicks.connect("pressed", lambda g, n, x, y: acknowledge("pressed", button=g.get_current_button(), x=x, y=y))
-        clicks.connect("released", lambda g, n, x, y: print(json.dumps(dict(event="released", button=g.get_current_button())), flush=True))
+        clicks.connect("pressed", lambda g, n, x, y: acknowledge("pressed"))
+        clicks.connect("released", lambda g, n, x, y: emit("released"))
         area.add_controller(clicks)
         motion = Gtk.EventControllerMotion()
-        motion.connect("enter", lambda c, x, y: print(json.dumps(dict(event="pointer_enter", x=x, y=y)), flush=True))
-        motion.connect("leave", lambda c: print(json.dumps(dict(event="pointer_leave")), flush=True))
+        motion.connect("enter", lambda c, x, y: emit("pointer_enter"))
+        motion.connect("leave", lambda c: emit("pointer_leave"))
         area.add_controller(motion)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda c, key, code, state: (acknowledge("key", keyval=key), True)[1])
-        keys.connect("key-released", lambda c, key, code, state: print(json.dumps(dict(event="key_released", keyval=key)), flush=True))
+        keys.connect("key-pressed", lambda c, key, code, state: (acknowledge("key"), True)[1])
+        keys.connect("key-released", lambda c, key, code, state: emit("key_released"))
         if os.getenv("LUMINA_VISUAL_WATCH_ONLY") != "1":
             area.add_controller(keys)
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
-        scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll", dx=dx, dy=dy), True)[1])
+        scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll"), True)[1])
         area.add_controller(scroll)
         area.set_draw_func(draw)
         window.set_child(area)
         window.fullscreen()
         window.present()
         area.grab_focus()
-        print(json.dumps(dict(event="ready")), flush=True)
+        emit("ready")
         if os.getenv("LUMINA_VISUAL_ANIMATE") == "1":
             def tick():
                 self.phase = (self.phase + 1) % 96

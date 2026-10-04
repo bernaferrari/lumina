@@ -15,7 +15,19 @@ import {
 } from "./control.js";
 
 const CONTROL_MAGIC = [0x4c, 0x4d, 0x4e, 0x43];
-const FILE_CHUNK_SIZE = 64 * 1024;
+// Match native protocol.rs and webrtc.rs. File payloads leave room for the
+// transfer identifier and both file/control envelopes within the SCTP cap.
+export const MAX_VIDEO_PAYLOAD_BYTES = 8 * 1024 * 1024;
+export const VIDEO_PACKET_HEADER_BYTES = 25;
+export const MAX_SCTP_MESSAGE_SIZE = 64 * 1024;
+const FILE_CHUNK_SIZE = 60 * 1024;
+
+export function assertControlMessageSize(buffer) {
+  if (!(buffer instanceof ArrayBuffer || ArrayBuffer.isView(buffer))
+      || buffer.byteLength > MAX_SCTP_MESSAGE_SIZE) {
+    throw new RangeError("Control message exceeds the 64 KiB WebRTC limit");
+  }
+}
 
 /**
  * Parse a Lumina video packet from an `ArrayBuffer`.
@@ -41,7 +53,7 @@ const FILE_CHUNK_SIZE = 64 * 1024;
  *   wrong, or the declared payload length exceeds the buffer.
  */
 export function parseVideoPacket(buffer) {
-  if (buffer.byteLength < 25) return null;
+  if (buffer.byteLength < VIDEO_PACKET_HEADER_BYTES) return null;
   const view = new DataView(buffer);
   const magic = String.fromCharCode(
     view.getUint8(0),
@@ -56,7 +68,8 @@ export function parseVideoPacket(buffer) {
   const width = view.getUint32(13, true);
   const height = view.getUint32(17, true);
   const payloadLen = view.getUint32(21, true);
-  if (buffer.byteLength < 25 + payloadLen) return null;
+  if (payloadLen > MAX_VIDEO_PAYLOAD_BYTES
+      || buffer.byteLength < VIDEO_PACKET_HEADER_BYTES + payloadLen) return null;
 
   return {
     keyframe: (flags & 0x01) !== 0,
