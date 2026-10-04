@@ -28,6 +28,7 @@ import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.render.SunshineVideoSurface
 
@@ -237,7 +238,7 @@ internal fun CompanionPreviewViewport(
                     }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Preview options", Modifier.size(20.dp)) }
                     OmarchyDropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
                         if (!live) {
-                            DropdownMenuItem(
+                            OmarchyDropdownMenuItem(
                                 text = { Text("Refresh preview") },
                                 enabled = available && focused != null && !loading,
                                 onClick = {
@@ -247,7 +248,7 @@ internal fun CompanionPreviewViewport(
                             )
                         }
                         if (!inputEnabled) {
-                            DropdownMenuItem(
+                            OmarchyDropdownMenuItem(
                                 text = { Text(if (expanded) "Smaller preview" else "Larger preview") },
                                 onClick = {
                                     previewOptions = false
@@ -256,12 +257,12 @@ internal fun CompanionPreviewViewport(
                             )
                         }
                         if (!live && expanded && image != null) {
-                            DropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = {
+                            OmarchyDropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = {
                                 zoom = (zoom + .5f).coerceAtMost(4f)
                                 previewOptions =
                                     false
                             })
-                            DropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = {
+                            OmarchyDropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = {
                                 zoom = 1f
                                 pan = Offset.Zero
                                 previewOptions =
@@ -269,7 +270,7 @@ internal fun CompanionPreviewViewport(
                             })
                         }
                         if (live && inputEnabled) {
-                            DropdownMenuItem(
+                            OmarchyDropdownMenuItem(
                                 text = { Text("Fit desktop") },
                                 enabled = liveTransform.zoom > 1f,
                                 onClick = {

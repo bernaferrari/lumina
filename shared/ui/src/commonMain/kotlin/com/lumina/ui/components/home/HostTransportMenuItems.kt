@@ -3,7 +3,6 @@ package com.lumina.ui.components.home
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,13 +16,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.userLabel
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 
 /** The checked preference is the persisted host override, or the app default. */
 @Composable
 internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (TransportPreference) -> Unit) {
     TransportPreference.entries.forEach { preference ->
         val isSelected = preference == selected
-        DropdownMenuItem(
+        OmarchyDropdownMenuItem(
             text = {
                 Text(
                     preference.userLabel(),

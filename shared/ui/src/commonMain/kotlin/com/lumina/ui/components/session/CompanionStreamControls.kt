@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
@@ -75,7 +76,7 @@ internal fun CompanionStreamControls(
                     }
                     OmarchyDropdownMenu(expanded = modes, onDismissRequest = { modes = false }) {
                         SunshinePointerMode.entries.forEach { item ->
-                            DropdownMenuItem(
+                            OmarchyDropdownMenuItem(
                                 text = { Text(pointerModeLabel(item)) },
                                 onClick = {
                                     onMode(item)
@@ -102,7 +103,7 @@ internal fun CompanionStreamControls(
                             true
                     })
                     OmarchyDropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(
+                        OmarchyDropdownMenuItem(
                             text = { Text(stringResource(Res.string.companion_fit_desktop)) },
                             enabled = transform.zoom > 1f,
                             onClick = {
@@ -110,22 +111,24 @@ internal fun CompanionStreamControls(
                                 options = false
                             },
                         )
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_click)) }, enabled = enabled, onClick = {
+                        OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.companion_click)) }, enabled = enabled, onClick = {
                             click(0)
                             options =
                                 false
                         })
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_right_click)) }, enabled = enabled, onClick = {
+                        OmarchyDropdownMenuItem(text = {
+                            Text(stringResource(Res.string.companion_right_click))
+                        }, enabled = enabled, onClick = {
                             click(1)
                             options =
                                 false
                         })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_window_overview)) }, onClick = {
+                        OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.companion_window_overview)) }, onClick = {
                             options = false
                             onOverview()
                         })
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_gesture_guide)) }, onClick = {
+                        OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.companion_gesture_guide)) }, onClick = {
                             options = false
                             help =
                                 true

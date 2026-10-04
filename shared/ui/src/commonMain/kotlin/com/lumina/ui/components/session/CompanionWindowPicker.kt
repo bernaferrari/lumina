@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
@@ -721,21 +722,21 @@ private fun PickerWindowRow(
                 options = true
             }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
             OmarchyDropdownMenu(options, { options = false }) {
-                DropdownMenuItem(text = { Text("Open window") }, onClick = {
+                OmarchyDropdownMenuItem(text = { Text("Open window") }, onClick = {
                     options = false
                     onSelect()
                 })
                 val displayTarget = LocalClientDisplayTarget.current
                 // The client-sized output is experimental (features.virtualDisplayLab, default off).
                 if (enabled && snapshot.supported && LocalVirtualDisplayLab.current) {
-                    DropdownMenuItem(text = { Text("Open on this device") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text("Open on this device") }, onClick = {
                         options = false
                         invoke(appModeAction(snapshot, window.address, displayTarget).scopedTo(snapshot))
                     })
                 }
                 if (abilities.move) {
                     snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
-                        DropdownMenuItem(
+                        OmarchyDropdownMenuItem(
                             text = { Text("Move to ${workspace.name.ifBlank { "Workspace ${workspace.id}" }}") },
                             trailingIcon = if (workspace.id in 1..9) {
                                 {
@@ -756,7 +757,7 @@ private fun PickerWindowRow(
                     }
                 }
                 if (abilities.windowState && window.workspaceId == activeWorkspace) {
-                    DropdownMenuItem(
+                    OmarchyDropdownMenuItem(
                         text = { Text("Toggle fullscreen") },
                         trailingIcon = { Text("F", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
                         onClick = {
@@ -764,7 +765,7 @@ private fun PickerWindowRow(
                             onWindowState("fullscreen_window")
                         },
                     )
-                    DropdownMenuItem(
+                    OmarchyDropdownMenuItem(
                         text = { Text(if (window.floating) "Tile window" else "Float window") },
                         trailingIcon = { Text("T", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
                         onClick = {

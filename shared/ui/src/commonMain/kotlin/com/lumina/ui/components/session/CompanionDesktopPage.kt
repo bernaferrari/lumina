@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -278,7 +279,7 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
         }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
-                DropdownMenuItem(
+                OmarchyDropdownMenuItem(
                     text = { Text(workspaceLabel(workspace)) },
                     enabled = enabled || workspace.active,
                     onClick = {
@@ -315,7 +316,7 @@ private fun WindowStoryActions(
     Box {
         IconButton(onClick = { expanded = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Window actions") }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = {
+            OmarchyDropdownMenuItem(text = {
                 Text("Refresh preview")
             }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = {
                 expanded =
@@ -327,7 +328,7 @@ private fun WindowStoryActions(
                     "semantic:fullscreen" to "Fullscreen",
                     "semantic:floating" to if (window.floating) "Tile window" else "Float window",
                 ).forEach { (id, label) ->
-                    DropdownMenuItem(
+                    OmarchyDropdownMenuItem(
                         text = { Text(label) },
                         enabled = companionQuickAction(snapshot, enabled, id) != null,
                         onClick = {
@@ -341,7 +342,7 @@ private fun WindowStoryActions(
                 snapshot.capabilities
             ) {
                 snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
-                    DropdownMenuItem(
+                    OmarchyDropdownMenuItem(
                         text = {
                             Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}")
                         },

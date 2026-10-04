@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -190,7 +190,7 @@ internal fun ComputerMenuItem(
     onClick: () -> Unit,
 ) {
     val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    DropdownMenuItem(
+    OmarchyDropdownMenuItem(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp)) },
         leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
         trailingIcon = trailing?.let {

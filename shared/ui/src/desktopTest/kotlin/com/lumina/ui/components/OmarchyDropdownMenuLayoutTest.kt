@@ -2,7 +2,6 @@ package com.lumina.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -15,6 +14,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -36,8 +36,8 @@ class OmarchyDropdownMenuLayoutTest {
             LuminaTheme {
                 Box(Modifier.size(48.dp)) {
                     OmarchyDropdownMenu(true, { dismissals++ }, modifier = Modifier.testTag("menu")) {
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = {})
-                        DropdownMenuItem(text = { Text("Disconnect") }, onClick = { disconnects++ })
+                        OmarchyDropdownMenuItem(text = { Text("Settings") }, onClick = {})
+                        OmarchyDropdownMenuItem(text = { Text("Disconnect") }, onClick = { disconnects++ })
                     }
                 }
             }
@@ -54,6 +54,8 @@ class OmarchyDropdownMenuLayoutTest {
             fun row(text: String) = nodes.single {
                 it.config.getOrNull(SemanticsActions.OnClick) != null &&
                     it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { label -> label.text == text }
+            }.also { node ->
+                assertEquals(Role.Button, node.config.getOrNull(SemanticsProperties.Role), "$text must expose its action role")
             }.boundsInRoot
             val first = row("Settings")
             val last = row("Disconnect")

@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -56,6 +55,7 @@ import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeViewModel
@@ -283,11 +283,11 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
                     menuOpen = true
                 }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Edit computer") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text("Edit computer") }, onClick = {
                         menuOpen = false
                         onEdit()
                     })
-                    DropdownMenuItem(text = { Text("Remove from library") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text("Remove from library") }, onClick = {
                         menuOpen = false
                         onDelete()
                     })

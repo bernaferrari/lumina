@@ -41,6 +41,7 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
@@ -768,7 +769,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 onDismissRequest = { arrangement.moveMenu = false },
                             ) {
                                 destinations.forEach { workspace ->
-                                    DropdownMenuItem(text = { Text("${workspace.id} · ${workspace.name}") }, onClick = {
+                                    OmarchyDropdownMenuItem(text = { Text("${workspace.id} · ${workspace.name}") }, onClick = {
                                         arrangement.moveMenu = false
                                         move(focused.address, workspace.id)
                                     })

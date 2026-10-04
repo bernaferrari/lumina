@@ -3,17 +3,19 @@ package com.lumina.ui.components.session
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -25,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
 
 internal data class SessionMenuAction(
@@ -50,6 +53,7 @@ internal fun SessionMoreMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<String?>(null) }
+    val menuFocus = remember { FocusRequester() }
     fun dismiss() {
         expanded = false
         section = null
@@ -59,11 +63,18 @@ internal fun SessionMoreMenu(
         expanded = true
     }
     val group = groups.firstOrNull { it.title == section }
+    // Section navigation retires the focused row; keep keyboard input inside the menu.
+    LaunchedEffect(expanded, section) {
+        if (expanded) menuFocus.requestFocus()
+    }
     OmarchyDropdownMenu(
         expanded = expanded,
         onDismissRequest = ::dismiss,
-        modifier = modifier.width(280.dp).onPreviewKeyEvent { event ->
-            if (group != null && event.type == KeyEventType.KeyDown && event.key in listOf(Key.Escape, Key.DirectionLeft)) {
+        onEscapeRequest = {
+            if (group == null) dismiss() else section = null
+        },
+        modifier = modifier.width(280.dp).focusRequester(menuFocus).onPreviewKeyEvent { event ->
+            if (group != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
                 section = null
                 true
             } else {
@@ -73,7 +84,7 @@ internal fun SessionMoreMenu(
     ) {
         if (group == null) {
             groups.filter { it.actions.isNotEmpty() }.forEach { item ->
-                DropdownMenuItem(
+                OmarchyDropdownMenuItem(
                     text = { Text(item.title) },
                     leadingIcon = { Icon(item.icon, null, Modifier.size(20.dp)) },
                     trailingIcon = { Icon(OmarchyHomeIcons.ArrowRight, null, Modifier.size(16.dp)) },
@@ -86,7 +97,7 @@ internal fun SessionMoreMenu(
             SessionMenuActionRow(SessionMenuAction("Reconnect", onClick = onReconnect), ::dismiss, OmarchyHomeIcons.Refresh)
             SessionMenuActionRow(SessionMenuAction("Disconnect", onClick = onDisconnect), ::dismiss, OmarchyHomeIcons.Close)
         } else {
-            DropdownMenuItem(
+            OmarchyDropdownMenuItem(
                 text = { Text(group.title, color = MaterialTheme.colorScheme.primary) },
                 leadingIcon = { Icon(OmarchyHomeIcons.Back, null, Modifier.size(20.dp)) },
                 modifier = Modifier.semantics { stateDescription = "Back to session menu" },
@@ -100,7 +111,7 @@ internal fun SessionMoreMenu(
 
 @Composable
 private fun SessionMenuActionRow(action: SessionMenuAction, onDismiss: () -> Unit, icon: ImageVector? = null) {
-    DropdownMenuItem(
+    OmarchyDropdownMenuItem(
         text = {
             Column {
                 Text(action.label)

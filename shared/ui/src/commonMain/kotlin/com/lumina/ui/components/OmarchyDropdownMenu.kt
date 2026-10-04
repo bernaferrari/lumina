@@ -39,6 +39,7 @@ fun OmarchyDropdownMenu(
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = 0.dp,
     border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    onEscapeRequest: () -> Unit = onDismissRequest,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -53,7 +54,7 @@ fun OmarchyDropdownMenu(
             Column(
                 modifier = modifier.onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        onDismissRequest()
+                        onEscapeRequest()
                         true
                     } else {
                         false
