@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use lumina_core::control::{
     MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
@@ -19,7 +18,7 @@ use lumina_transport::quic::{VideoEvent, VideoStream};
 use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
-use crate::engine::{ENGINE, SessionLease, to_lumina_display};
+use crate::engine::{to_lumina_display, SessionLease, ENGINE};
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{

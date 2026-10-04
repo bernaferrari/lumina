@@ -129,8 +129,10 @@ impl ChainRecovery {
         {
             state.latest_broken = None;
         }
-        if let Some(request) = state.last.as_mut()
-            && request.epoch <= candidate.epoch
+        if let Some(request) = state
+            .last
+            .as_mut()
+            .filter(|request| request.epoch <= candidate.epoch)
         {
             // Newer trusted chains cover older requests, never the reverse.
             request.fulfilled = true;

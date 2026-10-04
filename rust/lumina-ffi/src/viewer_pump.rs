@@ -1,5 +1,5 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{Decryptor, decrypt_video_packet};
+use lumina_crypto::{decrypt_video_packet, Decryptor};
 use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]
@@ -107,9 +107,7 @@ pub(crate) fn process_video_packet(
     state.submitted_reference = None;
     // A replacement can happen while the old stream still yields packets.
     // Stop at the first boundary before touching its decryptor or callback.
-    let Some(latency_ms) = crate::ENGINE.lock().viewer_latency_ms(&state.session) else {
-        return None;
-    };
+    let latency_ms = crate::ENGINE.lock().viewer_latency_ms(&state.session)?;
     // WebRTC owns its live RTT outside the QUIC session registry. Its pump
     // supplies a fresh sample from the captured connection for this packet.
     let latency_ms = transport_latency_ms.unwrap_or(latency_ms);

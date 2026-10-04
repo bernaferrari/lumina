@@ -241,6 +241,17 @@ impl VideoDecoder {
             DecoderBackend::Vpx(decoder) => {
                 decoder.decode(payload, timestamp_us, &mut self.rgba_buffer)
             }
+            #[cfg(not(any(
+                feature = "dav1d",
+                feature = "vpx",
+                all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))
+            )))]
+            _ => {
+                let _ = (payload, timestamp_us);
+                Err(LuminaError::Codec(
+                    "video decode has no enabled backend".into(),
+                ))
+            }
         }
     }
 
@@ -526,7 +537,7 @@ fn decode_dav1d(
     match decoder.get_picture() {
         Ok(picture) => {
             let timestamp_us = decoder_output_timestamp(picture.timestamp())?;
-            use crate::yuv::{Matrix, Plane, Range, i420_to_rgba};
+            use crate::yuv::{i420_to_rgba, Matrix, Plane, Range};
             use dav1d::pixel::{
                 ColorPrimaries, MatrixCoefficients, TransferCharacteristic, YUVRange,
             };
