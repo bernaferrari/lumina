@@ -44,12 +44,20 @@ else echo 'lumina-host-agent 0.1.0'; fi
     # CLI dry-run follows the same contract as installation, but changes no
     # systemd service or private state. The source checkout is not on its path.
     environment = dict(os.environ, XDG_DATA_HOME=str(root / "new-user-data"), XDG_CONFIG_HOME=str(root / "new-user-config"))
-    preview = subprocess.run([str(bundle / "install.sh"), "--bind", "127.0.0.1:4434", "--dry-run"],
+    preview = subprocess.run([str(bundle / "install.sh"), "--bind", "127.0.0.1:4434", "--pairing-address", "omarchy:4434", "--dry-run"],
                              cwd=root, env=environment, check=True, capture_output=True, text=True)
     assert json.loads(preview.stdout)["version"] == "0.1.0"
     first = subprocess.run([str(bundle / "install.sh"), "--pairing-address", "omarchy:4434", "--viewer-name", "My Mac", "--dry-run"],
                            cwd=root, env=environment, check=True, capture_output=True, text=True)
     assert json.loads(first.stdout)["pairing_permissions"] == ["view", "input", "clipboard", "file_transfer"]
+    assert not (root / "new-user-data").exists() and not (root / "new-user-config").exists()
+    readme = (bundle / "README.txt").read_text()
+    assert "--credential-file" not in readme and "--device-password-file" not in readme
+    assert "--require-pairing" in readme and "--pairing-device-id" in readme
+    assert '"$LUMINA_STATE/identity"' in readme and '"$LUMINA_STATE/trust.json"' in readme
+    denied = subprocess.run([str(bundle / "install.sh"), "--credential-file", str(root / "retained-credential")],
+                            cwd=root, env=environment, capture_output=True, text=True)
+    assert denied.returncode == 2, "The extracted public installer must reject the removed credential option"
     assert not (root / "new-user-data").exists() and not (root / "new-user-config").exists()
     for mutation in ("missing-launcher", "cpu-less", "wrong-version"):
         if mutation == "missing-launcher":

@@ -140,12 +140,13 @@ def atomic_write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def make_unit(release, state, bind, audio, credential=False, allow_app_launch=False, cursor_mode="embedded", nearby=False):
+def make_unit(release, state, bind, audio, allow_app_launch=False, cursor_mode="embedded", nearby=False):
     args = [release / "lumina-cpu-launch", release / "lumina-host-agent",
             "--cursor-mode", cursor_mode, "--bind", bind, "--codec", "h264",
             "--encoder", "cpu", "--fps", "60",
             "--max-width", "1920", "--max-height", "1080", "--bitrate-kbps", "12000",
             "--identity-dir", state / "identity", "--trust-store", state / "trust.json",
+            "--require-pairing",
             "--cert-out", state / "cert.der", "--sharing-state", state / "sharing.json",
             "--on-disconnect", "none", "--host-name", "Lumina Native"]
     if not nearby:
@@ -154,8 +155,6 @@ def make_unit(release, state, bind, audio, credential=False, allow_app_launch=Fa
         args += ["--audio"]
     if allow_app_launch:
         args += ["--allow-app-launch"]
-    if credential:
-        args += ["--device-password-file", state / "credential"]
     return f'''[Unit]
 Description=Lumina native CPU screen sharing
 After=graphical-session.target
@@ -176,7 +175,7 @@ WantedBy=graphical-session.target
 '''
 
 
-def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded", nearby=False,
+def install(source, bind, audio=False, dry_run=False, allow_app_launch=False, cursor_mode="embedded", nearby=False,
             pairing_address=None, pairing_output=None, viewer_name=None):
     if cursor_mode not in ("embedded", "local"):
         raise InstallationError("Cursor mode must be embedded or local")
@@ -208,29 +207,17 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
     state = root / "state"
     if (pairing_output is not None or viewer_name is not None) and pairing_address is None:
         raise InstallationError("Invitation output and device name require --pairing-address")
-    if pairing_address is not None and credential_file is not None:
-        raise InstallationError("First-device pairing creates its own credential; do not combine it with --credential-file")
     invitation = None
     if pairing_address is not None:
         try:
             invitation = FirstInvitation(state, unit, pairing_address, int(port), pairing_output, viewer_name, allow_app_launch)
         except PairingError as error:
             raise InstallationError(str(error)) from error
-    credential = None
-    if credential_file:
-        if credential_file.stat().st_mode & 0o077:
-            raise InstallationError("Credential file must be private (0600 or stricter)")
-        credential = credential_file.read_bytes()
-        if not 1 <= len(credential.strip()) <= 512:
-            raise InstallationError("Credential file is empty or too large")
-        if (state / "credential").exists() and (state / "credential").read_bytes() != credential:
-            raise InstallationError("Existing credential differs; use explicit device rotation")
-    use_credential = credential is not None or (state / "credential").exists()
-    if not ipaddress.ip_address(address.strip("[]")).is_loopback and not use_credential and not (state / "trust.json").exists() and invitation is None:
-        raise InstallationError("Use --pairing-address for fresh setup, or provide --credential-file / retained viewer trust")
+    if not state.exists() and invitation is None:
+        raise InstallationError("Fresh setup requires --pairing-address with this computer's LAN/Tailscale address, even when listening on loopback")
     digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
     release = root / "releases" / digest
-    content = make_unit(release, state, bind, audio, use_credential, allow_app_launch, cursor_mode, nearby).encode()
+    content = make_unit(release, state, bind, audio, allow_app_launch, cursor_mode, nearby).encode()
     if dry_run:
         preview = {"service": SERVICE, "release": str(release), "state": str(state),
                    "bind": bind, "audio": audio, "nearby": nearby, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}
@@ -258,8 +245,6 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
     if invitation is None:
         state.mkdir(exist_ok=True, mode=0o700)
         state.chmod(0o700)
-        if credential is not None and not (state / "credential").exists():
-            atomic_write(state / "credential", credential)
     unit.parent.mkdir(parents=True, exist_ok=True)
     previous = unit.read_bytes() if unit.exists() else None
     was_active = ctl("is-active", "--quiet", SERVICE, check=False).returncode == 0
@@ -333,7 +318,9 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
             invitation.rollback()
     if invitation is not None:
         print(invitation.describe())
-    print(f"Installed {SERVICE}. {'Existing pairings retained. ' if invitation is None else ''}Screen acceptance requires an authenticated viewer.")
+    print(f"Installed {SERVICE}. Screen acceptance requires an independently paired viewer.")
+    if invitation is None:
+        print("Identity and device trust retained. If you previously used a shared password or have no paired device, create a new device invitation using the retained identity.")
 
 
 def uninstall(dry_run=False):
@@ -360,7 +347,6 @@ def main():
                         help="Use local for immediate desktop pointing; embedded also shows the host pointer to touch/watch-only viewers")
     parser.add_argument("--allow-app-launch", action="store_true",
                         help="Allow trusted devices with an app_launch grant to open installed apps")
-    parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
     parser.add_argument("--pairing-address", metavar="HOST:PORT",
                         help="Fresh setup only: create a private device invitation granting screen view/control, clipboard and file transfer; use this computer's LAN/Tailscale address")
     parser.add_argument("--pairing-output", type=Path, help="New private invitation file; defaults to retained state/pairing.txt")
@@ -375,21 +361,21 @@ def main():
     pairing_options = args.pairing_address is not None or args.pairing_output is not None or args.viewer_name is not None
     try:
         if args.configure_lan_from:
-            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
+            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.nearby or args.allow_app_launch or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--configure-lan-from is firewall-only and cannot be combined with service installation options")
             configure_lan_firewall(args.bind, args.configure_lan_from, args.dry_run)
         elif args.verify_running:
-            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
+            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.nearby or args.allow_app_launch or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--verify-running requires --source-dir and cannot be combined with installation options")
             print(json.dumps(verify_runtime(args.source_dir.expanduser().resolve())))
         elif args.uninstall:
-            if args.source_dir or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
+            if args.source_dir or args.audio or args.nearby or args.allow_app_launch or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
             if os.geteuid() == 0:
                 raise InstallationError("Install the user service as your desktop account; sudo is only needed for firewall-only setup")
-            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode, args.nearby,
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.allow_app_launch, args.cursor_mode, args.nearby,
                     args.pairing_address, args.pairing_output, args.viewer_name)
         else:
             parser.error("--source-dir is required for installation")

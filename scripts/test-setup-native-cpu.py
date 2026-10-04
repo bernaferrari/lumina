@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Installer lifecycle tests. Fake launchers do not validate GPU isolation."""
 import contextlib
+import base64
 import hashlib
 import io
 import importlib.util
@@ -70,15 +71,36 @@ path.write_text(json.dumps(state))
     env = dict(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"),
                PATH=f"{commands}:{os.environ['PATH']}", SERVICE_STATE=str(root / "service.json"), UNIT_PATH=str(unit), PROC_ROOT=str(root / "proc"))
     with patch.dict(os.environ, env), patch.object(installer.time, "sleep", lambda _: None), patch.object(installer, "PROC_ROOT", root / "proc"):
-        installer.install(source, "0.0.0.0:4434", dry_run=True, credential_file=credential)
+        installer.install(source, "0.0.0.0:4434", dry_run=True, pairing_address="omarchy:4434")
         assert not unit.exists()
         try:
             installer.install(source, "0.0.0.0:4434")
             raise AssertionError("anonymous LAN installation accepted")
         except ValueError:
             pass
-        installer.install(source, "0.0.0.0:4434", credential_file=credential)
+        state = home / ".local/share/lumina/native-cpu/state"
+        identity = state / "identity"
+        identity.mkdir(parents=True, mode=0o700)
+        state.chmod(0o700)
+        certificate = b"fixture-only-retained-certificate"
+        (identity / "host-cert.der").write_bytes(certificate)
+        (identity / "host-key.der").write_bytes(b"fixture-only-retained-key")
+        (state / "credential").write_bytes(credential.read_bytes())
+        (state / "trust.json").write_text(json.dumps({
+            "schema": 1, "revision": 1, "host_certificate_b64": base64.b64encode(certificate).decode(),
+            "devices": {"paired-fixture": {
+                "device_id": "paired-fixture", "display_name": "Fixture viewer",
+                "credential": "fixture-only-independent-device-credential", "credential_version": 1,
+                "scopes": ["view", "input", "clipboard", "file_transfer"], "status": "active",
+                "created_at_ms": 1, "updated_at_ms": 1, "revoked_at_ms": None,
+            }},
+        }))
+        authority = {file: file.read_bytes() for file in state.rglob("*") if file.is_file()}
+        for file in authority:
+            file.chmod(0o600)
+        installer.install(source, "0.0.0.0:4434")
         previous = unit.read_bytes()
+        assert b"--require-pairing" in previous and b"--device-password-file" not in previous
         assert b"$$literal %%specifier" in previous
         assert b"--codec\" \"h264" in previous and b"lumina-cpu-launch" in previous
         assert b'"--encoder" "cpu"' in previous
@@ -138,12 +160,10 @@ path.write_text(json.dumps(state))
         assert b"--allow-power-actions" not in unit.read_bytes()
         installer.install(source, "0.0.0.0:4434")
         assert unit.read_bytes() == previous
-        state = home / ".local/share/lumina/native-cpu/state"
         assert (state / "credential").read_bytes() == credential.read_bytes()
         assert (state / "credential").stat().st_mode & 0o777 == 0o600
-        (state / "trust.json").write_text('{"retained":true}')
         installer.install(source, "0.0.0.0:4434")
-        assert (state / "trust.json").read_text() == '{"retained":true}'
+        assert {file: file.read_bytes() for file in authority} == authority
         for active in (True, False):
             (root / "service.json").write_text(json.dumps({"active":active,"enabled":active}))
             marker = root / f"failed-{active}"
@@ -155,6 +175,7 @@ path.write_text(json.dumps(state))
                     assert type(error).__name__ == "CalledProcessError"
             assert unit.read_bytes() == previous
             assert json.loads((root / "service.json").read_text()) == {"active":active,"enabled":active}
+            assert {file: file.read_bytes() for file in authority} == authority
         with patch.dict(os.environ, VIDEO_STATE="failed"):
             try:
                 installer.install(source, "0.0.0.0:4434")
@@ -162,12 +183,6 @@ path.write_text(json.dumps(state))
             except ValueError:
                 pass
         assert unit.read_bytes() == previous
-        credential.chmod(0o644)
-        try:
-            installer.install(source, "0.0.0.0:4434", credential_file=credential)
-            raise AssertionError("public credential accepted")
-        except ValueError:
-            pass
         binary.write_text(f"#!/bin/sh\nif [ \"$1\" = \"--probe-cpu-encoder\" ]; then exit 1; else echo 'lumina-host-agent {version}'; fi\n")
         service_before = (root / "service.json").read_bytes()
         try:
@@ -186,7 +201,7 @@ path.write_text(json.dumps(state))
         assert unit.read_bytes() == previous
         installer.uninstall()
         assert not unit.exists()
-        assert (state / "trust.json").exists() and (state / "credential").exists()
+        assert {file: file.read_bytes() for file in authority} == authority
         assert not (state.parent / "releases").exists()
     for value in ("path\nExecStart=bad", "path\r", "a\x00b"):
         try:

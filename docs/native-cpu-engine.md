@@ -116,13 +116,33 @@ For source-built binaries, the same first-pairing command is:
   --pairing-address omarchy:4434 --viewer-name "My Mac" --nearby --cursor-mode local
 ```
 
-An existing authorized private credential (0600 or stricter) remains an
-alternative for compatibility with an already configured viewer:
+Every installed service requires independent device pairing, including a
+loopback-only service. Fresh setup requires `--pairing-address`. Updating a
+retained setup preserves its identity and trust without creating grants. Old
+shared-password files remain on disk for inspection and rollback, but cannot
+authenticate. An empty or legacy-only trust store needs a new device invitation.
+
+To create an invitation using the retained installed identity, choose a new
+device ID/output filename and replace `omarchy` with this computer's LAN or
+Tailscale address:
 
 ```bash
-./scripts/setup-native-cpu.py --source-dir build/native-cpu \
-  --credential-file "$HOME/.config/lumina-native/credential" --audio
+umask 077
+LUMINA_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/lumina/native-cpu/state"
+mkdir -p "$LUMINA_STATE/invitations"
+build/native-cpu/lumina-cpu-launch build/native-cpu/lumina-host-agent \
+  --require-pairing \
+  --identity-dir "$LUMINA_STATE/identity" --trust-store "$LUMINA_STATE/trust.json" \
+  --pairing-device-id my-mac --pairing-device-name "My Mac" \
+  --advertise-address omarchy:4434 --export-pairing "$LUMINA_STATE/invitations/my-mac.txt" \
+  --no-nearby --on-disconnect none
 ```
+
+From an extracted bundle, use `./bin/lumina-cpu-launch ./bin/lumina-host-agent`
+instead. Transfer the resulting private invitation and review its identity and
+permissions in Lumina. Add `--allow-app-launch` only when the running service
+also enables app launching. This command enrolls a new device using the existing
+certificate; it does not restart sharing or reset the host identity.
 
 `--dry-run` previews the destination without changing the service. The installer
 checks the release version and launcher, validates the systemd unit, then
@@ -199,17 +219,16 @@ receive real encoded frames. The published `sharing.json` distinguishes
 initializing, ready, and failed video states. Use `--uninstall` to remove the
 native service and binaries while retaining private pairing state.
 
-Launch through `lumina-cpu-launch`; the example assumes an existing private
-credential file and uses a separate port to allow a reversible trial:
+Launch through `lumina-cpu-launch`; the example uses the retained installed
+identity and independently paired devices:
 
 ```bash
 build/native-cpu/lumina-cpu-launch build/native-cpu/lumina-host-agent \
   --bind 0.0.0.0:4434 --no-nearby \
   --codec h264 --fps 30 --max-width 1280 --max-height 720 \
   --bitrate-kbps 2000 \
-  --identity-dir "$HOME/.config/lumina-native/identity" \
-  --trust-store "$HOME/.config/lumina-native/trust.json" \
-  --device-password-file "$HOME/.config/lumina-native/credential" \
+  --identity-dir "$LUMINA_STATE/identity" \
+  --trust-store "$LUMINA_STATE/trust.json" --require-pairing \
   --on-disconnect none
 ```
 

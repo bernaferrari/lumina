@@ -80,13 +80,26 @@ Lumina's Add computer, and review the identity/permissions before confirming.
 The independently revocable device credential is never printed. First pairing
 options refuse existing identity or trust; they cannot reset retained setup.
 
-If an authorized private (0600) legacy credential already exists instead:
-  ./install.sh --credential-file /path/to/private/credential --nearby --cursor-mode local
-
 Update a retained installation:
   ./install.sh --nearby --cursor-mode local
 Include the same optional audio/app-launch settings you want to retain.
 The current identity and pairings are retained; failed startup rolls back.
+Every service requires independent device pairing. Old shared-password files
+are retained for inspection, but cannot connect. An empty or legacy-only setup
+needs a new invitation; updating does not regenerate its identity or grant access.
+
+Create an invitation with the retained identity (choose a new device ID/file,
+and replace omarchy with this computer's LAN/Tailscale address):
+  umask 077
+  LUMINA_STATE="${XDG_DATA_HOME:-$HOME/.local/share}/lumina/native-cpu/state"
+  mkdir -p "$LUMINA_STATE/invitations"
+  ./bin/lumina-cpu-launch ./bin/lumina-host-agent --require-pairing \\
+    --identity-dir "$LUMINA_STATE/identity" --trust-store "$LUMINA_STATE/trust.json" \\
+    --pairing-device-id my-mac --pairing-device-name 'My Mac' \\
+    --advertise-address omarchy:4434 --export-pairing "$LUMINA_STATE/invitations/my-mac.txt" \\
+    --no-nearby --on-disconnect none
+Transfer that private file and review its identity/permissions in Lumina.
+Add --allow-app-launch only if you also enabled it on the running service.
 
 Read-only check of the running binary:
   ./install.sh --verify-running

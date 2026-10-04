@@ -125,6 +125,7 @@ class FirstPairingTests(unittest.TestCase):
         self.assertTrue(self.active)
         self.assertIn("fingerprint", text.lower())
         self.assertIn("clipboard", text)
+        self.assertIn("--require-pairing", self.unit.read_text())
         self.assertNotIn("--device-password-file", self.unit.read_text())
         self.assertFalse((self.state / "credential").exists())
         invitation = self.state / "pairing.txt"
@@ -135,6 +136,55 @@ class FirstPairingTests(unittest.TestCase):
         self.assertEqual(Path(self.export_calls[0][0]).name, "lumina-cpu-launch")
         self.assertNotIn("--allow-app-launch", self.export_calls[0])
         self.assertNotIn("--allow-system", self.export_calls[0])
+
+    def test_retained_legacy_credential_is_preserved_but_never_used_by_service(self):
+        self.state.mkdir(parents=True, mode=0o700)
+        credential = self.state / "credential"
+        credential.write_bytes(b"fixture-only-retained-shared-password\n")
+        credential.chmod(0o600)
+        identity = self.state / "identity"
+        identity.mkdir(mode=0o700)
+        certificate = identity / "host-cert.der"
+        key = identity / "host-key.der"
+        certificate.write_bytes(self.cert)
+        key.write_bytes(b"fixture-only-retained-private-key")
+        certificate.chmod(0o600)
+        key.chmod(0o600)
+        trust = self.state / "trust.json"
+        trust.write_text(json.dumps({
+            "schema": 1, "revision": 1, "host_certificate_b64": base64.b64encode(self.cert).decode(),
+            "devices": {"legacy": {
+                "device_id": "legacy", "display_name": "Retained shared-password device",
+                "credential": "fixture-only-retained-shared-password", "credential_version": 1,
+                "status": "active", "scopes": ["view", "input"], "created_at_ms": 1,
+                "updated_at_ms": 1, "revoked_at_ms": None,
+            }},
+        }))
+        trust.chmod(0o600)
+        retained = {path: path.read_bytes() for path in (credential, trust, certificate, key)}
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            installer.install(self.source, "0.0.0.0:4434")
+        self.assertNotIn("--device-password-file", self.unit.read_text())
+        self.assertIn("--require-pairing", self.unit.read_text())
+        self.assertEqual({path: path.read_bytes() for path in retained}, retained)
+        self.assertEqual(self.export_calls, [])
+        self.assertIn("new device invitation", output.getvalue())
+
+    def test_fresh_loopback_install_also_requires_explicit_pairing(self):
+        with self.assertRaises(installer.InstallationError):
+            installer.install(self.source, "127.0.0.1:4434")
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.unit.exists())
+        self.assertFalse(self.active or self.enabled)
+
+    def test_public_cli_rejects_removed_credential_option_before_service_changes(self):
+        with patch("sys.argv", ["setup-native-cpu.py", "--source-dir", str(self.source),
+                                "--credential-file", str(self.root / "credential")]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+            installer.main()
+        self.assertEqual(failure.exception.code, 2)
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.unit.exists())
 
     def test_dry_run_explains_scopes_without_creating_authority(self):
         text = self.install(dry_run=True, allow_app_launch=True)
