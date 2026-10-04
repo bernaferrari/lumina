@@ -14,6 +14,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
 FIXTURE_LIFETIME_SECONDS = int(os.getenv("LUMINA_VISUAL_DURATION_SECONDS", "600"))
+DETAILED_INPUT = os.getenv("LUMINA_VISUAL_DETAILED_INPUT") == "1"
 if not 30 <= FIXTURE_LIFETIME_SECONDS <= 86400:
     raise ValueError("Fixture duration must be between 30 seconds and one day")
 
@@ -59,29 +60,45 @@ class VisualInput(Gtk.Application):
                 print(json.dumps(event_record("draw_complete", drawn_counter)), flush=True)
                 self.last_drawn_counter = drawn_counter
 
-        def emit(kind):
-            print(json.dumps(event_record(kind, self.counter)), flush=True)
+        def emit(kind, **details):
+            record = event_record(kind, self.counter)
+            if DETAILED_INPUT:
+                record.update(details)
+            print(json.dumps(record), flush=True)
 
-        def acknowledge(kind):
+        def acknowledge(kind, **details):
             self.counter = (self.counter + 1) % 256
-            emit(kind)
+            emit(kind, **details)
             area.queue_draw()
 
         clicks = Gtk.GestureClick(button=0)
-        clicks.connect("pressed", lambda g, n, x, y: acknowledge("pressed"))
-        clicks.connect("released", lambda g, n, x, y: emit("released"))
+        def pointer_details(gesture, count, x, y):
+            return dict(button=gesture.get_current_button(), click_count=count,
+                        x=x, y=y, width=area.get_width(), height=area.get_height())
+        clicks.connect("pressed", lambda g, n, x, y: acknowledge("pressed", **pointer_details(g, n, x, y)))
+        clicks.connect("released", lambda g, n, x, y: emit("released", **pointer_details(g, n, x, y)))
         area.add_controller(clicks)
         motion = Gtk.EventControllerMotion()
         motion.connect("enter", lambda c, x, y: emit("pointer_enter"))
         motion.connect("leave", lambda c: emit("pointer_leave"))
+        if DETAILED_INPUT:
+            self.last_motion_ns = 0
+            def on_motion(controller, x, y):
+                now = time.monotonic_ns()
+                if now - self.last_motion_ns >= 50_000_000:
+                    emit("motion", x=x, y=y, width=area.get_width(), height=area.get_height())
+                    self.last_motion_ns = now
+            motion.connect("motion", on_motion)
         area.add_controller(motion)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda c, key, code, state: (acknowledge("key"), True)[1])
-        keys.connect("key-released", lambda c, key, code, state: emit("key_released"))
+        # Only numeric key identifiers in an explicitly opted-in disposable
+        # fixture; never retain text from another application or physical device.
+        keys.connect("key-pressed", lambda c, key, code, state: (acknowledge("key", keyval=key, keycode=code), True)[1])
+        keys.connect("key-released", lambda c, key, code, state: emit("key_released", keyval=key, keycode=code))
         if os.getenv("LUMINA_VISUAL_WATCH_ONLY") != "1":
             area.add_controller(keys)
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
-        scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll"), True)[1])
+        scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll", dx=dx, dy=dy), True)[1])
         area.add_controller(scroll)
         area.set_draw_func(draw)
         window.set_child(area)

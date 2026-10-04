@@ -212,21 +212,96 @@ fn invitation_rotation_discards_queued_input_from_the_revoked_actual_peer() {
 #[test]
 fn stopping_during_actual_negotiation_cannot_install_over_a_restarted_host() {
     let _serial = crate::engine::lock_engine_tests();
+    for _attempt in 0..8 {
+        let old_host = HostFixture::start();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let old_credential = old_host.invitation(30, &["view", "input"]);
+        let (_old_connection, mut old_control) =
+            runtime.block_on(handshake(&old_host, &old_credential));
+        let old_lifetime = HOST.lock().listener_lifetime.clone().unwrap();
+        stop_host().unwrap();
+        let fresh_host = HostFixture::start();
+        let fresh_credential = fresh_host.invitation(30, &["view", "input"]);
+        runtime.block_on(async {
+            let (_fresh_connection, mut fresh_control) =
+                connected(&fresh_host, &fresh_credential).await;
+            let closed = tokio::time::timeout(deadline(), old_control.recv_message()).await;
+            assert!(closed.is_ok_and(|message| message.is_err()),
+                "old peer did not close on attempt {_attempt}: accepted={}, setup_closed={}, accept_cancelled={}, listener_ended={}, runtime_owners={}",
+                old_lifetime.accepted.load(Ordering::SeqCst),
+                old_lifetime.setup_closed.load(Ordering::SeqCst),
+                old_lifetime.accept_cancelled.load(Ordering::SeqCst),
+                old_lifetime.listener_ended.load(Ordering::SeqCst),
+                old_lifetime.listener_runtime.get().unwrap().strong_count());
+            fresh_control
+                .send_message(&ControlMessage::list_displays())
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(deadline(), fresh_control.recv_message())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .kind,
+                MSG_DISPLAY_LIST
+            );
+            assert!(
+                host_is_viewer_connected(),
+                "Old listener cleanup removed the restarted host's peer"
+            );
+        });
+        drop(fresh_host);
+        drop(old_host);
+    }
+}
+
+fn hold_listener_workers(lifetime: &HostLifetime) -> Vec<std::sync::mpsc::Sender<()>> {
+    let runtime = lifetime.listener_runtime.get().unwrap().upgrade().unwrap();
+    let (entered, waiting) = std::sync::mpsc::channel();
+    let mut releases = Vec::new();
+    for _ in 0..runtime.metrics().num_workers() {
+        let entered = entered.clone();
+        let (release, held) = std::sync::mpsc::channel();
+        releases.push(release);
+        runtime.spawn(async move {
+            entered.send(()).unwrap();
+            // Test scheduling seam on actual reactor workers. The controller
+            // drops every sender after 200 ms; disconnected cleanup also releases.
+            let _ = held.recv_timeout(std::time::Duration::from_secs(1));
+        });
+    }
+    for _ in 0..releases.len() {
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
+    }
+    // Never retain the reactor through a fixture Arc: production ownership must
+    // decide whether it survives while its close packet is waiting to run.
+    drop(runtime);
+    releases
+}
+
+#[test]
+fn stopped_unpublished_peer_receives_close_after_bounded_listener_worker_delay() {
+    let _serial = crate::engine::lock_engine_tests();
     let old_host = HostFixture::start();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let old_credential = old_host.invitation(30, &["view", "input"]);
-    let (_old_connection, mut old_control) =
-        runtime.block_on(handshake(&old_host, &old_credential));
+    let credential = old_host.invitation(30, &["view", "input"]);
+    let (_old_connection, mut old_control) = runtime.block_on(handshake(&old_host, &credential));
+    let lifetime = HOST.lock().listener_lifetime.clone().unwrap();
+    let held = hold_listener_workers(&lifetime);
     stop_host().unwrap();
+    let old_runtime = lifetime.listener_runtime.get().unwrap().clone();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
     let fresh_host = HostFixture::start();
-    let fresh_credential = fresh_host.invitation(30, &["view", "input"]);
-    runtime.block_on(async {
-        let (_fresh_connection, mut fresh_control) =
-            connected(&fresh_host, &fresh_credential).await;
-        assert!(tokio::time::timeout(deadline(), old_control.recv_message())
-            .await
-            .unwrap()
-            .is_err());
+    let credential = fresh_host.invitation(30, &["view", "input"]);
+    let observed = runtime.block_on(async {
+        let (_fresh_connection, mut fresh_control) = connected(&fresh_host, &credential).await;
+        let observed =
+            tokio::time::timeout(Duration::from_secs(2), old_control.recv_message()).await;
         fresh_control
             .send_message(&ControlMessage::list_displays())
             .await
@@ -239,13 +314,23 @@ fn stopping_during_actual_negotiation_cannot_install_over_a_restarted_host() {
                 .kind,
             MSG_DISPLAY_LIST
         );
-        assert!(
-            host_is_viewer_connected(),
-            "Old listener cleanup removed the restarted host's peer"
-        );
+        assert!(host_is_viewer_connected());
+        observed
     });
-    drop(fresh_host);
-    drop(old_host);
+    release.join().unwrap();
+    let retirement_deadline = std::time::Instant::now() + Duration::from_millis(1_500);
+    while old_runtime.strong_count() > 0 && std::time::Instant::now() < retirement_deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        old_runtime.strong_count(),
+        0,
+        "retired listener retained its reactor"
+    );
+    assert!(
+        observed.is_ok_and(|message| message.is_err()),
+        "the retired listener dropped its queued close before reactor workers resumed"
+    );
 }
 
 #[test]
@@ -313,6 +398,184 @@ fn input_only_actual_peer_cannot_dispatch_clipboard_json_to_host_callback() {
         );
     });
     *HOST_INPUT_CALLBACK.lock() = None;
+}
+
+#[test]
+fn switching_direction_suppresses_queued_input_but_preserves_clipboard() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let credential = host.invitation(30, &["view", "input", "clipboard"]);
+    let (delivered, received) = std::sync::mpsc::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    set_host_input_callback(Box::new(BlockedInput {
+        delivered,
+        release: Mutex::new(blocked),
+    }));
+    let next = runtime.block_on(async {
+        let (_connection, mut control) = connected(&host, &credential).await;
+        control
+            .send_message(&ControlMessage::input(
+                r#"{"type":"text","text":"blocked-first"}"#,
+            ))
+            .await
+            .unwrap();
+        assert!(received
+            .recv_timeout(deadline())
+            .unwrap()
+            .contains("blocked-first"));
+        control
+            .send_message(&ControlMessage::input(
+                r#"{"type":"text","text":"queued-before-switch"}"#,
+            ))
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::clipboard("clipboard-after-switch"))
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::switch_sides())
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::list_displays())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(deadline(), control.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .kind,
+            MSG_DISPLAY_LIST
+        );
+        assert!(host_switched_sides());
+        release.send(()).unwrap();
+        let next = received.recv_timeout(deadline()).unwrap();
+        control
+            .send_message(&ControlMessage::switch_sides())
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::list_displays())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(deadline(), control.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .kind,
+            MSG_DISPLAY_LIST
+        );
+        assert!(!host_switched_sides());
+        control
+            .send_message(&ControlMessage::input(
+                r#"{"type":"text","text":"input-after-switch-back"}"#,
+            ))
+            .await
+            .unwrap();
+        let until = std::time::Instant::now() + deadline();
+        loop {
+            let delivered = received
+                .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+            if delivered.contains("input-after-switch-back") {
+                break;
+            }
+        }
+        next
+    });
+    *HOST_INPUT_CALLBACK.lock() = None;
+    assert!(
+        next.contains("clipboard-after-switch"),
+        "queued input was applied after direct control reversed: {next}"
+    );
+}
+
+#[test]
+fn sharing_direction_belongs_to_the_admitted_peer_across_replacement_and_restart() {
+    let _serial = crate::engine::lock_engine_tests();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for boundary in ["replace-peer", "rotate-invitation", "restart-host"] {
+        let mut host = HostFixture::start();
+        let mut credential = host.invitation(30, &["view", "input"]);
+        let (_old_connection, mut old_control) = runtime.block_on(connected(&host, &credential));
+        runtime.block_on(async {
+            old_control
+                .send_message(&ControlMessage::switch_sides())
+                .await
+                .unwrap();
+            old_control
+                .send_message(&ControlMessage::list_displays())
+                .await
+                .unwrap();
+            assert_eq!(
+                old_control.recv_message().await.unwrap().kind,
+                MSG_DISPLAY_LIST
+            );
+        });
+        assert!(host_switched_sides());
+        match boundary {
+            "rotate-invitation" => credential = host.invitation(30, &["view", "input"]),
+            "restart-host" => {
+                drop(host);
+                host = HostFixture::start();
+                credential = host.invitation(30, &["view", "input"]);
+            }
+            _ => {}
+        }
+        let (delivered, received) = std::sync::mpsc::channel();
+        let (_release, blocked) = std::sync::mpsc::channel();
+        set_host_input_callback(Box::new(BlockedInput {
+            delivered,
+            release: Mutex::new(blocked),
+        }));
+        runtime.block_on(async {
+            let (_fresh_connection, mut fresh_control) = connected(&host, &credential).await;
+            fresh_control
+                .send_message(&ControlMessage::input(
+                    r#"{"type":"text","text":"fresh-direction-owner"}"#,
+                ))
+                .await
+                .unwrap();
+            let delivered = received.recv_timeout(deadline()).expect(
+                "a previous peer's reversed direction suppressed the new admitted owner's input",
+            );
+            assert!(
+                delivered.contains("fresh-direction-owner"),
+                "wrong peer callback after {boundary}"
+            );
+            assert!(
+                !host_switched_sides(),
+                "new direction inherited after {boundary}"
+            );
+            fresh_control
+                .send_message(&ControlMessage::switch_sides())
+                .await
+                .unwrap();
+            fresh_control
+                .send_message(&ControlMessage::list_displays())
+                .await
+                .unwrap();
+            assert_eq!(
+                fresh_control.recv_message().await.unwrap().kind,
+                MSG_DISPLAY_LIST
+            );
+            if boundary != "restart-host" {
+                tokio::time::timeout(deadline(), old_control.recv_message())
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+            }
+            assert!(
+                host_switched_sides(),
+                "retired peer cleared the current owner's direction after {boundary}"
+            );
+        });
+        *HOST_INPUT_CALLBACK.lock() = None;
+    }
 }
 
 struct DecodedPicture(std::sync::mpsc::Sender<crate::LuminaVideoFrame>);

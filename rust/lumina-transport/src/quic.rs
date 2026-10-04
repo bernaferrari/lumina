@@ -100,6 +100,13 @@ impl QuicServer {
         &self.identity
     }
 
+    /// Retire this listener and give its reactor time to notify its own peers.
+    /// The owner must bound this wait and retain its runtime until it returns.
+    pub async fn close_and_drain(&self, error_code: u32, reason: &[u8]) {
+        self.endpoint.close(error_code.into(), reason);
+        self.endpoint.wait_idle().await;
+    }
+
     pub async fn accept(&self) -> Result<QuicConnection> {
         let incoming = self
             .endpoint

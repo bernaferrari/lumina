@@ -64,7 +64,11 @@ pub(super) fn spawn_listener(
             loop {
                 let accepted = tokio::select! {
                     biased;
-                    _ = lifetime.cancelled() => break,
+                    _ = lifetime.cancelled() => {
+                        #[cfg(test)]
+                        lifetime.accept_cancelled.store(true, Ordering::SeqCst);
+                        break;
+                    },
                     accepted = server.accept() => accepted,
                 };
                 let connection = match accepted {
@@ -74,6 +78,8 @@ pub(super) fn spawn_listener(
                         continue;
                     }
                 };
+                #[cfg(test)]
+                lifetime.accepted.fetch_add(1, Ordering::SeqCst);
                 let Some(grant) = current_host_grant() else {
                     connection.close(1, b"owner invitation required");
                     continue;
@@ -134,6 +140,8 @@ pub(super) fn spawn_listener(
                     Err(error) => {
                         tracing::warn!("host setup failed: {error}");
                         connection.close(1, b"host negotiation ended");
+                        #[cfg(test)]
+                        lifetime.setup_closed.fetch_add(1, Ordering::SeqCst);
                         continue;
                     }
                 };
@@ -176,6 +184,7 @@ pub(super) fn spawn_listener(
                         lifetime: session_lifetime.clone(),
                         packets: crate::host_packets::HostPackets::new(packet_tx),
                         encryptor: Mutex::new(Encryptor::new(&video_key)),
+                        switched_sides: AtomicBool::new(false),
                     });
                     *HOST_AUDIO_TX.lock() = Some(audio_tx);
                     generation
@@ -223,6 +232,17 @@ pub(super) fn spawn_listener(
                     HOST.lock().clear_session_if_current(generation);
                 });
             }
+            // Closing a connection only queues its terminal packet. Keep this
+            // exact listener's endpoint and reactor alive while it drains;
+            // dropping them here can strand an unpublished authenticated peer
+            // until the idle timeout. A restarted listener has separate owners.
+            let _ = tokio::time::timeout(
+                Duration::from_secs(1),
+                server.close_and_drain(1, b"host sharing ended"),
+            )
+            .await;
+            #[cfg(test)]
+            lifetime.listener_ended.store(true, Ordering::SeqCst);
         });
     });
 }

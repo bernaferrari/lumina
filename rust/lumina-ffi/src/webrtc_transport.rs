@@ -989,14 +989,13 @@ async fn run_webrtc_host_control_loop(
             }
             MSG_INPUT => {
                 if let Ok(json) = message.parse_input_json() {
-                    // Reverse control active: stop injecting input locally.
-                    if !crate::host::host_switched_sides() {
-                        crate::host::host_forward_granted_transport_input(
-                            json,
-                            &grant,
-                            transport.clone(),
-                        );
-                    }
+                    // This route rejects switch-sides. A different direct
+                    // peer's direction cannot suppress this admitted input.
+                    crate::host::host_forward_granted_transport_input(
+                        json,
+                        &grant,
+                        transport.clone(),
+                    );
                 }
             }
             MSG_SELECT_DISPLAY => match message.parse_select_display_index() {

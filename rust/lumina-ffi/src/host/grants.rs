@@ -28,6 +28,16 @@ impl HostGrantSnapshot {
 pub(super) struct HostLifetime {
     pub(super) stopped: AtomicBool,
     wake: tokio::sync::Notify,
+    #[cfg(test)]
+    pub(super) listener_runtime: std::sync::OnceLock<std::sync::Weak<tokio::runtime::Runtime>>,
+    #[cfg(test)]
+    pub(super) accepted: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) setup_closed: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) accept_cancelled: AtomicBool,
+    #[cfg(test)]
+    pub(super) listener_ended: AtomicBool,
 }
 
 impl HostLifetime {

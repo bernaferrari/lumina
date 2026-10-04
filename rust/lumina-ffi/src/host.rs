@@ -161,6 +161,8 @@ struct HostSession {
     lifetime: Arc<HostLifetime>,
     packets: crate::host_packets::HostPackets,
     encryptor: Mutex<Encryptor>,
+    /// Input direction belongs to this admitted peer and ends with it.
+    switched_sides: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Record)]
@@ -182,9 +184,6 @@ struct HostEngineState {
     host_certificate: Option<Vec<u8>>,
     video_ready: Option<HostVideoReady>,
     listener_lifetime: Option<Arc<HostLifetime>>,
-    /// Switch-sides flag: when true the host stops injecting incoming input
-    /// locally (reverse control — the host is now the controller, not controlled).
-    switched_sides: AtomicBool,
     /// Bumped every time a new viewer session is installed. Background tasks
     /// (control loop, packet sender) capture the value they were started with
     /// so stale teardown cannot clobber a newer session.
@@ -210,7 +209,6 @@ impl Default for HostEngineState {
             host_certificate: None,
             video_ready: None,
             listener_lifetime: None,
-            switched_sides: AtomicBool::new(false),
             session_generation: AtomicU64::new(0),
             selected_display: AtomicUsize::new(0),
             keyframe_requested: AtomicBool::new(false),
@@ -311,14 +309,19 @@ enum HostInputConnection {
 }
 
 impl HostInputConnection {
-    fn is_current(&self) -> bool {
+    fn is_current(&self, scope: &str) -> bool {
         match self {
             Self::Direct {
                 generation,
                 lifetime,
             } => {
+                let host = HOST.lock();
                 !lifetime.stopped.load(Ordering::SeqCst)
-                    && HOST.lock().session_generation.load(Ordering::SeqCst) == *generation
+                    && host.session_generation.load(Ordering::SeqCst) == *generation
+                    && host.session.as_ref().is_some_and(|session| {
+                        Arc::ptr_eq(&session.lifetime, lifetime)
+                            && (scope != "input" || !session.switched_sides.load(Ordering::SeqCst))
+                    })
             }
             Self::Transport(transport) => crate::engine::transport_is_current(transport),
         }
@@ -365,7 +368,9 @@ impl HostInputAuthority {
                 grant,
                 scope,
                 connection,
-            } => grant.allows(scope) && host_grant_is_current(grant) && connection.is_current(),
+            } => {
+                grant.allows(scope) && host_grant_is_current(grant) && connection.is_current(scope)
+            }
             Self::ViewerTransport(transport) => crate::engine::transport_is_current(transport),
         }
     }
@@ -444,6 +449,10 @@ fn apply_direct_capture_control(
     kind: u8,
 ) -> lumina_core::error::Result<()> {
     let host = HOST.lock();
+    let session = host
+        .session
+        .as_ref()
+        .ok_or_else(|| lumina_core::error::LuminaError::Auth("Host permission ended.".into()))?;
     let scope = if kind == MSG_SWITCH_SIDES {
         "input"
     } else {
@@ -453,10 +462,7 @@ fn apply_direct_capture_control(
         || !grant.allows(scope)
         || host.session_generation.load(Ordering::SeqCst) != generation
         || lifetime.stopped.load(Ordering::SeqCst)
-        || !host
-            .session
-            .as_ref()
-            .is_some_and(|session| Arc::ptr_eq(&session.lifetime, lifetime))
+        || !Arc::ptr_eq(&session.lifetime, lifetime)
     {
         return Err(lumina_core::error::LuminaError::Auth(
             "Host permission ended.".into(),
@@ -464,8 +470,8 @@ fn apply_direct_capture_control(
     }
     match kind {
         MSG_SWITCH_SIDES => {
-            let enabled = !host.switched_sides.load(Ordering::SeqCst);
-            host.switched_sides.store(enabled, Ordering::SeqCst);
+            let enabled = !session.switched_sides.load(Ordering::SeqCst);
+            session.switched_sides.store(enabled, Ordering::SeqCst);
             tracing::info!(
                 "host switch-sides: input reversed ({})",
                 if enabled { "active" } else { "inactive" }
@@ -480,7 +486,10 @@ fn apply_direct_capture_control(
 /// Whether reverse control is active on the host.
 #[uniffi::export]
 pub fn host_switched_sides() -> bool {
-    HOST.lock().switched_sides.load(Ordering::SeqCst)
+    HOST.lock().session.as_ref().is_some_and(|session| {
+        !session.lifetime.stopped.load(Ordering::SeqCst)
+            && session.switched_sides.load(Ordering::SeqCst)
+    })
 }
 
 /// Validate a viewer display selection against the advertised display list.
@@ -620,7 +629,7 @@ async fn run_host_control_loop_inner(
             MSG_INPUT => match message.parse_input_json() {
                 Ok(json) => {
                     // Reverse control active: stop injecting input locally.
-                    if !HOST.lock().switched_sides.load(Ordering::SeqCst) {
+                    if !host_switched_sides() {
                         host_forward_granted_control(json, grant, "input", session_generation, session_lifetime);
                     }
                 }
@@ -721,6 +730,8 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
     tls::write_certificate(&cert_path, server.identity())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let lifetime = Arc::new(HostLifetime::default());
+    #[cfg(test)]
+    let _ = lifetime.listener_runtime.set(Arc::downgrade(&runtime));
     state.host_certificate = Some(server.identity().cert().as_ref().to_vec());
     state.listener_lifetime = Some(lifetime.clone());
     state.running.store(true, Ordering::SeqCst);
