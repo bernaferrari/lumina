@@ -19,6 +19,9 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 elif [[ "$(uname -s)" =~ ^(MINGW|MSYS|CYGWIN) ]] || [[ "${OS:-}" == "Windows_NT" ]]; then
   HOST_FEATURES=(--features windows-hw -p lumina-host-agent)
   echo "==> Windows: enabling Media Foundation H264 hardware encoder for host agent"
+elif [[ "$(uname -s)" == "Linux" ]]; then
+  HOST_FEATURES=(--features linux-software-h264 -p lumina-host-agent)
+  echo "==> Linux: enabling CPU H264 for the native host"
 fi
 
 echo "==> Building Rust workspace ($TARGET)..."

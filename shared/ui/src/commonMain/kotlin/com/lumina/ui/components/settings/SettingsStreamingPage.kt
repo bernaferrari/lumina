@@ -48,7 +48,7 @@ internal fun SettingsStreamingPage(
     if (showAdvancedVideo) {
         SettingsSectionHeader(
             title = "Codec",
-            subtitle = "Applied when you start your next session.",
+            subtitle = "Applied to your next connection.",
         )
         SettingsGroupItem(
             shape = settingsGroupShape(index = 0, count = 1),
@@ -75,7 +75,7 @@ internal fun SettingsStreamingPage(
     }
     SettingsSectionHeader(
         title = "Limits",
-        subtitle = "Optional ceilings for slower connections.",
+        subtitle = "Optional ceilings for slower connections. Apply to your next connection.",
     )
     SettingsGroup {
         SettingsSegmentedRow(
@@ -103,7 +103,7 @@ internal fun SettingsStreamingPage(
     )
     SettingsToggle(
         title = stringResource(Res.string.settings_smooth),
-        description = "Smooth resized sessions. Turn off for pixel-sharp output.",
+        description = "Smooth resized sessions. Turn off for pixel-sharp output. Applies immediately.",
         checked = settings.smoothScaling,
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
@@ -144,7 +144,7 @@ private fun PictureQualitySettingsGroup(
 ) {
     SettingsSectionHeader(
         title = stringResource(Res.string.settings_picture_quality),
-        subtitle = qualitySummary(settings.streamQualityPreset),
+        subtitle = "${qualitySummary(settings.streamQualityPreset)}. Applies to your next connection.",
     )
     SettingsGroup {
         SettingsSegmentedRow(

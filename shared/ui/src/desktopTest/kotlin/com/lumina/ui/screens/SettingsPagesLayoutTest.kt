@@ -41,6 +41,27 @@ import kotlin.test.assertTrue
 class SettingsPagesLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
+    @Test fun pictureSettingsExplainNextConnectionAndImmediateScaling() {
+        val scene = ImageComposeScene(1100, 1800, Density(1f)) {
+            LuminaTheme {
+                Column(Modifier.widthIn(max = 680.dp)) {
+                    settingsPage(SettingsPage.Streaming, HomeSettingsState())
+                }
+            }
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+            val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            assertTrue("Adjusts automatically. Applies to your next connection." in texts)
+            assertTrue("Optional ceilings for slower connections. Apply to your next connection." in texts)
+            assertTrue("Smooth resized sessions. Turn off for pixel-sharp output. Applies immediately." in texts)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun everyPageStaysWithinItsColumn() {
         for (page in SettingsPage.entries) {
             // Developer diagnostics read live services, so that one panel stays out of the render.

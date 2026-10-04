@@ -175,6 +175,7 @@ class SessionViewModel(
      * serialized through that queue.
      */
     private val frameSink = MutableStateFlow<VideoFrame?>(null)
+    private val framePublication = SessionFramePublication()
     private val remoteCursorSink = MutableStateFlow<com.lumina.engine.protocol.RemoteCursor?>(null)
     val remoteCursorFlow = remoteCursorSink.asStateFlow()
 
@@ -622,6 +623,7 @@ class SessionViewModel(
     private val engineObserver =
         SessionEngineObserver(
             scope = scope,
+            framePublication = framePublication,
             onRemoteCursor = { remoteCursorSink.value = it },
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
@@ -656,21 +658,28 @@ class SessionViewModel(
                     lastCaptureIdleHealthyAtMs = videoStallNowMs()
                 }
             },
-            onFrame = { frame, presets, resolved ->
-                // Every decoded frame refreshes the native path's
-                // presentation clock (primary liveness).
-                lastNativeFrameAtMs = videoStallNowMs()
+            onFrame = frameHandler@{ frame, presets, resolved, lease ->
+                // Recording may block and must never hold the publication boundary.
                 sessionMedia.maybeRecordVideoFrame(frame)
-                // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
-                // and must not contend with input intents. Only RemoteDesktopCanvas observes
-                // frameFlow, so chrome (toolbar/status) never recomposes on a new frame.
-                frameSink.value = frame
+                var presetsChanged = false
+                val published = lease.publish {
+                    // Validate ownership and publish picture/liveness together: a retry
+                    // can clear the sink while synchronous recording is still finishing.
+                    lastNativeFrameAtMs = videoStallNowMs()
+                    // Frames bypass Orbit so they do not contend with input intents.
+                    frameSink.value = frame
+                    presetsChanged = presets != lastFramePresets || resolved != lastFrameViewport
+                    if (presetsChanged) {
+                        lastFramePresets = presets
+                        lastFrameViewport = resolved
+                    }
+                }
+                if (!published) return@frameHandler
                 // Viewport/display presets change rarely (only on a resolution change), so only
                 // enqueue a reduce when they actually differ — keeps frames off the intent queue.
-                if (presets != lastFramePresets || resolved != lastFrameViewport) {
-                    lastFramePresets = presets
-                    lastFrameViewport = resolved
+                if (presetsChanged) {
                     intent {
+                        if (!lease.isCurrent) return@intent
                         reduce {
                             state.copy(
                                 availableViewportPresets = presets,
@@ -1680,7 +1689,7 @@ class SessionViewModel(
     /** Runs inside an intent — single-writer alongside the other connection intents. */
     private suspend fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
         autoReconnectAttempts = attempt + 1
-        frameSink.value = null
+        framePublication.retire { frameSink.value = null }
         clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
@@ -1755,7 +1764,7 @@ class SessionViewModel(
         remoteCursorSink.value = null
         val previousEngine = engine
         engine = null
-        frameSink.value = null
+        framePublication.retire { frameSink.value = null }
         clearCollaboratorCursors()
         lastFramePresets = null
         lastFrameViewport = null
@@ -1798,7 +1807,7 @@ class SessionViewModel(
             }
             val hostId = state.hostId
             val frame = frameSink.value
-            frameSink.value = null
+            framePublication.retire { frameSink.value = null }
             clearCollaboratorCursors()
             lastFramePresets = null
             lastFrameViewport = null
@@ -1879,6 +1888,7 @@ class SessionViewModel(
     fun close() {
         if (closed) return
         closed = true
+        framePublication.retire()
         activeConnectJob?.cancel()
         activeConnectJob = null
         sunshineOrchestrator.close()

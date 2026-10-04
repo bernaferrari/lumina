@@ -33,12 +33,12 @@
     <string name="add_confirm_body">Only add a computer you recognize. Its identity is checked every time you connect.</string>
     <string name="add_other_title">More ways to connect</string>
     <string name="ux_details_short">Details</string>
-    <string name="add_setup_step1_title">Get Lumina on that computer</string>
-    <string name="add_setup_step1_body">Installers aren’t available yet. Follow the setup guide to install the Lumina host.</string>
+    <string name="add_setup_step1_title">Set up the other computer</string>
+    <string name="add_setup_step1_body">On Omarchy or Hyprland, use the matching native CPU bundle from this beta. On a computer already running Lumina, open Share this computer.</string>
     <string name="add_setup_step2_title">Turn on sharing</string>
-    <string name="add_setup_step2_body">Open Lumina there, choose Share this computer, then Start sharing. Keep it awake.</string>
-    <string name="add_setup_step3_title">Come back here</string>
-    <string name="add_setup_step3_body">Then add it: it shows up nearby, or use its pairing link.</string>
+    <string name="add_setup_step2_body">Use the setup guide to start sharing and create a private pairing invitation. Keep the computer awake.</string>
+    <string name="add_setup_step3_title">Pair this device</string>
+    <string name="add_setup_step3_body">Transfer the invitation privately, then paste it here. Review the computer identity and permissions before adding it.</string>
     <string name="add_setup_ready">It’s ready</string>
     <string name="add_setup_guide">Open setup guide</string>
     <string name="add_setup_terminal">Set up from a terminal</string>

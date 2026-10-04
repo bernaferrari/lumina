@@ -12,12 +12,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 /**
@@ -28,6 +31,71 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionControlDeckFixtureTest {
+    @Test fun menuActionsShowProgressAndOutcomeWithoutMovingRowsOrRepeatingTheAction() {
+        val launch = DesktopCompanionAction("menu_action", "launch.editor")
+        val menuSnapshot = companionSnapshot.copy(
+            menu = listOf(
+                DesktopCompanionMenuItem("apps", label = "Apps"),
+                DesktopCompanionMenuItem("editor", "apps", "Editor", action = launch),
+            ),
+        )
+        var status by mutableStateOf<String?>(null)
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(1200, 800, Density(1f)) {
+            LuminaTheme {
+                SessionControlDeck(
+                    visible = true, snapshot = menuSnapshot, loading = false, errorMessage = null,
+                    watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
+                    onInvokeAction = {
+                        actions += it
+                        status = "Sending…"
+                    },
+                    actionStatus = status,
+                    fullScreen = true,
+                    sessionInputAvailable = true,
+                    nativeVideo = NativeDeckVideo(
+                        enabled = false, changing = false, live = true, connected = true, error = null,
+                        width = 1280, height = 720, touchMode = false, audioSupported = false, audioEnabled = false,
+                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
+                    ),
+                )
+            }
+        }
+        fun settle() {
+            repeat(4) { scene.draw() }
+        }
+        fun invoke(label: String) {
+            scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+        }
+        fun editorRow() = scene.nodes().single {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Run Editor") == true
+        }
+        try {
+            settle()
+            invoke("Tools")
+            invoke("Apps")
+            val before = editorRow().boundsInRoot
+            invoke("Editor")
+            assertEquals(listOf(launch), actions)
+            assertTrue("Sending…" in scene.texts(), "The active dialog must expose the actual action progress")
+            assertEquals(before, editorRow().boundsInRoot, "Pending feedback must not push menu rows")
+            status = "Desktop accepted action"
+            settle()
+            assertTrue("Desktop accepted action" in scene.texts(), "The action result must stay visible while the dialog is open")
+            assertEquals(before, editorRow().boundsInRoot)
+            status = "Action failed"
+            settle()
+            assertTrue("Action failed" in scene.texts())
+            assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun nativeVideoUsesSharedMenusWithoutSunshinePairingOnPhoneAndDesktop() {
         for ((width, height) in listOf(390 to 844, 1200 to 800)) {
             var probes = 0

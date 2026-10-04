@@ -65,6 +65,18 @@ val luminaReleaseVersion = providers.gradleProperty("lumina.version").get().remo
 val luminaMacBundleVersion = luminaReleaseVersion.split('.').let { parts ->
     "${parts.first().toInt() + 1}.${parts.drop(1).joinToString(".")}"
 }
+// Existing Compose properties take precedence over packaging environment
+// variables. In particular, an explicit mac.sign=false stays unsigned.
+val luminaMacSigningIdentity = providers.gradleProperty("compose.desktop.mac.signing.identity")
+    .orElse(providers.environmentVariable("CODESIGN_IDENTITY"))
+    .map { it.trim() }.filter { it.isNotEmpty() }
+val luminaMacSigningKeychain = providers.gradleProperty("compose.desktop.mac.signing.keychain")
+    .orElse(providers.environmentVariable("CODESIGN_KEYCHAIN"))
+    .map { it.trim() }.filter { it.isNotEmpty() }
+val luminaMacSigningEnabled = providers.gradleProperty("compose.desktop.mac.sign")
+    .map { it.toBooleanStrict() }
+    .orElse(luminaMacSigningIdentity.map { true })
+    .orElse(false)
 
 val verifyLuminaBinaries = tasks.register("verifyLuminaBinaries") {
     group = "distribution"
@@ -91,6 +103,30 @@ val stageLuminaBinaries = tasks.register<Sync>("stageLuminaBinaries") {
     from(luminaNativeLibrary)
 }
 
+val signLuminaMacNativeResources = tasks.register<Exec>("signLuminaMacNativeResources") {
+    group = "distribution"
+    description = "Sign staged native resources only when macOS Developer ID signing is explicitly configured"
+    dependsOn(stageLuminaBinaries)
+    val macOS = luminaOsName.contains("mac")
+    val enabled = luminaMacSigningEnabled
+    val identity = luminaMacSigningIdentity
+    val keychain = luminaMacSigningKeychain
+    val script = luminaProjectRoot.resolve("scripts/macos-release.py")
+    val stagedHost = luminaStagingDir.map { it.file("lumina-host-agent").asFile }
+    val stagedLibrary = luminaStagingDir.map { it.file("liblumina_ffi.dylib").asFile }
+    onlyIf { macOS && enabled.get() }
+    inputs.file(script)
+    inputs.property("signingEnabled", enabled)
+    inputs.property("signingIdentity", identity.orElse(""))
+    inputs.property("signingKeychain", keychain.orElse(""))
+    doFirst {
+        check(identity.isPresent) { "macOS signing requires an explicit Developer ID Application identity" }
+        commandLine("python3", script.absolutePath, "sign-native", "--identity", identity.get(),
+            "--host", stagedHost.get().absolutePath, "--library", stagedLibrary.get().absolutePath)
+        keychain.orNull?.let { args("--keychain", it) }
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "com.lumina.desktop.MainKt"
@@ -112,6 +148,11 @@ compose.desktop {
             macOS {
                 bundleID = "com.lumina.desktop"
                 packageVersion = luminaMacBundleVersion
+                signing {
+                    sign.set(luminaMacSigningEnabled)
+                    identity.set(luminaMacSigningIdentity)
+                    keychain.set(luminaMacSigningKeychain)
+                }
                 infoPlist {
                     extraKeysRawXml = """
                         <key>CFBundleURLTypes</key><array><dict>
@@ -130,13 +171,14 @@ tasks.matching { it.name.startsWith("package") }.configureEach {
     dependsOn(stageLuminaBinaries)
 }
 tasks.matching { it.name == "prepareAppResources" }.configureEach {
-    dependsOn(stageLuminaBinaries)
+    // Native resources must be signed before copying and sealing the app.
+    dependsOn(signLuminaMacNativeResources)
     inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
 }
 // Compose's image task can otherwise remain UP-TO-DATE after stageLuminaBinaries
 // replaces a native binary, leaving an old host/FFI pair inside the .app.
 tasks.matching { it.name == "createDistributableImpl" }.configureEach {
-    dependsOn(stageLuminaBinaries)
+    dependsOn(signLuminaMacNativeResources)
     inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
 }
 

@@ -68,8 +68,56 @@ inherited file descriptors, and verifies denial of every existing DRM device
 before launching the host. It retains access to ordinary devices such as
 `/dev/uinput`, audio, and shared memory. Unsupported kernels fail closed.
 
-Install the staged binaries as a separate user service with an existing
-private credential file (0600 or stricter):
+For another computer, Linux `./scripts/package-desktop.sh` also creates
+`dist/lumina-native-cpu-linux-ARCH-VERSION.tar.gz`. Its extracted directory
+contains `bin`, the standalone installer, `install.sh`, canonical release metadata
+and a payload hash manifest; no checkout or Rust toolchain is needed there.
+The installer checks both payload hashes before executing them, then performs
+the same version, isolated CPU encoder and service health checks as a source
+installation. The hashes detect mixed or altered files; they do not authenticate
+a publisher or replace signed distribution.
+
+For a fresh first installation from the extracted bundle, replace `omarchy`
+with this computer's LAN or Tailscale IP/hostname:
+
+```bash
+./install.sh --pairing-address omarchy:4434 --viewer-name "My Mac" --nearby --cursor-mode local --dry-run
+./install.sh --pairing-address omarchy:4434 --viewer-name "My Mac" --nearby --cursor-mode local
+# On a retained installation, omit pairing options:
+./install.sh --nearby --cursor-mode local
+./install.sh --verify-running
+```
+
+Include the desired optional audio/app-launch flags on each install or update.
+First pairing grants screen view/control, clipboard and file transfer;
+`--allow-app-launch` explicitly adds opening installed applications. System,
+theme and power capabilities are not granted by this installer. Preview reports
+these permissions without creating identity or device trust.
+
+The host creates an independently revocable per-device credential inside the
+mandatory CPU launcher. The installer publishes a 0600 invitation only after
+the actual service PID passes startup checks, and prints its private path and
+certificate fingerprint. Transfer the file privately, paste its invitation in
+Lumina's **Add computer**, and review identity/permissions before confirming.
+Neither the invitation nor credential is printed to logs. `--pairing-output`
+can select a new file in a private folder; existing files are never replaced.
+
+First pairing refuses any retained identity/trust or existing managed sharing
+service. Update such an installation without pairing options. A failed fresh
+enrollment or startup removes only the authority created by that attempt;
+retained setup is never regenerated. The bundle does not open firewall access
+automatically. Additional-device enrollment/revocation use the native host
+management commands.
+
+For source-built binaries, the same first-pairing command is:
+
+```bash
+./scripts/setup-native-cpu.py --source-dir build/native-cpu \
+  --pairing-address omarchy:4434 --viewer-name "My Mac" --nearby --cursor-mode local
+```
+
+An existing authorized private credential (0600 or stricter) remains an
+alternative for compatibility with an already configured viewer:
 
 ```bash
 ./scripts/setup-native-cpu.py --source-dir build/native-cpu \
@@ -82,6 +130,30 @@ requires readiness from the actual service PID. Startup failure restores the
 previous unit and its activation state. Updates retain identity, credentials,
 and device trust. It installs `lumina-native-cpu.service`, using port 4434 and
 1080p/60 at 12 Mbps. Audio requires `/usr/bin/pactl` and `/usr/bin/parec`.
+
+### Standalone enrollment acceptance, 2026-10-04
+
+The Linux x86_64 candidate `candidate-133a56de3de9-79c0f8c8bacaca35` built
+the CPU host and mandatory launcher from a fingerprinted source snapshot.
+The real launcher denied DRM access, and the version and synthetic H.264
+encoder probes passed before producing the standalone archive.
+
+One first installation and one update from the extracted archive passed
+using the real installer/exporter, a uniquely named test service, private XDG
+roots and a loopback-only listener. The harness changed only the installer's
+service name and destination paths. First enrollment created one independent
+device with exactly `view`, `input`, `clipboard` and `file_transfer`; its
+invitation, certificate and trust binding matched, with 0700 directories and
+0600 authority files. No invitation or credential was printed. All five
+retained authority files stayed byte-identical through the same-bundle update,
+and the running executable matched the archived payload.
+
+The temporary service and authority were removed, and its Cargo target was
+cleaned after saving the public archive. Production service PID, restart count,
+executable and authority hashes, and the compositor PID remained unchanged.
+This proves isolated startup, enrollment and update behavior; it does not
+establish normal production installation, a new binary upgrade, signing or
+authenticated video acceptance. Video remained `initializing` without a viewer.
 
 ### Local-network firewall access
 

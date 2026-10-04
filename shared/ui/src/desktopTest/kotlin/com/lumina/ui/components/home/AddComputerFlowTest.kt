@@ -176,7 +176,9 @@ class AddComputerFlowTest {
 
     @Test fun setupGuideKeepsTechnicalStepsOptionalAndReturnsToTheChoices() = Sheet().use { sheet ->
         fun hasSetupCommand() = sheet.nodes().any { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("./scripts/setup-omarchy.sh") } == true
+            node.config.getOrNull(SemanticsProperties.Text)?.any {
+                it.text.contains("./install.sh --pairing-address YOUR_HOST:4434")
+            } == true
         }
         sheet.click("It isn’t set up yet")
         assertTrue(sheet.hasText("On the other computer"))

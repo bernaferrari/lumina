@@ -6,10 +6,12 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+from native_cpu_pairing import FirstInvitation, PairingError
 
 SERVICE = "lumina-native-cpu.service"
 PROC_ROOT = Path("/proc")
@@ -20,6 +22,35 @@ PRIVATE_LAN_NETWORKS = tuple(map(ipaddress.ip_network, (
 
 class InstallationError(ValueError):
     """A safe, actionable installer diagnostic containing no child output."""
+
+
+def expected_release_version(source):
+    """Use the checkout contract or a complete, hash-checked standalone bundle."""
+    directory = Path(__file__).resolve().parent
+    metadata_path = directory / "release-metadata.json"
+    manifest_path = directory / "native-cpu-manifest.json"
+    if not metadata_path.exists() and not manifest_path.exists():
+        return subprocess.run([str(directory / "release-metadata.sh"), "--version-only"],
+                              check=True, capture_output=True, timeout=15).stdout.decode().strip()
+    try:
+        if metadata_path.stat().st_size > 65536 or manifest_path.stat().st_size > 4096:
+            raise ValueError("Oversized bundle contract")
+        metadata = json.loads(metadata_path.read_text())
+        manifest = json.loads(manifest_path.read_text())
+        version = metadata["version"]
+        if metadata["schema"] != "lumina.release-metadata/v1" or not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError("Invalid release contract")
+        artifacts = manifest["artifacts"]
+        if manifest["schema"] != "lumina.native-cpu-bundle/v1" or manifest["version"] != version or not isinstance(artifacts, dict) or set(artifacts) != {"lumina-host-agent", "lumina-cpu-launch"}:
+            raise ValueError("Invalid payload contract")
+        for name, digest in artifacts.items():
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("Invalid payload digest")
+            if hashlib.sha256((source / name).read_bytes()).hexdigest() != digest:
+                raise ValueError("Payload mismatch")
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise InstallationError("Native CPU bundle is incomplete or changed; obtain the complete matching bundle") from error
+    return version
 
 
 def lan_firewall_command(bind, client):
@@ -83,6 +114,7 @@ def require_running_binary(binary, pid):
 
 
 def verify_runtime(source):
+    expected_release_version(source)
     ctl("is-active", "--quiet", SERVICE)
     pid = int(ctl("show", SERVICE, "--property=MainPID", "--value").stdout)
     return {"service": SERVICE, "pid": pid,
@@ -144,7 +176,8 @@ WantedBy=graphical-session.target
 '''
 
 
-def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded", nearby=False):
+def install(source, bind, audio=False, dry_run=False, credential_file=None, allow_app_launch=False, cursor_mode="embedded", nearby=False,
+            pairing_address=None, pairing_output=None, viewer_name=None):
     if cursor_mode not in ("embedded", "local"):
         raise InstallationError("Cursor mode must be embedded or local")
     address, port = bind.rsplit(":", 1)
@@ -157,10 +190,9 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
     for file in (binary, launcher):
         if not file.is_file() or not os.access(file, os.X_OK):
             raise InstallationError("Missing executable native CPU host or mandatory launcher")
+    expected = expected_release_version(source)
     version = subprocess.run([str(launcher), str(binary), "--version"], check=True,
                              capture_output=True, timeout=15).stdout.decode().strip()
-    expected = subprocess.run([str(Path(__file__).with_name("release-metadata.sh")), "--version-only"],
-                              check=True, capture_output=True, timeout=15).stdout.decode().strip()
     if version != f"lumina-host-agent {expected}":
         raise InstallationError("Host version does not match this release")
     # Prove this artifact can serve this installer's fixed CPU H.264 profile.
@@ -174,6 +206,16 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         raise InstallationError("This host build cannot encode CPU H.264; keep the current service and install a CPU-enabled build") from error
     root, unit = paths()
     state = root / "state"
+    if (pairing_output is not None or viewer_name is not None) and pairing_address is None:
+        raise InstallationError("Invitation output and device name require --pairing-address")
+    if pairing_address is not None and credential_file is not None:
+        raise InstallationError("First-device pairing creates its own credential; do not combine it with --credential-file")
+    invitation = None
+    if pairing_address is not None:
+        try:
+            invitation = FirstInvitation(state, unit, pairing_address, int(port), pairing_output, viewer_name, allow_app_launch)
+        except PairingError as error:
+            raise InstallationError(str(error)) from error
     credential = None
     if credential_file:
         if credential_file.stat().st_mode & 0o077:
@@ -184,14 +226,17 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         if (state / "credential").exists() and (state / "credential").read_bytes() != credential:
             raise InstallationError("Existing credential differs; use explicit device rotation")
     use_credential = credential is not None or (state / "credential").exists()
-    if not ipaddress.ip_address(address.strip("[]")).is_loopback and not use_credential and not (state / "trust.json").exists():
-        raise InstallationError("Provide --credential-file for first installation, or enroll a viewer in the retained trust store")
+    if not ipaddress.ip_address(address.strip("[]")).is_loopback and not use_credential and not (state / "trust.json").exists() and invitation is None:
+        raise InstallationError("Use --pairing-address for fresh setup, or provide --credential-file / retained viewer trust")
     digest = hashlib.sha256(binary.read_bytes() + launcher.read_bytes()).hexdigest()
     release = root / "releases" / digest
     content = make_unit(release, state, bind, audio, use_credential, allow_app_launch, cursor_mode, nearby).encode()
     if dry_run:
-        print(json.dumps({"service": SERVICE, "release": str(release), "state": str(state),
-                          "bind": bind, "audio": audio, "nearby": nearby, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}))
+        preview = {"service": SERVICE, "release": str(release), "state": str(state),
+                   "bind": bind, "audio": audio, "nearby": nearby, "app_launch": allow_app_launch, "cursor_mode": cursor_mode, "version": expected}
+        if invitation is not None:
+            preview.update(pairing_address=invitation.address, pairing_output=str(invitation.output), pairing_permissions=invitation.permissions)
+        print(json.dumps(preview))
         return
     root.mkdir(parents=True, exist_ok=True)
     root.chmod(0o700)
@@ -210,21 +255,29 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
     # Validate the actual installed launcher, not just the supplied source.
     subprocess.run([str(release / launcher.name), str(release / binary.name), "--version"],
                    check=True, capture_output=True, timeout=15)
-    state.mkdir(exist_ok=True, mode=0o700)
-    state.chmod(0o700)
-    if credential is not None and not (state / "credential").exists():
-        atomic_write(state / "credential", credential)
+    if invitation is None:
+        state.mkdir(exist_ok=True, mode=0o700)
+        state.chmod(0o700)
+        if credential is not None and not (state / "credential").exists():
+            atomic_write(state / "credential", credential)
     unit.parent.mkdir(parents=True, exist_ok=True)
     previous = unit.read_bytes() if unit.exists() else None
     was_active = ctl("is-active", "--quiet", SERVICE, check=False).returncode == 0
     was_enabled = ctl("is-enabled", SERVICE, check=False).stdout.strip() in (b"enabled", b"enabled-runtime")
+    if invitation is not None and (was_active or was_enabled):
+        raise InstallationError("An existing native sharing service was found; update its retained setup without pairing options")
     with tempfile.TemporaryDirectory(prefix="native-unit-", dir=unit.parent) as directory:
         candidate = Path(directory) / SERVICE
         candidate.write_bytes(content)
         subprocess.run(["systemd-analyze", "--user", "verify", str(candidate)], check=True,
                        capture_output=True, timeout=15)
+    completed = False
+    unit_replaced = False
     try:
+        if invitation is not None:
+            invitation.create(release)
         atomic_write(unit, content)
+        unit_replaced = True
         ctl("daemon-reload")
         ctl("enable", SERVICE)
         ctl("restart", SERVICE)
@@ -251,24 +304,36 @@ def install(source, bind, audio=False, dry_run=False, credential_file=None, allo
         if current_pid != pid or final_report.get("pid") != pid or final_report.get("videoState") == "failed":
             raise InstallationError("Native host failed during startup validation")
         binary_digest = require_running_binary(binary, current_pid)
+        if invitation is not None:
+            invitation.publish()
+            invitation.finish()
         atomic_write(root / "install-metadata.json", json.dumps({
             "schema": "lumina.native-cpu/v1", "version": expected, "release_sha256": digest,
             "binary_sha256": binary_digest, "verified_pid": current_pid,
             "service": SERVICE, "bind": bind, "audio": audio, "nearby": nearby, "cursor_mode": cursor_mode,
-            "capture": "wlr-shm", "encoder": "openh264", "state_retained": True,
+            "capture": "wlr-shm", "encoder": "openh264", "state_retained": invitation is None,
         }, indent=2).encode() + b"\n")
-    except Exception:
-        ctl("stop", SERVICE, check=False)
-        if previous is None:
-            unit.unlink(missing_ok=True)
-        else:
-            atomic_write(unit, previous)
-        ctl("daemon-reload")
-        ctl("enable" if was_enabled else "disable", SERVICE)
-        if was_active:
-            ctl("restart", SERVICE)
+        completed = True
+    except BaseException as error:
+        if unit_replaced:
+            ctl("stop", SERVICE, check=False)
+            if previous is None:
+                unit.unlink(missing_ok=True)
+            else:
+                atomic_write(unit, previous)
+            ctl("daemon-reload")
+            ctl("enable" if was_enabled else "disable", SERVICE)
+            if was_active:
+                ctl("restart", SERVICE)
+        if isinstance(error, PairingError):
+            raise InstallationError(str(error)) from error
         raise
-    print(f"Installed {SERVICE}. Pairings retained. Screen acceptance requires an authenticated viewer.")
+    finally:
+        if invitation is not None and not completed:
+            invitation.rollback()
+    if invitation is not None:
+        print(invitation.describe())
+    print(f"Installed {SERVICE}. {'Existing pairings retained. ' if invitation is None else ''}Screen acceptance requires an authenticated viewer.")
 
 
 def uninstall(dry_run=False):
@@ -296,6 +361,10 @@ def main():
     parser.add_argument("--allow-app-launch", action="store_true",
                         help="Allow trusted devices with an app_launch grant to open installed apps")
     parser.add_argument("--credential-file", type=Path, help="Existing private credential for first installation; retained on updates")
+    parser.add_argument("--pairing-address", metavar="HOST:PORT",
+                        help="Fresh setup only: create a private device invitation granting screen view/control, clipboard and file transfer; use this computer's LAN/Tailscale address")
+    parser.add_argument("--pairing-output", type=Path, help="New private invitation file; defaults to retained state/pairing.txt")
+    parser.add_argument("--viewer-name", help="Name of the device receiving this first invitation")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--verify-running", action="store_true",
                         help="Read-only: require the current service process to match --source-dir")
@@ -303,23 +372,25 @@ def main():
     parser.add_argument("--configure-lan-from", metavar="CLIENT_IP",
                         help="Firewall-only: explicitly allow one private LAN client; use sudo, or --dry-run to preview")
     args = parser.parse_args()
+    pairing_options = args.pairing_address is not None or args.pairing_output is not None or args.viewer_name is not None
     try:
         if args.configure_lan_from:
-            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if args.source_dir or args.verify_running or args.uninstall or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--configure-lan-from is firewall-only and cannot be combined with service installation options")
             configure_lan_firewall(args.bind, args.configure_lan_from, args.dry_run)
         elif args.verify_running:
-            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if not args.source_dir or args.uninstall or args.dry_run or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--verify-running requires --source-dir and cannot be combined with installation options")
             print(json.dumps(verify_runtime(args.source_dir.expanduser().resolve())))
         elif args.uninstall:
-            if args.source_dir or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded":
+            if args.source_dir or args.audio or args.nearby or args.allow_app_launch or args.credential_file or args.cursor_mode != "embedded" or pairing_options:
                 parser.error("--uninstall cannot be combined with installation options")
             uninstall(args.dry_run)
         elif args.source_dir:
             if os.geteuid() == 0:
                 raise InstallationError("Install the user service as your desktop account; sudo is only needed for firewall-only setup")
-            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode, args.nearby)
+            install(args.source_dir.expanduser().resolve(), args.bind, args.audio, args.dry_run, args.credential_file, args.allow_app_launch, args.cursor_mode, args.nearby,
+                    args.pairing_address, args.pairing_output, args.viewer_name)
         else:
             parser.error("--source-dir is required for installation")
     except (OSError, ValueError, subprocess.SubprocessError) as error:

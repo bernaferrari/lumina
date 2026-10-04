@@ -1054,12 +1054,12 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
     // registry-owned session, then release the registry lock before starting
     // any worker that may read it. `ENGINE` remains only the compatibility
     // entry point for the legacy exported API.
-    let rtt_poller_alive = {
+    {
         let mut state = ENGINE.lock();
         // Final re-validation under the same hold that publishes: a disconnect
         // that raced the handshake must win, so drop the fresh runtime/streams
         // (locals) instead of resurrecting a torn-down session.
-        let rtt_poller_alive = state
+        state
             .with_session_mut(&session, |session| {
                 if session.disconnect_epoch != guard.disconnect_epoch {
                     return Err(LuminaFfiError::ConnectionFailed);
@@ -1086,13 +1086,11 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
                 session.latency_ms = latency_ms;
                 session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
                 session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
-                Ok(session.rtt_poller_alive.clone())
+                Ok(())
             })
             .ok_or(LuminaFfiError::ConnectionFailed)??;
         guard.complete();
-        rtt_poller_alive
-    };
-    crate::pumps::spawn_quic_rtt_poller(rtt_poller_alive);
+    }
     Ok(())
 }
 

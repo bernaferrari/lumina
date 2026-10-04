@@ -91,6 +91,17 @@ rejects a missing or implausibly small installer. The packaged app extracts the
 embedded host agent to its managed runtime directory and restores its executable
 permission on Unix platforms.
 
+Linux packaging also produces
+`lumina-native-cpu-linux-ARCH-VERSION.tar.gz`. This contains the CPU H.264 host,
+mandatory Landlock launcher, per-user service installer and matching release/hash
+contracts. Extract it on the logged-in Omarchy computer and run `./install.sh`;
+no Rust toolchain or source checkout is required on that computer. Explicit
+`--pairing-address HOST:4434` creates a private first-device invitation;
+existing identity and trust cannot be replaced by that option. Transfer the
+invitation privately and review its identity/permissions in Lumina. See the
+[native CPU installation guide](native-cpu-engine.md#build-and-launch-on-linux).
+The Linux CLI quick-share bundle uses the same launcher and CPU codec.
+
 CLI-only host bundle (no Gradle):
 
 ```bash
@@ -102,6 +113,9 @@ DEVICE_PASSWORD=secret ./dist/lumina-host-bundle/share-screen.sh
 
 `SKIP_RUST=1` is only safe when current release binaries already exist. Gradle
 packaging still verifies those binaries and fails when they are absent.
+On Linux it also requires a current `build/native-cpu` payload (or
+`LUMINA_CPU_STAGE`); the CPU package rejects a missing launcher, wrong version
+or failed synthetic H.264 encoder probe before creating its archive.
 
 For local QA before signing/notarization:
 
@@ -112,6 +126,10 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh release
 ```
 
 Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize. A locally produced installer is not a signed-distribution or clean-install result.
+
+The optional [macOS signing and notarization workflow](macos-release.md)
+prepares Developer ID artifacts. Recollect package checksums and identity after
+notarization/stapling; those operations change the final DMG.
 
 ### Artifact identity manifest (LF-04/LF-42)
 
@@ -144,18 +162,15 @@ the path came from a local build. Run its focused fixture test with:
 
 ## Omarchy host installer
 
-Pass the matching lumina-host-agent from the versioned bundle to the user-service
-installer. It rejects binaries whose --version does not match
-release-metadata.json and keeps source compilation out of the normal consumer
-path:
-
-    ./scripts/setup-omarchy.sh --binary=./dist/lumina-host-bundle/bin/lumina-host-agent
-      --bind=HOST_IP:4433 --address=HOST_IP:4433
-      --pairing=$HOME/.config/lumina/pairing.txt
-    ./scripts/diagnose-omarchy-host.sh --endpoint=HOST_IP:4433
-
-Use --build-from-source only for development. Diagnostics are read-only by
-default; --probe sends one bounded UDP datagram but never edits firewall state.
+For the supported CPU beta, extract the matching
+`lumina-native-cpu-linux-ARCH-VERSION.tar.gz` and follow the
+[native CPU first-install instructions](native-cpu-engine.md#build-and-launch-on-linux).
+The mandatory launcher, CPU encoder checks, explicit private invitation and
+retained-update behavior are included. An isolated real Linux
+[enrollment/update proof](native-cpu-engine.md#standalone-enrollment-acceptance-2026-10-04)
+passed; signed distribution and authenticated first-viewer acceptance remain
+separate gates. The general `setup-omarchy.sh` developer workflow is not the
+supported CPU beta installation path.
 
 ## Local operator/contributor checklist
 
@@ -172,10 +187,11 @@ For a package, also retain `dist/SHA256SUMS`,
 the source and files observed on one machine; they do not attest to signing,
 notarization, CI, physical devices, an iOS app shell, or off-site behavior.
 
-For the first Linux host path, run `./scripts/setup-omarchy.sh --dry-run`, then
-the host `--doctor` command from [`omarchy-host.md`](omarchy-host.md) inside the
-logged-in graphical session. A successful doctor check means that known local
-prerequisites were found; it is not a remote-session acceptance result.
+For the supported Linux CPU path, preview `./install.sh --pairing-address
+HOST:4434 --dry-run` from the extracted standalone bundle before installing.
+The host `--doctor` command from [`omarchy-host.md`](omarchy-host.md) can inspect
+prerequisites inside the logged-in graphical session; a successful doctor
+check is not a remote-session acceptance result.
 
 The current known release limits are deliberately explicit: desktop Sunshine
 playback is implemented as a source-level bounded decoder/presenter path but

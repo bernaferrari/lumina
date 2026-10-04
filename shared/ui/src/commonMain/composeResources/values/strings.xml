@@ -422,8 +422,8 @@
     <string name="ux_setup_beta_body">Public installers are not available yet. This build needs a matching host binary or a source build. Ask the person managing the computer to complete setup.</string>
     <string name="ux_host_guide">Open host setup guide</string>
     <string name="ux_setup_omarchy">On an Omarchy computer</string>
-    <string name="ux_setup_omarchy_body">With a matching release binary available, run the command below from the Lumina project. Replace the binary path and YOUR_HOST with this computer’s network address.</string>
-    <string name="ux_setup_command">./scripts/setup-omarchy.sh --binary=/path/to/lumina-host-agent --address=YOUR_HOST:4433 --pairing=\"$HOME/lumina-pairing.txt\"</string>
+    <string name="ux_setup_omarchy_body">From the extracted native CPU bundle, run this command on the computer you want to share. Replace YOUR_HOST with its network address. The installer prints where to find your private pairing invitation.</string>
+    <string name="ux_setup_command">./install.sh --pairing-address YOUR_HOST:4434 --nearby --cursor-mode local</string>
     <string name="ux_copy_command">Copy setup command</string>
     <string name="ux_copied">Copied</string>
     <string name="ux_setup_after">Transfer the pairing file privately to this device. Keep both devices on the same network, or use your configured private network for remote access.</string>

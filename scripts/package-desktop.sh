@@ -25,11 +25,17 @@ echo "==> Package desktop (os=${OS})"
 if [[ "${SKIP_RUST:-0}" != "1" ]]; then
   echo "==> Build release workspace, native engine, and host hardware path"
   SKIP_MOBILE=1 ./scripts/build-rust.sh release
+  if [[ "$OS" == "linux" ]]; then
+    ./scripts/build-native-cpu-host.sh
+  fi
 fi
 
 EXE_SUFFIX=""
 case "$OS" in mingw*|mingo*|msys*|cygwin*|windows*) EXE_SUFFIX=".exe" ;; esac
 HOST_BIN="$ROOT/rust/target/release/lumina-host-agent$EXE_SUFFIX"
+if [[ "$OS" == "linux" ]]; then
+  HOST_BIN="${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-host-agent"
+fi
 GW_BIN="$ROOT/rust/target/release/lumina-web-gateway$EXE_SUFFIX"
 if [[ ! -x "$HOST_BIN" ]]; then
   echo "FAIL: missing $HOST_BIN — run without SKIP_RUST"
@@ -42,6 +48,10 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/scripts"
 cp -f "$HOST_BIN" "$STAGE/bin/lumina-host-agent$EXE_SUFFIX"
 [[ -x "$GW_BIN" ]] && cp -f "$GW_BIN" "$STAGE/bin/lumina-web-gateway$EXE_SUFFIX"
+if [[ "$OS" == "linux" ]]; then
+  # Every Linux quick-share entry point uses the same mandatory CPU isolation.
+  cp -f "${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}/lumina-cpu-launch" "$STAGE/bin/lumina-cpu-launch"
+fi
 
 cat > "$STAGE/share-screen.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -93,7 +103,11 @@ fi
 chmod 600 "$PASSWORD_FILE"
 
 echo "Starting Lumina host on ${HOST_BIND}…"
-lumina-host-agent --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" --device-password-file "$PASSWORD_FILE" &
+HOST_COMMAND=(lumina-host-agent)
+if [[ "$(uname -s)" == "Linux" ]]; then
+  HOST_COMMAND=("$DIR/bin/lumina-cpu-launch" lumina-host-agent --codec h264 --encoder cpu)
+fi
+"${HOST_COMMAND[@]}" --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" --device-password-file "$PASSWORD_FILE" &
 sleep 1
 
 if [[ -x "$DIR/bin/lumina-web-gateway" || -x "$DIR/bin/lumina-web-gateway.exe" ]]; then
@@ -157,6 +171,14 @@ IDENTITY_ARTIFACTS=(
   --artifact "release-metadata=$RELEASE_METADATA"
   --artifact "host-bundle=$BUNDLE_ARCHIVE"
 )
+if [[ "$OS" == "linux" ]]; then
+  NATIVE_CPU_ARCHIVE="$(python3 "$ROOT/scripts/package-native-cpu-host.py" \
+    --source-dir "${LUMINA_CPU_STAGE:-$ROOT/build/native-cpu}" \
+    --release-metadata "$RELEASE_METADATA" --output-dir "$DIST" \
+    --architecture "$(uname -m)")"
+  record_checksum "$NATIVE_CPU_ARCHIVE"
+  IDENTITY_ARTIFACTS+=(--artifact "native-cpu-host=$NATIVE_CPU_ARCHIVE")
+fi
 
 if [[ "${SKIP_GRADLE:-0}" == "1" ]]; then
   ./scripts/artifact-identity.sh \

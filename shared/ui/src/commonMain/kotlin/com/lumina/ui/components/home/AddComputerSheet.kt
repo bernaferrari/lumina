@@ -377,7 +377,7 @@ private fun SetupOtherComputer() {
     var copied by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val setupCommand = stringResource(Res.string.ux_setup_command)
-    val guide = "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md"
+    val guide = "https://github.com/bernaferrari/luminaflex/blob/main/docs/native-cpu-engine.md"
     Column {
         SetupStep(1, stringResource(Res.string.add_setup_step1_title), stringResource(Res.string.add_setup_step1_body)) {
             LuminaInlineLink(stringResource(Res.string.add_setup_guide), onClick = { uriHandler.openUri(guide) })

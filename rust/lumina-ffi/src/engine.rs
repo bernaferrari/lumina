@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use lumina_core::capabilities::CapabilitySet;
@@ -84,9 +83,6 @@ pub(crate) struct EngineState {
     /// viewer. Empty/None => ECDHE-only (transport-authenticated direct path).
     pub(crate) viewer_credential: Option<Vec<u8>>,
     credential_generation: Option<u64>,
-    /// Guards a single RTT poller thread across reconnects (fixes the per-connect
-    /// thread leak). The poller exits when `connected` becomes false.
-    pub(crate) rtt_poller_alive: Arc<AtomicBool>,
     /// Bumped by every [`disconnect`](crate::session_api::disconnect) so an
     /// in-flight connect can detect that its session was torn down mid-handshake
     /// and refuse to publish stale state.
@@ -145,7 +141,6 @@ impl Default for EngineState {
             decryptor: None,
             viewer_credential: None,
             credential_generation: None,
-            rtt_poller_alive: Arc::new(AtomicBool::new(false)),
             switched_sides: false,
         }
     }
@@ -319,8 +314,6 @@ impl EngineState {
         self.runtime = None;
         self.viewer_credential = None;
         self.credential_generation = None;
-        self.rtt_poller_alive
-            .store(false, std::sync::atomic::Ordering::Release);
         self.switched_sides = false;
         self.transport_leases.clear();
     }
@@ -470,6 +463,18 @@ impl EngineRegistry {
     ) -> Option<R> {
         let state = self.sessions.get(&lease.generation())?;
         state.owns_session(lease).then(|| operation(state))
+    }
+
+    /// Video workers sample their own live transport, independently of the
+    /// compatibility facade's selected session. Retired leases have no fallback.
+    pub(crate) fn viewer_latency_ms(&self, lease: &SessionLease) -> Option<f64> {
+        self.with_session(lease, |state| {
+            state
+                .quic_connection
+                .as_ref()
+                .map(lumina_transport::quic::QuicConnection::rtt_ms)
+                .unwrap_or(state.latency_ms)
+        })
     }
 
     /// Resolve the live session lease whose configured session id matches.

@@ -1169,7 +1169,7 @@ pub fn webrtc_start_frame_pump(
                     &frame_callback,
                     Some(&metrics_callback),
                     &mut pump_state,
-                    connection.rtt_ms(),
+                    Some(connection.rtt_ms()),
                 );
             }
         });

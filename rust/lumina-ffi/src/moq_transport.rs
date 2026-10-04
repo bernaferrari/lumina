@@ -336,7 +336,6 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
     packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
     transport: TransportLease,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
-    latency_ms: f64,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     callback: Arc<dyn EncodedPacketCallback>,
 ) {
@@ -392,7 +391,7 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
     });
 
     thread::spawn(move || {
-        let mut sampler = StreamMetricsSampler::new(latency_ms);
+        let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = None;
         while let Some(packet) = encoded_rx.blocking_recv() {
             if !crate::engine::transport_is_current(&transport) {
@@ -406,10 +405,10 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                 continue;
             }
             last_timestamp = Some(packet.timestamp_us);
-            let current_latency = ENGINE
-                .lock()
-                .with_session(&transport.session(), |state| state.latency_ms)
-                .unwrap_or(latency_ms);
+            let Some(current_latency) = ENGINE.lock().viewer_latency_ms(&transport.session())
+            else {
+                break;
+            };
             sampler.set_latency_ms(current_latency);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             if !crate::engine::transport_is_current(&transport) {
@@ -438,7 +437,6 @@ pub(crate) fn spawn_moq_frame_pump(
     negotiated_codec: lumina_core::capabilities::VideoCodec,
     frame_callback: Arc<dyn crate::FrameCallback>,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
-    latency_ms: f64,
 ) {
     #[cfg(feature = "software-decode")]
     {
@@ -478,7 +476,7 @@ pub(crate) fn spawn_moq_frame_pump(
                         &frame_callback,
                         metrics_callback.as_ref(),
                         &mut pump_state,
-                        latency_ms,
+                        None,
                     );
                 }
             });
@@ -493,7 +491,6 @@ pub(crate) fn spawn_moq_frame_pump(
             negotiated_codec,
             frame_callback,
             metrics_callback,
-            latency_ms,
         );
         tracing::warn!("MOQ frame pump requires software-decode feature");
     }

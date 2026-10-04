@@ -29,7 +29,7 @@ internal class SessionEngineObserver(
     private val onFrameCaptured: suspend (Int, Int) -> Unit,
     private val onMetrics: suspend (StreamMetrics) -> Unit,
     private val onHostIdle: suspend (HostIdleObservation) -> Unit,
-    private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset) -> Unit,
+    private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset, SessionFramePublication.Lease) -> Unit,
     private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
     private val onClipboardPreview: suspend (String, Boolean) -> Unit,
     private val onFileTransfer: suspend (String?, FileTransferProgress?) -> Unit,
@@ -39,6 +39,7 @@ internal class SessionEngineObserver(
     private val onChat: suspend (ChatMessage) -> Unit,
     private val onRemoteCursor: suspend (com.lumina.engine.protocol.RemoteCursor?) -> Unit = {},
     private val onConnectionEvent: suspend (ConnectionEvent) -> Unit,
+    private val framePublication: SessionFramePublication = SessionFramePublication(),
 ) {
     private var observationJob: Job? = null
     private var clipboardSyncJob: Job? = null
@@ -59,6 +60,7 @@ internal class SessionEngineObserver(
 
     fun observe(protocolEngine: ProtocolEngine, currentViewportPreset: () -> ViewportPreset) {
         stopObserving()
+        val frameLease = framePublication.begin()
         val parent = SupervisorJob(scope.coroutineContext[Job])
         observationJob = parent
         // The observer owns its collectors on Default: the handed-in VM scope is
@@ -82,6 +84,7 @@ internal class SessionEngineObserver(
         }
         observationScope.launch {
             protocolEngine.observeVideoFrames().collectLatest { frame ->
+                if (!frameLease.isCurrent) return@collectLatest
                 val streamPreset =
                     if (frame.height > frame.width) {
                         ViewportPreset.matchStream(frame.width, frame.height)
@@ -98,8 +101,8 @@ internal class SessionEngineObserver(
                         }
                     }
                 val resolved = resolveActivePreset(currentViewportPreset(), streamPreset)
-                onFrame(frame, presets, resolved)
-                onFrameCaptured(frame.width, frame.height)
+                onFrame(frame, presets, resolved, frameLease)
+                if (frameLease.isCurrent) onFrameCaptured(frame.width, frame.height)
             }
         }
         observationScope.launch {
@@ -173,6 +176,7 @@ internal class SessionEngineObserver(
     }
 
     fun stopObserving() {
+        framePublication.retire()
         observationJob?.cancel()
         observationJob = null
         clipboardSyncJob?.cancel()

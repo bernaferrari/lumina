@@ -10,8 +10,9 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
 use parking_lot::Mutex;
 use quinn::{Connection, RecvStream, SendStream};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
+use tokio::time::Instant as RetryInstant;
 
 use crate::frame_datagrams::{self, FrameEvent, Reassembler};
 use crate::quic::VideoEvent;
@@ -19,6 +20,82 @@ use crate::quic::VideoEvent;
 pub(crate) const PREFACE: &[u8; 4] = b"LVF1";
 const ACK_MAGIC: &[u8; 4] = b"LVFA";
 const READER_LIMIT: Duration = Duration::from_secs(5);
+const KEYFRAME_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+
+/// One missing reference chain needs one refresh, even when its in-flight
+/// dependent frames subsequently arrive. A receipt at or beyond the actual
+/// refresh sequence proves whether that attempt restored the chain.
+#[derive(Default)]
+enum Recovery {
+    #[default]
+    Healthy,
+    Requested,
+    AwaitingKeyframe {
+        retry_at: RetryInstant,
+    },
+    AwaitingReceipt {
+        sequence: u64,
+        retry_at: RetryInstant,
+    },
+}
+
+impl Recovery {
+    fn acknowledge(&mut self, receipt: Receipt) {
+        match (&*self, receipt.recovery) {
+            (Self::Healthy, true) => *self = Self::Requested,
+            (Self::AwaitingReceipt { sequence, .. }, recovery) if receipt.sequence >= *sequence => {
+                *self = if recovery {
+                    Self::Requested
+                } else {
+                    Self::Healthy
+                };
+            }
+            (Self::Requested | Self::AwaitingKeyframe { .. }, false) => *self = Self::Healthy,
+            _ => {}
+        }
+    }
+
+    fn take_request(&mut self, now: RetryInstant) -> bool {
+        if !matches!(self, Self::Requested) {
+            return false;
+        }
+        *self = Self::AwaitingKeyframe {
+            retry_at: now + KEYFRAME_RETRY_INTERVAL,
+        };
+        true
+    }
+
+    fn keyframe_sent(&mut self, sequence: u64, now: RetryInstant) {
+        *self = Self::AwaitingReceipt {
+            sequence,
+            retry_at: now + KEYFRAME_RETRY_INTERVAL,
+        };
+    }
+
+    fn deadline(&self) -> Option<RetryInstant> {
+        match self {
+            Self::AwaitingKeyframe { retry_at } | Self::AwaitingReceipt { retry_at, .. } => {
+                Some(*retry_at)
+            }
+            _ => None,
+        }
+    }
+
+    fn retry_if_due(&mut self, now: RetryInstant) {
+        if self.deadline().is_some_and(|deadline| now >= deadline) {
+            *self = Self::Requested;
+        }
+    }
+
+    fn resume(&mut self, now: RetryInstant) {
+        match self {
+            Self::AwaitingKeyframe { retry_at } | Self::AwaitingReceipt { retry_at, .. } => {
+                *retry_at = now + KEYFRAME_RETRY_INTERVAL;
+            }
+            _ => {}
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Receipt {
@@ -51,7 +128,8 @@ struct Progress {
     sent: AtomicU64,
     received: AtomicU64,
     last: Mutex<Instant>,
-    recovery: AtomicBool,
+    recovery: Mutex<Recovery>,
+    recovery_changed: Notify,
     failed: AtomicBool,
     paused: AtomicBool,
 }
@@ -62,7 +140,8 @@ impl Default for Progress {
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
             last: Mutex::new(Instant::now()),
-            recovery: AtomicBool::new(false),
+            recovery: Mutex::new(Recovery::default()),
+            recovery_changed: Notify::new(),
             failed: AtomicBool::new(false),
             paused: AtomicBool::new(false),
         }
@@ -79,15 +158,16 @@ impl Progress {
         let previous = self.received.fetch_max(receipt.sequence, Ordering::AcqRel);
         if receipt.sequence > previous {
             *self.last.lock() = Instant::now();
-            if receipt.recovery {
-                self.recovery.store(true, Ordering::Release);
-            }
+            self.recovery.lock().acknowledge(receipt);
+            self.recovery_changed.notify_one();
         }
         Ok(())
     }
     fn ready(&self) -> Result<()> {
         if self.paused.swap(false, Ordering::AcqRel) {
             *self.last.lock() = Instant::now();
+            self.recovery.lock().resume(RetryInstant::now());
+            self.recovery_changed.notify_one();
         }
         if self.failed.load(Ordering::Acquire) {
             return Err(LuminaError::Transport(
@@ -102,6 +182,56 @@ impl Progress {
             ));
         }
         Ok(())
+    }
+
+    fn pause(&self) {
+        self.paused.store(true, Ordering::Release);
+        self.recovery_changed.notify_one();
+    }
+
+    fn take_recovery_request(&self) -> bool {
+        !self.paused.load(Ordering::Acquire)
+            && self.recovery.lock().take_request(RetryInstant::now())
+    }
+
+    fn keyframe_sent(&self, sequence: u64) {
+        self.recovery
+            .lock()
+            .keyframe_sent(sequence, RetryInstant::now());
+        self.recovery_changed.notify_one();
+    }
+
+    fn retry_keyframe_recovery(&self) {
+        if !self.paused.load(Ordering::Acquire) {
+            self.recovery.lock().retry_if_due(RetryInstant::now());
+        }
+    }
+
+    /// Wake an otherwise idle host on a new recovery request or an unconfirmed
+    /// keyframe deadline. The future owns no task and is canceled by its caller;
+    /// healthy and deliberately paused static desktops never poll a timer.
+    async fn recovery_wakeup(self: Arc<Self>) {
+        loop {
+            let changed = self.recovery_changed.notified();
+            let deadline = {
+                let recovery = self.recovery.lock();
+                if self.paused.load(Ordering::Acquire) {
+                    None
+                } else if matches!(*recovery, Recovery::Requested) {
+                    return;
+                } else {
+                    recovery.deadline()
+                }
+            };
+            if let Some(deadline) = deadline {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(deadline) => return,
+                    _ = changed => {},
+                }
+            } else {
+                changed.await;
+            }
+        }
     }
 }
 
@@ -147,10 +277,16 @@ impl Sender {
         self.progress.ready()
     }
     pub fn pause(&self) {
-        self.progress.paused.store(true, Ordering::Release);
+        self.progress.pause();
     }
     pub fn take_recovery_request(&self) -> bool {
-        self.progress.recovery.swap(false, Ordering::AcqRel)
+        self.progress.take_recovery_request()
+    }
+    pub fn retry_keyframe_recovery(&self) {
+        self.progress.retry_keyframe_recovery();
+    }
+    pub fn recovery_wakeup(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        self.progress.clone().recovery_wakeup()
     }
     /// False means the frame missed its send budget. The host must recover at
     /// a keyframe, because some fragments may already have reached the viewer.
@@ -177,6 +313,9 @@ impl Sender {
             *self.progress.last.lock() = Instant::now();
         }
         self.progress.sent.store(sequence, Ordering::Release);
+        if packet.keyframe {
+            self.progress.keyframe_sent(sequence);
+        }
         for fragment in fragments {
             if tokio::time::Instant::now() >= deadline {
                 return Ok(false);
@@ -422,7 +561,7 @@ mod tests {
                 .unwrap();
         }
         assert!(progress.ready().is_err());
-        assert!(!progress.recovery.load(Ordering::Acquire));
+        assert!(!progress.take_recovery_request());
         assert!(progress
             .acknowledge(Receipt {
                 sequence: 5,
@@ -439,5 +578,214 @@ mod tests {
             .unwrap();
         *progress.last.lock() = Instant::now() - READER_LIMIT;
         progress.ready().unwrap(); // fully consumed static desktop
+    }
+
+    #[test]
+    fn advancing_receipts_for_one_lost_reference_request_one_recovery() {
+        let progress = Progress::default();
+        progress.sent.store(4, Ordering::Release);
+        progress
+            .acknowledge(Receipt {
+                sequence: 1,
+                recovery: true,
+            })
+            .unwrap();
+        assert!(progress.take_recovery_request());
+        for sequence in 2..=4 {
+            progress
+                .acknowledge(Receipt {
+                    sequence,
+                    recovery: true,
+                })
+                .unwrap();
+            assert!(
+                !progress.take_recovery_request(),
+                "in-flight dependent frames must not amplify one recovery request"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_attempt_receipts_distinguish_in_flight_loss_success_and_new_loss() {
+        let progress = Progress::default();
+        progress.sent.store(8, Ordering::Release);
+        let ack = |sequence, recovery| {
+            progress
+                .acknowledge(Receipt { sequence, recovery })
+                .unwrap();
+        };
+        ack(1, true);
+        assert!(progress.take_recovery_request());
+        progress.keyframe_sent(5);
+        for sequence in 2..5 {
+            ack(sequence, true);
+            assert!(!progress.take_recovery_request());
+        }
+        // A missing/expired refresh is a new attempt, not an old dependent frame.
+        ack(5, true);
+        assert!(progress.take_recovery_request());
+        assert!(!progress.take_recovery_request());
+        progress.keyframe_sent(7);
+        ack(6, true);
+        assert!(!progress.take_recovery_request());
+        ack(7, false);
+        assert!(matches!(*progress.recovery.lock(), Recovery::Healthy));
+        // Old and duplicate records cannot reopen a recovered chain.
+        ack(5, true);
+        ack(7, true);
+        assert!(!progress.take_recovery_request());
+        // An authoritative later loss starts a separate recovery episode.
+        ack(8, true);
+        assert!(progress.take_recovery_request());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn static_unacknowledged_keyframe_wakes_for_a_bounded_retry_after_cancellation() {
+        let progress = Arc::new(Progress::default());
+        progress.sent.store(1, Ordering::Release);
+        progress.keyframe_sent(1);
+        // Canceling a host select wait does not discard the attempt deadline.
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+            progress.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::time::timeout(Duration::from_millis(1), progress.clone().recovery_wakeup())
+            .await
+            .unwrap();
+        progress.retry_keyframe_recovery();
+        assert!(progress.take_recovery_request());
+        assert!(!progress.take_recovery_request());
+        // If capture itself never produces a refresh, retry remains bounded.
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+            progress.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        progress.clone().recovery_wakeup().await;
+        progress.retry_keyframe_recovery();
+        assert!(progress.take_recovery_request());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn success_and_pause_cancel_retry_until_resume_without_crossing_stream_lifetimes() {
+        let progress = Arc::new(Progress::default());
+        progress.sent.store(1, Ordering::Release);
+        progress.keyframe_sent(1);
+        progress.pause();
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL * 2,
+            progress.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        progress.retry_keyframe_recovery();
+        assert!(!progress.take_recovery_request());
+        progress.ready().unwrap();
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+            progress.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        progress
+            .acknowledge(Receipt {
+                sequence: 1,
+                recovery: false,
+            })
+            .unwrap();
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL * 2,
+            progress.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        progress.retry_keyframe_recovery();
+        assert!(!progress.take_recovery_request());
+        // The wait owns no detached task. Cancel and drop the old stream state;
+        // its outstanding deadline cannot become a new connection's request.
+        progress.keyframe_sent(1);
+        let retired = Arc::downgrade(&progress);
+        drop(progress);
+        assert!(retired.upgrade().is_none());
+        let replacement = Arc::new(Progress::default());
+        assert!(tokio::time::timeout(
+            KEYFRAME_RETRY_INTERVAL * 2,
+            replacement.clone().recovery_wakeup()
+        )
+        .await
+        .is_err());
+        assert!(!replacement.take_recovery_request());
+    }
+
+    #[tokio::test]
+    async fn real_quic_entire_static_keyframe_loss_retries_and_success_stops_refreshes() {
+        let (_host, _viewer, host, viewer) = connections().await;
+        let (mut send, recv) = host.open_bi().await.unwrap();
+        send.write_all(PREFACE).await.unwrap();
+        let (viewer_send, mut viewer_recv) = viewer.accept_bi().await.unwrap();
+        let mut header = [0; 4];
+        viewer_recv.read_exact(&mut header).await.unwrap();
+        let mut sender = Sender::new(host.clone(), recv);
+        let initial = packet(1, true);
+        let fragments =
+            frame_datagrams::fragment(&initial.encode(), 1, host.max_datagram_size().unwrap())
+                .unwrap()
+                .len();
+        assert!(sender.send(&initial).await.unwrap());
+        // Drop the complete application frame at the real receive seam. No
+        // following dependent frame or receipt exists on this static desktop.
+        for _ in 0..fragments {
+            tokio::time::timeout(Duration::from_secs(1), viewer.read_datagram())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(1), sender.recovery_wakeup())
+            .await
+            .unwrap();
+        sender.retry_keyframe_recovery();
+        assert!(sender.take_recovery_request());
+        assert!(!sender.take_recovery_request());
+        let mut receiver = Receiver::new(viewer, viewer_send);
+        assert!(sender.send(&packet(2, true)).await.unwrap());
+        assert!(matches!(
+            receiver.receive().await.unwrap(),
+            VideoEvent::Discontinuity
+        ));
+        let VideoEvent::Packet(recovered) = receiver.receive().await.unwrap() else {
+            panic!("static retry did not restore the keyframe");
+        };
+        assert_eq!(recovered.timestamp_us, 2);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while sender.progress.received.load(Ordering::Acquire) != 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(KEYFRAME_RETRY_INTERVAL * 2, sender.recovery_wakeup())
+                .await
+                .is_err()
+        );
+        assert!(!sender.take_recovery_request());
+        // The recovery wait adds no lifetime task; the existing receipt worker
+        // is still canceled by its owning sender.
+        let worker = sender._worker.0.abort_handle();
+        let retired = Arc::downgrade(&sender.progress);
+        drop(sender);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !worker.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(retired.upgrade().is_none());
     }
 }

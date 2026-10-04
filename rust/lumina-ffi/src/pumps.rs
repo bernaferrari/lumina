@@ -27,40 +27,6 @@ use crate::types::{
     FileTransferCallback, FrameCallback, LuminaEncodedPacket, MetricsCallback,
 };
 
-pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
-    // Only one poller at a time; the previous one reset the flag when it exited
-    // (it terminates as soon as `connected` becomes false), so reconnects no
-    // longer leak a permanent thread each.
-    if alive.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    thread::spawn(move || {
-        loop {
-            thread::sleep(Duration::from_secs(2));
-            let stop = {
-                let mut state = ENGINE.lock();
-                if !state.connection.is_connected() {
-                    true
-                } else {
-                    let rtt_ms = state
-                        .quic_connection
-                        .as_ref()
-                        .map(lumina_transport::quic::QuicConnection::rtt_ms)
-                        .unwrap_or(0.0);
-                    if rtt_ms > 0.0 {
-                        state.latency_ms = rtt_ms;
-                    }
-                    false
-                }
-            };
-            if stop {
-                break;
-            }
-        }
-        alive.store(false, std::sync::atomic::Ordering::SeqCst);
-    });
-}
-
 /// Recovery never blocks the video reader and retains the current session lease.
 fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::time::Instant>) {
     if last.is_some_and(|time| time.elapsed() < Duration::from_millis(500)) {
@@ -95,7 +61,6 @@ fn request_video_recovery(transport: &TransportLease, last: &mut Option<std::tim
 fn spawn_packet_pump<F>(
     stream: VideoStream,
     transport: TransportLease,
-    latency_ms: f64,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
     on_packet: F,
@@ -148,7 +113,7 @@ fn spawn_packet_pump<F>(
     });
 
     thread::spawn(move || {
-        let mut sampler = StreamMetricsSampler::new(latency_ms);
+        let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = None;
 
         while let Some((packet, depth)) = queue.wait_take() {
@@ -160,10 +125,10 @@ fn spawn_packet_pump<F>(
                 continue;
             }
             last_timestamp = Some(packet.timestamp_us);
-            let current_latency = ENGINE
-                .lock()
-                .with_session(&transport.session(), |state| state.latency_ms)
-                .unwrap_or(latency_ms);
+            let Some(current_latency) = ENGINE.lock().viewer_latency_ms(&transport.session())
+            else {
+                break;
+            };
             sampler.set_latency_ms(current_latency);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             if !crate::engine::transport_is_current(&transport) {
@@ -211,7 +176,7 @@ pub(crate) fn start_encoded_frame_pump_for(
         },
     }
 
-    let (source, callback, metrics_callback, latency_ms) = {
+    let (source, callback, metrics_callback) = {
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(&session, |state| {
@@ -253,8 +218,7 @@ pub(crate) fn start_encoded_frame_pump_for(
                 };
                 let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
                 let metrics_callback = state.metrics_callback.clone();
-                let latency_ms = state.latency_ms;
-                Ok((source, callback, metrics_callback, latency_ms))
+                Ok((source, callback, metrics_callback))
             })
             .ok_or(LuminaFfiError::NotInitialized)??
     };
@@ -269,7 +233,6 @@ pub(crate) fn start_encoded_frame_pump_for(
                 packet_rx,
                 transport,
                 decryptor,
-                latency_ms,
                 metrics_callback,
                 callback,
             );
@@ -282,7 +245,6 @@ pub(crate) fn start_encoded_frame_pump_for(
             spawn_packet_pump(
                 stream,
                 transport,
-                latency_ms,
                 metrics_callback,
                 decryptor,
                 move |packet| {
@@ -365,10 +327,8 @@ pub(crate) fn start_frame_pump_for(
     };
 
     let state = ENGINE.lock();
-    let (metrics_callback, latency_ms) = state
-        .with_session(&session, |state| {
-            (state.metrics_callback.clone(), state.latency_ms)
-        })
+    let metrics_callback = state
+        .with_session(&session, |state| state.metrics_callback.clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
     drop(state);
 
@@ -393,7 +353,6 @@ pub(crate) fn start_frame_pump_for(
                 negotiated_codec,
                 callback,
                 metrics_callback,
-                latency_ms,
             );
             return Ok(());
         }
@@ -489,7 +448,7 @@ pub(crate) fn start_frame_pump_for(
                     &callback,
                     metrics_callback.as_ref(),
                     &mut pump_state,
-                    latency_ms,
+                    None,
                 );
             }
         });

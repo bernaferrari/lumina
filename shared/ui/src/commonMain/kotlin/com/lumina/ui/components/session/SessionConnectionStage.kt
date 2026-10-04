@@ -93,6 +93,8 @@ internal fun SessionConnectDialog(
     errorMessage: String?,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    waitingForPicture: Boolean = false,
+    pictureUnavailable: Boolean = false,
 ) {
     val failed = status == ConnectionStatus.ERROR
     // After a while with no answer, say what usually causes it instead of spinning forever.
@@ -140,7 +142,9 @@ internal fun SessionConnectDialog(
             )
             Text(
                 when {
+                    pictureUnavailable -> "Screen sharing unavailable"
                     failed -> "Couldn’t connect"
+                    waitingForPicture -> "Starting screen sharing…"
                     status == ConnectionStatus.NEGOTIATING -> "Securing the connection…"
                     status == ConnectionStatus.RECONNECTING -> "Reconnecting…"
                     else -> "Connecting…"
@@ -151,6 +155,7 @@ internal fun SessionConnectDialog(
             Text(
                 when {
                     failed -> errorMessage ?: "Check that the computer is awake and sharing is on."
+                    waitingForPicture -> "Connected. Waiting for the computer’s screen."
                     slow -> "Still trying. Check the address, and that the computer is on and sharing."
                     pathLabel != null -> pathLabel
                     else -> "Reaching $title…"
@@ -164,4 +169,46 @@ internal fun SessionConnectDialog(
             }
         }
     }
+}
+
+/** Initial connection stays over Home until the current stream has a picture to show. */
+@Composable
+internal fun SessionConnectionPresentation(
+    title: String,
+    pathLabel: String?,
+    status: ConnectionStatus,
+    errorMessage: String?,
+    overHome: Boolean,
+    awaitingAuthentication: Boolean,
+    awaitFirstPicture: Boolean,
+    pictureAvailable: Boolean,
+    pictureError: String?,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onReady: () -> Unit,
+    pictureRequiresPresentationSurface: Boolean = false,
+) {
+    // A surface-dependent decoder needs the session UI to mount before it can
+    // produce a picture. Desktop native/VNC/RDP decode before presentation.
+    val waitingForPicture = status == ConnectionStatus.CONNECTED &&
+        awaitFirstPicture &&
+        !pictureRequiresPresentationSurface &&
+        !pictureAvailable
+    val ready = status == ConnectionStatus.CONNECTED && !waitingForPicture
+    LaunchedEffect(ready) { if (ready) onReady() }
+    var leaving by remember { mutableStateOf(false) }
+    if (!overHome || awaitingAuthentication || leaving || status == ConnectionStatus.DISCONNECTED) return
+    SessionConnectDialog(
+        title = title,
+        pathLabel = pathLabel,
+        status = if (waitingForPicture && pictureError != null) ConnectionStatus.ERROR else status,
+        errorMessage = if (waitingForPicture) pictureError else errorMessage,
+        onCancel = {
+            leaving = true
+            onCancel()
+        },
+        onRetry = onRetry,
+        waitingForPicture = waitingForPicture && pictureError == null,
+        pictureUnavailable = waitingForPicture && pictureError != null,
+    )
 }

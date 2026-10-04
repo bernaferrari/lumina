@@ -896,6 +896,29 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
+                                        Box(
+                                            Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp)
+                                                .semantics { liveRegion = LiveRegionMode.Polite },
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }?.let { status ->
+                                                Text(
+                                                    status,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (status.contains(
+                                                            "failed",
+                                                            ignoreCase = true,
+                                                        )
+                                                    ) {
+                                                        scheme.error
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
                                         Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                                             if (toolPage == "menu") {
                                                 pages.SaveableStateProvider("menu") {

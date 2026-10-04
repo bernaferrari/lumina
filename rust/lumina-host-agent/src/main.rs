@@ -1888,6 +1888,9 @@ async fn stream_to_client(
             stream_config.request_keyframe();
             waiting_for_keyframe = true;
         }
+        let recovery_wakeup = stream
+            .as_ref()
+            .map(lumina_transport::quic::VideoStream::keyframe_recovery_wakeup);
         let encoded = tokio::select! {
             result = &mut control_task => {
                 if let Err(error) = result { warn!("control task ended: {error}"); }
@@ -1907,6 +1910,15 @@ async fn stream_to_client(
                     packet_rx = None;
                     if let Some(video) = stream.as_mut() { video.pause(); }
                 }
+                continue;
+            },
+            _ = async {
+                match recovery_wakeup {
+                    Some(wakeup) => wakeup.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(video) = stream.as_ref() { video.retry_keyframe_recovery(); }
                 continue;
             },
             recv = async {

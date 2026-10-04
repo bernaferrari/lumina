@@ -394,6 +394,36 @@ impl VideoStream {
         matches!(&self.media, VideoMedia::Datagrams { delivery: crate::datagram_video::Delivery::Sender(sender), .. } if sender.take_recovery_request())
     }
 
+    /// An owned wait lets the host react while capture is static. Reliable
+    /// media has no lossy recovery timer and leaves this branch pending.
+    pub fn keyframe_recovery_wakeup(
+        &self,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let wakeup = match &self.media {
+            VideoMedia::Datagrams {
+                delivery: crate::datagram_video::Delivery::Sender(sender),
+                ..
+            } => Some(sender.recovery_wakeup()),
+            _ => None,
+        };
+        async move {
+            match wakeup {
+                Some(wakeup) => wakeup.await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    pub fn retry_keyframe_recovery(&self) {
+        if let VideoMedia::Datagrams {
+            delivery: crate::datagram_video::Delivery::Sender(sender),
+            ..
+        } = &self.media
+        {
+            sender.retry_keyframe_recovery();
+        }
+    }
+
     pub fn set_frame_rate(&mut self, fps: u32) {
         self.frame_rate = fps.clamp(1, 240);
     }
@@ -1246,6 +1276,19 @@ mod outbound_tests {
             peer_send,
             _peer_recv: peer_recv,
         }
+    }
+
+    #[tokio::test]
+    async fn reliable_video_does_not_acquire_a_lossy_keyframe_retry_timer() {
+        let fixture = receipt_fixture().await;
+        assert!(time::timeout(
+            Duration::from_millis(20),
+            fixture.video.keyframe_recovery_wakeup()
+        )
+        .await
+        .is_err());
+        fixture.video.retry_keyframe_recovery();
+        assert!(!fixture.video.take_keyframe_request());
     }
 
     #[tokio::test]

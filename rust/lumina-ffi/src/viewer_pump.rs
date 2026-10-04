@@ -76,13 +76,16 @@ pub(crate) fn process_video_packet(
     frame_callback: &Arc<dyn FrameCallback>,
     metrics_callback: Option<&Arc<dyn MetricsCallback>>,
     state: &mut DecodePumpState,
-    latency_ms: f64,
+    transport_latency_ms: Option<f64>,
 ) {
     // A replacement can happen while the old stream still yields packets.
     // Stop at the first boundary before touching its decryptor or callback.
-    if !state.session_is_current() {
+    let Some(latency_ms) = crate::ENGINE.lock().viewer_latency_ms(&state.session) else {
         return;
-    }
+    };
+    // WebRTC owns its live RTT outside the QUIC session registry. Its pump
+    // supplies a fresh sample from the captured connection for this packet.
+    let latency_ms = transport_latency_ms.unwrap_or(latency_ms);
     if let Some(decryptor) = decryptor {
         if !maybe_decrypt_packet(packet, decryptor) {
             tracing::debug!("skipping encrypted frame: decrypt failed");
@@ -94,6 +97,7 @@ pub(crate) fn process_video_packet(
     }
 
     let decode_started = std::time::Instant::now();
+    state.sampler.set_latency_ms(latency_ms);
     let transport_us = (latency_ms * 1000.0).max(0.0) as u64;
     let now_us = unix_now_us();
     state
@@ -146,7 +150,6 @@ pub(crate) fn process_video_packet(
                         width,
                         height,
                         timestamp_us,
-                        latency_ms,
                         frame_callback,
                         &session,
                         &surface,
@@ -209,7 +212,6 @@ pub(crate) fn process_video_packet(
         return;
     };
 
-    state.sampler.set_latency_ms(latency_ms);
     state.sampler.record_decoded();
     let frame = LuminaVideoFrame {
         width: decoded.width,
@@ -283,7 +285,6 @@ fn emit_gpu_frame(
     width: u32,
     height: u32,
     timestamp_us: u64,
-    latency_ms: f64,
     frame_callback: &Arc<dyn FrameCallback>,
     session: &SessionLease,
     surface: &crate::presentation::PresentationLease,
@@ -292,7 +293,6 @@ fn emit_gpu_frame(
     if !state.session_is_current() || !crate::presentation::accepts_callback(surface) {
         return;
     }
-    state.sampler.set_latency_ms(latency_ms);
     // Empty RGBA tells Compose to skip Skia; screenshot pixels live in last_frame.
     let _ = emit_frame_callback_if_current(
         session,
@@ -397,10 +397,267 @@ mod tests {
 
     struct RecordingFrameCallback(Mutex<Vec<u64>>);
 
+    struct CloseTestSessions(Vec<SessionLease>);
+
+    impl Drop for CloseTestSessions {
+        fn drop(&mut self) {
+            let mut registry = crate::ENGINE.lock();
+            for session in &self.0 {
+                registry.close_session(session);
+            }
+        }
+    }
+
     impl FrameCallback for RecordingFrameCallback {
         fn on_frame(&self, frame: LuminaVideoFrame) {
             self.0.lock().unwrap().push(frame.timestamp_us);
         }
+    }
+
+    fn decoded_test_packet(timestamp_us: u64) -> VideoPacket {
+        use lumina_capture::{CapturedFrame, PixelFormat};
+        use lumina_core::capabilities::VideoCodec;
+        use lumina_encode::motion::MotionMetrics;
+        use lumina_encode::video::{VideoEncoder, VideoEncoderConfig};
+
+        let frame = CapturedFrame::from_cpu_pixels(
+            64,
+            64,
+            256,
+            timestamp_us,
+            vec![128; 64 * 64 * 4],
+            PixelFormat::Rgba,
+        );
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            ..VideoEncoderConfig::default()
+        });
+        let mut packets = encoder
+            .encode(&frame, true, &MotionMetrics::default())
+            .unwrap();
+        while packets.is_empty() && encoder.pending_output().can_flush() {
+            encoder.flush_pending_into(&frame, &mut packets).unwrap();
+        }
+        let encoded = packets.into_iter().next().expect("real AV1 keyframe");
+        assert!(encoded.is_keyframe);
+        VideoPacket {
+            timestamp_us,
+            width: encoded.width,
+            height: encoded.height,
+            keyframe: true,
+            encrypted: false,
+            payload: encoded.data,
+        }
+    }
+
+    fn decode_until_output(
+        packet: &mut VideoPacket,
+        decoder: &mut VideoDecoder,
+        callback: &Arc<dyn FrameCallback>,
+        state: &mut DecodePumpState,
+    ) {
+        decode_until_output_with_latency(packet, decoder, callback, state, None);
+    }
+
+    fn decode_until_output_with_latency(
+        packet: &mut VideoPacket,
+        decoder: &mut VideoDecoder,
+        callback: &Arc<dyn FrameCallback>,
+        state: &mut DecodePumpState,
+        transport_latency_ms: Option<f64>,
+    ) {
+        let before = state.sampler.maybe_snapshot(1).unwrap().decoded_frames;
+        // dav1d's workers may yield the picture on a later input. Keep supplying
+        // valid independent keyframes instead of replacing the decoder with a mock.
+        for _ in 0..30 {
+            process_video_packet(
+                packet,
+                None,
+                decoder,
+                callback,
+                None,
+                state,
+                transport_latency_ms,
+            );
+            packet.timestamp_us += 1;
+            if state.sampler.maybe_snapshot(1).unwrap().decoded_frames > before {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("Real AV1 packets did not produce a decoded output");
+    }
+
+    #[test]
+    fn decoded_metrics_follow_the_inactive_owner_and_stop_when_it_closes() {
+        use lumina_core::capabilities::VideoCodec;
+        let _serial = crate::engine::lock_engine_tests();
+        let (first, second) = {
+            let mut registry = crate::ENGINE.lock();
+            let first = registry.create_session();
+            let second = registry.create_session();
+            registry.with_session_mut(&first, |owner| owner.latency_ms = 17.0);
+            registry.with_session_mut(&second, |owner| owner.latency_ms = 999.0);
+            assert!(registry.activate_session(&second));
+            (first, second)
+        };
+        let _cleanup = CloseTestSessions(vec![first.clone(), second.clone()]);
+        let recording = Arc::new(RecordingFrameCallback(Mutex::new(Vec::new())));
+        let callback: Arc<dyn FrameCallback> = recording.clone();
+        let mut state = DecodePumpState::for_session(first.clone());
+        let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).unwrap();
+        let mut packet = decoded_test_packet(1);
+        decode_until_output(&mut packet, &mut decoder, &callback, &mut state);
+        let initial = state.sampler.maybe_snapshot(1).unwrap();
+        assert_eq!(
+            initial.decoded_frames, 1,
+            "The regression must exercise a real decoded output"
+        );
+        assert_eq!(
+            initial.latency_ms, 17.0,
+            "Decode must sample its owner, not captured startup RTT"
+        );
+        crate::ENGINE
+            .lock()
+            .with_session_mut(&first, |owner| owner.latency_ms = 39.0);
+        decode_until_output(&mut packet, &mut decoder, &callback, &mut state);
+        assert_eq!(state.sampler.maybe_snapshot(1).unwrap().latency_ms, 39.0);
+        assert_eq!(recording.0.lock().unwrap().len(), 2);
+        crate::ENGINE.lock().close_session(&first);
+        process_video_packet(
+            &mut packet,
+            None,
+            &mut decoder,
+            &callback,
+            None,
+            &mut state,
+            None,
+        );
+        let closed = state.sampler.maybe_snapshot(1).unwrap();
+        assert_eq!(
+            closed.latency_ms, 39.0,
+            "A retired owner must not consume the active owner's 999ms latency"
+        );
+        assert_eq!(closed.decoded_frames, 2);
+        assert_eq!(recording.0.lock().unwrap().len(), 2);
+        crate::ENGINE.lock().close_session(&second);
+    }
+
+    #[test]
+    fn decoded_metrics_preserve_live_non_quic_owner_samples() {
+        use lumina_core::capabilities::VideoCodec;
+        let _serial = crate::engine::lock_engine_tests();
+        let (first, second) = {
+            let mut registry = crate::ENGINE.lock();
+            let first = registry.create_session();
+            let second = registry.create_session();
+            registry.with_session_mut(&first, |owner| owner.latency_ms = 999.0);
+            registry.with_session_mut(&second, |owner| owner.latency_ms = 1000.0);
+            assert!(registry.activate_session(&second));
+            (first, second)
+        };
+        let _cleanup = CloseTestSessions(vec![first.clone(), second]);
+        let recording = Arc::new(RecordingFrameCallback(Mutex::new(Vec::new())));
+        let callback: Arc<dyn FrameCallback> = recording.clone();
+        let mut state = DecodePumpState::for_session(first.clone());
+        let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).unwrap();
+        let mut packet = decoded_test_packet(1);
+        decode_until_output_with_latency(
+            &mut packet,
+            &mut decoder,
+            &callback,
+            &mut state,
+            Some(17.0),
+        );
+        assert_eq!(state.sampler.maybe_snapshot(1).unwrap().latency_ms, 17.0);
+        decode_until_output_with_latency(
+            &mut packet,
+            &mut decoder,
+            &callback,
+            &mut state,
+            Some(39.0),
+        );
+        assert_eq!(state.sampler.maybe_snapshot(1).unwrap().latency_ms, 39.0);
+        assert_eq!(recording.0.lock().unwrap().len(), 2);
+        crate::ENGINE.lock().close_session(&first);
+        process_video_packet(
+            &mut packet,
+            None,
+            &mut decoder,
+            &callback,
+            None,
+            &mut state,
+            Some(71.0),
+        );
+        let closed = state.sampler.maybe_snapshot(1).unwrap();
+        assert_eq!(closed.latency_ms, 39.0);
+        assert_eq!(closed.decoded_frames, 2);
+        assert_eq!(recording.0.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn decoded_metrics_read_live_quic_rtt_when_a_different_owner_is_active() {
+        use lumina_core::capabilities::VideoCodec;
+        use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
+        let _serial = crate::engine::lock_engine_tests();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (server, client) = {
+            let _entered = runtime.enter();
+            let server = QuicServer::new(QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..QuicConfig::default()
+            })
+            .unwrap();
+            let client = QuicClient::new(
+                QuicConfig::client_for(server.local_addr().unwrap()),
+                server.identity(),
+            )
+            .unwrap();
+            (server, client)
+        };
+        let (connection, _peer) = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let (client, server) = tokio::join!(
+                    client.connect(server.local_addr().unwrap()),
+                    server.accept()
+                );
+                (client.unwrap(), server.unwrap())
+            })
+            .await
+            .expect("bounded loopback QUIC handshake")
+        });
+        let (first, second) = {
+            let mut registry = crate::ENGINE.lock();
+            let first = registry.create_session();
+            let second = registry.create_session();
+            registry.with_session_mut(&first, |owner| {
+                owner.quic_connection = Some(connection.clone());
+                owner.latency_ms = 10_000.0;
+            });
+            registry.with_session_mut(&second, |owner| owner.latency_ms = 20_000.0);
+            assert!(registry.activate_session(&second));
+            (first, second)
+        };
+        let _cleanup = CloseTestSessions(vec![first.clone(), second]);
+        let recording = Arc::new(RecordingFrameCallback(Mutex::new(Vec::new())));
+        let callback: Arc<dyn FrameCallback> = recording;
+        let mut state = DecodePumpState::for_session(first);
+        let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).unwrap();
+        let mut packet = decoded_test_packet(1);
+        let before = connection.rtt_ms();
+        decode_until_output(&mut packet, &mut decoder, &callback, &mut state);
+        let after = connection.rtt_ms();
+        let sample = state.sampler.maybe_snapshot(1).unwrap();
+        assert_eq!(sample.decoded_frames, 1);
+        // QUIC can update its estimate while the packet decodes; a small tolerance
+        // accounts for that independent reactor without accepting either stale cache.
+        assert!(sample.latency_ms > 0.0);
+        assert!(sample.latency_ms >= before.min(after) - 10.0);
+        assert!(sample.latency_ms <= before.max(after) + 10.0,
+            "Decoded metrics {} must follow the owner's live QUIC RTT {}..{}, not cached startup/active owner",
+            sample.latency_ms, before, after);
     }
 
     #[test]

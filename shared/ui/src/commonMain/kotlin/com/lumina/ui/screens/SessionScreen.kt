@@ -46,7 +46,7 @@ import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionAuthDialogs
 import com.lumina.ui.components.session.SessionBottomBar
 import com.lumina.ui.components.session.SessionChatSheet
-import com.lumina.ui.components.session.SessionConnectDialog
+import com.lumina.ui.components.session.SessionConnectionPresentation
 import com.lumina.ui.components.session.SessionConnectionStage
 import com.lumina.ui.components.session.SessionControlDeck
 import com.lumina.ui.components.session.SessionErrorOverlay
@@ -66,6 +66,7 @@ import com.lumina.ui.platform.FILE_STAGING_FAILED
 import com.lumina.ui.platform.ObserveSessionPictureInPicture
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.luminaSafeDrawingPadding
+import com.lumina.ui.platform.nativeVideoRequiresPresentationSurface
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.rememberFilePickerLauncher
 import com.lumina.ui.platform.rememberImagePickerLauncher
@@ -371,28 +372,26 @@ fun SessionScreen(
     // control stream) whenever it is connected and input is permitted — with or
     // without any video stream. This is the video-free companion input route.
     val sessionInputAvailable = connected && !state.sunshineOnly && !state.watchOnlyMode && state.permissions.allowsInput()
-    LaunchedEffect(connected) { if (connected) onConnected() }
-    if (overHome) {
-        // Until the first frame arrives, the computer list stays visible underneath. Password and
-        // identity prompts come from SessionAuthDialogs above; this covers progress and failure.
-        val prompting = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null
-        // Once cancelled, the dialog goes at once; it never shows a finished session as "Connecting…".
-        var leaving by remember { mutableStateOf(false) }
-        if (!prompting && !leaving && state.connectionStatus != ConnectionStatus.DISCONNECTED) {
-            SessionConnectDialog(
-                title = sessionTitle,
-                pathLabel = pathLabel,
-                status = state.connectionStatus,
-                errorMessage = state.errorMessage,
-                onCancel = {
-                    leaving = true
-                    viewModel.disconnect()
-                },
-                onRetry = { viewModel.retryConnect() },
-            )
-        }
-        return
-    }
+    SessionConnectionPresentation(
+        title = sessionTitle,
+        pathLabel = pathLabel,
+        status = state.connectionStatus,
+        errorMessage = state.errorMessage,
+        overHome = overHome,
+        awaitingAuthentication = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
+        // Sunshine and surface-dependent native decoders need their output view mounted.
+        // Desktop native and bridge decoders can establish a picture while Home remains visible.
+        awaitFirstPicture = !state.companionMode && !state.sunshineOnly && (!state.nativeVideoSession || state.nativeVideoEnabled),
+        pictureRequiresPresentationSurface = state.nativeVideoSession && nativeVideoRequiresPresentationSurface,
+        // Retry/disconnect clear frameFlow. Check its current value too, so an older Compose
+        // size observation cannot establish a replacement connection after that clear.
+        pictureAvailable = nativePictureSize != null && viewModel.frameFlow.value != null,
+        pictureError = state.nativeVideoError ?: if (videoStalled) "Couldn’t receive the computer’s screen. Try again." else null,
+        onCancel = { viewModel.disconnect() },
+        onRetry = { viewModel.retryConnect() },
+        onReady = onConnected,
+    )
+    if (overHome) return
 
     HostThemed(resolvedHostTheme) {
         LuminaAmbientBackground {

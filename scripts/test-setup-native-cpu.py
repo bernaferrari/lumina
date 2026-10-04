@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Installer lifecycle tests. Fake launchers do not validate GPU isolation."""
 import contextlib
+import hashlib
 import io
 import importlib.util
 import json
@@ -193,4 +194,38 @@ path.write_text(json.dumps(state))
             raise AssertionError("control character accepted")
         except ValueError:
             pass
-print("Native CPU installer checks passed: private retained trust, literal paths, version/auth gates, health failure and active/inactive rollback, uninstall retention")
+    # A downloaded bundle has no source tree or release-metadata.sh. Require
+    # its complete version/hash contract before executing either supplied file.
+    packaged = root / "standalone"
+    packaged.mkdir()
+    metadata = packaged / "release-metadata.json"
+    manifest = packaged / "native-cpu-manifest.json"
+    metadata.write_text(json.dumps({"schema": "lumina.release-metadata/v1", "version": version}))
+    contract = {"schema": "lumina.native-cpu-bundle/v1", "version": version,
+                "artifacts": {file.name: hashlib.sha256(file.read_bytes()).hexdigest() for file in (binary, launcher)}}
+    manifest.write_text(json.dumps(contract))
+    with patch.object(installer, "__file__", str(packaged / "setup-native-cpu.py")):
+        assert installer.expected_release_version(source) == version
+        for malformed in ({}, dict(contract, version="999.0.0"), dict(contract, artifacts=list(contract["artifacts"])),
+                          dict(contract, artifacts={"../../unexpected": "a" * 64})):
+            manifest.write_text(json.dumps(malformed))
+            try:
+                installer.expected_release_version(source)
+                raise AssertionError("invalid packaged contract accepted")
+            except installer.InstallationError:
+                pass
+        manifest.write_text(json.dumps(contract))
+        binary.write_bytes(binary.read_bytes() + b"\n# changed\n")
+        with patch.object(installer.subprocess, "run", side_effect=AssertionError("changed payload was executed")):
+            try:
+                installer.install(source, "127.0.0.1:4434", dry_run=True)
+                raise AssertionError("changed packaged payload accepted")
+            except installer.InstallationError:
+                pass
+        manifest.unlink()
+        try:
+            installer.expected_release_version(source)
+            raise AssertionError("missing packaged manifest accepted")
+        except installer.InstallationError:
+            pass
+print("Native CPU installer checks passed: retained trust, literal paths, version/auth/hash gates, active/inactive rollback, uninstall retention")
