@@ -12,7 +12,7 @@ import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES, authent
 import { fragmentVideoFrame } from "./video-fragment.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
-import { isApplicableIceEntry } from "./webrtc.js";
+import { isApplicableIceEntry, normalizeIceServers } from "./webrtc.js";
 import { ControlRecords, EncryptedRecordSender } from "./control-records.js";
 import { bytesToBase64, parseControlEnvelope, MSG_HANDSHAKE, performNativeServerHandshake } from "./native-handshake.js";
 import { acceptVideoSession, createSessionInbox } from "./session-intent.js";
@@ -345,12 +345,9 @@ export class WebHost {
     this.currentSessionToken = sessionToken;
     // A fresh session starts a fresh ICE cursor.
     this.iceCursor = 0;
-    const iceServers = session.iceServers || session.ice_servers || [];
-    const iceConfig = iceServers.length > 0
-      ? iceServers.map((s) => ({ urls: s.urls || s }))
-      : [{ urls: "stun:stun.l.google.com:19302" }];
-
-    this.pc = new RTCPeerConnection({ iceServers: iceConfig });
+    this.pc = new RTCPeerConnection({
+      iceServers: normalizeIceServers(session.iceServers ?? session.ice_servers),
+    });
 
     const pc = this.pc;
     const inbox = createHandshakeInbox((buffer) => {

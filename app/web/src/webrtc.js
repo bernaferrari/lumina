@@ -10,22 +10,25 @@ const SIGNAL_POLL_MS = 200;
 const CONTROL_OPEN_TIMEOUT_MS = 15_000;
 const CONTROL_BUFFER_LOW_THRESHOLD = 1_048_576; // 1 MiB SCTP backpressure threshold
 
-function normalizeIceServers(iceServers) {
+export function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
     return DEFAULT_ICE_SERVERS;
   }
-  return iceServers
-    .map((entry) => {
-      if (typeof entry === "string") return { urls: entry };
-      const urls = entry.urls ?? entry.url;
-      const normalized = {
-        urls: Array.isArray(urls) ? urls : [urls].filter(Boolean),
-      };
-      if (entry.username) normalized.username = entry.username;
-      if (entry.credential) normalized.credential = entry.credential;
-      return normalized;
-    })
-    .filter((entry) => entry.urls && entry.urls.length > 0);
+  const validUrl = (url) => typeof url === "string" && /^(?:stun|stuns|turn|turns):[^\s]+$/i.test(url);
+  return iceServers.flatMap((entry) => {
+    if (typeof entry === "string") return validUrl(entry) ? [{ urls: entry }] : [];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const urls = entry.urls ?? entry.url;
+    const usableUrls = (Array.isArray(urls) ? urls : [urls]).filter(validUrl);
+    if (usableUrls.length === 0) return [];
+    const normalized = { urls: usableUrls };
+    for (const field of ["username", "credential"]) {
+      if (entry[field] === undefined) continue;
+      if (typeof entry[field] !== "string") return [];
+      normalized[field] = entry[field];
+    }
+    return [normalized];
+  });
 }
 
 function signalingRoot(relayEndpoint) {
