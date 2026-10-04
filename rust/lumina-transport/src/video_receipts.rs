@@ -62,6 +62,8 @@ pub(crate) struct Window {
     received: u64,
     partial: [u8; 12],
     position: usize,
+    // Diagnostic byte position; receipt parsing and the wire format are unchanged.
+    read_offset: u64,
     waiting_since: Option<Instant>,
 }
 
@@ -102,6 +104,7 @@ impl Window {
         stream: &mut quinn::RecvStream,
         allowance: u64,
         trace_owner: u64,
+        diagnostics: Option<&std::sync::Arc<crate::quic_diagnostics::ConnectionProbe>>,
     ) -> Result<()> {
         while self.sent - self.received >= allowance {
             let deadline = *self.waiting_since.get_or_insert_with(Instant::now) + WAIT_LIMIT;
@@ -118,8 +121,18 @@ impl Window {
                 0,
             )
             .detail(self.trace_counters(allowance));
-            let read =
-                time::timeout_at(deadline, stream.read(&mut self.partial[self.position..])).await;
+            let stream_id = u64::from(stream.id());
+            let read = time::timeout_at(
+                deadline,
+                crate::quic_diagnostics::receipt_read(
+                    stream.read(&mut self.partial[self.position..]),
+                    diagnostics,
+                    trace_owner,
+                    stream_id,
+                    self.read_offset,
+                ),
+            )
+            .await;
             let count_read = match &read {
                 Ok(Ok(Some(count))) => *count,
                 _ => 0,
@@ -142,6 +155,19 @@ impl Window {
                 .map_err(|error| LuminaError::Transport(error.to_string()))?
                 .ok_or_else(|| LuminaError::Transport("video receipts closed".into()))?;
             self.position += count;
+            if diagnostics.is_some() && crate::quic_diagnostics::enabled() {
+                let start = self.read_offset;
+                self.read_offset = self.read_offset.saturating_add(count as u64);
+                lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::ReceiptReadRange,
+                    trace_owner,
+                    0,
+                )
+                .finish(
+                    lumina_core::stage_trace::Outcome::Success,
+                    [stream_id, start, self.read_offset, self.position as u64],
+                );
+            }
             if self.position == self.partial.len() {
                 let record = self.partial;
                 self.acknowledge(&record)?;

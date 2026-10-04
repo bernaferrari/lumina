@@ -114,7 +114,7 @@ internal fun CompanionActionDeck(
     val compact = compactHeight != null
     // Leave room for the host bar, deck toolbar, navigation, and spacing.
     // Larger text can grow a pad beyond this minimum; the page still scrolls.
-    val padHeight = compactHeight?.let { ((it - 184.dp) / 2).coerceIn(64.dp, 88.dp) } ?: 144.dp
+    val padHeight = compactHeight?.let { ((it - 184.dp) / 2).coerceIn(48.dp, 88.dp) } ?: 144.dp
     var editing by rememberSaveable { mutableStateOf(false) }
     val catalog = remember(snapshot) { deckCatalog(snapshot) }
     val current = catalog.associateBy { it.key }

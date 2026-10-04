@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -878,6 +879,11 @@ internal fun SessionControlDeck(
                             }
                             // Tools cover the remote while its video surface stays mounted.
                             if (toolPage in setOf("menu", "deck") && snapshot != null) {
+                                // Reserve two readable lines even when empty; action
+                                // feedback never resizes the mounted menu or picture.
+                                val feedbackHeight = with(LocalDensity.current) {
+                                    (MaterialTheme.typography.bodySmall.lineHeight.toDp() * 2).coerceAtLeast(36.dp)
+                                }
                                 FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                                     Column(
                                         Modifier.fillMaxWidth().heightIn(
@@ -912,25 +918,6 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider(color = scheme.outlineVariant)
-                                        Box(
-                                            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp)
-                                                .semantics { liveRegion = LiveRegionMode.Polite },
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }?.let { status ->
-                                                Text(
-                                                    status,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (actionFailed) {
-                                                        scheme.error
-                                                    } else {
-                                                        scheme.onSurfaceVariant
-                                                    },
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
                                         Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                                             if (toolPage == "menu") {
                                                 pages.SaveableStateProvider("menu") {
@@ -946,7 +933,7 @@ internal fun SessionControlDeck(
                                                 Column(
                                                     Modifier.fillMaxWidth().verticalScroll(
                                                         rememberScrollState(),
-                                                    ).padding(horizontal = 16.dp),
+                                                    ).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp),
                                                 ) {
                                                     pages.SaveableStateProvider("deck") {
                                                         CompanionActionDeck(
@@ -963,6 +950,25 @@ internal fun SessionControlDeck(
                                                         )
                                                     }
                                                 }
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.fillMaxWidth().height(feedbackHeight).padding(horizontal = 16.dp)
+                                                .semantics { liveRegion = LiveRegionMode.Polite },
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }?.let { status ->
+                                                Text(
+                                                    status,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (actionFailed) {
+                                                        scheme.error
+                                                    } else {
+                                                        scheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
                                         }
                                     }

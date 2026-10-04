@@ -34,6 +34,24 @@ pub enum Stage {
     FramePublish,
     ConnectionStats,
     FlowCredit,
+    QuicEndpoint,
+    QuicConnection,
+    QuicStream,
+    QuicDriverSchedule,
+    QuicHeartbeat,
+    QuicPath,
+    QuicLoss,
+    QuicUdpCounters,
+    QuicStreamCounters,
+    QuicCreditCounters,
+    QuicSocketSend,
+    QuicSocketRecv,
+    QuicSocketWritable,
+    QuicStreamPrepared,
+    QuicStreamIngress,
+    ReceiptRange,
+    ReceiptReadRange,
+    ReceiptPoll,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -158,6 +176,42 @@ fn recorder() -> Option<&'static Arc<Recorder>> {
 
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The optional transport probe shares this recorder's admission and limits.
+/// A caller must gate this before allocating a probe or spawning a task.
+pub fn enabled() -> bool {
+    recorder().is_some_and(|recorder| recorder.is_open())
+}
+
+/// Process-local recorder clock; never a network or synchronized timestamp.
+pub fn timestamp_ns() -> Option<u64> {
+    recorder()
+        .filter(|recorder| recorder.is_open())
+        .map(|recorder| nanos(recorder.origin.elapsed()))
+}
+
+/// Record an already measured synchronous boundary through the same bounded
+/// admission, dropping and final accounting used by ordinary spans.
+pub fn record_at(
+    stage: Stage,
+    owner: u64,
+    start_ns: u64,
+    duration_ns: u64,
+    outcome: Outcome,
+    detail: [u64; 4],
+) {
+    if let Some(recorder) = recorder().filter(|recorder| recorder.is_open()) {
+        recorder.record(Event {
+            start_ns,
+            duration_ns,
+            owner,
+            source_pts_us: 0,
+            stage,
+            outcome,
+            detail,
+        });
+    }
 }
 
 /// Owner ordinals are local to this process. Zero denotes the shared producer.
@@ -516,6 +570,13 @@ mod tests {
         assert_eq!(event["source_pts_us"], 4242);
         assert_eq!(event["detail"], serde_json::json!([7, 0, 0, 0]));
         assert!(event["owner"].as_u64().unwrap() > 0);
+        let boundary = records
+            .iter()
+            .find(|record| record["stage"] == "QuicSocketSend")
+            .unwrap();
+        assert_eq!(boundary["duration_ns"], 17);
+        assert_eq!(boundary["source_pts_us"], 0);
+        assert_eq!(boundary["detail"], serde_json::json!([1, 2, 3, 4]));
         assert!(records.iter().any(|record| record["kind"] == "checkpoint"));
         assert!(child(false).status.success());
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -529,12 +590,26 @@ mod tests {
         let owner = owner_id();
         assert_eq!(owner != 0, expected);
         Span::start(Stage::VideoWrite, owner, 4242).finish(Outcome::Success, [7, 0, 0, 0]);
+        assert_eq!(enabled(), expected);
+        let timestamp = timestamp_ns();
+        assert_eq!(timestamp.is_some(), expected);
+        record_at(
+            Stage::QuicSocketSend,
+            owner,
+            timestamp.unwrap_or(0),
+            17,
+            Outcome::Success,
+            [1, 2, 3, 4],
+        );
         if expected {
             let path = std::env::var_os("LUMINA_STAGE_TRACE_PATH").unwrap();
             let deadline = Instant::now() + Duration::from_secs(3);
             loop {
                 let contents = std::fs::read_to_string(&path).unwrap_or_default();
-                if contents.contains("VideoWrite") && contents.contains("checkpoint") {
+                if contents.contains("VideoWrite")
+                    && contents.contains("QuicSocketSend")
+                    && contents.contains("checkpoint")
+                {
                     break;
                 }
                 assert!(

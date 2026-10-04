@@ -1,11 +1,18 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -22,6 +29,7 @@ import com.lumina.ui.viewmodel.withNotificationContentConsent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 /**
  * Fixture matrix for the deck's inert controls (N08): a Sunshine-only session
@@ -32,67 +40,111 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionControlDeckFixtureTest {
     @Test fun menuActionsShowProgressAndOutcomeWithoutMovingRowsOrRepeatingTheAction() {
-        val launch = DesktopCompanionAction("menu_action", "launch.editor")
-        val menuSnapshot = companionSnapshot.copy(
-            menu = listOf(
-                DesktopCompanionMenuItem("apps", label = "Apps"),
-                DesktopCompanionMenuItem("editor", "apps", "Editor", action = launch),
-            ),
-        )
-        var status by mutableStateOf<String?>(null)
-        val actions = mutableListOf<DesktopCompanionAction>()
-        val scene = ImageComposeScene(1200, 800, Density(1f)) {
-            LuminaTheme {
-                SessionControlDeck(
-                    visible = true, snapshot = menuSnapshot, loading = false, errorMessage = null,
-                    watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
-                    onInvokeAction = {
-                        actions += it
-                        status = "Sending…"
-                    },
-                    actionStatus = status,
-                    fullScreen = true,
-                    sessionInputAvailable = true,
-                    nativeVideo = NativeDeckVideo(
-                        enabled = false, changing = false, live = true, connected = true, error = null,
-                        width = 1280, height = 720, touchMode = false, audioSupported = false, audioEnabled = false,
-                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
-                    ),
-                )
+        for ((width, height) in listOf(1200 to 800, 640 to 312)) {
+            val launch = DesktopCompanionAction("menu_action", "launch.editor")
+            val menuSnapshot = companionSnapshot.copy(
+                menu = listOf(
+                    DesktopCompanionMenuItem("apps", label = "Apps"),
+                    DesktopCompanionMenuItem("editor", "apps", "Editor", action = launch),
+                ),
+            )
+            var status by mutableStateOf<String?>(null)
+            var pictureBounds: Rect? = null
+            var pictureMounted = false
+            var pictureMounts = 0
+            val actions = mutableListOf<DesktopCompanionAction>()
+            val scene = ImageComposeScene(width, height, Density(1f)) {
+                LuminaTheme {
+                    SessionControlDeck(
+                        visible = true, snapshot = menuSnapshot, loading = false, errorMessage = null,
+                        watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
+                        onInvokeAction = {
+                            actions += it
+                            status = "Sending…"
+                        },
+                        actionStatus = status,
+                        fullScreen = true,
+                        sessionInputAvailable = true,
+                        nativeVideo = NativeDeckVideo(
+                            enabled = false, changing = false, live = true, connected = true, error = null,
+                            width = 1280, height = 720, touchMode = false, audioSupported = false, audioEnabled = false,
+                            onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {},
+                            surface = {
+                                DisposableEffect(Unit) {
+                                    pictureMounted = true
+                                    pictureMounts++
+                                    onDispose { pictureMounted = false }
+                                }
+                                Box(Modifier.fillMaxSize().onGloballyPositioned { pictureBounds = it.boundsInRoot() })
+                            },
+                        ),
+                    )
+                }
             }
-        }
-        fun settle() {
-            repeat(4) { scene.draw() }
-        }
-        fun invoke(label: String) {
-            scene.nodes().single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true &&
+            var frameTime = System.nanoTime()
+            fun settle() {
+                repeat(40) {
+                    Snapshot.sendApplyNotifications()
+                    frameTime += 16_666_667L
+                    scene.render(frameTime)
+                }
+            }
+            fun invoke(label: String) {
+                scene.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
+            }
+            fun editorRow() = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Run Editor") == true
+            }
+            fun dockButton() = assertNotNull(scene.nodes().singleOrNull {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Tools" } == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
-            }.config[SemanticsActions.OnClick].action!!.invoke()
-            settle()
-        }
-        fun editorRow() = scene.nodes().single {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Run Editor") == true
-        }
-        try {
-            settle()
-            invoke("Tools")
-            invoke("Apps")
-            val before = editorRow().boundsInRoot
-            invoke("Editor")
-            assertEquals(listOf(launch), actions)
-            assertTrue("Sending…" in scene.texts(), "The active dialog must expose the actual action progress")
-            assertEquals(before, editorRow().boundsInRoot, "Pending feedback must not push menu rows")
-            status = "Desktop accepted action"
-            settle()
-            assertTrue("Desktop accepted action" in scene.texts(), "The action result must stay visible while the dialog is open")
-            assertEquals(before, editorRow().boundsInRoot)
-            status = "Action failed"
-            settle()
-            assertTrue("Action failed" in scene.texts())
-            assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
-        } finally {
-            scene.close()
+            }, "The Tools dock action must be measurable before and after the modal")
+            fun geometry() = listOf(
+                editorRow().boundsInRoot,
+                assertNotNull(scene.nodes().singleOrNull {
+                    it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools"
+                }, "The active tools panel must expose its measured pane bounds").boundsInRoot,
+                assertNotNull(pictureBounds, "The fixture must measure the mounted native picture through actual layout"),
+            )
+            try {
+                settle()
+                val originalDock = dockButton().boundsInRoot
+                val originalPicture = assertNotNull(pictureBounds)
+                invoke("Tools")
+                invoke("Apps")
+                val before = geometry()
+                assertTrue(
+                    before.all {
+                        it.width > 0f && it.height > 0f
+                    },
+                    "The fixture must measure mounted picture and panel bounds",
+                )
+                assertTrue(before.first().height >= 48f, "A menu action retains its complete hit target")
+                invoke("Editor")
+                assertEquals(listOf(launch), actions)
+                assertTrue("Sending…" in scene.texts(), "The active dialog must expose the actual action progress")
+                assertEquals(before, geometry(), "Pending feedback must not move the menu, panel or picture")
+                status = "Desktop accepted action"
+                settle()
+                assertTrue("Desktop accepted action" in scene.texts(), "The action result must stay visible while the dialog is open")
+                assertEquals(before, geometry())
+                status = "Action failed"
+                settle()
+                assertTrue("Action failed" in scene.texts())
+                assertEquals(before, geometry())
+                assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
+                assertTrue(pictureMounted, "The modal keeps the native picture mounted throughout feedback")
+                assertEquals(1, pictureMounts, "Opening tools and action feedback must not remount the native presenter")
+                invoke("Done")
+                assertEquals(originalDock, dockButton().boundsInRoot, "Closing the modal restores the dock at its original anchor")
+                assertEquals(originalPicture, pictureBounds)
+            } finally {
+                scene.close()
+            }
         }
     }
 

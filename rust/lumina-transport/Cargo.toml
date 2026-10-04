@@ -26,6 +26,8 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 quinn = { workspace = true }
+# Reuse the already locked socket2 version to preserve Quinn client dual stack.
+socket2 = "0.6"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rustls = { workspace = true }
 rcgen = { workspace = true }
@@ -39,6 +41,7 @@ tun = { version = "0.8", default-features = false, features = ["async"], optiona
 reed-solomon-simd = "3.1.0"
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 ## Paused-clock tests for the outbound writer's bounded audio-stall behavior.
 tokio = { workspace = true, features = ["test-util"] }
 

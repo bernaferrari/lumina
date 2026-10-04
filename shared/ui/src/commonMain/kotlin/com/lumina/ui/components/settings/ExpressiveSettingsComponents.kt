@@ -48,14 +48,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.OmarchyDropdownMenu
@@ -309,7 +312,7 @@ internal fun LuminaSwitch(checked: Boolean, enabled: Boolean = true, modifier: M
 
 // ── Choices ─────────────────────────────────────────────────────────────────
 
-/** A compact segmented control: one outlined strip, the selected segment filled with the accent. */
+/** Connected choices wrap as a group when their text and touch targets cannot fit one strip. */
 @Composable
 internal fun <T> ConnectedChoiceRow(
     options: List<Pair<T, String>>,
@@ -319,32 +322,54 @@ internal fun <T> ConnectedChoiceRow(
     modifier: Modifier = Modifier,
     onSelected: (T) -> Unit,
 ) {
+    if (options.isEmpty()) return
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .height(IntrinsicSize.Min)
-            .clip(SettingsShape)
-            .border(1.dp, colors.outline.copy(alpha = if (enabled) 0.6f else 0.3f), SettingsShape)
-            .selectableGroup(),
-    ) {
-        options.forEachIndexed { index, (value, label) ->
-            if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline.copy(alpha = 0.35f)))
-            SettingsChoice(
-                selected = selected == value,
-                onClick = { onSelected(value) },
-                enabled = enabled,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    val choiceWidth = settingsChoiceMinimumWidth(options.map { it.second })
+    BoxWithConstraints(modifier.selectableGroup()) {
+        val columns = ((maxWidth + 1.dp) / (choiceWidth + 1.dp)).toInt().coerceIn(1, options.size)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.chunked(columns).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .clip(SettingsShape)
+                        .border(1.dp, colors.outline.copy(alpha = if (enabled) 0.6f else 0.3f), SettingsShape),
+                ) {
+                    row.forEachIndexed { index, (value, label) ->
+                        if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline.copy(alpha = 0.35f)))
+                        SettingsChoice(
+                            selected = selected == value,
+                            onClick = { onSelected(value) },
+                            enabled = enabled,
+                            unselectedContainerColor = unselectedContainerColor ?: Color.Transparent,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                label,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = settingsChoiceTextStyle(),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun settingsChoiceTextStyle() = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp)
+
+@Composable
+private fun settingsChoiceMinimumWidth(labels: List<String>): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = settingsChoiceTextStyle()
+    val labelWidth = labels.maxOfOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width } ?: 0
+    return maxOf(48.dp, with(density) { labelWidth.toDp() } + 16.dp)
 }
 
 /** One segment of a [ConnectedChoiceRow], or a standalone selectable chip. */
@@ -372,7 +397,7 @@ internal fun SettingsChoice(
     )
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides contentColor) {
         Row(
-            modifier.heightIn(min = 44.dp).background(background)
+            modifier.heightIn(min = 48.dp).background(background)
                 .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { if (!selected) onClick() })
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -396,7 +421,9 @@ internal fun <T> SettingsSegmentedRow(
     onSelected: (T) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().settingsContainer()) {
-        val stacked = maxWidth < 560.dp
+        val choiceWidth = settingsChoiceMinimumWidth(options.map { it.second }) * options.size + 1.dp * (options.size - 1).coerceAtLeast(0)
+        val textWidth = 240.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val stacked = maxWidth - 32.dp < textWidth + 16.dp + choiceWidth
         if (stacked) {
             Column(RowPadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsRowText(title, description, enabled = enabled)
@@ -413,7 +440,7 @@ internal fun <T> SettingsSegmentedRow(
                     options,
                     selected,
                     enabled,
-                    modifier = Modifier.widthIn(min = 72.dp * options.size, max = 100.dp * options.size),
+                    modifier = Modifier.width(choiceWidth),
                     onSelected = onSelected,
                 )
             }

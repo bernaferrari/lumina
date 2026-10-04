@@ -15,6 +15,9 @@ from gi.repository import GLib, Gtk
 
 FIXTURE_LIFETIME_SECONDS = int(os.getenv("LUMINA_VISUAL_DURATION_SECONDS", "600"))
 DETAILED_INPUT = os.getenv("LUMINA_VISUAL_DETAILED_INPUT") == "1"
+TEXT_TARGET = os.getenv("LUMINA_VISUAL_TEXT_TARGET") == "1"
+# Only this disposable fixture's known marker is compared; never record a draft.
+EXPECTED_TEXT = "LUMINA_NATIVE_TEXT_OK_ä🐧"
 if not 30 <= FIXTURE_LIFETIME_SECONDS <= 86400:
     raise ValueError("Fixture duration must be between 30 seconds and one day")
 
@@ -101,7 +104,23 @@ class VisualInput(Gtk.Application):
         scroll.connect("scroll", lambda c, dx, dy: (acknowledge("scroll", dx=dx, dy=dy), True)[1])
         area.add_controller(scroll)
         area.set_draw_func(draw)
-        window.set_child(area)
+        if TEXT_TARGET:
+            overlay = Gtk.Overlay(child=area)
+            entry = Gtk.Entry(placeholder_text="Disposable text acceptance")
+            entry.set_size_request(520, 56)
+            entry.set_halign(Gtk.Align.START)
+            entry.set_valign(Gtk.Align.END)
+            entry.set_margin_start(32)
+            entry.set_margin_bottom(32)
+            def text_changed(widget):
+                value = widget.get_text()
+                emit("text_target", characters=len(value),
+                     expected_marker_matches=value == EXPECTED_TEXT)
+            entry.connect("changed", text_changed)
+            overlay.add_overlay(entry)
+            window.set_child(overlay)
+        else:
+            window.set_child(area)
         window.fullscreen()
         window.present()
         area.grab_focus()

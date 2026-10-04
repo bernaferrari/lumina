@@ -70,6 +70,7 @@ pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
     video_datagrams: bool,
+    diagnostics: Option<Arc<crate::quic_diagnostics::EndpointProbe>>,
 }
 
 impl QuicServer {
@@ -81,12 +82,14 @@ impl QuicServer {
     pub fn new_with_identity(config: QuicConfig, identity: SelfSigned) -> Result<Self> {
         let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let server_config = tls::server_config_with_transport(&identity, transport)?;
-        let endpoint = Endpoint::server(server_config, config.bind_addr)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let (endpoint, diagnostics) =
+            crate::quic_diagnostics::server(server_config, config.bind_addr)
+                .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(Self {
             endpoint,
             identity,
             video_datagrams: config.experimental_video_datagrams,
+            diagnostics,
         })
     }
 
@@ -113,15 +116,30 @@ impl QuicServer {
             .accept()
             .await
             .ok_or_else(|| LuminaError::Transport("server endpoint closed".into()))?;
-        let connection = incoming
+        let (connecting, pending) = match &self.diagnostics {
+            Some(probe) => {
+                let (connecting, pending) = probe.bind(|| incoming.accept());
+                (connecting, Some(pending))
+            }
+            None => (incoming.accept(), None),
+        };
+        let connection = connecting
+            .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection, None, self.video_datagrams))
+        let diagnostics = pending.and_then(|pending| pending.connected(&connection));
+        Ok(QuicConnection::new(
+            connection,
+            None,
+            self.video_datagrams,
+            diagnostics,
+        ))
     }
 }
 
 pub struct QuicClient {
     endpoint: Endpoint,
+    diagnostics: Option<Arc<crate::quic_diagnostics::EndpointProbe>>,
 }
 
 impl QuicClient {
@@ -133,23 +151,34 @@ impl QuicClient {
     pub fn with_trusted_cert(config: QuicConfig, cert: &CertificateDer<'static>) -> Result<Self> {
         let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let client_config = tls::client_config_from_cert_with_transport(cert, transport)?;
-        let mut endpoint = Endpoint::client(config.bind_addr)
+        let (mut endpoint, diagnostics) = crate::quic_diagnostics::client(config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         endpoint.set_default_client_config(client_config);
-        Ok(Self { endpoint })
+        Ok(Self {
+            endpoint,
+            diagnostics,
+        })
     }
 
     pub async fn connect(&self, remote: SocketAddr) -> Result<QuicConnection> {
-        let connection = self
-            .endpoint
-            .connect(remote, "lumina.local")
+        let (connecting, pending) = match &self.diagnostics {
+            Some(probe) => {
+                let (connecting, pending) =
+                    probe.bind(|| self.endpoint.connect(remote, "lumina.local"));
+                (connecting, Some(pending))
+            }
+            None => (self.endpoint.connect(remote, "lumina.local"), None),
+        };
+        let connection = connecting
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let diagnostics = pending.and_then(|pending| pending.connected(&connection));
         Ok(QuicConnection::new(
             connection,
             Some(self.endpoint.clone()),
             true,
+            diagnostics,
         ))
     }
 }
@@ -162,6 +191,7 @@ pub struct QuicConnection {
     client_endpoint: Option<Endpoint>,
     features: Arc<SessionFeatures>,
     allow_video_datagrams: bool,
+    diagnostics: Option<Arc<crate::quic_diagnostics::ConnectionProbe>>,
 }
 
 #[derive(Default)]
@@ -176,12 +206,14 @@ impl QuicConnection {
         connection: Connection,
         client_endpoint: Option<Endpoint>,
         allow_video_datagrams: bool,
+        diagnostics: Option<Arc<crate::quic_diagnostics::ConnectionProbe>>,
     ) -> Self {
         Self {
             connection,
             client_endpoint,
             features: Arc::new(SessionFeatures::default()),
             allow_video_datagrams,
+            diagnostics,
         }
     }
 
@@ -335,6 +367,7 @@ pub struct VideoStream {
     connection: Connection,
     frame_rate: u32,
     trace_owner: u64,
+    diagnostics: Option<Arc<crate::quic_diagnostics::ConnectionProbe>>,
 }
 
 impl VideoStream {
@@ -344,6 +377,7 @@ impl VideoStream {
         connection: &QuicConnection,
         sender: bool,
     ) -> Result<Self> {
+        let stream_id = u64::from(send.id());
         let media = if connection.features.video_datagrams.load(Ordering::Acquire) {
             if connection
                 .features
@@ -398,11 +432,16 @@ impl VideoStream {
                 },
             }
         };
+        let trace_owner = lumina_core::stage_trace::owner_id();
+        if let Some(probe) = &connection.diagnostics {
+            probe.stream(trace_owner, stream_id, sender);
+        }
         Ok(Self {
             media,
             connection: connection.connection.clone(),
             frame_rate: 60,
-            trace_owner: lumina_core::stage_trace::owner_id(),
+            trace_owner,
+            diagnostics: connection.diagnostics.clone(),
         })
     }
 
@@ -447,6 +486,9 @@ impl VideoStream {
 
     pub fn set_frame_rate(&mut self, fps: u32) {
         self.frame_rate = fps.clamp(1, 240);
+        if let Some(probe) = &self.diagnostics {
+            probe.set_fps(self.frame_rate);
+        }
     }
 
     /// A requested media pause is not a stalled viewer. Start a fresh liveness
@@ -485,7 +527,15 @@ impl VideoStream {
                 let span = Span::start(Stage::CreditWait, self.trace_owner, 0);
                 let window = feedback.sender()?;
                 let span = span.detail(window.trace_counters(allowance));
-                let result = window.ready(recv, allowance, self.trace_owner).await;
+                let counters = window.trace_counters(allowance);
+                if counters[0].saturating_sub(counters[1]) >= allowance {
+                    if let Some(probe) = &self.diagnostics {
+                        probe.snapshot(&self.connection);
+                    }
+                }
+                let result = window
+                    .ready(recv, allowance, self.trace_owner, self.diagnostics.as_ref())
+                    .await;
                 if span.exceeds(Duration::from_millis(40)) {
                     trace_connection_snapshot(&self.connection, self.trace_owner);
                 }
@@ -648,6 +698,18 @@ impl VideoStream {
             *sequence = sequence
                 .checked_add(1)
                 .ok_or_else(|| LuminaError::Transport("video receipt sequence exhausted".into()))?;
+            if self.diagnostics.is_some() && crate::quic_diagnostics::enabled() {
+                let offset = sequence.saturating_sub(1).saturating_mul(12);
+                Span::start(Stage::ReceiptRange, self.trace_owner, packet.timestamp_us).finish(
+                    Outcome::Success,
+                    [
+                        *sequence,
+                        u64::from(send.id()),
+                        offset,
+                        offset.saturating_add(12),
+                    ],
+                );
+            }
             let receipt_span =
                 Span::start(Stage::ReceiptWrite, self.trace_owner, packet.timestamp_us);
             let result = send

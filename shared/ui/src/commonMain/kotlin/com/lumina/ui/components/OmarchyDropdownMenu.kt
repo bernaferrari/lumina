@@ -2,9 +2,15 @@ package com.lumina.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,26 +42,29 @@ fun OmarchyDropdownMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest,
-        modifier = modifier.onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                onDismissRequest()
-                true
-            } else {
-                false
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
+        Surface(
+            shape = shape,
+            color = containerColor,
+            tonalElevation = tonalElevation,
+            shadowElevation = shadowElevation,
+            border = border,
+        ) {
+            Column(
+                modifier = modifier.onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        onDismissRequest()
+                        true
+                    } else {
+                        false
+                    }
+                }.focusRequester(focus).focusable()
+                    .width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
+            ) {
+                // Keep Escape local to the open menu even before a row is focused.
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                content()
             }
-        }.focusRequester(focus).focusable(),
-        shape = shape,
-        containerColor = containerColor,
-        tonalElevation = tonalElevation,
-        shadowElevation = shadowElevation,
-        border = border,
-        content = {
-            // Keep Escape local to the open menu even before a row is focused.
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            content()
-        },
-    )
+        }
+    }
 }

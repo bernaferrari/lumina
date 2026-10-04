@@ -4245,10 +4245,12 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "socket2 0.6.5",
  "str0m",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "tun",
  "webrtc",
 ]

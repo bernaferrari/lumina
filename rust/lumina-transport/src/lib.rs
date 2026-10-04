@@ -5,6 +5,7 @@ pub mod handshake;
 pub mod latest;
 pub mod metrics;
 pub mod quic;
+mod quic_diagnostics;
 pub mod relay;
 pub mod session_intent;
 #[cfg(feature = "str0m-webrtc")]

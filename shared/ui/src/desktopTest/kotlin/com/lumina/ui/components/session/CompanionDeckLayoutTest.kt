@@ -96,6 +96,119 @@ class CompanionDeckLayoutTest {
         }
     }
 
+    @Test fun scaledTextControlsRemainReachableByScrollingInAShortWindow() {
+        var invoked: DesktopCompanionAction? = null
+        val scene = ImageComposeScene(640, 312, Density(1f, 1.5f)) {
+            LuminaTheme(darkTheme = true) {
+                SessionControlDeck(
+                    visible = true, snapshot = snapshot, loading = false, errorMessage = null,
+                    watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
+                    onInvokeAction = { invoked = it }, fullScreen = true,
+                )
+            }
+        }
+        var frameTime = System.nanoTime()
+        fun settle() {
+            repeat(40) {
+                Snapshot.sendApplyNotifications()
+                frameTime += 16_666_667L
+                scene.render(frameTime)
+            }
+        }
+        fun button(label: String) = scene.nodes().single {
+            it.hasText(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+        }
+        try {
+            settle()
+            button("Tools").config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            button("Computer controls").config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            val scroller = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
+                    it.config.getOrNull(SemanticsActions.ScrollByOffset) != null
+            }
+            val clock = object : MonotonicFrameClock {
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    frameTime += 16_666_667L
+                    return onFrame(frameTime)
+                }
+            }
+            val consumed = runBlocking(clock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 420f)) }
+            assertTrue(consumed.y > 0f, "Larger text must remain scrollable rather than shrinking its targets")
+            settle()
+            val last = button("Open theme menu")
+            assertTrue(
+                last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f,
+                "A scrolled control keeps its complete hit target",
+            )
+            assertTrue(last.boundsInRoot.top >= 0f && last.boundsInRoot.bottom <= 312f, "The final control must be fully reachable")
+            assertTrue(last.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(DesktopCompanionAction("shortcut", "semantic:theme_menu"), invoked)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun sevenStarterControlsHaveBalancedHeaderSpacingAndAReachableFinalButtonWithBottomPadding() {
+        val seven = snapshot.copy(shortcuts = snapshot.shortcuts + DesktopCompanionShortcut("semantic:scratchpad", "Toggle scratchpad", ""))
+        for ((width, height) in listOf(390 to 844, 640 to 312)) {
+            var invoked: DesktopCompanionAction? = null
+            val scene = ImageComposeScene(width, height, Density(1f)) {
+                LuminaTheme(darkTheme = true) {
+                    SessionControlDeck(
+                        visible = true, snapshot = seven, loading = false, errorMessage = null,
+                        watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
+                        onInvokeAction = { invoked = it }, fullScreen = true,
+                    )
+                }
+            }
+            var frameTime = System.nanoTime()
+            fun settle() {
+                repeat(40) {
+                    Snapshot.sendApplyNotifications()
+                    frameTime += 16_666_667L
+                    scene.render(frameTime)
+                }
+            }
+            fun button(label: String) = scene.nodes().single {
+                it.hasText(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            try {
+                settle()
+                button("Tools").config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
+                button("Computer controls").config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
+                val title = scene.nodes().single { it.hasText("Deck") }.boundsInRoot
+                val tabs = button("Computer controls").boundsInRoot
+                assertTrue(title.top - tabs.bottom in 0f..32f, "The deck header must follow its tab without an empty feedback gap")
+                val scroller = scene.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
+                        it.config.getOrNull(SemanticsActions.ScrollByOffset) != null
+                }
+                val clock = object : MonotonicFrameClock {
+                    override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                        frameTime += 16_666_667L
+                        return onFrame(frameTime)
+                    }
+                }
+                val consumed = runBlocking(clock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 420f)) }
+                if (height == 312) assertTrue(consumed.y > 0f, "A short window must allow access to the seventh control")
+                settle()
+                val last = button("Open theme menu")
+                val scrollBounds = scroller.boundsInRoot
+                assertTrue(last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f, "The final control keeps its complete hit target")
+                assertTrue(scrollBounds.bottom - last.boundsInRoot.bottom >= 12f, "The final tile must have breathing room inside the scroller")
+                assertTrue(last.boundsInRoot.top >= 0f && last.boundsInRoot.bottom <= height, "The final control is fully visible")
+                assertTrue(last.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(DesktopCompanionAction("shortcut", "semantic:theme_menu"), invoked)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun editorRemainsScrollableInKeyboardSizedViewportAndPreservesSelection() {
         var favorites by mutableStateOf(emptyList<CompanionFavorite>())
         var selectedLayout by mutableStateOf(CompanionDeckLayout.AUTO)
