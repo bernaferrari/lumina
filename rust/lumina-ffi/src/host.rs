@@ -938,12 +938,9 @@ mod tests {
                 .unwrap();
             assert!(
                 output.status.success(),
-                "actual embedded host child failed: {}",
-                format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                )
+                "actual embedded host child failed: {}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
             );
             return;
         }

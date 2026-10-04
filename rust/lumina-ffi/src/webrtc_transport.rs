@@ -518,7 +518,7 @@ pub(crate) fn fetch_remote_directory_for(
     let response = {
         let mut registry = WEBRTC.lock();
         let state = registry
-            .state_for_mut(&session)
+            .state_for_mut(session)
             .ok_or(LuminaFfiError::NotInitialized)?;
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
@@ -527,8 +527,8 @@ pub(crate) fn fetch_remote_directory_for(
         state.pending_directory_response = Some(sender);
         response
     };
-    if let Err(error) = send_control_for(&session, ControlMessage::list_dir(path)) {
-        if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+    if let Err(error) = send_control_for(session, ControlMessage::list_dir(path)) {
+        if let Some(state) = WEBRTC.lock().state_for_mut(session) {
             state.pending_directory_response = None;
         }
         return Err(error);
@@ -536,7 +536,7 @@ pub(crate) fn fetch_remote_directory_for(
     response
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| {
-            if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+            if let Some(state) = WEBRTC.lock().state_for_mut(session) {
                 state.pending_directory_response.take();
             }
             LuminaFfiError::Transport

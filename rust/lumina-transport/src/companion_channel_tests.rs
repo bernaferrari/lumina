@@ -26,6 +26,7 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
         .unwrap(),
         identity,
         video_datagrams: false,
+        diagnostics: None,
     };
     let address = server.local_addr().unwrap();
     let mut client =

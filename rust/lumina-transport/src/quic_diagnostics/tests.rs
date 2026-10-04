@@ -421,7 +421,10 @@ fn diagnostic_child() {
     }
     exercise_held_boundary();
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        // Exact byte-range coverage requires a lossless observation window.
+        // Serialize this real UDP pair's producers; concurrent recorder drops
+        // remain covered separately by stage_trace's held-lock regression.
+        .worker_threads(1)
         .enable_all()
         .build()
         .unwrap();
@@ -476,11 +479,30 @@ fn actual_probe_isolated_enabled_and_disabled() {
             .lines()
             .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
             .collect::<Vec<_>>();
+        let checkpoint = rows
+            .iter()
+            .rev()
+            .find(|row| row["kind"] == "checkpoint")
+            .expect("actual recorder checkpoint");
+        assert_eq!(
+            checkpoint["dropped"], 0,
+            "exact range coverage requires a lossless observation window"
+        );
+        assert_eq!(
+            checkpoint["written"], checkpoint["completed_attempts"],
+            "all completed observations must reach the final checkpoint"
+        );
+        assert_eq!(
+            checkpoint["written"].as_u64().unwrap(),
+            rows.iter().filter(|row| row["stage"].is_string()).count() as u64,
+            "checkpoint must account for the actual recorded events"
+        );
         let stage = |name: &str| {
             rows.iter()
                 .filter(|row| row["stage"] == name)
                 .collect::<Vec<_>>()
         };
+        let mut covered_receipts = 0usize;
         assert!(!stage("ReceiptWrite").is_empty());
         if active {
             for name in [
@@ -552,6 +574,7 @@ fn actual_probe_isolated_enabled_and_disabled() {
                     }
                     assert!(covered >= end, "receipt range missing at {name}");
                 }
+                covered_receipts += 1;
             }
             assert!(stage("QuicSocketSend")
                 .iter()
@@ -569,6 +592,14 @@ fn actual_probe_isolated_enabled_and_disabled() {
                         || name == "ReceiptReadRange"
                         || name == "ReceiptPoll")));
         }
+        println!(
+            "diagnostic_active={} checkpoint=true final_footer=false completed_attempts={} written={} dropped={} prepared_ingress_covered_receipts={}",
+            u8::from(active),
+            checkpoint["completed_attempts"],
+            checkpoint["written"],
+            checkpoint["dropped"],
+            covered_receipts
+        );
         std::fs::remove_file(path).unwrap();
     }
 }

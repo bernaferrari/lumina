@@ -19,6 +19,8 @@ import { acceptVideoSession, createSessionInbox } from "./session-intent.js";
 
 const SIGNAL_POLL_MS = 200;
 const SESSION_POLL_MS = 1000;
+const PRESENCE_REFRESH_MS = 30_000;
+const OWNER_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_BITRATE = 4_000_000;
 const DEFAULT_FPS = 30;
 const QUALITY_PRESETS = {
@@ -159,6 +161,13 @@ export class WebHost {
     this.viewerWaitPromise = null;
     this.cancelViewerWait = null;
     this.retiredSessions = new Set();
+    this.registrationGeneration = 0;
+    this.registrationAbort = null;
+    this.registrationDeadline = null;
+    this.presenceTimer = null;
+    this.presenceRequest = null;
+    this.presenceFailed = false;
+    this.presenceResumeHandler = null;
   }
 
   /**
@@ -201,35 +210,62 @@ export class WebHost {
    */
   async registerDevice() {
     const base = this.assertValidRelayBaseUrl();
+    const generation = ++this.registrationGeneration;
+    if (this.registrationDeadline) clearTimeout(this.registrationDeadline);
+    this.registrationAbort?.abort();
+    this.stopPresence();
+    if (this.capturing) this.revokeInvitation();
+    this.cancelViewerWait?.();
+    if (this.sessionPollTimer) clearInterval(this.sessionPollTimer);
+    this.sessionPollTimer = null;
+    this.deviceId = null;
+    this.token = null;
+    const controller = new AbortController();
+    this.registrationAbort = controller;
+    const deadline = setTimeout(() => controller.abort(), OWNER_REQUEST_TIMEOUT_MS);
+    this.registrationDeadline = deadline;
     const url = `${base}/v1/devices/register`;
     const name = `Web (${navigator.platform || "browser"})`;
-    let response;
     try {
-      response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          platform: "web",
-          capabilities: ["screen-share"],
-        }),
-      });
-    } catch (e) {
-      throw new ConnectionError(`Device registration failed: cannot reach ${url}`, { url, cause: e });
+      let response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            name,
+            platform: "web",
+            capabilities: ["screen-share"],
+          }),
+        });
+      } catch (e) {
+        if (generation !== this.registrationGeneration) throw new Error("Screen sharing stopped or registration replaced");
+        throw new ConnectionError(`Device registration failed: cannot reach ${url}`, { url, cause: e });
+      }
+      if (generation !== this.registrationGeneration) throw new Error("Screen sharing stopped or registration replaced");
+      if (response.status === 401 || response.status === 403) {
+        throw new AuthenticationError(`Registration denied (${response.status})`, { status: response.status });
+      }
+      if (!response.ok) {
+        throw new ConnectionError(`Device registration failed (${response.status})`, { url, status: response.status });
+      }
+      const data = await response.json();
+      if (generation !== this.registrationGeneration) throw new Error("Screen sharing stopped or registration replaced");
+      const deviceId = data.deviceId || data.device_id;
+      const token = data.token;
+      if (!deviceId || !token) throw new ConnectionError("Registration returned invalid device credentials", { url });
+      this.deviceId = deviceId;
+      this.token = token;
+      if (this.capturing) this.startPresence();
+      return { deviceId, token };
+    } finally {
+      clearTimeout(deadline);
+      if (this.registrationAbort === controller) {
+        this.registrationAbort = null;
+        this.registrationDeadline = null;
+      }
     }
-    if (response.status === 401 || response.status === 403) {
-      throw new AuthenticationError(`Registration denied (${response.status})`, { status: response.status });
-    }
-    if (!response.ok) {
-      throw new ConnectionError(`Device registration failed (${response.status})`, { url, status: response.status });
-    }
-    const data = await response.json();
-    this.deviceId = data.deviceId || data.device_id;
-    this.token = data.token;
-    if (!this.deviceId || !this.token) {
-      throw new ConnectionError("Registration returned invalid device credentials", { url });
-    }
-    return { deviceId: this.deviceId, token: this.token };
   }
 
   /**
@@ -245,6 +281,7 @@ export class WebHost {
    * @throws {CodecError} If no usable encoder codec is found.
    */
   async startCapture(opts = {}) {
+    const generation = this.registrationGeneration;
     const width = opts.width || 1920;
     const height = opts.height || 1080;
     this.fps = opts.fps || DEFAULT_FPS;
@@ -254,7 +291,7 @@ export class WebHost {
       throw new Error("Screen capture (getDisplayMedia) is not supported in this browser");
     }
 
-    this.displayStream = await navigator.mediaDevices.getDisplayMedia({
+    const stream = await navigator.mediaDevices.getDisplayMedia({
       video: {
         width: { ideal: width },
         height: { ideal: height },
@@ -262,9 +299,15 @@ export class WebHost {
       },
       audio: false,
     });
+    if (generation !== this.registrationGeneration) {
+      stream.getTracks().forEach(track => track.stop());
+      throw new Error("Screen sharing stopped or registration replaced");
+    }
+    this.displayStream = stream;
 
     // Stop if the user clicks the browser's "Stop sharing" button.
-    this.displayStream.getVideoTracks()[0]?.addEventListener("ended", () => {
+    stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      if (this.displayStream !== stream) return;
       this.onStatus("Screen sharing stopped by user");
       this.stop();
     });
@@ -272,15 +315,94 @@ export class WebHost {
     const settings = this.displayStream.getVideoTracks()[0]?.getSettings();
     const capturedWidth = settings?.width || width;
     const capturedHeight = settings?.height || height;
-    this.codecChoice = await pickEncoderCodec({
-      width: capturedWidth,
-      height: capturedHeight,
-      bitrate: this.bitrate,
-      framerate: this.fps,
-    });
+    let codecChoice;
+    try {
+      codecChoice = await pickEncoderCodec({
+        width: capturedWidth,
+        height: capturedHeight,
+        bitrate: this.bitrate,
+        framerate: this.fps,
+      });
+      if (generation !== this.registrationGeneration || this.displayStream !== stream) {
+        throw new Error("Screen sharing stopped or registration replaced");
+      }
+    } catch (error) {
+      stream.getTracks().forEach(track => track.stop());
+      if (this.displayStream === stream) this.displayStream = null;
+      throw error;
+    }
+    this.codecChoice = codecChoice;
     this.onStatus(`Capturing ${capturedWidth}x${capturedHeight} @ ${this.fps}fps — codec: ${this.codecChoice.name}`);
     this.capturing = true;
     this.onState("capturing");
+    this.startPresence();
+  }
+
+  /** Presence belongs to capture and its registration, never to a viewer grant. */
+  startPresence() {
+    this.stopPresence();
+    if (!this.capturing || !this.deviceId || !this.token) return;
+    const generation = this.registrationGeneration;
+    this.presenceResumeHandler = () => {
+      if (!globalThis.document?.hidden) this.refreshPresence(generation);
+    };
+    globalThis.document?.addEventListener?.("visibilitychange", this.presenceResumeHandler);
+    globalThis.window?.addEventListener?.("pageshow", this.presenceResumeHandler);
+    this.refreshPresence(generation);
+  }
+
+  stopPresence() {
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    this.presenceRequest?.controller.abort();
+    if (this.presenceRequest?.deadline) clearTimeout(this.presenceRequest.deadline);
+    this.presenceRequest = null;
+    this.presenceFailed = false;
+    if (this.presenceResumeHandler) {
+      globalThis.document?.removeEventListener?.("visibilitychange", this.presenceResumeHandler);
+      globalThis.window?.removeEventListener?.("pageshow", this.presenceResumeHandler);
+    }
+    this.presenceResumeHandler = null;
+  }
+
+  async refreshPresence(generation) {
+    if (generation !== this.registrationGeneration || !this.capturing || !this.deviceId || !this.token || this.presenceRequest) return;
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    const deviceId = this.deviceId;
+    const token = this.token;
+    const current = () => generation === this.registrationGeneration && this.capturing && this.deviceId === deviceId && this.token === token;
+    const request = { controller: new AbortController(), deadline: null };
+    this.presenceRequest = request;
+    const owned = () => current() && this.presenceRequest === request;
+    const deadline = setTimeout(() => request.controller.abort(), OWNER_REQUEST_TIMEOUT_MS);
+    request.deadline = deadline;
+    try {
+      const response = await fetch(`${this.relayBaseUrl}/v1/devices/heartbeat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, token }),
+        signal: request.controller.signal,
+      });
+      if (!owned()) return;
+      if (response.status === 401 || response.status === 403) {
+        this.stop();
+        this.onStatus("Screen sharing registration expired. Start sharing again to reconnect.", true);
+        return;
+      }
+      if (!response.ok) throw new Error("Relay unavailable");
+      if (this.presenceFailed) this.onStatus("Screen sharing relay connection restored");
+      this.presenceFailed = false;
+    } catch {
+      if (!owned()) return;
+      if (!this.presenceFailed) this.onStatus("Screen sharing relay unavailable. Reconnecting…", true);
+      this.presenceFailed = true;
+    } finally {
+      clearTimeout(deadline);
+      const retry = owned();
+      if (this.presenceRequest === request) this.presenceRequest = null;
+      if (retry) this.presenceTimer = setTimeout(() => this.refreshPresence(generation), PRESENCE_REFRESH_MS);
+    }
   }
 
   /**
@@ -297,6 +419,7 @@ export class WebHost {
     if (this.viewerWaitPromise) return this.viewerWaitPromise;
     this.onState("waiting");
     this.onStatus(`Device ID: ${this.deviceId} — waiting for viewer…`);
+    const generation = this.registrationGeneration;
 
     this.viewerWaitPromise = new Promise((resolve, reject) => {
       this.cancelViewerWait = () => reject(new Error("Screen sharing stopped"));
@@ -309,6 +432,7 @@ export class WebHost {
           if (response.status === 204 || response.status === 404) return;
           if (!response.ok) return;
           const data = await response.json();
+          if (generation !== this.registrationGeneration) return;
           const sessionId = data.sessionId || data.session_id;
           if (sessionId && !this.retiredSessions.has(sessionId) && this.capturing) {
             clearInterval(this.sessionPollTimer);
@@ -851,6 +975,12 @@ export class WebHost {
    * @returns {void}
    */
   stop() {
+    this.registrationGeneration++;
+    if (this.registrationDeadline) clearTimeout(this.registrationDeadline);
+    this.registrationDeadline = null;
+    this.registrationAbort?.abort();
+    this.registrationAbort = null;
+    this.stopPresence();
     if (this.invitationTimer) clearTimeout(this.invitationTimer);
     this.invitationTimer = null;
     this.invitationDeadline = 0;
@@ -863,6 +993,8 @@ export class WebHost {
     this.displayStream?.getTracks().forEach((t) => t.stop());
     this.displayStream = null;
     this.capturing = false;
+    this.deviceId = null;
+    this.token = null;
     this.endpointCredential = null;
     this.retiredSessions.clear();
     this.onState("stopped");

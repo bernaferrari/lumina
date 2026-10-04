@@ -164,7 +164,7 @@ impl PendingProbe {
                 );
                 // 80ms snapshots distinguish reverse-path RTT/loss while keeping
                 // the probe bounded. Blocked waits take an additional entry sample.
-                if tick % 4 == 0 {
+                if tick.is_multiple_of(4) {
                     probe.snapshot(&connection);
                 }
                 tick = tick.saturating_add(1);
