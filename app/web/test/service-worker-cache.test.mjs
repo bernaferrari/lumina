@@ -13,7 +13,7 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
   status, headers: { "Content-Type": "application/json", ...headers },
 });
 
-function workerFixture(network) {
+function workerFixture(network, { waitUntilFailure } = {}) {
   const listeners = new Map();
   const stores = new Map();
   const requests = [];
@@ -77,7 +77,10 @@ function workerFixture(network) {
       const lifetimes = [];
       listeners.get("fetch")({ request,
         respondWith(value) { responsePromise = Promise.resolve(value); },
-        waitUntil(value) { lifetimes.push(Promise.resolve(value)); },
+        waitUntil(value) {
+          if (waitUntilFailure) throw waitUntilFailure;
+          lifetimes.push(Promise.resolve(value));
+        },
       });
       const response = await (responsePromise ?? fetch(request));
       await Promise.all(lifetimes);
@@ -282,5 +285,26 @@ test("install does not persist successful shell responses marked private or no-s
 test("a successful fresh public response survives CacheStorage failure", async () => {
   const worker = workerFixture(() => new Response("fresh-public-shell"));
   worker.caches.open = async () => { throw new Error("Controlled cache quota failure"); };
+  assert.equal(await (await worker.dispatch(worker.request("/"))).text(), "fresh-public-shell");
+});
+
+test("a successful fresh public response survives cache-body cloning failure", async () => {
+  // Controlled resource-boundary failure in the actual listener, not a claim
+  // that a real browser/relay fetch has reached this condition.
+  const worker = workerFixture(() => {
+    const response = new Response("fresh-public-shell");
+    response.clone = () => { throw new TypeError("Controlled cache-body clone failure"); };
+    return response;
+  });
+  assert.equal(await (await worker.dispatch(worker.request("/"))).text(), "fresh-public-shell");
+  assert.equal(worker.writes.length, 0);
+});
+
+test("a successful fresh public response survives a retired fetch-event lifetime", async () => {
+  // Model the standard waitUntil InvalidStateError boundary without changing
+  // production dispatch or treating the fixture as real browser evidence.
+  const worker = workerFixture(() => new Response("fresh-public-shell"), {
+    waitUntilFailure: new DOMException("Controlled retired fetch-event lifetime", "InvalidStateError"),
+  });
   assert.equal(await (await worker.dispatch(worker.request("/"))).text(), "fresh-public-shell");
 });

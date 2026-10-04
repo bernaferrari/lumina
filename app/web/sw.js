@@ -106,7 +106,12 @@ function storePublic(key, response) {
 function retainPublicWrite(event, key, response) {
   // Clone before returning the network body. All storage errors are contained
   // and the fetch event owns the bounded storage lifetime.
-  event.waitUntil(storePublic(key, response.clone()));
+  try {
+    event.waitUntil(storePublic(key, response.clone()));
+  } catch {
+    // Body cloning or an expired event lifetime cannot invalidate a fresh
+    // network response. CacheStorage operations themselves remain best effort.
+  }
 }
 
 function offlineUnavailable() {
