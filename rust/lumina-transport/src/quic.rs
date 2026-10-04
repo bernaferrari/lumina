@@ -20,6 +20,10 @@ use tokio::time;
 
 use crate::tls::{self, SelfSigned};
 
+#[cfg(test)]
+#[path = "companion_channel_tests.rs"]
+mod companion_channel_tests;
+
 #[derive(Debug, Clone)]
 pub struct QuicConfig {
     pub bind_addr: SocketAddr,
@@ -735,6 +739,9 @@ pub const DEMOTED_QUEUE_CAPACITY: usize = 32;
 /// forever" into "audio stalls at most this long, then the writer fails
 /// and the session unwinds honestly" (see [`run_outbound_writer`]).
 pub const AUDIO_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// A lost reader must not leave input, lease replies or file sends parked
+/// forever. After a partial record times out, its stream cannot be reused.
+pub const CONTROL_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Bounded capacity of the priority control-request queue. Fill-up only
 /// back-pressures control senders (the loop stops until the writer drains),
@@ -937,7 +944,14 @@ async fn outbound_writer_loop<S>(
     loop {
         match pick_outbound(&mut requests, &demoted).await {
             OutboundPick::Control(request) => {
-                let result = sink.write_record(request.message).await;
+                let result =
+                    time::timeout(CONTROL_WRITE_TIMEOUT, sink.write_record(request.message))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(LuminaError::Transport(
+                                "control stream write stalled".into(),
+                            ))
+                        });
                 // A dropped reply means the caller went away; the write has
                 // still happened.
                 let failed = result.is_err();
@@ -980,32 +994,7 @@ impl ControlStream {
             .send
             .as_mut()
             .ok_or_else(|| LuminaError::Transport("control stream has no sender".into()))?;
-        let encoded = crate::control_compression::encode(message, self.companion_deflate)?;
-        if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-            return Err(LuminaError::Transport(format!(
-                "control payload exceeds {} byte limit",
-                lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-            )));
-        }
-        match &self.seal {
-            Some(seal) => {
-                let ciphertext = seal.lock().encrypt(&encoded)?;
-                let len = u32::try_from(ciphertext.len())
-                    .map_err(|_| LuminaError::Transport("control record too large".into()))?;
-                send.write_all(&len.to_le_bytes())
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                send.write_all(&ciphertext)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            }
-            None => {
-                send.write_all(&encoded)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            }
-        }
-        Ok(())
+        write_control_record(send, self.seal.as_ref(), self.companion_deflate, message).await
     }
 
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
@@ -1087,35 +1076,56 @@ async fn recv_control_message(
 
 impl ControlSendHalf {
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
-        let encoded = crate::control_compression::encode(message, self.companion_deflate)?;
-        if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-            return Err(LuminaError::Transport(format!(
-                "control payload exceeds {} byte limit",
-                lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-            )));
+        write_control_record(
+            &mut self.send,
+            self.seal.as_ref(),
+            self.companion_deflate,
+            message,
+        )
+        .await
+    }
+}
+
+/// One record writer for shared and directly owned send halves. Reset on a
+/// deadline instead of appending another record to a partially written envelope.
+async fn write_control_record(
+    send: &mut SendStream,
+    seal: Option<&Mutex<Encryptor>>,
+    companion_deflate: bool,
+    message: &ControlMessage,
+) -> Result<()> {
+    let deadline = time::Instant::now() + CONTROL_WRITE_TIMEOUT;
+    let encoded = crate::control_compression::encode(message, companion_deflate)?;
+    if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+        return Err(LuminaError::Transport(
+            "control record exceeds its byte limit".into(),
+        ));
+    }
+    let ciphertext = seal.map(|seal| seal.lock().encrypt(&encoded)).transpose()?;
+    let write = async {
+        if let Some(ciphertext) = ciphertext.as_ref() {
+            let length = u32::try_from(ciphertext.len())
+                .map_err(|_| LuminaError::Transport("control record too large".into()))?;
+            send.write_all(&length.to_le_bytes())
+                .await
+                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            send.write_all(ciphertext)
+                .await
+                .map_err(|error| LuminaError::Transport(error.to_string()))
+        } else {
+            send.write_all(&encoded)
+                .await
+                .map_err(|error| LuminaError::Transport(error.to_string()))
         }
-        match &self.seal {
-            Some(seal) => {
-                let ciphertext = seal.lock().encrypt(&encoded)?;
-                let len = u32::try_from(ciphertext.len())
-                    .map_err(|_| LuminaError::Transport("control record too large".into()))?;
-                self.send
-                    .write_all(&len.to_le_bytes())
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                self.send
-                    .write_all(&ciphertext)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            }
-            None => {
-                self.send
-                    .write_all(&encoded)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            }
+    };
+    match time::timeout_at(deadline, write).await {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = send.reset(quinn::VarInt::from_u32(0));
+            Err(LuminaError::Transport(
+                "control stream write stalled".into(),
+            ))
         }
-        Ok(())
     }
 }
 
@@ -1476,6 +1486,42 @@ mod outbound_tests {
         async fn write_record(&mut self, _message: ControlMessage) -> Result<()> {
             Err(LuminaError::Transport("stream closed".into()))
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_control_write_fails_current_and_queued_senders() {
+        let (request_tx, request_rx) = mpsc::channel(CONTROL_REQUEST_CAPACITY);
+        let (current_reply, current_result) = oneshot::channel();
+        let (queued_reply, queued_result) = oneshot::channel();
+        request_tx
+            .send(OutboundRequest {
+                message: chat("stalled"),
+                reply: current_reply,
+            })
+            .await
+            .unwrap();
+        request_tx
+            .send(OutboundRequest {
+                message: chat("queued"),
+                reply: queued_reply,
+            })
+            .await
+            .unwrap();
+        let writer = tokio::spawn(outbound_writer_loop(
+            HangingSink,
+            request_rx,
+            demoted_queue(8),
+        ));
+        time::timeout(Duration::from_secs(4), writer)
+            .await
+            .expect("a stalled priority record must terminate its writer")
+            .unwrap();
+        assert!(current_result.await.unwrap().is_err());
+        assert!(
+            queued_result.await.is_err(),
+            "no queued record may follow a partial write"
+        );
+        assert!(request_tx.is_closed());
     }
 
     #[tokio::test(start_paused = true)]

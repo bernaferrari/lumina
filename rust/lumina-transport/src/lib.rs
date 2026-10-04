@@ -19,9 +19,11 @@ pub mod vpn;
 pub mod webrtc;
 
 pub use handshake::{
-    client_handshake, server_handshake, server_handshake_io_with_credentials,
-    server_handshake_webrtc, server_handshake_webrtc_with_credentials, AuthenticatedSession,
-    WebRtcHandshakeIo,
+    client_handshake, server_handshake, server_handshake_io_with_credentials, AuthenticatedSession,
+};
+#[cfg(feature = "webrtc")]
+pub use handshake::{
+    server_handshake_webrtc, server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
 };
 pub use latest::{coalesce_latest_broadcast, LatestSlot};
 pub use lumina_core::protocol::VideoPacket;

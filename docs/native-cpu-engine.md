@@ -431,6 +431,22 @@ equality, dimensions, content hash, compression size and cached reuse; all 266
 Linux host tests passed. Bulk traffic isolation remains tracked in
 `remote-jxip.60`.
 
+Control record writes now have a three-second deadline. If a reader stops
+draining the stream, the writer fails the current request and all queued
+requests instead of leaving input or lease replies waiting indefinitely.
+Direct writes reset their QUIC stream on timeout, so another record cannot
+follow a partially written encrypted envelope. A pinned, authenticated
+loopback QUIC regression verifies backpressure, bounded failure and rejection
+of the incomplete record. This is a failure-handling improvement, not bulk
+traffic isolation or a latency-budget pass.
+
+A subsequent real-device diagnostic acknowledged all 30 interactions over
+two connections, but full-catalog traffic still produced click/key/scroll
+peaks of 159/460/171 ms. Concurrent LAN pings reached 47–102 ms near the
+460 ms key delay. That supports network congestion as a contributor; it does
+not establish the cause of the entire delay. These observations used the
+previous installed host and viewer, before the write-deadline change.
+
 The final-source correctness run combined the command profile and full-snapshot
 stress without the latency override: 26 low-level and semantic inputs were
 acknowledged over two connections, four duplicate retries did not repeat input,

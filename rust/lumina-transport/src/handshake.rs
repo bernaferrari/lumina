@@ -24,6 +24,7 @@ use lumina_crypto::{
 };
 
 use crate::quic::ControlStream;
+#[cfg(feature = "webrtc")]
 use crate::webrtc::WebRtcConnection;
 
 /// Async send/recv surface used by the handshake driver.
@@ -73,10 +74,12 @@ impl HandshakeIo for ControlStream {
 }
 
 /// Thin adapter so the handshake can run over a WebRTC control data channel.
+#[cfg(feature = "webrtc")]
 pub struct WebRtcHandshakeIo<'a> {
     pub connection: &'a WebRtcConnection,
 }
 
+#[cfg(feature = "webrtc")]
 impl HandshakeIo for WebRtcHandshakeIo<'_> {
     fn send_msg<'a>(
         &'a mut self,
@@ -209,6 +212,7 @@ pub async fn server_handshake(
 }
 
 /// Host side over a WebRTC control data channel.
+#[cfg(feature = "webrtc")]
 pub async fn server_handshake_webrtc(
     connection: &WebRtcConnection,
     expected_credential: &[u8],
@@ -218,6 +222,7 @@ pub async fn server_handshake_webrtc(
 }
 
 /// Host side over a WebRTC control data channel with per-device credentials.
+#[cfg(feature = "webrtc")]
 pub async fn server_handshake_webrtc_with_credentials(
     connection: &WebRtcConnection,
     credentials: &[(String, Vec<u8>)],
