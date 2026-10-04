@@ -4,9 +4,10 @@
 //! the runtime, opens the durable SQLite registry, and serves the router. The
 //! former Python `relay-server.py` was archived under `scripts/archive/relay/`.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use anyhow::Context;
 use parking_lot::RwLock;
 use tracing::info;
 
@@ -29,6 +30,14 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8080);
+    let bind_ip = std::env::var("RELAY_BIND_IP")
+        .or_else(|error| match error {
+            std::env::VarError::NotPresent => Ok("0.0.0.0".into()),
+            _ => Err(error),
+        })
+        .context("Could not read RELAY_BIND_IP")?
+        .parse::<IpAddr>()
+        .context("RELAY_BIND_IP must be an IPv4 or IPv6 address")?;
     let web_root = std::env::var("LUMINA_WEB_ROOT").unwrap_or_else(|_| "../app/web".into());
     let devices_file = devices_file_path();
     let db_path = relay_db_path();
@@ -79,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
     let app = build_router(state.clone(), true);
     // Background maintenance: evict unbounded ephemeral state.
     tokio::spawn(run_eviction_loop(state));
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::new(bind_ip, port);
     let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
 
     match (tls_cert, tls_key) {

@@ -9,6 +9,7 @@ source "$ROOT/scripts/native-build-env.sh"
 
 HOST_BIND="${HOST_BIND:-127.0.0.1:4433}"
 RELAY_PORT="${RELAY_PORT:-8080}"
+RELAY_BIND_IP="${RELAY_BIND_IP:-127.0.0.1}"
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:${RELAY_PORT}}"
 LUMINA_DEMO_DIR="${LUMINA_DEMO_DIR:-$HOME/.lumina/developer-relay}"
 PLATFORM="$(uname -s)"
@@ -53,7 +54,7 @@ echo "==> Starting relay at $RELAY_URL"
 env -u RELAY_STATE_KEY RELAY_STATE_KEY_FILE="$LUMINA_DEMO_DIR/relay.key" \
   RELAY_DB_FILE="$LUMINA_DEMO_DIR/relay.db" \
   RELAY_DEVICES_FILE="$LUMINA_DEMO_DIR/unused-devices.json" \
-  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" \
+  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" RELAY_BIND_IP="$RELAY_BIND_IP" \
   "$RELAY_BIN" >"$LUMINA_DEMO_DIR/relay.log" 2>&1 &
 PIDS+=("$!")
 RELAY_PID=${PIDS[0]}

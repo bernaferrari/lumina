@@ -20,6 +20,11 @@ The default host address is `127.0.0.1:4433`, and the relay uses
 `http://127.0.0.1:8080`. This is a local development demo. It does not configure
 public TLS, TURN, external network access, or an installed sharing service.
 
+The demo binds the relay to loopback (`RELAY_BIND_IP=127.0.0.1`). The standalone
+relay accepts the same override for an explicit IPv4 or IPv6 bind address and
+rejects invalid values before opening its registry or listener. Its deployment
+default remains `0.0.0.0`; configure a different interface only when needed.
+
 ## Retained state and shutdown
 
 Private state defaults to `$HOME/.lumina/developer-relay`. Set `LUMINA_DEMO_DIR`

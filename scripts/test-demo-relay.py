@@ -50,6 +50,7 @@ elif name=='curl':
 elif name.startswith('lumina-relay'):
  assert pathlib.Path(os.environ['RELAY_DB_FILE']).parent == pathlib.Path(os.environ['LUMINA_DEMO_DIR'])
  assert os.environ.get('RELAY_STATE_KEY') is None
+ assert os.environ['RELAY_BIND_IP'] == '127.0.0.1'
  if os.environ.get('DEMO_SPEC_RELAY_EXIT'): sys.exit(1)
  time.sleep(30)
 elif name.startswith('lumina-cpu-launch'):
@@ -125,7 +126,7 @@ class RelayDemoTests(unittest.TestCase):
         self.log = self.root / "commands.jsonl"
         self.environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", LUMINA_DEMO_DIR=str(self.state),
                                 DEMO_SPEC_LOG=str(self.log), DEMO_SPEC_CERT=str(certificate), RELAY_STATE_KEY="unrelated-inherited-key")
-        for option in ("HOST_BIND", "RELAY_URL", "RELAY_PORT", "LUMINA_BUILD_JOBS", "LUMINA_CPU_STAGE"):
+        for option in ("HOST_BIND", "RELAY_URL", "RELAY_PORT", "RELAY_BIND_IP", "LUMINA_BUILD_JOBS", "LUMINA_CPU_STAGE"):
             self.environment.pop(option, None)
 
     def run_demo(self, **options):
