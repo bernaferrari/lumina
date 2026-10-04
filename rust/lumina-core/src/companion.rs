@@ -7,12 +7,20 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+#[path = "companion_asset_tests.rs"]
+mod asset_tests;
+
+pub mod assets;
+pub use assets::CompanionAssetBatch;
+
 /// Stable semantic identity for a companion action. The wire format remains a
 /// string so older clients can continue sending actions, while host code can
 /// authorize a closed set of known actions before dispatching them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompanionActionKind {
     Snapshot,
+    Assets,
     FocusedPreview,
     Video,
     EncoderMode,
@@ -187,6 +195,7 @@ impl CompanionActionKind {
     pub fn from_wire(value: &str) -> Self {
         match value {
             "snapshot" => Self::Snapshot,
+            "assets" => Self::Assets,
             "encoder_mode" => Self::EncoderMode,
             "performance_activity" => Self::PerformanceActivity,
             "focused_preview" => Self::FocusedPreview,
@@ -225,7 +234,7 @@ impl CompanionActionKind {
     pub const fn policy(self) -> CompanionActionPolicy {
         use CompanionActionKind::*;
         match self {
-            Snapshot => CompanionActionPolicy {
+            Snapshot | Assets => CompanionActionPolicy {
                 capability: CompanionCapability::Snapshot,
                 permission: CompanionPermission::View,
             },
@@ -560,6 +569,9 @@ pub struct CompanionResponse {
         skip_serializing_if = "Option::is_none"
     )]
     pub stale_destination: Option<CompanionStaleDestination>,
+    /// Bounded read-only asset reply, separate from desktop state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_batch: Option<CompanionAssetBatch>,
 }
 
 /// The host-named current destination carried by a stale-destination refusal.
@@ -820,6 +832,7 @@ pub struct CompanionPreview {
 pub struct CompanionAsset {
     pub kind: String,
     pub mime_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data_base64: String,
     pub width: u32,
     pub height: u32,
@@ -943,6 +956,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -959,6 +973,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -971,6 +986,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -983,6 +999,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -999,6 +1016,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -1014,6 +1032,7 @@ impl CompanionResponse {
             operation_id: None,
             limit_error: Some(limit),
             stale_destination: None,
+            asset_batch: None,
         }
     }
 
@@ -1032,6 +1051,7 @@ impl CompanionResponse {
             outcome: Some(CompanionActionOutcome::Rejected),
             operation_id: None,
             limit_error: None,
+            asset_batch: None,
             stale_destination: Some(CompanionStaleDestination {
                 current_target,
                 current_generation,
@@ -1046,6 +1066,12 @@ impl CompanionResponse {
         self.correlation_id()?;
         if let Some(error) = self.error.as_deref() {
             validate_text("companion error", error, MAX_COMPANION_TEXT_CHARS)?;
+        }
+        if let Some(batch) = self.asset_batch.as_ref() {
+            if self.snapshot.is_some() {
+                return Err("asset reply must not carry desktop state".into());
+            }
+            batch.validate()?;
         }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Ok(());
@@ -1196,8 +1222,7 @@ fn validate_optional_asset(asset: Option<&CompanionAsset>) -> Result<(), String>
     };
     validate_text("companion asset kind", &asset.kind, 64)?;
     validate_text("companion asset mime type", &asset.mime_type, 128)?;
-    if asset.data_base64.is_empty()
-        || asset.data_base64.len() > MAX_COMPANION_ASSET_BASE64_BYTES
+    if asset.data_base64.len() > MAX_COMPANION_ASSET_BASE64_BYTES
         || asset.width > MAX_COMPANION_ASSET_DIMENSION
         || asset.height > MAX_COMPANION_ASSET_DIMENSION
         || asset.width == 0
@@ -1213,6 +1238,9 @@ fn validate_optional_asset(asset: Option<&CompanionAsset>) -> Result<(), String>
     }
     if let Some(revision) = asset.revision.as_deref() {
         validate_text("companion asset revision", revision, 256)?;
+    }
+    if asset.data_base64.is_empty() {
+        assets::validate_reference(asset)?;
     }
     base64::engine::general_purpose::STANDARD
         .decode(&asset.data_base64)
@@ -1306,6 +1334,7 @@ mod tests {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         };
         response.validate().unwrap();
         let encoded = serde_json::to_value(&response).unwrap();
@@ -1423,6 +1452,7 @@ mod tests {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         };
         let decoded: CompanionResponse =
             serde_json::from_slice(&serde_json::to_vec(&response).unwrap()).unwrap();
@@ -1493,6 +1523,7 @@ mod tests {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         };
         assert!(oversized_asset.validate().is_err());
     }

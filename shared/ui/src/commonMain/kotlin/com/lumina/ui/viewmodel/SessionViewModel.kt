@@ -2150,6 +2150,27 @@ class SessionViewModel(
         }
     }
 
+    /** Decorative reads stay outside Orbit's action feedback and control queue. */
+    fun companionIconLoader(): (suspend (List<String>) -> Result<List<com.lumina.engine.protocol.DesktopCompanionAsset>>)? {
+        val active = engine ?: return null
+        val generation = active.sessionGeneration
+        fun current() = engine === active && active.isConnected && active.sessionGeneration == generation
+        return { hashes ->
+            if (!current()) {
+                Result.failure(com.lumina.engine.protocol.UnavailableProtocolOperation("The session connection is unavailable."))
+            } else {
+                val result = active.loadCompanionIcons(hashes)
+                if (current()) {
+                    result
+                } else {
+                    Result.failure(
+                        com.lumina.engine.protocol.UnavailableProtocolOperation("The session connection is unavailable."),
+                    )
+                }
+            }
+        }
+    }
+
     fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
         val activeEngine = engine ?: return@intent
         val hostId = state.hostId

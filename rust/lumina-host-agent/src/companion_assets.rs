@@ -33,6 +33,31 @@ const PREVIEW_MAX_PX: u32 = 512;
 const PREVIEW_MAX_OUTPUT_BYTES: usize = 192 * 1024;
 const PREVIEW_MAX_ENCODE_ATTEMPTS: usize = 24;
 
+/// Read only icon bytes already present in the host's bounded menu catalog.
+/// A supplied content address can never trigger filesystem or capture access.
+#[cfg(target_os = "linux")]
+pub(super) fn menu_batch(
+    target: Option<&str>,
+) -> Result<lumina_core::companion::CompanionAssetBatch, String> {
+    use lumina_core::companion::assets::parse_hashes;
+    let hashes = parse_hashes(target)?;
+    let catalog = super::companion_menu::build();
+    lumina_core::companion::CompanionAssetBatch::select(&hashes, |hash| {
+        catalog
+            .rows
+            .iter()
+            .filter_map(|row| row.icon.as_ref())
+            .find(|asset| asset.hash.as_deref() == Some(hash))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn menu_batch(
+    _target: Option<&str>,
+) -> Result<lumina_core::companion::CompanionAssetBatch, String> {
+    Err("This computer has no companion icon catalog".into())
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct AssetDigest {
     first: u64,

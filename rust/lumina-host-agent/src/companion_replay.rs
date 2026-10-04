@@ -204,6 +204,7 @@ mod tests {
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         }
     }
 

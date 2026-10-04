@@ -98,6 +98,10 @@ interface ProtocolEngine {
     suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
+    /** Read-only decorative assets; never acquires control or replaces desktop state. */
+    suspend fun loadCompanionIcons(hashes: List<String>): Result<List<DesktopCompanionAsset>> =
+        unsupportedProtocolOperation("Companion icons are unavailable for this transport")
+
     /** Runtime-only counters; native hosts avoid assembling the desktop for this read. */
     suspend fun fetchStreamPerformance(): Result<DesktopCompanionStreamPerformance> = fetchDesktopCompanion().mapCatching {
         it.streamPerformance ?: error("This computer does not support performance comparison.")

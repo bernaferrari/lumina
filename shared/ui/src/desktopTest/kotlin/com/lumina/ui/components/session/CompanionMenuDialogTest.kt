@@ -13,12 +13,62 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.ui.theme.LuminaTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class CompanionMenuDialogTest {
+    @Test fun visibleIconsLoadWithoutBlockingClicksOrMovingRows() {
+        val png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        val rows = (1..40).map { index ->
+            DesktopCompanionMenuItem(
+                "app$index",
+                label = "App $index",
+                icon = DesktopCompanionAsset("app_icon", "image/png", "", 1, 1, index.toString(16).padStart(40, '0')),
+                action = DesktopCompanionAction("menu_action", "launch.$index"),
+            )
+        }
+        val release = CompletableDeferred<Unit>()
+        val requested = mutableListOf<List<String>>()
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val loader: CompanionIconLoader = { hashes ->
+            requested += hashes
+            release.await()
+            Result.success(hashes.map { DesktopCompanionAsset("app_icon", "image/png", png, 1, 1, it) })
+        }
+        val scene = ImageComposeScene(440, 340, Density(1f)) {
+            LuminaTheme {
+                CompanionMenu(
+                    rows,
+                    true,
+                    androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                    androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                    actions::add,
+                    onLoadIcons = loader,
+                    onDismiss = {},
+                )
+            }
+        }
+        try {
+            scene.settle()
+            assertTrue(requested.isNotEmpty(), "Mounted menu rows must request their icon references")
+            assertTrue(requested.all { it.size <= 8 })
+            assertTrue(requested.flatten().distinct().size < rows.size, "Offscreen catalog icons must stay unloaded")
+            val before = scene.nodes().single { it.named("Run App 1") }.boundsInRoot
+            scene.click("Run App 1")
+            assertEquals(listOf(rows.first().action), actions, "An icon request must never block an advertised action")
+            release.complete(Unit)
+            scene.settle()
+            assertEquals(before, scene.nodes().single { it.named("Run App 1") }.boundsInRoot)
+        } finally {
+            release.complete(Unit)
+            scene.close()
+        }
+    }
+
     private val editor = DesktopCompanionAction("menu_action", "launch.editor")
     private val browser = DesktopCompanionAction("menu_action", "launch.browser")
     private val menu = listOf(

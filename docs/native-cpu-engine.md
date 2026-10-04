@@ -431,6 +431,36 @@ equality, dimensions, content hash, compression size and cached reuse; all 266
 Linux host tests passed. Bulk traffic isolation remains tracked in
 `remote-jxip.60`.
 
+Menu icon delivery was isolated in a same-binary A/B/A experiment, using the
+same CPU 1080p60 fixture and credentials. Full icon replies were approximately
+645 KB of decoded JSON; temporarily removing only icon data reduced them to
+69 KB. Loaded click/key/scroll medians changed from 102/100/106 ms to
+84/68/60 ms. Restoring the icon data reproduced 145/216/138 ms peaks. The
+first reverse sample expired its bounded fixture and was discarded.
+
+A longer 90-interaction sample without inline icon data still failed the
+125 ms gate: a loaded click took 519 ms, while unloaded click/scroll peaks
+were 534/1241 ms. This establishes large icon replies as one contributor to
+typical delay, without explaining every transport or frame stall. The
+experimental omission hook was removed and the installed baseline restored.
+
+The shared viewer now requests the icons of visible rows and deck buttons by
+content address. Catalog replies retain labels, actions, dimensions, hashes and
+glyph tint while leaving PNG bytes for bounded read-only requests (at most eight
+hashes and 64 KiB of base64 per reply). Only current host catalog icons can be
+resolved; supplied paths cannot cause filesystem reads or screen capture.
+Requests need view permission, without acquiring input control. Returned pixels
+use a connection-owned bounded cache; late replies cannot enter a replacement
+session. Loading icons does not disable actions, change their hit areas or show
+command feedback. This feature changes both native validation and shared UI;
+clients must use a matched native build.
+
+`LUMINA_ACCEPTANCE_VISIBLE_ICON_STRESS=1`, together with full-snapshot stress,
+exercises actual bounded icon requests and verifies all requested pixels are
+returned during real decoded-video input acknowledgements. It rotates catalog
+hashes to cover cold loads as well as cache hits; the report's icon byte count
+is base64 payload, not total network usage.
+
 Control record writes now have a three-second deadline. If a reader stops
 draining the stream, the writer fails the current request and all queued
 requests instead of leaving input or lease replies waiting indefinitely.

@@ -60,6 +60,7 @@ internal fun SessionControlDeck(
     // Ends the session itself; onDismiss only closes the deck.
     onDisconnect: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
+    onLoadIcons: CompanionIconLoader? = null,
     onPreview: () -> Unit = {},
     preview: DesktopCompanionPreview? = null,
     previewLoading: Boolean = false,
@@ -902,6 +903,7 @@ internal fun SessionControlDeck(
                                                         snapshot.menu, enabled, fg, accent, onInvokeAction,
                                                         favorites, onToggleFavorite, operation = snapshot.operation,
                                                         loading = snapshot.menuLoading,
+                                                        onLoadIcons = onLoadIcons,
                                                         onDismiss = { toolPage = null },
                                                     )
                                                 }
@@ -922,6 +924,7 @@ internal fun SessionControlDeck(
                                                                 errorMessage,
                                                             ),
                                                             onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
+                                                            onLoadIcons = onLoadIcons,
                                                         )
                                                     }
                                                 }

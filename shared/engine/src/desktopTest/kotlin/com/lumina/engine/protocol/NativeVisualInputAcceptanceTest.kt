@@ -115,6 +115,7 @@ class NativeVisualInputAcceptanceTest {
                     profileCommands(engine, markerReader)
                     profileWireCommand(bridge, engine, markerReader)
                 }
+                val stressIcons = System.getenv("LUMINA_ACCEPTANCE_VISIBLE_ICON_STRESS") == "1"
                 repeat(iterations) { iteration ->
                     // Never deliver test keys to a personal app if focus was changed.
                     val snapshotStarted = System.nanoTime()
@@ -146,6 +147,28 @@ class NativeVisualInputAcceptanceTest {
                     }
                     val pointerX = if (System.getenv("LUMINA_ACCEPTANCE_FIXED_POINTER") == "1") 962 else 960 + (iteration % 3)
                     engine.sendInputEvent(InputEvent.MouseMove(pointerX, 701, 1920, 1080)).getOrThrow()
+                    val icons = if (connection == 1 && stressIcons) {
+                        val references = snapshot.menu.mapNotNull { it.icon }.distinctBy { it.hash }
+                        assertTrue(references.isNotEmpty(), "The real host catalog must contain icons")
+                        assertTrue(references.all { it.dataBase64.isEmpty() }, "Menu snapshots must carry icon references")
+                        val hashes = references.mapNotNull { it.hash }
+                        val visibleHashes = (hashes.drop((iteration * 8) % hashes.size) + hashes).take(8).distinct()
+                        async(Dispatchers.IO) {
+                            val started = System.nanoTime()
+                            val assets = engine.loadCompanionIcons(visibleHashes).getOrThrow()
+                            assertTrue(
+                                assets.mapNotNull { it.hash }.toSet() == visibleHashes.toSet(),
+                                "Visible icon pixels must be delivered",
+                            )
+                            assertTrue(assets.all { it.dataBase64.isNotEmpty() && it.mimeType == "image/png" })
+                            println(
+                                "native_icons count=${assets.size} base64_bytes=${assets.sumOf { it.dataBase64.length }} " +
+                                    "roundtrip_ms=${(System.nanoTime() - started) / 1_000_000}",
+                            )
+                        }
+                    } else {
+                        null
+                    }
                     val bulk = if (connection == 1 && System.getenv("LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS") == "1") {
                         async(Dispatchers.IO) {
                             val started = System.nanoTime()
@@ -196,6 +219,7 @@ class NativeVisualInputAcceptanceTest {
                     }
                     samples.getOrPut(sampleKind) { mutableListOf() }.add(elapsed)
                     bulk?.await()
+                    icons?.await()
                     assertTrue(engine.isConnected)
                     delay(1500)
                 }

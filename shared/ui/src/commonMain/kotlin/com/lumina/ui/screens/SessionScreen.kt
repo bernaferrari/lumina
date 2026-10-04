@@ -107,6 +107,9 @@ fun SessionScreen(
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
     val performanceComparison by viewModel.performanceComparison.state.collectAsState()
+    val iconLoader = remember(viewModel, state.hostId, state.connectionStatus, state.companionSnapshot?.generation) {
+        viewModel.companionIconLoader()
+    }
     val sunshineUiState = remember(viewModel.sunshineStreamController) {
         // The screen renders phase and dimensions, not the per-frame counter.
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
@@ -466,6 +469,7 @@ fun SessionScreen(
                             onDisconnect = { viewModel.disconnect() },
                             onDismiss = { if (sharedDeck) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                             onInvokeAction = { viewModel.invokeDesktopAction(it) },
+                            onLoadIcons = iconLoader,
                             onPreview = { viewModel.requestCompanionPreview() },
                             preview = state.companionPreview,
                             previewLoading = state.companionPreviewLoading,

@@ -105,6 +105,7 @@ pub(crate) async fn handle_companion(
     // may acknowledge a different catalog, so cached mutations must stay complete.
     // Runtime-only replies have no catalog stamp and retain their own wire shape.
     project_catalog_for_reply(&mut response, known_catalog_revision.as_deref());
+    response.project_menu_asset_references();
     response.operation_id = operation_id;
     Some(response)
 }
@@ -302,6 +303,7 @@ fn handle_lease_command(
             operation_id: None,
             limit_error: None,
             stale_destination: None,
+            asset_batch: None,
         },
         Err(error) => CompanionResponse::rejected(request_id, error.message()),
     }

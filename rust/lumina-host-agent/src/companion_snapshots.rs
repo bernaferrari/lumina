@@ -55,8 +55,10 @@ impl SnapshotReplies {
             return None;
         }
         let request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
-        if request.action.kind() != CompanionActionKind::Snapshot
-            || request.correlation_id().is_err()
+        if !matches!(
+            request.action.kind(),
+            CompanionActionKind::Snapshot | CompanionActionKind::Assets
+        ) || request.correlation_id().is_err()
             || request.action.validate_wire().is_err()
         {
             return None;
@@ -205,6 +207,24 @@ mod tests {
         assert!(overflow.error.is_some());
         assert_eq!(replies.tasks.len(), 1);
         assert_eq!(replies.queue.len(), MAX_PENDING - 1);
+    }
+
+    #[tokio::test]
+    async fn asset_reads_use_the_read_lane_without_creating_input_work() {
+        let mut replies = SnapshotReplies {
+            active_request_id: Some("parked".into()),
+            ..Default::default()
+        };
+        replies.tasks.spawn(std::future::pending());
+        let queued = replies
+            .try_queue(&request("assets", "icons"), context())
+            .unwrap();
+        assert!(queued.immediate_response.is_none());
+        assert_eq!(replies.queue.len(), 1);
+        assert_eq!(replies.tasks.len(), 1);
+        assert!(replies
+            .try_queue(&request("remote_key", "input"), context())
+            .is_none());
     }
 
     #[tokio::test]

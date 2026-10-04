@@ -63,6 +63,7 @@ internal fun CompanionMenu(
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
     operation: DesktopCompanionOperation? = null,
     loading: Boolean = false,
+    onLoadIcons: CompanionIconLoader? = null,
     onDismiss: () -> Unit,
 ) {
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -75,6 +76,13 @@ internal fun CompanionMenu(
     val currentId = folder?.id
     val visible = menu.visibleItems(currentId, query)
     val list = remember(currentId, query) { LazyListState() }
+    val visibleIcons by remember(list, visible) {
+        androidx.compose.runtime.derivedStateOf {
+            val indices = list.layoutInfo.visibleItemsInfo.map { it.index }
+            (if (indices.isEmpty()) visible.take(8) else indices.mapNotNull(visible::getOrNull)).mapNotNull { it.icon }
+        }
+    }
+    val loadedIcons = rememberCompanionIconAssets(visibleIcons, onLoadIcons)
     var highlighted by remember(currentId, query) { mutableStateOf<String?>(null) }
     fun activate(item: DesktopCompanionMenuItem) {
         if (menu.isFolder(item)) {
@@ -216,8 +224,8 @@ internal fun CompanionMenu(
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val bitmap =
-                            remember(item.icon) { item.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+                        val icon = resolveCompanionIcon(item.icon, loadedIcons)
+                        val bitmap = remember(icon) { icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
                         Box(Modifier.padding(end = 14.dp).size(22.dp), contentAlignment = Alignment.Center) {
                             if (bitmap != null) {
                                 Image(

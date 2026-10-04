@@ -82,6 +82,7 @@ data class DesktopCompanionRevision(val generation: Long, val revision: Long) {
 
 enum class DesktopCompanionActionKind(val wireName: String, val permission: DesktopCompanionPermission) {
     SNAPSHOT("snapshot", DesktopCompanionPermission.VIEW),
+    ASSETS("assets", DesktopCompanionPermission.VIEW),
     FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.VIEW),
     VIDEO("video", DesktopCompanionPermission.VIEW),
     ENCODER_MODE("encoder_mode", DesktopCompanionPermission.INPUT),
@@ -213,7 +214,17 @@ internal data class CompanionWireResponse(
     @SerialName("limit_error") val limitError: DesktopCompanionLimitError? = null,
     /** Typed stale-destination refusal of a target-bound paste. */
     @SerialName("stale_destination") val staleDestination: DesktopCompanionStaleDestination? = null,
+    @SerialName("asset_batch") val assetBatch: DesktopCompanionAssetBatch? = null,
 )
+
+@Serializable
+internal data class DesktopCompanionAssetBatch(val assets: List<DesktopCompanionAsset>, val deferred: List<String> = emptyList())
+
+internal fun CompanionWireResponse.requireAssetBatch(): DesktopCompanionAssetBatch {
+    requireSuccessfulResponse()
+    if (snapshot != null) throw FailedProtocolOperation("Icon loading returned unrelated desktop state")
+    return assetBatch ?: throw FailedProtocolOperation("The computer returned no icon batch")
+}
 
 /**
  * A companion action's correlated result: the new snapshot plus the host's
@@ -374,7 +385,7 @@ data class DesktopCompanionPreview(
 data class DesktopCompanionAsset(
     val kind: String,
     @SerialName("mime_type") val mimeType: String,
-    @SerialName("data_base64") val dataBase64: String,
+    @SerialName("data_base64") val dataBase64: String = "",
     val width: Int,
     val height: Int,
     /** Optional content address used to reuse decoded assets across snapshots. */

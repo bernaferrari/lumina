@@ -406,6 +406,12 @@ fn handle_sync_with_runtime(
         {
             performance_snapshot(runtime)
         }
+        CompanionActionKind::Assets => {
+            return match companion_assets::menu_batch(request.action.target.as_deref()) {
+                Ok(batch) => CompanionResponse::with_assets(&request.request_id, batch),
+                Err(error) => CompanionResponse::rejected(&request.request_id, error),
+            }
+        }
         CompanionActionKind::Snapshot => snapshot(),
         CompanionActionKind::PerformanceActivity => runtime
             .map_or_else(
@@ -488,6 +494,7 @@ fn semantic_action_outcome(
 ) -> Option<CompanionActionOutcome> {
     match kind {
         CompanionActionKind::Snapshot
+        | CompanionActionKind::Assets
         | CompanionActionKind::FocusedPreview
         | CompanionActionKind::Video => None,
         _ if snapshot
@@ -2263,6 +2270,31 @@ fn as_i32(value: &Value) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icon_requests_are_denied_before_catalog_access_without_view_permission() {
+        let request = serde_json::from_value(serde_json::json!({
+            "request_id":"icons-no-view", "action":{"type":"assets", "target":"[\"/etc/passwd\"]"}
+        }))
+        .unwrap();
+        let denied = super::CompanionPermissions::from_scopes(
+            false, false, false, false, false, false, false, false,
+        );
+        let host = super::CompanionPermissions::new(false, false);
+        let response = super::handle_sync(
+            &request,
+            denied,
+            host,
+            &mut crate::input_injection::InputInjector::new(),
+        );
+        assert!(response
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("viewing permission"));
+        assert!(response.asset_batch.is_none());
+        assert!(response.snapshot.is_none());
+    }
+
     #[test]
     fn runtime_response_is_supported_without_desktop_queries_or_revision() {
         let report = lumina_core::companion::StreamPerformanceSnapshot {

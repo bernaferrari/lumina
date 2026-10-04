@@ -49,6 +49,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
     private var controlLease: NativeControlLease? = null
+    private var companionAssets: CompanionAssetResolver? = null
 
     /**
      * True between a successful [bridge.connect] and the matching teardown in [disconnect].
@@ -123,6 +124,21 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             },
         )
         desktopSnapshotCache.reset(generation)
+        companionAssets = CompanionAssetResolver({ isConnected && connectionGeneration.isCurrent(generation) }) { hashes ->
+            val response = companionJson.decodeFromString<CompanionWireResponse>(
+                withContext(Dispatchers.IO) {
+                    if (!isConnected || !connectionGeneration.isCurrent(generation)) {
+                        throw UnavailableProtocolOperation("The session connection is unavailable.")
+                    }
+                    bridge.desktopCompanionRequest(
+                        companionJson.encodeToString(
+                            DesktopCompanionAction("assets", companionJson.encodeToString(hashes)),
+                        ),
+                    )
+                },
+            )
+            response.requireAssetBatch()
+        }
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
         // transport verifies, rather than an unrelated default certificate file.
@@ -295,6 +311,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
         desktopSnapshotCache.reset(connectionGeneration.current())
+        companionAssets = null
         runCatching { bridge.stopAudio() }
             .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
         runCatching { bridge.disconnect() }
@@ -331,6 +348,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private val companionJson = Json { ignoreUnknownKeys = true }
+    override suspend fun loadCompanionIcons(hashes: List<String>): Result<List<DesktopCompanionAsset>> = runCatching {
+        requireConnected("Companion icons")
+        if (transport != TransportType.QUIC) throw UnsupportedProtocolOperation("Companion icons require direct QUIC")
+        val resolver = companionAssets ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
+        resolver.load(hashes)
+    }.onFailure { if (it is CancellationException) throw it }
+
     private val desktopSnapshotCache = CompanionSnapshotCache()
     private val latestDesktopSnapshot: DesktopCompanionSnapshot? get() = desktopSnapshotCache.current()
 

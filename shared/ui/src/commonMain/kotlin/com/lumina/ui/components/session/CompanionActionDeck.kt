@@ -109,6 +109,7 @@ internal fun CompanionActionDeck(
     onDismiss: (() -> Unit)? = null,
     unavailableReason: String? = null,
     onRetry: (() -> Unit)? = null,
+    onLoadIcons: CompanionIconLoader? = null,
 ) {
     val compact = compactHeight != null
     // Leave room for the host bar, deck toolbar, navigation, and spacing.
@@ -118,6 +119,10 @@ internal fun CompanionActionDeck(
     val catalog = remember(snapshot) { deckCatalog(snapshot) }
     val current = catalog.associateBy { it.key }
     val pads = if (favorites.isEmpty()) starterDeck(snapshot) else favorites.distinctBy { it.key }.map { current[it.key] ?: it }
+    val padIcons = pads.mapNotNull { favorite ->
+        snapshot.menu.firstOrNull { it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU }?.icon
+    }
+    val loadedIcons = rememberCompanionIconAssets(padIcons, onLoadIcons)
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -172,9 +177,12 @@ internal fun CompanionActionDeck(
                                         favorite,
                                         action != null && enabled && disabledReason == null,
                                         disabledReason,
-                                        snapshot.menu.firstOrNull {
-                                            it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU
-                                        }?.icon,
+                                        resolveCompanionIcon(
+                                            snapshot.menu.firstOrNull {
+                                                it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU
+                                            }?.icon,
+                                            loadedIcons,
+                                        ),
                                         Modifier.weight(1f).fillMaxHeight(),
                                         compact,
                                         padHeight,
