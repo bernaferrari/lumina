@@ -18,7 +18,7 @@ internal class NativeDeckVideo(
     val onTouchModeChange: (Boolean) -> Unit,
     val onFit: () -> Unit,
     val onToggleAudio: () -> Unit,
-    val surface: @Composable () -> Unit,
+    val surface: @Composable (onPhysicalKeyDown: () -> Unit) -> Unit,
 ) {
     val status: String?
         get() = when {

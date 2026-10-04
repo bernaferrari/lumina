@@ -35,9 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -117,8 +121,21 @@ internal fun RemoteDesktopCanvas(
     onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
     onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
     hardwareInput: Modifier = Modifier,
+    /** Observes physical typing on the focused surface, separately from local keycap dispatch. */
+    onPhysicalKeyDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val physicalTypingObserver = if (onPhysicalKeyDown != null) {
+        val windowFocused = LocalWindowInfo.current.isWindowFocused
+        Modifier.onPreviewKeyEvent { event ->
+            if (remoteInputEnabled && windowFocused && event.type == KeyEventType.KeyDown) {
+                onPhysicalKeyDown()
+            }
+            false
+        }
+    } else {
+        Modifier
+    }
     // Frame holder read ONLY inside the Canvas draw lambda below; writing it
     // invalidates the draw phase, not composition.
     val frameState = remember { mutableStateOf<VideoFrame?>(null) }
@@ -162,6 +179,7 @@ internal fun RemoteDesktopCanvas(
     Box(
         modifier =
         modifier
+            .then(physicalTypingObserver)
             .then(hardwareInput)
             .semantics {
                 contentDescription = "Remote desktop video"
@@ -540,6 +558,17 @@ internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> RenderedV
             return null
         }
         val key = FrameRenderKey(frame.nativeSessionGeneration, frame.width, frame.height, frame.format, frame.stride, frame.timestampUs)
+        // An impossible packed row is rejected before a layout change can evict
+        // visible pixels. Only this owner's matching image geometry/format may
+        // survive; valid stride changes still take the strict layout path below.
+        if (key.hasMalformedPackedStride()) {
+            if (cachedPixelKey?.sameImageAs(key) != true) {
+                cachedNoticeKey = null
+                cachedPixelKey = null
+                cachedBitmap = null
+            }
+            return cachedBitmap
+        }
         // Redrawing the same notice needs no upload. A later native notice for
         // pixels already copied also needs none; lower wall-clock PTS may be a
         // real new frame and must never be treated as stale merely by ordering.
@@ -569,8 +598,13 @@ internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> RenderedV
         val stride: Int,
         val timestampUs: Long,
     ) {
-        fun compatibleWith(other: FrameRenderKey) =
-            owner == other.owner && width == other.width && height == other.height && format == other.format && stride == other.stride
+        fun sameImageAs(other: FrameRenderKey) =
+            owner == other.owner && width == other.width && height == other.height && format == other.format
+
+        fun compatibleWith(other: FrameRenderKey) = sameImageAs(other) && stride == other.stride
+
+        fun hasMalformedPackedStride() =
+            (format == PixelFormat.RGBA || format == PixelFormat.BGRA) && width > 0 && stride.toLong() < width.toLong() * 4
     }
 }
 
@@ -849,7 +883,12 @@ private enum class SessionCanvasGestureState {
  * from [state] and forwards every pointer/viewport callback to [viewModel].
  */
 @Composable
-internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewModel, modifier: Modifier = Modifier) {
+internal fun SessionVideoRegion(
+    state: SessionUiState,
+    viewModel: SessionViewModel,
+    modifier: Modifier = Modifier,
+    onPhysicalKeyDown: (() -> Unit)? = null,
+) {
     val remoteInputEnabled =
         state.connectionStatus == ConnectionStatus.CONNECTED &&
             !state.watchOnlyMode &&
@@ -886,6 +925,7 @@ internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewMod
         onViewportTransform = { zoom, panX, panY ->
             viewModel.updateViewportTransform(zoom, panX, panY)
         },
+        onPhysicalKeyDown = onPhysicalKeyDown,
         hardwareInput =
         Modifier.sessionHardwareInput(
             enabled = remoteInputEnabled,

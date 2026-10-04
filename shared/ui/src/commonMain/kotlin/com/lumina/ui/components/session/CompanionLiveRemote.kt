@@ -122,6 +122,12 @@ internal fun CompanionLiveRemote(
         keyboardPanelState.closeComposer()
         keyboard = true
     }
+    fun hideKeyboardForPhysicalTyping() {
+        if (keyboard && !prefersOnScreenKeyboard) {
+            keyboardPanelState.closeComposer()
+            keyboard = false
+        }
+    }
     val keyboardDrafts = remember(host, snapshot.generation) { mutableStateMapOf<String, String>() }
     val keyboardDraft = keyboardDrafts[keyboardTarget].orEmpty()
     var pairingDialog by remember { mutableStateOf(false) }
@@ -195,12 +201,8 @@ internal fun CompanionLiveRemote(
                     enabled = inputEnabled && (nativeVideo == null || !nativeVideo.enabled),
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
                     onInput = {
-                        if (keyboard &&
-                            !prefersOnScreenKeyboard &&
-                            (it is SunshineInputEvent.Text || (it is SunshineInputEvent.Key && it.pressed))
-                        ) {
-                            keyboardPanelState.closeComposer()
-                            keyboard = false
+                        if (it is SunshineInputEvent.Text || (it is SunshineInputEvent.Key && it.pressed)) {
+                            hideKeyboardForPhysicalTyping()
                         }
                         sendLiteral(listOf(it))
                     },
@@ -259,7 +261,7 @@ internal fun CompanionLiveRemote(
                     }
                 }
                 videoSurface?.invoke()
-                nativeVideo?.surface?.invoke()
+                nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
                     Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
                         Column(

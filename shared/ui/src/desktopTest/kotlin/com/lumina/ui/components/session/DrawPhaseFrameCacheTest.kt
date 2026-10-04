@@ -75,6 +75,39 @@ class DrawPhaseFrameCacheTest {
         }
     }
 
+    @Test fun malformedPackedStrideKeepsOnlyTheSameOwnersCompatiblePicture() {
+        for (format in listOf(PixelFormat.RGBA, PixelFormat.BGRA)) {
+            for (invalidStride in listOf(15, 0, -1, Int.MIN_VALUE)) {
+                val renderer = VideoFrameRenderer()
+                val cache = DrawPhaseFrameCache(renderer::render)
+                val valid = frame().copy(data = ByteArray(64) { 255.toByte() }, format = format)
+                val picture = assertNotNull(cache.bitmapFor(valid))
+                val malformed = valid.copy(timestampUs = 2, stride = invalidStride)
+                assertSame(picture, cache.bitmapFor(malformed), "Rejected $format stride $invalidStride must keep compatible pixels")
+                assertSame(picture, cache.bitmapFor(malformed), "Repeated rejected metadata must not discard the picture")
+                assertNull(
+                    cache.bitmapFor(malformed.copy(nativeSessionGeneration = 2)),
+                    "An invalid new owner must not expose old-owner pixels",
+                )
+                assertNull(cache.bitmapFor(malformed), "An invalid frame cannot resurrect pixels cleared by an ownership change")
+                assertNotNull(cache.bitmapFor(valid.copy(timestampUs = 3)), "A subsequent valid frame must recover")
+            }
+        }
+    }
+
+    @Test fun malformedStrideWithChangedGeometryOrFormatCannotKeepThePreviousPicture() {
+        for (changed in listOf(
+            frame().copy(width = 8, stride = 15),
+            frame().copy(height = 8, stride = 15),
+            frame().copy(format = PixelFormat.BGRA, stride = 15),
+        )) {
+            val renderer = VideoFrameRenderer()
+            val cache = DrawPhaseFrameCache(renderer::render)
+            assertNotNull(cache.bitmapFor(frame().copy(data = ByteArray(64) { 255.toByte() })))
+            assertNull(cache.bitmapFor(changed.copy(data = ByteArray(64) { 255.toByte() })))
+        }
+    }
+
     @Test fun frameIdentityIncludesLayoutAndPixelFormat() {
         var calls = 0
         val cache = DrawPhaseFrameCache {

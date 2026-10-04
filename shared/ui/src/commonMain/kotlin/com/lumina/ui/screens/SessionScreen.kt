@@ -363,7 +363,9 @@ fun SessionScreen(
                 if (!windowsPinned && !windowsDocking) nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
             },
             onToggleAudio = viewModel::toggleAudio,
-            surface = { SessionVideoRegion(state, viewModel, Modifier.fillMaxSize()) },
+            surface = { onPhysicalKeyDown ->
+                SessionVideoRegion(state, viewModel, Modifier.fillMaxSize(), onPhysicalKeyDown)
+            },
         )
     } else {
         null

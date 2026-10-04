@@ -15,8 +15,16 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.engine.protocol.CollaboratorCursor
+import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.sunshine.*
+import com.lumina.ui.platform.SessionDesktopKeys
+import com.lumina.ui.platform.composeKeyCode
+import com.lumina.ui.platform.sessionFocusedHardwareInput
 import com.lumina.ui.theme.LuminaTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlin.test.*
 
@@ -188,6 +196,97 @@ class CompactStreamKeyboardTest {
                 ),
                 batches.flatten(),
             )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun nativePhysicalTypingHidesFloatingPanelWithoutHidingForLocalKeycapsOrComposer() {
+        val batches = mutableListOf<List<SunshineInputEvent>>()
+        val frames = MutableStateFlow<VideoFrame?>(null)
+        val cursors = MutableStateFlow<List<CollaboratorCursor>>(emptyList())
+        val keys = SessionDesktopKeys(
+            sendKey = { code, pressed -> batches += listOf(SunshineInputEvent.Key(code, pressed)) },
+            sendText = { text -> batches += listOf(SunshineInputEvent.Text(text)) },
+        )
+        val scene = ImageComposeScene(960, 600, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionLiveRemote(
+                    snapshot = fineControlFixture(), enabled = true, invoke = {}, controller = null,
+                    stream = SunshineStreamState(), videoWanted = true, literalInputEnabled = true,
+                    sessionInputAvailable = true, onSessionInput = batches::add,
+                    paired = true, pairing = false, pairingPin = null, host = "native-host", error = null,
+                    onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Touch, fitRequest = 0,
+                    nativeVideo = NativeDeckVideo(
+                        enabled = true, changing = false, live = true, connected = true, error = null,
+                        width = 1280, height = 720, touchMode = true, audioSupported = false, audioEnabled = false,
+                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {},
+                        surface = { onPhysicalKeyDown ->
+                            RemoteDesktopCanvas(
+                                frameFlow = frames,
+                                viewportPreset = ViewportPreset.Full,
+                                collaboratorCursorFlow = cursors,
+                                connectionStatus = ConnectionStatus.CONNECTED,
+                                remoteInputEnabled = true,
+                                onPhysicalKeyDown = onPhysicalKeyDown,
+                                hardwareInput = Modifier.sessionFocusedHardwareInput(keys::releaseAll) { event ->
+                                    val code = composeKeyCode(event.key.nativeKeyCode)
+                                    when (event.type) {
+                                        KeyEventType.KeyDown -> keys.press(code, null)
+                                        KeyEventType.KeyUp -> keys.release(code)
+                                    }
+                                    code != 0
+                                },
+                                modifier = Modifier.fillMaxSize().semantics { testTag = "native-keyboard-video" },
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+        fun videoBounds() = scene.nodes().single {
+            it.config.getOrNull(SemanticsProperties.TestTag) == "native-keyboard-video"
+        }.boundsInRoot
+        fun focusVideo() {
+            val video = videoBounds()
+            val point = Offset(video.left + 80f, video.top + 80f)
+            scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
+            scene.draw()
+        }
+        try {
+            scene.draw()
+            focusVideo()
+            scene.activate("Keyboard")
+            val video = videoBounds()
+            val keycap = scene.nodes().single { it.named("Arrow right") }.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, keycap, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Release, keycap, type = PointerType.Mouse)
+            scene.draw()
+            assertEquals(streamKeyChord(0x27), batches.single(), "A keycap dispatches one chord")
+            assertTrue(scene.nodes().any { it.named("Remote keyboard") }, "On-screen keycaps must keep the keyboard open")
+            focusVideo()
+            batches.clear()
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
+            scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
+            assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
+            assertFalse(scene.nodes().any { it.named("Remote keyboard") }, "Physical native typing must hide the floating panel")
+            assertEquals(video, videoBounds(), "Hiding keyboard must not change video bounds")
+            scene.activate("Keyboard")
+            scene.activate("Send text…")
+            batches.clear()
+            scene.remoteKey(Key.B, KeyEventType.KeyDown, 'b')
+            scene.remoteKey(Key.B, KeyEventType.KeyUp, 'b')
+            assertTrue(batches.isEmpty(), "Local composer typing must not reach native hardware input")
+            assertTrue(scene.nodes().any { it.named("Remote keyboard") }, "Local composer typing must keep its panel open")
+            focusVideo()
+            assertFalse(scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText) != null })
+            batches.clear()
+            scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyDown)
+            scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyUp)
+            assertEquals(listOf(SunshineInputEvent.Key(0x25, true), SunshineInputEvent.Key(0x25, false)), batches.flatten())
+            assertFalse(scene.nodes().any { it.named("Remote keyboard") })
+            assertEquals(video, videoBounds())
         } finally {
             scene.close()
         }

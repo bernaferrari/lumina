@@ -33,6 +33,7 @@ import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SessionVideoPictureTest {
@@ -110,6 +111,15 @@ class SessionVideoPictureTest {
         scene.settle()
         assertEquals(Color.Red, scene.pictureColor())
         frames.value = frame(Color.Blue, timestamp = 3)
+        scene.settle()
+        assertEquals(Color.Blue, scene.pictureColor())
+    }
+
+    @Test fun invalidReplacementOwnerCannotKeepThePreviousOwnersPicture() = withScene { scene, frames ->
+        frames.value = frame(Color.Blue, timestamp = 2, owner = 2).copy(stride = 15)
+        scene.settle()
+        assertNotEquals(Color.Red, scene.pictureColor(), "Invalid replacement-owner pixels must not show the previous owner")
+        frames.value = frame(Color.Blue, timestamp = 3, owner = 2)
         scene.settle()
         assertEquals(Color.Blue, scene.pictureColor())
     }
