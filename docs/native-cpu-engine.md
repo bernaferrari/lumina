@@ -414,6 +414,23 @@ UDP segmentation did not consistently improve the tail and were not retained.
 `LUMINA_ACCEPTANCE_FULL_SNAPSHOT_STRESS=1` enables this workload;
 `LUMINA_ACCEPTANCE_MAX_INPUT_P95_MS=125` makes its unresolved tail a failing gate.
 
+Cached icons now use lossless PNG high compression instead of the encoder's
+fast default. They retain the same 64-pixel bound, transparency, pixel values,
+content-address validation and bounded source-revision cache. On Omarchy,
+196 icons with matching decoded pixels used 253,785 PNG bytes instead of
+297,649 bytes (14.7% less). This measures matched icon payloads, not total
+network traffic: the returned catalogs had different icon counts, so their
+whole-response byte counts are not a controlled comparison.
+
+The actual CPU 1080p60 viewer still fails the 125 ms input gate. A subsequent
+90-interaction run acknowledged every input over two connections, but loaded
+click/key/scroll peaks were 212/257/160 ms and one unloaded click took 378 ms.
+The PNG change is a verified payload improvement, not a tail-latency fix or
+physical input-to-photon measurement. The regression test checks decoded pixel
+equality, dimensions, content hash, compression size and cached reuse; all 266
+Linux host tests passed. Bulk traffic isolation remains tracked in
+`remote-jxip.60`.
+
 The final-source correctness run combined the command profile and full-snapshot
 stress without the latency override: 26 low-level and semantic inputs were
 acknowledged over two connections, four duplicate retries did not repeat input,

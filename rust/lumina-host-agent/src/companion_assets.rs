@@ -708,9 +708,18 @@ fn icon_from_bytes(bytes: &[u8], variant: AssetVariant, kind: &str) -> Option<Co
     let width = thumbnail.width();
     let height = thumbnail.height();
     let mut png = Vec::new();
-    let mut cursor = std::io::Cursor::new(&mut png);
-    thumbnail
-        .write_to(&mut cursor, image::ImageFormat::Png)
+    // Icons are encoded once per cached source revision, then sent repeatedly.
+    // Spend compression work here instead of carrying fast-PNG overhead in
+    // every catalog reply. Dimensions, transparency and pixels stay identical.
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    PngEncoder::new_with_quality(&mut png, CompressionType::Best, FilterType::Adaptive)
+        .write_image(
+            thumbnail.as_raw(),
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
         .ok()?;
     if png.len() > 32 * 1024 {
         return None;
@@ -1308,6 +1317,45 @@ mod tests {
         assert_eq!(asset_digest(b"same"), asset_digest(b"same"));
         assert_ne!(asset_digest(b"same"), asset_digest(b"different"));
         assert_ne!(asset_digest(b"a"), asset_digest(b"aa"));
+    }
+
+    #[test]
+    fn icon_png_preserves_pixels_with_a_smaller_cached_payload() {
+        let pixels = image::RgbaImage::from_fn(64, 64, |x, y| {
+            image::Rgba([
+                (x * 4) as u8,
+                (y * 4) as u8,
+                ((x + y) * 2) as u8,
+                if x < 8 || y < 8 { 0 } else { 255 },
+            ])
+        });
+        let mut source = Vec::new();
+        pixels
+            .write_to(
+                &mut std::io::Cursor::new(&mut source),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let asset = icon_from_bytes(&source, AssetVariant::Icon, "app_icon").unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD
+            .decode(&asset.data_base64)
+            .unwrap();
+        assert_eq!(
+            image::load_from_memory(&encoded).unwrap().to_rgba8(),
+            pixels
+        );
+        assert_eq!((asset.width, asset.height), (64, 64));
+        assert_eq!(asset.hash, Some(asset_digest(&encoded).hex()));
+        assert!(
+            encoded.len() < source.len() * 4 / 5,
+            "lossless icon bytes {} must be smaller than fast PNG {}",
+            encoded.len(),
+            source.len()
+        );
+        assert_eq!(
+            icon_from_bytes(&source, AssetVariant::Icon, "app_icon"),
+            Some(asset)
+        );
     }
 
     #[test]
