@@ -1,5 +1,8 @@
 package com.lumina.connectivity.usecase
 
+import com.lumina.connectivity.pairing.browserScreenHostId
+import com.lumina.connectivity.pairing.browserScreenOrigin
+import com.lumina.connectivity.pairing.validBrowserScreenCredential
 import com.lumina.connectivity.rdp.formatRdpHostAddress
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.rdp.resolveRdpPort
@@ -49,7 +52,42 @@ class ConnectToHostUseCase(
         val endpointCredential = deviceTrustRepository?.credentialForHost(profile.hostId)
         val pairingCredential = endpointCredential ?: credentialVault?.password(profile.hostId)
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
+        val browserScreen = profile.browserScreen
+        if (browserScreen != null) {
+            val grant = deviceTrustRepository?.list(profile.hostId)?.singleOrNull {
+                it.status == com.lumina.domain.model.DeviceTrustStatus.ACTIVE
+            }
+            require(
+                grant != null &&
+                    grant.deviceId == browserScreen.deviceId &&
+                    grant.permissions == setOf(com.lumina.domain.model.DeviceTrustPermission.VIEW) &&
+                    endpointCredential != null &&
+                    validBrowserScreenCredential(endpointCredential) &&
+                    profile.hostId == browserScreenHostId(browserScreen, endpointCredential) &&
+                    !profile.directP2P &&
+                    profile.relayDeviceId == browserScreen.deviceId &&
+                    profile.relayUrl == browserScreen.relayOrigin &&
+                    profile.relayRoutingPassword == null &&
+                    browserScreenOrigin(browserScreen.applicationOrigin) == browserScreen.applicationOrigin &&
+                    browserScreenOrigin(browserScreen.relayOrigin) == browserScreen.relayOrigin,
+            ) {
+                "Confirm this screen invitation in Add computer before connecting."
+            }
+        }
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
+        if (browserScreen != null) {
+            require(
+                resolved.path == ConnectivityPath.RELAY &&
+                    resolved.hostAddress == null &&
+                    !resolved.relayToken.isNullOrBlank() &&
+                    !resolved.relaySessionId.isNullOrBlank() &&
+                    resolved.relayEndpoint?.let { browserScreenOrigin(it) == browserScreen.relayOrigin } == true &&
+                    endpointCredential != resolved.relayToken &&
+                    endpointCredential != resolved.sessionCredential,
+            ) {
+                "This screen invitation could not establish a trusted relay route."
+            }
+        }
 
         val vncSession = isVncSession(profile, resolved.hostAddress)
         val rdpSession = !vncSession && isRdpSession(profile, resolved.hostAddress ?: profile.hostId)
@@ -67,7 +105,7 @@ class ConnectToHostUseCase(
                 grant != null &&
                     grant.deviceId !in setOf("legacy", "anonymous") &&
                     !endpointCredential.isNullOrBlank() &&
-                    config.security.pairingCertificates[profile.hostId] != null &&
+                    (browserScreen != null || config.security.pairingCertificates[profile.hostId] != null) &&
                     endpointCredential != profile.relayRoutingPassword &&
                     endpointCredential != config.viewer.relayConnectPassword &&
                     endpointCredential != config.connectivity.relayDevicePassword,
@@ -87,6 +125,16 @@ class ConnectToHostUseCase(
                 rdpSession ->
                     com.lumina.domain.model.StreamQualityProfiles
                         .rdpHostCapability()
+                browserScreen != null -> hostCaps.copy(
+                    transport = TransportType.WEBRTC,
+                    bidirectionalAudio = false,
+                    bidirectionalVideo = false,
+                    fileTransfer = false,
+                    clipboardFiles = false,
+                    collaboration = false,
+                    recording = false,
+                    printing = false,
+                )
                 relayOnly -> hostCaps.copy(transport = relayTransport)
                 else -> hostCaps
             }
@@ -146,8 +194,9 @@ class ConnectToHostUseCase(
 
         return NegotiatedSession(
             sessionId = sessionId,
+            pairingAuthority = profile.pairingAuthority,
             role = SessionRole.VIEWER,
-            hostCapabilities = hostCaps,
+            hostCapabilities = if (browserScreen == null) hostCaps else effectiveHostCaps,
             clientCapabilities = clientCaps,
             agreed = agreed,
             relayEndpoint = relayEndpoint,
@@ -156,8 +205,18 @@ class ConnectToHostUseCase(
             // The bundled development identity is not evidence of a remote
             // computer's identity. Pairing supplies a certificate per host;
             // an explicitly configured certificate path remains supported.
-            certPath = config.viewer.hostCertPath.takeUnless { it == ViewerSettings().hostCertPath || it.isBlank() },
-            hostCertB64 = if (relayOnly) config.security.pairingCertificates[profile.hostId] else resolved.hostCertB64,
+            certPath = config.viewer.hostCertPath.takeUnless {
+                browserScreen != null || it == ViewerSettings().hostCertPath || it.isBlank()
+            },
+            hostCertB64 = if (browserScreen !=
+                null
+            ) {
+                null
+            } else if (relayOnly) {
+                config.security.pairingCertificates[profile.hostId]
+            } else {
+                resolved.hostCertB64
+            },
             hostAddressCandidates = resolved.hostAddressCandidates.takeIf {
                 agreed.transport == TransportType.QUIC && !resolved.hostCertB64.isNullOrBlank() && relayEndpoint == null
             }.orEmpty(),

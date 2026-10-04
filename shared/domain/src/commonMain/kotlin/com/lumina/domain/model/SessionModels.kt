@@ -105,9 +105,12 @@ data class NegotiatedSession(
     /** Endpoint-owned pairing credential proven during the Lumina handshake.
      * Relay routing passwords and support codes are never endpoint authority. */
     val e2eeCredential: String? = null,
+    val pairingAuthority: PairingAuthorityKind = PairingAuthorityKind.NATIVE_CERTIFICATE,
     /** Native QUIC routing hints, always verified against this session's pinned host certificate. */
     val hostAddressCandidates: List<String> = emptyList(),
-)
+) {
+    override fun toString(): String = "NegotiatedSession(sessionId=$sessionId, transport=${agreed.transport}, credentials=<redacted>)"
+}
 
 @Serializable
 data class ConnectionProfile(
@@ -126,6 +129,8 @@ data class ConnectionProfile(
     /** Display/connect guidance; the host independently enforces its monotonic deadline. */
     val pairingExpiresAtEpochMs: Long? = null,
     val directP2P: Boolean = true,
+    /** Explicit, confirmed browser-screen authority; its endpoint key lives only in the device vault. */
+    val browserScreen: BrowserScreenRoute? = null,
     val tailscaleEnabled: Boolean = false,
     val vncPort: Int = 5900,
     val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
@@ -136,7 +141,10 @@ data class ConnectionProfile(
     val rdpUsername: String? = null,
     val rdpDomain: String? = null,
     val wakeMacAddress: String? = null,
-)
+) {
+    val pairingAuthority: PairingAuthorityKind
+        get() = if (browserScreen == null) PairingAuthorityKind.NATIVE_CERTIFICATE else PairingAuthorityKind.BROWSER_SCREEN
+}
 
 @Serializable
 data class StreamMetrics(

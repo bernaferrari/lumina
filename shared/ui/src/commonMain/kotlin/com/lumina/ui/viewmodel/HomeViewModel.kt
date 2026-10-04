@@ -588,7 +588,7 @@ class HomeViewModel(
             onSuccess = { host ->
                 pendingPairingRaw = null
                 reduce { state.copy(pairingPreview = null, pairingBusy = false) }
-                connectToHost(host.id, companionMode = true)
+                connectToHost(host.id, companionMode = HomeConnectionPolicy.companionModeForHost(host.id))
             },
             onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn't import pairing", pairingBusy = false) } },
         )

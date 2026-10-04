@@ -89,6 +89,7 @@ fun LuminaSessionFloatingToolbar(
     audioSupported: Boolean = false,
     audioEnabled: Boolean,
     watchOnlyMode: Boolean,
+    browserScreenViewOnly: Boolean = false,
     viewportBarVisible: Boolean,
     keyboardVisible: Boolean = false,
     onToggleKeyboard: (() -> Unit)? = null,
@@ -188,7 +189,8 @@ fun LuminaSessionFloatingToolbar(
             )
             // Screen
             // Only offer a display switch when there is another display to switch to.
-            if (displayCount >
+            if (!browserScreenViewOnly &&
+                displayCount >
                 1
             ) {
                 add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
@@ -204,7 +206,7 @@ fun LuminaSessionFloatingToolbar(
                     group = SessionToolGroup.Screen,
                 ),
             )
-            if (recordingSupported && onToggleRecording != null) {
+            if (!browserScreenViewOnly && recordingSupported && onToggleRecording != null) {
                 add(
                     SessionOverflowAction(
                         "Record session",
@@ -215,7 +217,7 @@ fun LuminaSessionFloatingToolbar(
                     ),
                 )
             }
-            if (audioSupported) {
+            if (!browserScreenViewOnly && audioSupported) {
                 add(
                     SessionOverflowAction(
                         "Sound",
@@ -291,25 +293,27 @@ fun LuminaSessionFloatingToolbar(
             if (powerActionsSupported) add(SessionOverflowAction("Power", icons.Bolt, onClick = onPower, group = SessionToolGroup.Advanced))
             // End
             add(SessionOverflowAction("Disconnect", icons.Power, onClick = onDisconnect, group = SessionToolGroup.End, destructive = true))
-        }
+        }.filter { !browserScreenViewOnly || it.group in setOf(SessionToolGroup.Screen, SessionToolGroup.End) }
 
     if (placement == SessionToolbarPlacement.Header) {
         // Desktop: tools sit in the title bar so the remote screen keeps the whole window.
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            SessionHeaderTool(
-                clipboardLabel,
-                icons.Paste,
-                onClipboard,
-                enabled = clipboardEnabled,
-                disabledReason = clipboardDisabledReason,
-            )
-            SessionHeaderTool(
-                fileTransferLabel,
-                icons.Upload,
-                onFileTransfer,
-                enabled = fileTransferEnabled,
-                disabledReason = fileTransferDisabledReason,
-            )
+            if (!browserScreenViewOnly) {
+                SessionHeaderTool(
+                    clipboardLabel,
+                    icons.Paste,
+                    onClipboard,
+                    enabled = clipboardEnabled,
+                    disabledReason = clipboardDisabledReason,
+                )
+                SessionHeaderTool(
+                    fileTransferLabel,
+                    icons.Upload,
+                    onFileTransfer,
+                    enabled = fileTransferEnabled,
+                    disabledReason = fileTransferDisabledReason,
+                )
+            }
             SessionHeaderTool(
                 "Screenshot",
                 icons.Camera,
@@ -336,48 +340,50 @@ fun LuminaSessionFloatingToolbar(
             val divider: @Composable () -> Unit = {
                 Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
             }
-            SessionDockAction(
-                label = pointerMode.label,
-                icon = icons.Pointer,
-                selected = pointerMode == RemotePointerMode.TRACKPAD,
-                onClick = onTogglePointerMode,
-                modifier = Modifier.weight(1f),
-                inline = inline,
-            )
-            divider()
-            if (keyboardSupported) {
+            if (!browserScreenViewOnly) {
                 SessionDockAction(
-                    label = "Keyboard",
-                    icon = icons.Keyboard,
-                    selected = keyboardVisible,
-                    onClick = onToggleKeyboard ?: {},
-                    enabled = keyboardEnabled,
-                    disabledReason = keyboardDisabledReason,
+                    label = pointerMode.label,
+                    icon = icons.Pointer,
+                    selected = pointerMode == RemotePointerMode.TRACKPAD,
+                    onClick = onTogglePointerMode,
                     modifier = Modifier.weight(1f),
                     inline = inline,
                 )
-            } else {
+                divider()
+                if (keyboardSupported) {
+                    SessionDockAction(
+                        label = "Keyboard",
+                        icon = icons.Keyboard,
+                        selected = keyboardVisible,
+                        onClick = onToggleKeyboard ?: {},
+                        enabled = keyboardEnabled,
+                        disabledReason = keyboardDisabledReason,
+                        modifier = Modifier.weight(1f),
+                        inline = inline,
+                    )
+                } else {
+                    SessionDockAction(
+                        label = "Files",
+                        icon = icons.Upload,
+                        onClick = onFileTransfer,
+                        enabled = fileTransferEnabled,
+                        disabledReason = fileTransferDisabledReason,
+                        modifier = Modifier.weight(1f),
+                        inline = inline,
+                    )
+                }
+                divider()
                 SessionDockAction(
-                    label = "Files",
-                    icon = icons.Upload,
-                    onClick = onFileTransfer,
-                    enabled = fileTransferEnabled,
-                    disabledReason = fileTransferDisabledReason,
+                    label = clipboardLabel,
+                    icon = icons.Paste,
+                    onClick = onClipboard,
+                    enabled = clipboardEnabled,
+                    disabledReason = clipboardDisabledReason,
                     modifier = Modifier.weight(1f),
                     inline = inline,
                 )
+                divider()
             }
-            divider()
-            SessionDockAction(
-                label = clipboardLabel,
-                icon = icons.Paste,
-                onClick = onClipboard,
-                enabled = clipboardEnabled,
-                disabledReason = clipboardDisabledReason,
-                modifier = Modifier.weight(1f),
-                inline = inline,
-            )
-            divider()
             SessionDockAction(
                 label = "More",
                 icon = icons.More,

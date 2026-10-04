@@ -6,6 +6,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -95,14 +96,14 @@ class PairingImportParserTest {
         assertTrue(parsed.hostId.startsWith("cert_"))
         assertTrue(parsed.credential != null)
         assertEquals(parsed.hostId, PairingImportParser.parse(pairingTestLink()).getOrThrow().hostId)
-        assertTrue(parsed.certificateDer.size > 500)
+        assertTrue(assertNotNull(parsed.certificateDer).size > 500)
     }
 
     @Test
     fun acceptsHostExportWithoutOuterBase64PaddingAndStandardCertificateEncoding() {
         val encoded = pairingTestLink().removePrefix("lumina://host?data=").trimEnd('=')
         val parsed = PairingImportParser.parse("lumina://host?data=$encoded").getOrThrow()
-        assertTrue(parsed.certificateDer.size > 500)
+        assertTrue(assertNotNull(parsed.certificateDer).size > 500)
     }
 
     @Test

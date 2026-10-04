@@ -46,7 +46,11 @@ import org.jetbrains.compose.resources.stringResource
 private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Code, Support }
 
 /** A pairing invitation, as opposed to a plain address; both go in the same field. */
-internal fun isPairingInvitation(value: String) = value.trim().startsWith("lumina://", ignoreCase = true)
+internal fun isPairingInvitation(value: String): Boolean {
+    val raw = value.trim()
+    return raw.startsWith("lumina://", true) ||
+        ((raw.startsWith("https://", true) || raw.startsWith("http://", true)) && '#' in raw)
+}
 
 /**
  * One intent-first entry point on phone and desktop. Nothing connects or enrolls until
@@ -105,7 +109,8 @@ internal fun OmarchySetupSheet(
     // Seeded once per prefill value: opening the sheet for a candidate fills
     // the field, while recompositions of the same open sheet never reset what
     // the person has typed (and a reopened sheet starts from its own prefill).
-    var address by rememberSaveable(initialAddress) { mutableStateOf(initialAddress) }
+    // Invitations contain private endpoint keys; never serialize this field in saved UI state.
+    var address by remember(initialAddress) { mutableStateOf(initialAddress) }
     var clipboardEmpty by remember { mutableStateOf(false) }
     fun submitAddress() {
         val value = address.trim()
@@ -476,6 +481,11 @@ private fun ConfirmComputer(preview: PairingPreview) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+    if (preview.authority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN) {
+        LuminaDialogText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable.")
+        LuminaDialogText("Viewer application: ${preview.applicationOrigin}\nRelay: ${preview.relayOrigin}")
+        return
     }
     LuminaDialogText(stringResource(Res.string.add_confirm_body))
     com.lumina.ui.components.settings.SettingsDisclosure(stringResource(Res.string.ux_identity_details), showIdentity) {

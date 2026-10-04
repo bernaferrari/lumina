@@ -2,12 +2,14 @@ package com.lumina.connectivity.pairing
 
 import com.lumina.connectivity.util.formatHostPort
 import com.lumina.connectivity.util.parseHostPort
+import com.lumina.domain.model.BrowserScreenRoute
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.DeviceTrustPermission
 import com.lumina.domain.model.DeviceTrustRecord
 import com.lumina.domain.model.DeviceTrustStatus
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.repository.ConfigRepository
@@ -36,6 +38,9 @@ data class PairingPreview(
     val hasCredential: Boolean,
     val deviceId: String = "legacy",
     val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
+    val authority: PairingAuthorityKind = PairingAuthorityKind.NATIVE_CERTIFICATE,
+    val applicationOrigin: String? = null,
+    val relayOrigin: String? = null,
 )
 
 @Serializable
@@ -58,7 +63,7 @@ data class ParsedPairing(
     val name: String,
     val host: String,
     val port: Int,
-    val certificateDer: ByteArray,
+    val certificateDer: ByteArray?,
     val credential: String?,
     val deviceId: String = "legacy",
     val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
@@ -67,10 +72,13 @@ data class ParsedPairing(
     val relayUrl: String? = null,
     val relayRoutingPassword: String? = null,
     val directP2P: Boolean = true,
+    val browserScreen: BrowserScreenRoute? = null,
 ) {
-    val hostId: String get() = "cert_${CertificateFingerprint.sha256Hex(certificateDer)}"
-    val address: String get() = if (directP2P) formatHostPort(host, port) else "Relay connection"
-    val fingerprint: String get() = CertificateFingerprint.sha256Hex(certificateDer)
+    val hostId: String get() = browserScreen?.let { browserScreenHostId(it, requireNotNull(credential)) }
+        ?: "cert_${CertificateFingerprint.sha256Hex(requireNotNull(certificateDer))}"
+    val address: String get() = browserScreen?.applicationOrigin ?: if (directP2P) formatHostPort(host, port) else "Relay connection"
+    val fingerprint: String get() = certificateDer?.let(CertificateFingerprint::sha256Hex).orEmpty()
+    override fun toString(): String = "ParsedPairing(hostId=$hostId, credential=<redacted>)"
 }
 
 /**
@@ -141,6 +149,9 @@ class PairingImportCoordinator(
             parsed.credential != null,
             parsed.deviceId,
             parsed.permissions,
+            if (parsed.browserScreen == null) PairingAuthorityKind.NATIVE_CERTIFICATE else PairingAuthorityKind.BROWSER_SCREEN,
+            parsed.browserScreen?.applicationOrigin,
+            parsed.browserScreen?.relayOrigin,
         )
     }
 
@@ -232,7 +243,7 @@ class PairingImportCoordinator(
     private fun hostFor(parsed: ParsedPairing): RemoteHost = RemoteHost(
         id = parsed.hostId,
         displayName = parsed.name,
-        platform = Platform.LINUX,
+        platform = if (parsed.browserScreen == null) Platform.LINUX else Platform.WEB,
         online = false,
         address = parsed.host.takeIf { parsed.directP2P },
         port = parsed.port,
@@ -243,31 +254,43 @@ class PairingImportCoordinator(
         id = profileId(parsed.hostId),
         name = parsed.name,
         hostId = parsed.hostId,
-        preferredTransport = com.lumina.domain.model.TransportType.QUIC,
+        preferredTransport = if (parsed.browserScreen == null) {
+            com.lumina.domain.model.TransportType.QUIC
+        } else {
+            com.lumina.domain.model.TransportType.WEBRTC
+        },
+        preferredTransportOverride = if (parsed.browserScreen == null) null else com.lumina.domain.model.TransportPreference.WEBRTC,
         relayDeviceId = parsed.relayDeviceId,
         relayUrl = parsed.relayUrl,
         relayRoutingPassword = parsed.relayRoutingPassword,
         pairingExpiresAtEpochMs = parsed.expiresAtEpochMs,
         directP2P = parsed.directP2P,
+        browserScreen = parsed.browserScreen,
     )
 
     private fun profileId(hostId: String): String = "pairing_$hostId"
 
-    private fun configFor(config: LuminaConfig, parsed: ParsedPairing): LuminaConfig = config.copy(
-        security = config.security.copy(
-            trustedCertFingerprints = config.security.trustedCertFingerprints +
-                (parsed.hostId to parsed.fingerprint),
-            pairingCertificates = config.security.pairingCertificates +
-                (parsed.hostId to Base64.Default.encode(parsed.certificateDer)),
-        ),
-        connectivity = config.connectivity.copy(
-            preconnectHosts = (
-                config.connectivity.preconnectHosts
-                    .filterNot { it.substringBefore('@') == parsed.hostId } +
-                    listOfNotNull("${parsed.hostId}@${parsed.address}".takeIf { parsed.directP2P })
-                ).distinct(),
-        ),
-    )
+    private fun configFor(config: LuminaConfig, parsed: ParsedPairing): LuminaConfig = if (parsed.browserScreen !=
+        null
+    ) {
+        config
+    } else {
+        config.copy(
+            security = config.security.copy(
+                trustedCertFingerprints = config.security.trustedCertFingerprints +
+                    (parsed.hostId to parsed.fingerprint),
+                pairingCertificates = config.security.pairingCertificates +
+                    (parsed.hostId to Base64.Default.encode(requireNotNull(parsed.certificateDer))),
+            ),
+            connectivity = config.connectivity.copy(
+                preconnectHosts = (
+                    config.connectivity.preconnectHosts
+                        .filterNot { it.substringBefore('@') == parsed.hostId } +
+                        listOfNotNull("${parsed.hostId}@${parsed.address}".takeIf { parsed.directP2P })
+                    ).distinct(),
+            ),
+        )
+    }
 
     private suspend fun compensate(parsed: ParsedPairing, snapshot: ImportSnapshot, mutations: ImportMutations): List<Throwable> =
         withContext(NonCancellable) {
@@ -371,6 +394,22 @@ internal object PairingImportParser {
         val result = runCatching {
             require(raw.length in 1..16_384) { "Pairing link is too large" }
             val value = raw.trim()
+            if (value.startsWith("https://", true) || value.startsWith("http://", true)) {
+                val invitation = BrowserScreenInvitationParser.parse(value).getOrThrow()
+                return@runCatching ParsedPairing(
+                    name = "Browser screen",
+                    host = "",
+                    port = 4433,
+                    certificateDer = null,
+                    credential = invitation.credential,
+                    deviceId = invitation.route.deviceId,
+                    permissions = setOf(DeviceTrustPermission.VIEW),
+                    relayDeviceId = invitation.route.deviceId,
+                    relayUrl = invitation.route.relayOrigin,
+                    directP2P = false,
+                    browserScreen = invitation.route,
+                )
+            }
             require(value.startsWith("lumina://host?", ignoreCase = true)) { "Unsupported pairing link" }
             val encoded = value.substringAfter('?', missingDelimiterValue = "")
             require(encoded.startsWith("data=") && encoded.none { it == '&' || it == '#' }) { "Invalid pairing query" }

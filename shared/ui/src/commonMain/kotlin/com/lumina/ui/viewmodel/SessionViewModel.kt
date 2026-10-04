@@ -892,6 +892,8 @@ class SessionViewModel(
         )
 
         val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
+        val browserScreenViewOnly = resolvedProfile.pairingAuthority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN
+        if (browserScreenViewOnly) companionSession = false
         ++nativeMediaSequence
         val nativeVideoOnConnect = if (state.connectionStatus == ConnectionStatus.RECONNECTING) state.nativeVideoEnabled else true
         lastProfile = resolvedProfile
@@ -936,6 +938,20 @@ class SessionViewModel(
                 smoothScaling = viewerConfig.smoothScaling,
                 notificationContentEnabled = viewerConfig.notificationContentHosts.contains(hostId),
                 companionMode = companionSession,
+                browserScreenViewOnly = browserScreenViewOnly,
+                displays = if (browserScreenViewOnly) emptyList() else state.displays,
+                watchOnlyMode = browserScreenViewOnly || (state.watchOnlyMode && !state.browserScreenViewOnly),
+                permissions = if (browserScreenViewOnly) {
+                    SessionPermissions.WatchOnly.copy(canChat = false)
+                } else if (state.browserScreenViewOnly) {
+                    SessionPermissions()
+                } else {
+                    state.permissions
+                },
+                keyboardSheetVisible = if (browserScreenViewOnly) false else state.keyboardSheetVisible,
+                finderVisible = if (browserScreenViewOnly) false else state.finderVisible,
+                chatVisible = if (browserScreenViewOnly) false else state.chatVisible,
+                pendingCertTrust = null,
                 companionDeckVisible = companionSession,
                 sunshineOnly = false,
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
@@ -1050,7 +1066,12 @@ class SessionViewModel(
             )
         }
 
-        if (negotiated.agreed.e2ee && negotiated.agreed.transport != TransportType.VNC) {
+        // Browser authority was validated by ConnectToHostUseCase against the
+        // confirmed view-only grant and endpoint key. Native hosts still need DER.
+        if (negotiated.agreed.e2ee &&
+            negotiated.agreed.transport != TransportType.VNC &&
+            negotiated.pairingAuthority != com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN
+        ) {
             val fingerprint =
                 runCatching {
                     val certPath = negotiated.hostCertB64?.let {
@@ -1182,6 +1203,7 @@ class SessionViewModel(
      * back over the control channel.
      */
     fun respondToPermissionRequest(granted: Boolean, always: Boolean) = intent {
+        if (state.browserScreenViewOnly) return@intent
         val pending = state.pendingPermissionRequest
         reduce {
             val perms =
@@ -1213,6 +1235,7 @@ class SessionViewModel(
 
     /** Surface a viewer's permission request to the host UI for a decision. */
     fun showPermissionRequest(action: String, reason: String, requestId: String = "") = intent {
+        if (state.browserScreenViewOnly) return@intent
         reduce {
             state.copy(pendingPermissionRequest = PendingPermissionRequest(action, reason, requestId))
         }
@@ -1220,6 +1243,7 @@ class SessionViewModel(
 
     /** Viewer: request an action the current profile denies. */
     fun requestPermission(action: String, reason: String) {
+        if (container.stateFlow.value.browserScreenViewOnly) return
         scope.launch {
             runCatching { engine?.sendPermissionRequest(action, reason) }
         }
@@ -1479,7 +1503,7 @@ class SessionViewModel(
                     // The semantic deck is useful alongside video as well as in
                     // control-only mode; fetch its snapshot whenever the session
                     // transport exposes the companion API.
-                    refreshDesktopCompanion()
+                    if (!state.browserScreenViewOnly) refreshDesktopCompanion()
                     pluginCoordinator.onSessionConnected(negotiated.sessionId)
                     if (!companionSession) {
                         engineObserver.observe(
@@ -2008,6 +2032,7 @@ class SessionViewModel(
      * toggles are disabled in the UI.
      */
     fun updatePermission(transform: (SessionPermissions) -> SessionPermissions) = intent {
+        if (state.browserScreenViewOnly) return@intent
         reduce { state.copy(permissions = transform(state.permissions)) }
     }
 
@@ -2055,12 +2080,14 @@ class SessionViewModel(
     }
 
     fun toggleCompanionDeck() = intent {
+        if (state.browserScreenViewOnly) return@intent
         val willOpen = !state.companionDeckVisible
         reduce { state.copy(companionDeckVisible = !state.companionDeckVisible) }
         if (willOpen) refreshDesktopCompanion()
     }
 
     fun openCompanionDeck() = intent {
+        if (state.browserScreenViewOnly) return@intent
         reduce { state.copy(companionDeckVisible = true) }
         refreshDesktopCompanion()
     }
@@ -2119,6 +2146,7 @@ class SessionViewModel(
     }
 
     fun refreshDesktopCompanion() = intent {
+        if (state.browserScreenViewOnly) return@intent
         val activeEngine = engine ?: return@intent
         val hostId = state.hostId
         fun isCurrent() = engine === activeEngine &&
@@ -3001,6 +3029,7 @@ class SessionViewModel(
     fun togglePointerMode() = viewportController.togglePointerMode()
 
     fun toggleKeyboardSheet() = intent {
+        if (state.browserScreenViewOnly) return@intent
         val visible = !state.keyboardSheetVisible
         interactionLogger.action("screen.session", if (visible) "keyboard.open" else "keyboard.close")
         reduce {
@@ -3102,6 +3131,7 @@ class SessionViewModel(
     fun cycleDisplay() = displayController.cycleDisplay()
 
     fun syncClipboardToHost(text: String) = intent {
+        if (state.browserScreenViewOnly) return@intent
         engine
             ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {

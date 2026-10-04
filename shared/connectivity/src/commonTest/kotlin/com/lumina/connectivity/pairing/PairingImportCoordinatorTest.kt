@@ -22,6 +22,30 @@ import kotlin.test.assertTrue
 
 class PairingImportCoordinatorTest {
     @Test
+    fun confirmedBrowserInvitationStoresOnlyTheViewGrantAndPublicRoutingMetadata() = runBlocking {
+        val fixture = Fixture()
+        val coordinator = fixture.coordinator()
+        val preview = coordinator.previewPairing(BROWSER_INVITATION_TEST_LINK).getOrThrow()
+        assertEquals(com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN, preview.authority)
+        assertEquals("", preview.certificateFingerprint)
+        assertFalse(preview.toString().contains(BROWSER_INVITATION_TEST_KEY))
+        val host = coordinator.importPairing(BROWSER_INVITATION_TEST_LINK).getOrThrow()
+        val profile = fixture.sessions.values.values.single()
+        assertEquals(com.lumina.domain.model.Platform.WEB, host.platform)
+        assertEquals(com.lumina.domain.model.TransportPreference.WEBRTC, profile.preferredTransportOverride)
+        assertEquals(com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN, profile.pairingAuthority)
+        assertEquals(BROWSER_INVITATION_TEST_KEY, fixture.trust.credentialForHost(host.id))
+        assertEquals(setOf(com.lumina.domain.model.DeviceTrustPermission.VIEW), fixture.trust.list(host.id).single().permissions)
+        assertTrue(fixture.config.value.security.pairingCertificates.isEmpty())
+        assertTrue(fixture.config.value.security.trustedCertFingerprints.isEmpty())
+        assertTrue(fixture.config.value.connectivity.preconnectHosts.isEmpty())
+        assertFalse(profile.toString().contains(BROWSER_INVITATION_TEST_KEY))
+        assertTrue(coordinator.importPairing(BROWSER_INVITATION_TEST_LINK).isSuccess)
+        assertEquals(1, fixture.credentials.writes)
+        assertEquals(1, fixture.trust.enrolls)
+    }
+
+    @Test
     fun relayOnlyOwnerInvitationPreservesScopesExpiryAndIndependentRouting() = runBlocking {
         val fixture = Fixture()
         val expiry = kotlin.time.Clock.System.now().toEpochMilliseconds() + 300_000

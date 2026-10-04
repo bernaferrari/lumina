@@ -60,6 +60,8 @@ data class SessionUiState(
     val trackpadCursorY: Float = 0.5f,
     /** When true, the stream is view-only — no mouse, tap, or keyboard input is sent to the host. */
     val watchOnlyMode: Boolean = false,
+    /** An owner browser invitation cannot be elevated to remote computer control. */
+    val browserScreenViewOnly: Boolean = false,
     /** Viewer-side permission profile enforced before dispatching input/files/clipboard. */
     val permissions: SessionPermissions = SessionPermissions(),
     /** When true, a transparent drawing overlay covers the stream for annotations. */

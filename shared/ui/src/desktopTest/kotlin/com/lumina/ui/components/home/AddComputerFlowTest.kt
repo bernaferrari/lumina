@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.connectivity.pairing.PairingPreview
+import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.theme.LuminaTheme
@@ -134,6 +135,32 @@ class AddComputerFlowTest {
         sheet.pointerClick("Add and open")
         sheet.pointerClick("Adding computer…")
         assertEquals(listOf("preview:lumina://host?data=test", "confirm"), sheet.calls)
+    }
+
+    @Test fun browserInvitationIsReviewedAndConfirmedAsViewOnlyWithoutInventingACertificate() = Sheet().use { sheet ->
+        val invitation = "https://viewer.example.test/screen#code=123456&device=123456789&key=" +
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D&relay=https%3A%2F%2Frelay.example.test"
+        sheet.click("Address or invitation")
+        sheet.input(invitation)
+        sheet.pointerClick("Review computer")
+        assertEquals(listOf("preview:$invitation"), sheet.calls)
+        sheet.preview = PairingPreview(
+            name = "Browser screen",
+            address = "https://viewer.example.test",
+            certificateFingerprint = "",
+            hasCredential = true,
+            deviceId = "123456789",
+            authority = PairingAuthorityKind.BROWSER_SCREEN,
+            applicationOrigin = "https://viewer.example.test",
+            relayOrigin = "https://relay.example.test",
+        )
+        sheet.draw()
+        assertTrue(sheet.hasText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable."))
+        assertTrue(sheet.hasText("Viewer application: https://viewer.example.test\nRelay: https://relay.example.test"))
+        assertFalse(sheet.hasText("Identity details"))
+        assertEquals(1, sheet.calls.size, "A browser invitation still needs explicit owner and role confirmation")
+        sheet.pointerClick("Add and open")
+        assertEquals(listOf("preview:$invitation", "confirm"), sheet.calls)
     }
 
     @Test fun availableConnectionMethodsDispatchExactCallbacksAndBackReturnsToServices() = Sheet().use { sheet ->

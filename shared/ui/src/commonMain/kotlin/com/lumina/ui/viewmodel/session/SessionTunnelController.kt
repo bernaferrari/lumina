@@ -43,12 +43,14 @@ class SessionTunnelController(
     )
 
     fun toggleTunnelSheet() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         val visible = !state.tunnelSheetVisible
         reduce { state.copy(tunnelSheetVisible = visible) }
         if (visible && state.connectionStatus == ConnectionStatus.CONNECTED) loadTunnels()
     }
 
     fun refreshTunnels() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus == ConnectionStatus.CONNECTED) loadTunnels()
     }
 
@@ -64,6 +66,7 @@ class SessionTunnelController(
     }
 
     fun openTunnel(localPort: Int) = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         try {
             openTunnelOnHost(localPort)
@@ -76,6 +79,7 @@ class SessionTunnelController(
     }
 
     fun closeTunnel(tunnelId: String) = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         try {
             closeTunnelOnHost(tunnelId)

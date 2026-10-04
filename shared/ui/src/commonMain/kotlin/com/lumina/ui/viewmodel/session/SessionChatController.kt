@@ -42,6 +42,7 @@ class SessionChatController(
     )
 
     fun toggleChat() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         reduce { state.copy(chatVisible = !state.chatVisible) }
     }
 
@@ -50,6 +51,7 @@ class SessionChatController(
         if (trimmed.isEmpty()) return false
         var sent = false
         host.intent {
+            if (state.browserScreenViewOnly) return@intent
             if (state.connectionStatus != ConnectionStatus.CONNECTED) {
                 postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
                 return@intent

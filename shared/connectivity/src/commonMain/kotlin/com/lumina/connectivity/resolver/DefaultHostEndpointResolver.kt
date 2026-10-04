@@ -1,5 +1,6 @@
 package com.lumina.connectivity.resolver
 
+import com.lumina.connectivity.pairing.browserScreenOrigin
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.rdp.resolveRdpPort
 import com.lumina.connectivity.registry.EndpointAvailability
@@ -69,6 +70,38 @@ class DefaultHostEndpointResolver(
             }
         val relayUrl = profile.relayUrl ?: connectivity.relayUrl
         val pairingCertificate = config.security.pairingCertificates[hostId]
+
+        profile.browserScreen?.let { route ->
+            require(!profile.directP2P && hostId.startsWith("browser_")) { "Invalid screen invitation authority" }
+            require(
+                browserScreenOrigin(route.applicationOrigin) == route.applicationOrigin &&
+                    browserScreenOrigin(route.relayOrigin) == route.relayOrigin &&
+                    route.deviceId.matches(Regex("[0-9]{9}")) &&
+                    route.supportCode.matches(Regex("[0-9]{6}")),
+            ) {
+                "Invalid screen invitation route"
+            }
+            val connection = relayDeviceRegistry.takeSupportConnection(route.relayOrigin, route.deviceId)
+                ?: relayDeviceRegistry.connectWithSupportCode(route.relayOrigin, route.supportCode)
+            require(connection.deviceId == route.deviceId) { "This invitation is for another screen. Ask the owner for a new invitation." }
+            require(connection.agreedTransport == null || connection.agreedTransport.equals("WEBRTC", true)) {
+                "This screen invitation needs WebRTC"
+            }
+            require(browserScreenOrigin(connection.relayEndpoint) == route.relayOrigin) {
+                "The invitation relay returned an untrusted signaling address"
+            }
+            return ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = connection.relayEndpoint,
+                relaySessionId = connection.sessionId,
+                relayToken = connection.token,
+                hostCertB64 = null,
+                sessionCredential = null,
+                relayTransport = com.lumina.domain.model.TransportType.WEBRTC,
+                iceServers = connection.iceServers.ifEmpty { connectivity.iceServersFromConfig() },
+                path = ConnectivityPath.RELAY,
+            )
+        }
 
         if (isRelayDeviceId(hostId) && relayUrl != null) {
             relayDeviceRegistry.takeSupportConnection(relayUrl, hostId)?.let { connection ->

@@ -1,7 +1,9 @@
 package com.lumina.engine.protocol
 
 import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.domain.model.SessionRole
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
 import com.lumina.engine.platform.resolveHostCertPath
@@ -42,6 +44,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
      * failed) is still torn down while [disconnect] stays idempotent for callers.
      */
     private var nativeSessionOpen = false
+    private var pairingAuthority = PairingAuthorityKind.NATIVE_CERTIFICATE
 
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
 
@@ -67,15 +70,40 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+        if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
+            require(
+                session.role == SessionRole.VIEWER &&
+                    session.agreed.transport == TransportType.WEBRTC &&
+                    session.agreed.e2ee &&
+                    !session.agreed.bidirectionalAudio &&
+                    !session.agreed.bidirectionalVideo &&
+                    !session.agreed.fileTransfer &&
+                    !session.agreed.clipboardFiles &&
+                    !session.agreed.collaboration &&
+                    !session.agreed.recording &&
+                    !session.agreed.printing &&
+                    !session.e2eeCredential.isNullOrBlank() &&
+                    session.e2eeCredential != session.relayToken &&
+                    session.certPath == null &&
+                    session.hostCertB64 == null &&
+                    session.hostAddress == null,
+            ) {
+                "Browser screen sessions require independent view-only authority"
+            }
+        }
+        pairingAuthority = session.pairingAuthority
         val generation = connectionGeneration.begin()
         isConnected = false
         val signalingUrl =
             session.relayEndpoint
                 ?: error("WebRTC requires a relay signaling endpoint")
-        val certPath =
+        val certPath = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
+            ""
+        } else {
             session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
                 ?: session.certPath?.let(::resolveHostCertPath)
                 ?: resolveHostCertPath("host-cert.der")
+        }
         // Own and validate the runtime before installing credentials or
         // negotiating. Each factory viewer has a private bridge/handle.
         bridge.initialize(
@@ -171,9 +199,13 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
                 },
             )
 
-            val displays =
-                runCatching { bridge.fetchDisplays() }
-                    .getOrElse { bridge.getDisplays() }
+            // Browser owners share one captured surface and cannot answer the
+            // native display-list RPC. Video frames supply its actual size.
+            val displays = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
+                emptyList()
+            } else {
+                runCatching { bridge.fetchDisplays() }.getOrElse { bridge.getDisplays() }
+            }
             connectionGeneration.publishIfCurrent(generation) {
                 _displays.value = displays
                 // Connected only once every pump has registered.
@@ -233,40 +265,47 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         }
     }
 
+    private fun requireRemoteControl(operation: String) {
+        requireConnected(operation)
+        if (pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
+            throw UnsupportedProtocolOperation("$operation is unavailable for a view-only browser screen")
+        }
+    }
+
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
         runCatching {
-            requireConnected("Collaborator cursor")
+            requireRemoteControl("Collaborator cursor")
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        requireConnected("Input")
+        requireRemoteControl("Input")
         bridge.sendInput(bridge.serializeInput(event))
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
-        requireConnected("Text input")
+        requireRemoteControl("Text input")
         bridge.sendTextInput(text)
     }
 
     override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
-        requireConnected("Paste input")
+        requireRemoteControl("Paste input")
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
-        requireConnected("Power action")
+        requireRemoteControl("Power action")
         bridge.sendPowerAction(action.wireName)
     }
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
         runCatching {
-            requireConnected("Stream configuration")
+            requireRemoteControl("Stream configuration")
             bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
         }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
-        requireConnected("Clipboard")
+        requireRemoteControl("Clipboard")
         bridge.sendClipboardPayload(
             text = data.text,
             mimeType = data.imageMimeType,
@@ -275,29 +314,29 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
-        requireConnected("File transfer")
+        requireRemoteControl("File transfer")
         val id = bridge.startFileTransfer(request.path, request.direction.name)
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
-        requireConnected("Display selection")
+        requireRemoteControl("Display selection")
         bridge.selectDisplay(index)
         _displays.value = bridge.getDisplays()
     }
 
     override suspend fun startAudio(): Result<Unit> = runCatching {
-        requireConnected("Audio")
+        requireRemoteControl("Audio")
         bridge.startAudio()
     }
 
     override suspend fun stopAudio(): Result<Unit> = runCatching {
-        requireConnected("Audio")
+        requireRemoteControl("Audio")
         bridge.stopAudio()
     }
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching {
-        requireConnected("Audio")
+        requireRemoteControl("Audio")
         bridge.sendAudio(frame.samples)
     }
 }

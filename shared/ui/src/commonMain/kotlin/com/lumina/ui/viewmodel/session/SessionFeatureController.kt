@@ -79,6 +79,7 @@ class SessionFeatureController(
     )
 
     fun toggleCollaboration() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (!state.collaborationSupported) {
             postSideEffect(SessionSideEffect.ShowToast("Together mode isn't available for this session"))
             return@intent
@@ -97,6 +98,7 @@ class SessionFeatureController(
     }
 
     fun toggleAudio() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (!state.audioSupported || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val activeEngine = engineProvider() ?: return@intent
         val enabled = !state.audioEnabled
@@ -115,6 +117,7 @@ class SessionFeatureController(
     }
 
     fun toggleRecording() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (!state.recordingSupported) return@intent
         val enabled = !state.recordingEnabled
         if (enabled) {
@@ -146,6 +149,7 @@ class SessionFeatureController(
      * viewer-local overlays, so this is allowed regardless of input permissions.
      */
     fun sendWhiteboard(pathsJson: String) = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         try {
             sendWhiteboardToHost(pathsJson)
@@ -188,6 +192,7 @@ class SessionFeatureController(
     }
 
     fun switchSides() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         try {
             requestSwitchSidesOnHost()
@@ -204,6 +209,7 @@ class SessionFeatureController(
      * and surfaces the outcome as a toast.
      */
     fun transferSession(targetDeviceId: String, message: String?) = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val transferId = "xfer-" + Random.nextLong(0, Long.MAX_VALUE).toString(16)
         interactionLogger.action("screen.session", "session.transfer", mapOf("target" to targetDeviceId))
@@ -221,6 +227,7 @@ class SessionFeatureController(
      * remote host; failures (e.g. insufficient privileges) surface as a toast.
      */
     fun toggleVpn() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val activating = !state.vpnTunnelActive
         interactionLogger.action("screen.session", "vpn.toggle", mapOf("active" to activating.toString()))
@@ -242,6 +249,7 @@ class SessionFeatureController(
     }
 
     fun toggleReverseScroll() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         val enabled = !state.reverseScroll
         if (state.connectionStatus == ConnectionStatus.CONNECTED) {
             try {
@@ -257,6 +265,7 @@ class SessionFeatureController(
     }
 
     fun toggleWatchOnlyMode() = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         val watchOnly = !state.watchOnlyMode
         interactionLogger.action("screen.session", "watch_only.toggle", mapOf("enabled" to watchOnly.toString()))
         reduce {
@@ -288,6 +297,7 @@ class SessionFeatureController(
      * profile; the host additionally gates execution behind its `--allow-power-actions` flag.
      */
     fun performPowerAction(action: PowerAction) = host.intent {
+        if (state.browserScreenViewOnly) return@intent
         val decision = SessionPermissionPolicy.checkPowerAction(state.permissions)
         if (decision is PermissionDecision.Deny) {
             postSideEffect(SessionSideEffect.ShowToast(decision.reason))

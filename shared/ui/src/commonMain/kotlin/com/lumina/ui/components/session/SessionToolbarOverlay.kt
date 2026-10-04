@@ -333,6 +333,7 @@ internal fun SessionFloatingToolbar(
             collaborationEnabled = state.collaborationEnabled,
             audioEnabled = state.audioEnabled,
             watchOnlyMode = state.watchOnlyMode,
+            browserScreenViewOnly = state.browserScreenViewOnly,
             viewportBarVisible = state.viewportPresetBarVisible,
             keyboardVisible = state.keyboardSheetVisible,
             onToggleKeyboard =
