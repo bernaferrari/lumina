@@ -142,6 +142,7 @@ export class WebHost {
     this.frameReader = null;
     this.currentSessionId = null;
     this.currentSessionToken = null;
+    this.currentSessionRelayBaseUrl = null;
     /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
     this.iceCursor = 0;
     this.codecChoice = null;
@@ -160,6 +161,10 @@ export class WebHost {
     this.invitationTimer = null;
     this.viewerWaitPromise = null;
     this.cancelViewerWait = null;
+    this.viewerWait = null;
+    this.pendingViewerSession = null;
+    this.viewerSessionOwners = new WeakMap();
+    this.relayCloseRequests = new Map();
     this.retiredSessions = new Set();
     this.registrationGeneration = 0;
     this.registrationAbort = null;
@@ -415,40 +420,101 @@ export class WebHost {
    * @throws {Error} If called before {@link registerDevice} (no `deviceId`).
    */
   async waitForViewer() {
-    if (!this.deviceId) throw new Error("Not registered");
+    if (!this.deviceId || !this.token) throw new Error("Not registered");
     if (this.viewerWaitPromise) return this.viewerWaitPromise;
     this.onState("waiting");
     this.onStatus(`Device ID: ${this.deviceId} — waiting for viewer…`);
-    const generation = this.registrationGeneration;
-
-    this.viewerWaitPromise = new Promise((resolve, reject) => {
-      this.cancelViewerWait = () => reject(new Error("Screen sharing stopped"));
-      this.sessionPollTimer = setInterval(async () => {
-        try {
-          const response = await fetch(
-            `${this.relayBaseUrl}/v1/devices/pending?deviceId=${this.deviceId}`,
-            { headers: { Authorization: `Bearer ${this.token}` } },
-          );
-          if (response.status === 204 || response.status === 404) return;
-          if (!response.ok) return;
-          const data = await response.json();
-          if (generation !== this.registrationGeneration) return;
-          const sessionId = data.sessionId || data.session_id;
-          if (sessionId && !this.retiredSessions.has(sessionId) && this.capturing) {
-            clearInterval(this.sessionPollTimer);
-            this.sessionPollTimer = null;
-            this.currentSessionId = sessionId;
-            resolve(data);
-          }
-        } catch {
-          // network error — keep polling
+    const owner = {
+      generation: this.registrationGeneration,
+      deviceId: this.deviceId,
+      token: this.token,
+      relayBaseUrl: this.relayBaseUrl,
+      credential: this.endpointCredential,
+    };
+    const wait = { owner, timer: null, request: null, settled: false };
+    const current = () => this.viewerWait === wait && this.viewerOwnerIsCurrent(owner);
+    let resolveWait;
+    let rejectWait;
+    const promise = new Promise((resolve, reject) => { resolveWait = resolve; rejectWait = reject; });
+    const finish = (value, error) => {
+      if (wait.settled) return;
+      wait.settled = true;
+      clearTimeout(wait.timer);
+      if (wait.request) {
+        clearTimeout(wait.request.deadline);
+        wait.request.controller.abort();
+      }
+      if (this.viewerWait === wait) {
+        this.viewerWait = null;
+        this.viewerWaitPromise = null;
+        this.cancelViewerWait = null;
+        this.sessionPollTimer = null;
+      }
+      if (error) rejectWait(error);
+      else resolveWait(value);
+    };
+    const schedule = () => {
+      if (!current() || wait.settled) return;
+      wait.timer = setTimeout(poll, SESSION_POLL_MS);
+      this.sessionPollTimer = wait.timer;
+    };
+    const poll = async () => {
+      if (!current() || wait.settled) return;
+      wait.timer = null;
+      this.sessionPollTimer = null;
+      const request = { controller: new AbortController(), deadline: null };
+      wait.request = request;
+      request.deadline = setTimeout(() => request.controller.abort(), OWNER_REQUEST_TIMEOUT_MS);
+      try {
+        const response = await fetch(
+          `${owner.relayBaseUrl}/v1/devices/pending?deviceId=${encodeURIComponent(owner.deviceId)}&all=true`,
+          { headers: { Authorization: `Bearer ${owner.token}` }, signal: request.controller.signal },
+        );
+        if (!current()) return;
+        if (response.status === 401 || response.status === 403) {
+          this.stop();
+          this.onStatus("Screen sharing registration expired. Start sharing again to reconnect.", true);
+          return;
         }
-      }, SESSION_POLL_MS);
-    }).finally(() => {
-      this.viewerWaitPromise = null;
-      this.cancelViewerWait = null;
-    });
-    return this.viewerWaitPromise;
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!current() || !Array.isArray(data.sessions)) return;
+        const session = data.sessions.find(candidate => {
+          const id = candidate?.sessionId || candidate?.session_id;
+          const token = candidate?.sessionToken || candidate?.session_token;
+          return typeof id === "string" && id.length > 0 && id.length <= 256
+            && typeof token === "string" && token.length > 0 && token.length <= 4096
+            && !this.retiredSessions.has(id);
+        });
+        if (!session) return;
+        this.pendingViewerSession = {
+          sessionId: session.sessionId || session.session_id,
+          sessionToken: session.sessionToken || session.session_token,
+          relayBaseUrl: owner.relayBaseUrl,
+          descriptor: session,
+          owner,
+        };
+        this.viewerSessionOwners.set(session, owner);
+        finish(session);
+      } catch {
+        // A bounded, single in-flight poll retries transient relay failures.
+      } finally {
+        clearTimeout(request.deadline);
+        if (wait.request === request) wait.request = null;
+        schedule();
+      }
+    };
+    this.viewerWait = wait;
+    this.viewerWaitPromise = promise;
+    this.cancelViewerWait = () => finish(null, new Error("Screen sharing stopped or invitation replaced"));
+    schedule();
+    return promise;
+  }
+
+  viewerOwnerIsCurrent(owner) {
+    return this.capturing && owner.generation === this.registrationGeneration
+      && owner.deviceId === this.deviceId && owner.token === this.token
+      && owner.relayBaseUrl === this.relayBaseUrl && owner.credential === this.endpointCredential;
   }
 
   /**
@@ -463,10 +529,20 @@ export class WebHost {
   async acceptSession(session) {
     const sessionId = session.sessionId || session.session_id;
     const sessionToken = session.sessionToken || session.session_token;
-    if (!sessionToken) throw new Error("Relay did not provide a session credential");
+    if (!sessionId || !sessionToken) throw new Error("Relay did not provide a session credential");
+    const owner = this.viewerSessionOwners.get(session);
+    if (this.retiredSessions.has(sessionId) || (owner && !this.viewerOwnerIsCurrent(owner))) {
+      throw new Error("Viewer invitation is no longer current");
+    }
+    // Detach the claimed room before retiring the previous transport; it is not
+    // the previous transport's cleanup authority.
+    const pending = this.pendingViewerSession?.descriptor === session ? this.pendingViewerSession : null;
+    if (pending) this.pendingViewerSession = null;
     this.retireViewerTransport();
     this.currentSessionId = sessionId;
     this.currentSessionToken = sessionToken;
+    this.currentSessionRelayBaseUrl = pending?.relayBaseUrl
+      || (this.deviceId && this.token ? this.relayBaseUrl : null);
     // A fresh session starts a fresh ICE cursor.
     this.iceCursor = 0;
     this.pc = new RTCPeerConnection({
@@ -938,6 +1014,22 @@ export class WebHost {
 
   /** Retire one viewer's resources while retaining the captured screen. */
   retireViewerTransport() {
+    this.cancelViewerWait?.();
+    const pending = this.pendingViewerSession;
+    this.pendingViewerSession = null;
+    const active = this.currentSessionId && this.currentSessionToken && this.currentSessionRelayBaseUrl ? {
+      sessionId: this.currentSessionId,
+      sessionToken: this.currentSessionToken,
+      relayBaseUrl: this.currentSessionRelayBaseUrl,
+    } : null;
+    for (const id of [pending?.sessionId, this.currentSessionId]) {
+      if (!id) continue;
+      this.retiredSessions.add(id);
+      if (this.retiredSessions.size > 64) this.retiredSessions.delete(this.retiredSessions.values().next().value);
+    }
+    for (const room of [pending, active]) {
+      if (room) this.closeRelayRoom(room);
+    }
     this.sessionInbox?.close();
     this.sessionInbox = null;
     this.negotiatedProfile = null;
@@ -949,10 +1041,6 @@ export class WebHost {
     // Invalidate callbacks before closing resources, which can emit events.
     const pc = this.pc;
     this.pc = null;
-    if (this.currentSessionId) {
-      this.retiredSessions.add(this.currentSessionId);
-      if (this.retiredSessions.size > 64) this.retiredSessions.delete(this.retiredSessions.values().next().value);
-    }
     this.handshakeInbox?.close();
     this.handshakeInbox = null;
     this.controlRecords?.clear();
@@ -967,6 +1055,38 @@ export class WebHost {
     this.controlChannel = null;
     this.currentSessionId = null;
     this.currentSessionToken = null;
+    this.currentSessionRelayBaseUrl = null;
+  }
+
+  /** Release only a room whose exact credential was captured by this owner. */
+  closeRelayRoom(room) {
+    const key = `${room.relayBaseUrl}\n${room.sessionId}`;
+    if (this.relayCloseRequests.has(key)) return;
+    // Bound cleanup ownership even under repeated failed viewer handshakes.
+    if (this.relayCloseRequests.size >= 64) {
+      const [oldKey, oldRequest] = this.relayCloseRequests.entries().next().value;
+      clearTimeout(oldRequest.deadline);
+      this.relayCloseRequests.delete(oldKey);
+      oldRequest.controller.abort();
+      console.warn("Retired viewer cleanup capacity reached");
+    }
+    const request = { controller: new AbortController(), deadline: null };
+    this.relayCloseRequests.set(key, request);
+    request.deadline = setTimeout(() => request.controller.abort(), OWNER_REQUEST_TIMEOUT_MS);
+    fetch(`${room.relayBaseUrl}/v1/sessions/${encodeURIComponent(room.sessionId)}/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: room.sessionToken }),
+      signal: request.controller.signal,
+      keepalive: true,
+    }).then(response => {
+      if (!response.ok) console.warn("Retired viewer cleanup was rejected", response.status);
+    }).catch(() => {
+      console.warn("Retired viewer cleanup could not reach the relay");
+    }).finally(() => {
+      clearTimeout(request.deadline);
+      if (this.relayCloseRequests.get(key) === request) this.relayCloseRequests.delete(key);
+    });
   }
 
   /**
@@ -1051,8 +1171,10 @@ export class WebHost {
 
   resumeViewerPolling() {
     if (!this.capturing || this.pc || this.viewerWaitPromise || !this.invitationIsCurrent()) return;
+    const credential = this.endpointCredential;
     this.waitForViewer().then(session => {
-      if (this.capturing && !this.pc) return this.acceptSession(session);
+      if (credential === this.endpointCredential && this.invitationIsCurrent()
+          && this.capturing && !this.pc) return this.acceptSession(session);
     }).catch(() => {});
   }
 }

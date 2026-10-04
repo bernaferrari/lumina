@@ -1189,11 +1189,12 @@ let webHost = null;
 async function startScreenShare() {
   if (webHost) return;
 
-  webHost = new WebHost({
+  const host = new WebHost({
     relayBaseUrl: relayBaseUrl(),
-    onStatus: (msg, isError) => setHostStatus(msg, isError),
-    onState: (st) => updateHostUI(st),
+    onStatus: (msg, isError) => { if (webHost === host) setHostStatus(msg, isError); },
+    onState: (st) => { if (webHost === host) updateHostUI(st); },
     onViewer: (connected) => {
+      if (webHost !== host) return;
       if (connected) {
         setHostStatus("Viewer connected — streaming your screen");
         showHostQuality(true);
@@ -1203,17 +1204,18 @@ async function startScreenShare() {
       }
     },
   });
+  webHost = host;
 
   try {
-    await webHost.registerDevice();
-    await webHost.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
-    showHostCard(webHost.getDeviceId());
-    // The viewer creates the offer: wait for its session to appear on the
-    // relay, then accept it (data channels + signaling polls). Without this
-    // the host never answered and the session stalled in "waiting".
-    const session = await webHost.waitForViewer();
-    await webHost.acceptSession(session);
+    await host.registerDevice();
+    if (webHost !== host) return;
+    await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
+    if (webHost !== host) return;
+    showHostCard(host.getDeviceId());
+    // Creating an owner invitation starts the host's owned viewer polling.
+    // Capture itself does not authorize a viewer or retain a startup waiter.
   } catch (error) {
+    if (webHost !== host) return;
     console.warn("screen share failed", error);
     setHostStatus(error.message || "Screen share failed", true);
     stopScreenShare();

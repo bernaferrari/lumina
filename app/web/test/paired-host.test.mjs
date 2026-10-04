@@ -19,6 +19,9 @@ test("browser host cannot publish a captured frame before endpoint authenticatio
 async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false) {
   const previousWindow = globalThis.window;
   const previousRtc = globalThis.RTCPeerConnection;
+  const previousFetch = globalThis.fetch;
+  // This fixture models linked data channels, not a production relay route.
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ sessions: [] }) });
   globalThis.window = { setTimeout, clearTimeout, clearInterval };
   globalThis.RTCPeerConnection = class {
     connectionState = "connected";
@@ -64,6 +67,7 @@ async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false) 
     host.stop(); viewer.disconnect();
     globalThis.window = previousWindow;
     globalThis.RTCPeerConnection = previousRtc;
+    globalThis.fetch = previousFetch;
   });
   return { host, viewer, ready, packets, controls, statuses, get videoKey() { return videoKey; }, get negotiatedCodec() { return negotiatedCodec; }, get encoderStarts() { return encoderStarts; } };
 }

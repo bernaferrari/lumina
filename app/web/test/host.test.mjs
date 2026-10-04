@@ -31,6 +31,7 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
 
   const realFetch = globalThis.fetch;
   const realSetInterval = globalThis.setInterval;
+  const realSetTimeout = globalThis.setTimeout;
   const realClearInterval = globalThis.clearInterval;
   const realRTC = globalThis.RTCPeerConnection;
 
@@ -75,7 +76,8 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
     }
     if (target.includes("/v1/devices/pending")) {
       const next = pendingResponses.shift();
-      return next === 204 ? json(204, {}) : json(200, next);
+      assert.equal(new URL(target).searchParams.get("all"), "true");
+      return next === 204 ? json(204, {}) : json(200, { sessions: [next] });
     }
     // Signaling polls during acceptSession.
     return json(204, {});
@@ -84,6 +86,7 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
   // Speed the poll intervals up to 1ms (repeating) so the test does not wait
   // the real 1000/200ms per poll.
   globalThis.setInterval = (fn) => realSetInterval(fn, 1);
+  globalThis.setTimeout = (fn, delay) => realSetTimeout(fn, delay === 1000 ? 1 : delay);
   globalThis.clearInterval = realClearInterval;
   navigator.mediaDevices = { getDisplayMedia: async () => captureStream };
 
@@ -95,8 +98,8 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
   });
 
   try {
-    // The exact startScreenShare sequence from app.js: register, capture,
-    // wait for the relay-polled session, then accept it.
+    // Exercise registration, capture, pending selection and explicit transport
+    // admission. The production app invitation journey is tested separately.
     await host.registerDevice();
     encoderSupportConfigurations.length = 0;
     await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 1_000_000 });
@@ -130,6 +133,7 @@ test("startScreenShare flow reaches acceptSession with the polled session", asyn
     host.stop();
     globalThis.fetch = realFetch;
     globalThis.setInterval = realSetInterval;
+    globalThis.setTimeout = realSetTimeout;
     globalThis.clearInterval = realClearInterval;
     globalThis.RTCPeerConnection = realRTC;
     delete navigator.mediaDevices;
