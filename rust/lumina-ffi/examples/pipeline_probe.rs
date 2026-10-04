@@ -79,13 +79,15 @@ fn main() {
         let present_us = present_started.elapsed().as_micros() as u64;
 
         pipeline_latency::record_sample(PipelineSample {
-            capture_us,
-            encode_us,
-            send_queue_us,
-            transport_us: 0,
-            decode_us,
-            present_us,
-            capture_to_present_us: capture_us + encode_us + send_queue_us + decode_us + present_us,
+            capture_us: Some(capture_us),
+            encode_us: Some(encode_us),
+            send_queue_us: Some(send_queue_us),
+            transport_us: Some(0),
+            decode_us: Some(decode_us),
+            present_us: Some(present_us),
+            capture_to_present_us: Some(
+                capture_us + encode_us + send_queue_us + decode_us + present_us,
+            ),
         });
     }
 

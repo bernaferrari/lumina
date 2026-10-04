@@ -98,7 +98,7 @@ pub(crate) fn process_video_packet(
 
     let decode_started = std::time::Instant::now();
     state.sampler.set_latency_ms(latency_ms);
-    let transport_us = (latency_ms * 1000.0).max(0.0) as u64;
+    let transport_us = measured_transport_rtt_us(latency_ms);
     let now_us = unix_now_us();
     state
         .sampler
@@ -139,13 +139,7 @@ pub(crate) fn process_video_packet(
                     );
                     lumina_decode::release_pixel_buffer(pixel_buffer);
                     let present_us = present_started.elapsed().as_micros() as u64;
-                    record_pipeline_sample(
-                        packet.timestamp_us,
-                        now_us,
-                        decode_us,
-                        present_us,
-                        transport_us,
-                    );
+                    record_pipeline_sample(now_us, decode_us, Some(present_us), transport_us);
                     emit_gpu_frame(
                         width,
                         height,
@@ -253,14 +247,7 @@ pub(crate) fn process_video_packet(
         }
         frame
     };
-    let present_us = 0;
-    record_pipeline_sample(
-        packet.timestamp_us,
-        now_us,
-        decode_us,
-        present_us,
-        transport_us,
-    );
+    record_pipeline_sample(now_us, decode_us, None, transport_us);
     if !emit_frame_callback_if_current(&state.session, frame_callback, callback_frame) {
         return;
     }
@@ -394,6 +381,40 @@ fn emit_metrics(
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn viewer_pipeline_records_local_work_without_remote_clock_latency() {
+        let software = viewer_pipeline_sample(0, None, Some(12_000));
+        assert_eq!(software.decode_us, Some(0));
+        assert_eq!(software.transport_us, Some(12_000));
+        assert_eq!(software.present_us, None);
+        assert_eq!(software.capture_us, None);
+        assert_eq!(software.encode_us, None);
+        assert_eq!(software.send_queue_us, None);
+        assert_eq!(software.capture_to_present_us, None);
+
+        let native = viewer_pipeline_sample(50, Some(0), None);
+        assert_eq!(native.decode_us, Some(50));
+        assert_eq!(native.transport_us, None);
+        assert_eq!(native.present_us, Some(0));
+        assert_eq!(native.capture_to_present_us, None);
+    }
+
+    #[test]
+    fn viewer_pipeline_requires_a_finite_representable_positive_live_rtt() {
+        for latency_ms in [
+            0.0,
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            u64::MAX as f64 / 1000.0,
+        ] {
+            assert_eq!(measured_transport_rtt_us(latency_ms), None);
+        }
+        assert_eq!(measured_transport_rtt_us(12.25), Some(12_250));
+    }
 
     struct RecordingFrameCallback(Mutex<Vec<u64>>);
 
@@ -698,24 +719,16 @@ mod tests {
 
 #[cfg(feature = "software-decode")]
 fn record_pipeline_sample(
-    capture_timestamp_us: u64,
     now_us: u64,
     decode_us: u64,
-    present_us: u64,
-    transport_us: u64,
+    present_us: Option<u64>,
+    transport_us: Option<u64>,
 ) {
-    lumina_core::pipeline_latency::record_sample(lumina_core::pipeline_latency::PipelineSample {
-        capture_us: 0,
-        encode_us: 0,
-        send_queue_us: 0,
-        transport_us,
+    lumina_core::pipeline_latency::record_sample(viewer_pipeline_sample(
         decode_us,
         present_us,
-        capture_to_present_us: now_us
-            .saturating_add(decode_us)
-            .saturating_add(present_us)
-            .saturating_sub(capture_timestamp_us),
-    });
+        transport_us,
+    ));
     // Opt-in acceptance diagnostics report timings only, never frame pixels
     // or input. Keep the normal frame path free of repeated environment reads.
     static DIAGNOSTICS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
@@ -740,6 +753,28 @@ fn record_pipeline_sample(
             );
         }
     }
+}
+
+#[cfg(feature = "software-decode")]
+fn viewer_pipeline_sample(
+    decode_us: u64,
+    present_us: Option<u64>,
+    transport_us: Option<u64>,
+) -> lumina_core::pipeline_latency::PipelineSample {
+    lumina_core::pipeline_latency::PipelineSample {
+        transport_us,
+        decode_us: Some(decode_us),
+        present_us,
+        // Remote capture timestamps cannot be compared to viewer wall time.
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "software-decode")]
+fn measured_transport_rtt_us(latency_ms: f64) -> Option<u64> {
+    let micros = latency_ms * 1000.0;
+    (latency_ms.is_finite() && latency_ms > 0.0 && micros.is_finite() && micros < u64::MAX as f64)
+        .then_some(micros as u64)
 }
 
 #[cfg(feature = "software-decode")]

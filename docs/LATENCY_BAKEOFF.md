@@ -53,10 +53,13 @@ EXTERNAL_NAME=AnyDesk EXTERNAL_CMD='echo 22' ./scripts/latency-bakeoff.sh
 ## Pipeline stages (honest contract)
 
 `scripts/pipeline-latency.sh` writes `build/quality/pipeline-latency.json` with
-`schema: 1`, `not_glass_to_glass: true`, and `not_competitor_bakeoff: true`.
-Host capture timestamps (`timestamp_us`) and viewer decode/present durations are
-recorded separately from transport RTT. A later two-device camera bakeoff can
-consume the same schema; this script will not invent those numbers.
+`schema: 2`, `not_glass_to_glass: true`, and `not_competitor_bakeoff: true`.
+Missing stage measurements are `null`; a measured zero remains a zero. Local
+stage durations and transport RTT are separate measurements. Capture-to-present
+is only a sum of local in-process probe durations; live sessions leave it
+unmeasured because host and viewer clocks are not synchronized. Present measures
+local enqueue/cache or probe work, without compositor presentation or scan-out.
+A two-device camera comparison requires separate input-to-photon measurements.
 
 For a fair RustDesk/AnyDesk comparison, run every tool on the **same two machines**
 on LAN and record their in-app latency if exposed.

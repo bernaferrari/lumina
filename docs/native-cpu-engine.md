@@ -833,9 +833,20 @@ Matched LAN acceptance of the previous direct presentation path measured
 median per-report capture-to-enqueue p50/p95/p99 of 17.60/191.23/211.25 ms with
 BBR and 16.78/93.38/106.72 ms with CUBIC, for 1080p60 at 12 Mbps. CUBIC is now
 the default; explicit BBR remains configurable. These are local results, not a
-universal network ranking. The current Compose pixel path reports decode and
-callback completion: its Rust capture-to-present metric does **not** include
-Skia draw or display scan-out. No glass-to-glass latency claim is established.
+universal network ranking. Those historical reports did not establish alignment
+of host and viewer clocks, so they cannot support one-way latency or a causal
+comparison of congestion controllers. Their exact measurement provenance has
+not been established here; the numeric record is retained without reconstructing
+it.
+
+Pipeline diagnostics now use schema 2: unavailable stages are `null`, and live
+capture-to-present is unmeasured because host and viewer clocks are not
+synchronized. Measured decode and local native enqueue/cache work remain
+available; enqueue is not compositor presentation, Skia drawing or display
+scan-out. An in-process probe may report the sum of its local stage durations.
+The separate same-host GTK event/draw and copied-frame timestamp evidence does
+not subtract viewer wall time from host time. No glass-to-glass latency claim
+is established.
 
 ### CPU H264 analysis benchmark
 

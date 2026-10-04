@@ -2595,15 +2595,13 @@ fn run_encode_loop(
         }
         lumina_core::pipeline_latency::record_sample(
             lumina_core::pipeline_latency::PipelineSample {
-                capture_us: capture_us
-                    .saturating_add(scale_us)
-                    .saturating_add(analysis_us),
-                encode_us,
-                send_queue_us: 0,
-                transport_us: 0,
-                decode_us: 0,
-                present_us: 0,
-                capture_to_present_us: 0,
+                capture_us: Some(
+                    capture_us
+                        .saturating_add(scale_us)
+                        .saturating_add(analysis_us),
+                ),
+                encode_us: Some(encode_us),
+                ..Default::default()
             },
         );
         let frame_timestamp_us = frame.timestamp_us;
