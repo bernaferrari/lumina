@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <dispatch/dispatch.h>
+#import <pthread.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -27,8 +28,8 @@ struct VtDecodeSession;
 
 /// Per-submission context handed to VT as `sourceFrameRefCon` so the output
 /// callback can tell which decode call it belongs to. Freed by the callback
-/// that consumes it; an orphaned context (callback never fired) is freed by
-/// the next submission or by destroy.
+/// that consumes it. Accepted contexts remain callback-owned after timeout;
+/// retirement can reclaim a context only after VT has drained all callbacks.
 struct VtDecodeFrameContext {
     struct VtDecodeSession *dec;
     uint32_t epoch;
@@ -45,6 +46,8 @@ struct VtDecodeSession {
     int32_t width;
     int32_t height;
     dispatch_semaphore_t decode_sem;
+    pthread_mutex_t handoff_lock;
+    // Scratch is confined to the serialized caller, never the VT callback.
     uint8_t *rgba_buffer;
     // Allocation size can exceed the current picture after an adaptive resize.
     size_t rgba_capacity;
@@ -53,33 +56,66 @@ struct VtDecodeSession {
     int32_t out_width;
     int32_t out_height;
     int64_t out_pts_us;
-    int has_frame;
     /// Incremented whenever the VT session is recreated (resize/init). A decode
     /// call captures the current epoch before submitting; a callback belonging
     /// to an older submission (e.g. still in flight across recreate_session)
     /// must not publish output for the new one.
     uint32_t epoch;
-    /// Set by vt_decode_frame* before submitting and cleared when the caller
-    /// times out or the owning callback consumes the submission. Kept for
-    /// retire_session bookkeeping; the authoritative publish guard is the
-    /// submit_seq match below.
-    int submit_live;
-    /// Context of the currently outstanding submission (at most one), so
-    /// destroy can free it when its callback never fires.
+    /// Most recent outstanding context. Earlier timed-out contexts remain
+    /// callback-owned; retirement drains all VT callbacks before reclamation.
     struct VtDecodeFrameContext *pending_ctx;
     /// Monotonically increasing per-session submission counter. Every decode
     /// submission takes the next value for its context.
     uint64_t submit_next;
     /// Sequence number of the currently armed submission (0 = none armed).
-    /// Set when a submission is armed; cleared when the caller times out or
-    /// the owning callback consumes the submission.
+    /// Set when armed; cleared by caller completion/timeout or retirement.
     uint64_t submit_seq;
-    /// Retained decoded `CVImageBufferRef` for the zero-copy (Metal) path; released on the
-    /// next frame, transferred to the caller by `vt_decode_frame_zero_copy`, or freed in destroy.
+    uint64_t completed_seq;
+    /// One retained decoded output, atomically taken by the caller, or
+    /// released when an unclaimed output is replaced or the session retires.
     CVImageBufferRef retained_pixel_buffer;
-    /// When set, the output callback skips the CPU BGRA→RGBA conversion and only retains the buffer.
-    int zero_copy;
 };
+
+struct VtDecodeOutput {
+    CVImageBufferRef image;
+    int32_t width;
+    int32_t height;
+    int64_t pts_us;
+};
+
+#ifndef LUMINA_VT_BEFORE_PUBLICATION
+#define LUMINA_VT_BEFORE_PUBLICATION(dec, sequence, epoch) ((void)0)
+#endif
+#ifndef LUMINA_VT_CONTEXT_RELEASE
+#define LUMINA_VT_CONTEXT_RELEASE(sequence) ((void)0)
+#endif
+#ifndef LUMINA_VT_AFTER_WAIT
+#define LUMINA_VT_AFTER_WAIT(sequence) ((void)0)
+#endif
+
+static void release_frame_context(struct VtDecodeFrameContext *ctx) {
+    if (ctx == NULL) return;
+    LUMINA_VT_CONTEXT_RELEASE(ctx->submit_seq);
+    free(ctx);
+}
+
+static int initialize_handoff(struct VtDecodeSession *dec) {
+    if (pthread_mutex_init(&dec->handoff_lock, NULL) != 0) return 0;
+    dec->decode_sem = dispatch_semaphore_create(0);
+    if (dec->decode_sem == NULL) {
+        pthread_mutex_destroy(&dec->handoff_lock);
+        return 0;
+    }
+    return 1;
+}
+
+static void destroy_handoff(struct VtDecodeSession *dec) {
+#if !__has_feature(objc_arc)
+    dispatch_release(dec->decode_sem);
+#endif
+    dec->decode_sem = NULL;
+    pthread_mutex_destroy(&dec->handoff_lock);
+}
 
 static int32_t even_dim(int32_t value) {
     return value - (value % 2);
@@ -134,75 +170,44 @@ static void vt_decode_output_callback(
         return;
     }
     struct VtDecodeSession *dec = ctx->dec;
-    // The context is always freed here — the callback owns it once DecodeFrame
-    // has been given it. A callback belongs to the current submission only if
-    // its sequence matches the armed one AND its epoch matches (session not
-    // recreated since). A stale callback (timed-out caller, session
-    // recreated/destroyed since) must not touch shared out-state or signal a
-    // newer submission's wait. Its only work is releasing its own context.
-    int is_current = ctx->submit_seq == dec->submit_seq && ctx->epoch == dec->epoch;
-    if (dec->pending_ctx == ctx) {
-        dec->pending_ctx = NULL;
+    const uint64_t sequence = ctx->submit_seq;
+    const uint32_t epoch = ctx->epoch;
+    pthread_mutex_lock(&dec->handoff_lock);
+    const int eligible = sequence == dec->submit_seq && epoch == dec->epoch;
+    pthread_mutex_unlock(&dec->handoff_lock);
+
+    CVImageBufferRef retained = NULL;
+    int32_t width = 0, height = 0;
+    int64_t pts_us = -1;
+    if (eligible) {
+        if (status == noErr && image_buffer != NULL) {
+            retained = CVBufferRetain(image_buffer);
+            width = (int32_t)CVPixelBufferGetWidth(image_buffer);
+            height = (int32_t)CVPixelBufferGetHeight(image_buffer);
+            pts_us = vt_decode_timestamp_us(presentation_time_stamp);
+        }
+        LUMINA_VT_BEFORE_PUBLICATION(dec, sequence, epoch);
     }
-    free(ctx);
-    if (is_current) {
-        dec->submit_live = 0;
-    } else {
-        return;
-    }
-    if (status != noErr || image_buffer == NULL) {
+
+    CVImageBufferRef previous = NULL;
+    pthread_mutex_lock(&dec->handoff_lock);
+    if (dec->pending_ctx == ctx) dec->pending_ctx = NULL;
+    // Admission, output ownership, completion and wake form one transaction.
+    // The caller can time out while local metadata is being prepared above.
+    if (sequence == dec->submit_seq && epoch == dec->epoch && dec->completed_seq != sequence) {
+        previous = dec->retained_pixel_buffer;
+        dec->retained_pixel_buffer = retained;
+        retained = NULL;
+        dec->out_width = width;
+        dec->out_height = height;
+        dec->out_pts_us = pts_us;
+        dec->completed_seq = sequence;
         dispatch_semaphore_signal(dec->decode_sem);
-        return;
     }
-
-    // Retain the decoded pixel buffer for the zero-copy (Metal) path. Released on the next
-    // frame, transferred to the caller by vt_decode_frame_zero_copy, or freed in destroy.
-    if (dec->retained_pixel_buffer != NULL) {
-        CVBufferRelease(dec->retained_pixel_buffer);
-    }
-    dec->retained_pixel_buffer = CVBufferRetain(image_buffer);
-
-    if (dec->zero_copy) {
-        // Zero-copy path: skip the CPU BGRA→RGBA conversion — the buffer stays on the GPU.
-        dec->out_width = (int32_t)CVPixelBufferGetWidth(image_buffer);
-        dec->out_height = (int32_t)CVPixelBufferGetHeight(image_buffer);
-        dec->out_pts_us = vt_decode_timestamp_us(presentation_time_stamp);
-        dec->has_frame = 1;
-        dispatch_semaphore_signal(dec->decode_sem);
-        return;
-    }
-
-    CVPixelBufferLockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
-    const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(image_buffer);
-    if (base == NULL) {
-        CVPixelBufferUnlockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
-        dispatch_semaphore_signal(dec->decode_sem);
-        return;
-    }
-
-    int32_t frame_width = (int32_t)CVPixelBufferGetWidth(image_buffer);
-    int32_t frame_height = (int32_t)CVPixelBufferGetHeight(image_buffer);
-    size_t bytes_per_row = CVPixelBufferGetBytesPerRow(image_buffer);
-    size_t needed = (size_t)frame_width * (size_t)frame_height * 4;
-
-    if (dec->rgba_buffer == NULL || dec->rgba_capacity < needed) {
-        free(dec->rgba_buffer);
-        dec->rgba_buffer = (uint8_t *)malloc(needed);
-        dec->rgba_capacity = dec->rgba_buffer != NULL ? needed : 0;
-    }
-
-    dec->rgba_len = 0;
-    if (dec->rgba_buffer != NULL) {
-        bgra_to_rgba(base, bytes_per_row, dec->rgba_buffer, frame_width, frame_height);
-        dec->rgba_len = needed;
-        dec->out_width = frame_width;
-        dec->out_height = frame_height;
-        dec->out_pts_us = vt_decode_timestamp_us(presentation_time_stamp);
-        dec->has_frame = 1;
-    }
-
-    CVPixelBufferUnlockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
-    dispatch_semaphore_signal(dec->decode_sem);
+    pthread_mutex_unlock(&dec->handoff_lock);
+    if (previous != NULL) CVBufferRelease(previous);
+    if (retained != NULL) CVBufferRelease(retained);
+    release_frame_context(ctx);
 }
 
 /// Drains any remaining completion count before arming the next submission.
@@ -211,10 +216,114 @@ static void drain_stale_signals(dispatch_semaphore_t sem) {
     }
 }
 
+static struct VtDecodeFrameContext *arm_submission(struct VtDecodeSession *dec) {
+    struct VtDecodeFrameContext *ctx = malloc(sizeof *ctx);
+    if (ctx == NULL) {
+        return NULL;
+    }
+    pthread_mutex_lock(&dec->handoff_lock);
+    drain_stale_signals(dec->decode_sem);
+    CVImageBufferRef previous = dec->retained_pixel_buffer;
+    dec->retained_pixel_buffer = NULL;
+    dec->completed_seq = 0;
+    ctx->dec = dec;
+    ctx->epoch = dec->epoch;
+    ctx->submit_seq = ++dec->submit_next;
+    dec->submit_seq = ctx->submit_seq;
+    dec->pending_ctx = ctx;
+    pthread_mutex_unlock(&dec->handoff_lock);
+    if (previous != NULL) CVBufferRelease(previous);
+    return ctx;
+}
+
+static int finish_submission(struct VtDecodeSession *dec, uint64_t sequence,
+    uint32_t epoch, dispatch_time_t deadline, struct VtDecodeOutput *output) {
+    *output = (struct VtDecodeOutput){0};
+    // VT and semaphore waits must not hold the callback's handoff lock.
+    dispatch_semaphore_wait(dec->decode_sem, deadline);
+    LUMINA_VT_AFTER_WAIT(sequence);
+    pthread_mutex_lock(&dec->handoff_lock);
+    const int current = sequence == dec->submit_seq && epoch == dec->epoch;
+    const int completed = current && dec->completed_seq == sequence;
+    if (completed) {
+        output->image = dec->retained_pixel_buffer;
+        dec->retained_pixel_buffer = NULL;
+        output->width = dec->out_width;
+        output->height = dec->out_height;
+        output->pts_us = dec->out_pts_us;
+    }
+    // A committed completion wins if it obtained the lock first, including
+    // the boundary where the semaphore deadline expired just before commit.
+    if (current) {
+        dec->submit_seq = 0;
+        dec->completed_seq = 0;
+    }
+    pthread_mutex_unlock(&dec->handoff_lock);
+    return completed && output->image != NULL;
+}
+
+static void reject_submission(struct VtDecodeSession *dec, struct VtDecodeFrameContext *ctx,
+    uint64_t sequence, uint32_t epoch) {
+    // VT guarantees that a rejected submission invokes no output callback.
+    pthread_mutex_lock(&dec->handoff_lock);
+    if (dec->pending_ctx == ctx) dec->pending_ctx = NULL;
+    if (dec->submit_seq == sequence && dec->epoch == epoch) {
+        dec->submit_seq = 0;
+        dec->completed_seq = 0;
+    }
+    pthread_mutex_unlock(&dec->handoff_lock);
+    release_frame_context(ctx);
+}
+
+static int copy_output_rgba(struct VtDecodeSession *dec, const struct VtDecodeOutput *output,
+    uint8_t **pixels, size_t *length) {
+    *pixels = NULL;
+    *length = 0;
+    dec->rgba_len = 0;
+    if (output->image == NULL || output->width <= 0 || output->height <= 0 ||
+        (size_t)output->width > SIZE_MAX / 4 / (size_t)output->height) return 0;
+    if (CVPixelBufferLockBaseAddress(output->image, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return 0;
+    const uint8_t *base = CVPixelBufferGetBaseAddress(output->image);
+    const size_t needed = (size_t)output->width * (size_t)output->height * 4;
+    if (base != NULL && dec->rgba_capacity < needed) {
+        uint8_t *grown = realloc(dec->rgba_buffer, needed);
+        if (grown != NULL) {
+            dec->rgba_buffer = grown;
+            dec->rgba_capacity = needed;
+        }
+    }
+    if (base != NULL && dec->rgba_buffer != NULL && dec->rgba_capacity >= needed) {
+        bgra_to_rgba(base, CVPixelBufferGetBytesPerRow(output->image), dec->rgba_buffer,
+            output->width, output->height);
+        dec->rgba_len = needed;
+    }
+    CVPixelBufferUnlockBaseAddress(output->image, kCVPixelBufferLock_ReadOnly);
+    if (dec->rgba_len == 0) return 0;
+    uint8_t *copy = malloc(dec->rgba_len);
+    if (copy == NULL) return 0;
+    memcpy(copy, dec->rgba_buffer, dec->rgba_len);
+    *pixels = copy;
+    *length = dec->rgba_len;
+    return 1;
+}
+
+static void begin_retirement(struct VtDecodeSession *dec) {
+    pthread_mutex_lock(&dec->handoff_lock);
+    dec->epoch += 1;
+    dec->submit_seq = 0;
+    dec->completed_seq = 0;
+    dec->submit_next += 1;
+    CVImageBufferRef previous = dec->retained_pixel_buffer;
+    dec->retained_pixel_buffer = NULL;
+    pthread_mutex_unlock(&dec->handoff_lock);
+    if (previous != NULL) CVBufferRelease(previous);
+}
+
 /// Blocks until every callback already submitted to the session has fired
 /// (VT guarantees each accepted frame eventually invokes the output callback),
-/// then bumps the epoch so any straggler is treated as stale.
+/// after first disarming the epoch so late output cannot be published.
 static void retire_session(struct VtDecodeSession *dec) {
+    begin_retirement(dec);
     if (dec->session != NULL) {
         VTDecompressionSessionWaitForAsynchronousFrames(dec->session);
         VTDecompressionSessionInvalidate(dec->session);
@@ -226,16 +335,11 @@ static void retire_session(struct VtDecodeSession *dec) {
     // timed out earlier may still be parked here unfreed only if VT never
     // invoked it — WaitForAsynchronousFrames normally rules that out, but
     // free any straggler so that path cannot leak.
-    if (dec->pending_ctx != NULL) {
-        free(dec->pending_ctx);
-        dec->pending_ctx = NULL;
-    }
-    dec->epoch += 1;
-    dec->submit_live = 0;
-    // Disarm any armed submission; a straggler callback's stale sequence can
-    // never match a future one because the counter only moves forward.
-    dec->submit_seq = 0;
-    dec->submit_next += 1;
+    pthread_mutex_lock(&dec->handoff_lock);
+    struct VtDecodeFrameContext *orphan = dec->pending_ctx;
+    dec->pending_ctx = NULL;
+    pthread_mutex_unlock(&dec->handoff_lock);
+    release_frame_context(orphan);
 }
 
 static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t height) {
@@ -269,9 +373,6 @@ static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t 
         .decompressionOutputRefCon = dec,
     };
 
-    NSDictionary *decoder_spec = @{
-        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
-    };
     NSDictionary *image_attrs = @{
         (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
         (NSString *)kCVPixelBufferWidthKey : @(w),
@@ -282,7 +383,9 @@ static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t 
     OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         format,
-        (__bridge CFDictionaryRef)decoder_spec,
+        // Hardware acceleration is enabled by default. A default specification
+        // also works on iOS 15/16, where the optional enable key is unavailable.
+        NULL,
         (__bridge CFDictionaryRef)image_attrs,
         &callback,
         &dec->session);
@@ -313,9 +416,6 @@ int vt_decode_codec_available(int32_t codec) {
         return 0;
     }
 
-    NSDictionary *decoder_spec = @{
-        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
-    };
     NSDictionary *image_attrs = @{
         (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
         (NSString *)kCVPixelBufferWidthKey : @(640),
@@ -326,7 +426,7 @@ int vt_decode_codec_available(int32_t codec) {
     OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         format,
-        (__bridge CFDictionaryRef)decoder_spec,
+        NULL,
         (__bridge CFDictionaryRef)image_attrs,
         NULL,
         &probe);
@@ -354,8 +454,7 @@ VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height) 
     }
 
     dec->codec_type = codec_type;
-    dec->decode_sem = dispatch_semaphore_create(0);
-    if (dec->decode_sem == NULL) {
+    if (!initialize_handoff(dec)) {
         free(dec);
         return NULL;
     }
@@ -366,6 +465,7 @@ VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height) 
             dec->height = even_dim(height);
         } else if (!recreate_session(dec, width, height)) {
             free(dec->rgba_buffer);
+            destroy_handoff(dec);
             free(dec);
             return NULL;
         }
@@ -388,6 +488,7 @@ void vt_decode_destroy(VtDecodeSession *session) {
     if (session->retained_pixel_buffer != NULL) {
         CVBufferRelease(session->retained_pixel_buffer);
     }
+    destroy_handoff(session);
     free(session);
 }
 
@@ -504,9 +605,6 @@ static int configure_stream_format(VtDecodeSession *dec, CMFormatDescriptionRef 
         .decompressionOutputCallback = vt_decode_output_callback,
         .decompressionOutputRefCon = dec,
     };
-    NSDictionary *decoder_spec = @{
-        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
-    };
     NSDictionary *image_attrs = @{
         (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
         (NSString *)kCVPixelBufferWidthKey : @(dimensions.width),
@@ -516,7 +614,7 @@ static int configure_stream_format(VtDecodeSession *dec, CMFormatDescriptionRef 
     OSStatus status = VTDecompressionSessionCreate(
         kCFAllocatorDefault,
         format,
-        (__bridge CFDictionaryRef)decoder_spec,
+        NULL,
         (__bridge CFDictionaryRef)image_attrs,
         &callback,
         &dec->session);
@@ -639,10 +737,8 @@ int vt_decode_frame(
         return 0;
     }
 
-    session->zero_copy = 0;
     *out_rgba = NULL;
     *out_len = 0;
-    session->has_frame = 0;
 
     CMSampleBufferRef sample = prepare_sample(session, data, data_len, pts_us);
     if (sample == NULL || session->session == NULL) {
@@ -650,24 +746,13 @@ int vt_decode_frame(
         return 0;
     }
 
-    // Drain signals from callbacks whose caller already timed out so a late
-    // frame cannot satisfy THIS call's wait.
-    drain_stale_signals(session->decode_sem);
-
-    struct VtDecodeFrameContext *ctx = (struct VtDecodeFrameContext *)malloc(sizeof *ctx);
+    struct VtDecodeFrameContext *ctx = arm_submission(session);
     if (ctx == NULL) {
         CFRelease(sample);
         return 0;
     }
-    ctx->dec = session;
-    ctx->epoch = session->epoch;
-    ctx->submit_seq = ++session->submit_next;
-
-    // Arm the handoff only after draining stale signals, so a late callback
-    // from a prior timed-out submission cannot be confused with this one.
-    session->submit_live = 1;
-    session->submit_seq = ctx->submit_seq;
-    session->pending_ctx = ctx;
+    const uint64_t sequence = ctx->submit_seq;
+    const uint32_t epoch = ctx->epoch;
 
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
@@ -680,39 +765,19 @@ int vt_decode_frame(
     if (decode_status != noErr) {
         // Submission rejected: the callback will never fire, so disarm and
         // free the context here.
-        session->submit_live = 0;
-        session->submit_seq = 0;
-        session->pending_ctx = NULL;
-        free(ctx);
+        reject_submission(session, ctx, sequence, epoch);
         return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
-    int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
-
-    // Only this frame's callback publishes out-state (submit_seq/epoch guard).
-    // A caller that times out disarms the submission so a late old-frame
-    // callback can never publish into a newer submission's slot.
-    if (!signaled) {
-        session->submit_live = 0;
-        session->submit_seq = 0;
-        return 0;
-    }
-    if (!session->has_frame || session->rgba_buffer == NULL || session->rgba_len == 0) {
-        return 0;
-    }
-
-    uint8_t *copy = (uint8_t *)malloc(session->rgba_len);
-    if (copy == NULL) {
-        return 0;
-    }
-    memcpy(copy, session->rgba_buffer, session->rgba_len);
-
-    *out_rgba = copy;
-    *out_len = session->rgba_len;
-    *out_width = session->out_width;
-    *out_height = session->out_height;
-    *out_pts_us = session->out_pts_us;
+    struct VtDecodeOutput output = {0};
+    if (!finish_submission(session, sequence, epoch, timeout, &output)) return 0;
+    const int copied = copy_output_rgba(session, &output, out_rgba, out_len);
+    CVBufferRelease(output.image);
+    if (!copied) return 0;
+    *out_width = output.width;
+    *out_height = output.height;
+    *out_pts_us = output.pts_us;
     return 1;
 }
 
@@ -736,8 +801,6 @@ int vt_decode_frame_zero_copy(
     }
 
     *out_pixel_buffer = NULL;
-    session->zero_copy = 1;
-    session->has_frame = 0;
 
     CMSampleBufferRef sample = prepare_sample(session, data, data_len, pts_us);
     if (sample == NULL || session->session == NULL) {
@@ -745,24 +808,13 @@ int vt_decode_frame_zero_copy(
         return 0;
     }
 
-    // Drain signals from callbacks whose caller already timed out so a late
-    // frame cannot satisfy THIS call's wait.
-    drain_stale_signals(session->decode_sem);
-
-    struct VtDecodeFrameContext *ctx = (struct VtDecodeFrameContext *)malloc(sizeof *ctx);
+    struct VtDecodeFrameContext *ctx = arm_submission(session);
     if (ctx == NULL) {
         CFRelease(sample);
         return 0;
     }
-    ctx->dec = session;
-    ctx->epoch = session->epoch;
-    ctx->submit_seq = ++session->submit_next;
-
-    // Arm the handoff only after draining stale signals, so a late callback
-    // from a prior timed-out submission cannot be confused with this one.
-    session->submit_live = 1;
-    session->submit_seq = ctx->submit_seq;
-    session->pending_ctx = ctx;
+    const uint64_t sequence = ctx->submit_seq;
+    const uint32_t epoch = ctx->epoch;
 
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
@@ -776,33 +828,18 @@ int vt_decode_frame_zero_copy(
     if (decode_status != noErr) {
         // Submission rejected: the callback will never fire, so disarm and
         // free the context here.
-        session->submit_live = 0;
-        session->submit_seq = 0;
-        session->pending_ctx = NULL;
-        free(ctx);
+        reject_submission(session, ctx, sequence, epoch);
         return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
-    int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
-
-    // Only this frame's callback publishes out-state (submit_seq/epoch guard).
-    // A caller that times out disarms the submission so a late old-frame
-    // callback can never publish into a newer submission's slot.
-    if (!signaled) {
-        session->submit_live = 0;
-        session->submit_seq = 0;
-        return 0;
-    }
-    if (!session->has_frame || session->retained_pixel_buffer == NULL) {
-        return 0;
-    }
+    struct VtDecodeOutput output = {0};
+    if (!finish_submission(session, sequence, epoch, timeout, &output)) return 0;
     // Transfer ownership of the retained pixel buffer to the caller (must release it).
-    *out_pixel_buffer = session->retained_pixel_buffer;
-    session->retained_pixel_buffer = NULL;
-    *out_width = session->out_width;
-    *out_height = session->out_height;
-    *out_pts_us = session->out_pts_us;
+    *out_pixel_buffer = output.image;
+    *out_width = output.width;
+    *out_height = output.height;
+    *out_pts_us = output.pts_us;
     return 1;
 }
 

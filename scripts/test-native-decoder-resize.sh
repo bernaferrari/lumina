@@ -11,4 +11,4 @@ clang -Wall -Wextra -Werror -Wno-unused-function \
   "$ROOT/rust/lumina-decode/native/tests/decoder_resize.m" \
   -framework Foundation -framework VideoToolbox -framework CoreMedia \
   -framework CoreVideo -framework Accelerate -o "$LUMINA_TEST_BINARY"
-"$LUMINA_TEST_BINARY"
+"$LUMINA_TEST_BINARY" "$ROOT/rust/lumina-sunshine/tests/fixtures/synthetic-h264-keyframe.bin"
