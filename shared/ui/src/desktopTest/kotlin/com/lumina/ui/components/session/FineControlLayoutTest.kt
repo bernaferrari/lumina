@@ -1,6 +1,7 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
@@ -16,6 +17,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.*
@@ -100,6 +102,91 @@ class FineControlLayoutTest {
             assertEquals(1, actions.size, "Host observations must not echo another request")
         } finally {
             scene.close()
+        }
+    }
+
+    @Test fun windowsFeedbackFitsLargeTextWithoutMovingRowsOrChangingSelectionCallbacks() {
+        for (scale in listOf(1f, 2f)) {
+            var snapshot by mutableStateOf(fineControlFixture())
+            var enabled by mutableStateOf(true)
+            val actions = mutableListOf<DesktopCompanionAction>()
+            var confirmed = 0
+            val scene = ImageComposeScene(640, 844, Density(1f, scale)) {
+                LuminaTheme(darkTheme = true) {
+                    MaterialTheme(typography = fineControlTypography()) {
+                        FineControlToolPanel(640.dp, 844.dp, onDismiss = {}) {
+                            CompanionWindowPicker(snapshot, enabled, actions::add, {}, onFocused = { confirmed++ })
+                        }
+                    }
+                }
+            }
+            var frameTime = System.nanoTime()
+            fun settle() {
+                repeat(40) {
+                    Snapshot.sendApplyNotifications()
+                    frameTime += 16_666_667L
+                    scene.render(frameTime).close()
+                }
+            }
+            fun search() = scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+            fun row() = scene.nodes().single { it.named("Open Host logs, Ghostty") }
+            try {
+                settle()
+                search().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Host logs"))
+                settle()
+                assertTrue(actions.isEmpty(), "Local window search must not send a host action")
+                val searchBefore = search().boundsInRoot
+                val rowBefore = row().boundsInRoot
+                assertTrue(rowBefore.width >= 48f && rowBefore.height >= 48f)
+                assertTrue(rowBefore.top >= 0f && rowBefore.bottom <= 844f)
+                row().config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
+                assertEquals("d", actions.single().target)
+                assertEquals(0, confirmed, "Selection must wait for the host")
+                enabled = false
+                settle()
+                val feedback = scene.semanticsOwners.flatMap { descendants(it.unmergedRootSemanticsNode) }.single {
+                    it.text("Window controls are unavailable.") &&
+                        it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null
+                }
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(feedback.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                val layout = layouts.single()
+                println(
+                    "Windows feedback scale=$scale lineTop=${layout.getLineTop(0)} lineBottom=${layout.getLineBottom(0)} " +
+                        "layoutHeight=${layout.size.height} paragraphHeight=${layout.multiParagraph.height} " +
+                        "visibleBounds=${feedback.boundsInRoot} lineHeight=${layout.layoutInput.style.lineHeight} " +
+                        "lineHeightStyle=${layout.layoutInput.style.lineHeightStyle} overflowHeight=${layout.didOverflowHeight}",
+                )
+                assertEquals(1, layout.lineCount)
+                assertFalse(layout.didOverflowHeight, "Font scale $scale must not vertically clip the actual status text")
+                // First/last-line leading may be trimmed outside the visible text box.
+                // Check the actual laid-out text height, rather than its typographic leading.
+                assertTrue(
+                    layout.size.height <= feedback.boundsInRoot.height &&
+                        feedback.boundsInRoot.top >= 0f &&
+                        feedback.boundsInRoot.bottom <= 844f,
+                    "Font scale $scale must contain the complete feedback layout: ${feedback.boundsInRoot}",
+                )
+                assertEquals(searchBefore, search().boundsInRoot, "A failure must not shift the local search")
+                assertEquals(rowBefore, row().boundsInRoot, "A failure must not shift the window under the pointer")
+                assertEquals(1, actions.size, "A denial must not retry the host action by itself")
+                assertEquals(0, confirmed, "A denial cannot confirm focus")
+                enabled = true
+                settle()
+                row().config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
+                assertEquals(2, actions.size, "An explicit retry sends one additional request")
+                assertEquals("d", actions.last().target)
+                snapshot = snapshot.copy(revision = 2, windows = snapshot.windows.map { it.copy(focused = it.address == "d") })
+                settle()
+                assertEquals(1, confirmed, "A fresh host observation confirms the retried selection once")
+                assertEquals(2, actions.size, "Host observations must not echo another action")
+                assertEquals(searchBefore, search().boundsInRoot)
+                assertEquals(rowBefore, row().boundsInRoot)
+            } finally {
+                scene.close()
+            }
         }
     }
 

@@ -340,7 +340,10 @@ internal fun CompanionWindowPicker(
             )
             // Reserve one quiet status line. Host acknowledgements must not move
             // the search field or the windows underneath a pointer.
-            Box(Modifier.fillMaxWidth().height(24.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+            val feedbackHeight = with(LocalDensity.current) {
+                MaterialTheme.typography.bodySmall.lineHeight.toDp().coerceAtLeast(24.dp)
+            }
+            Box(Modifier.fillMaxWidth().height(feedbackHeight).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
                 status?.let { (text, error) ->
                     Text(
                         text,
