@@ -16,7 +16,7 @@ test("browser host cannot publish a captured frame before endpoint authenticatio
   assert.equal(wire.length, 0, "a relay can establish WebRTC; that does not authorize access to captured pixels");
 });
 
-async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false) {
+async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, lifetimeSeconds = 300) {
   const previousWindow = globalThis.window;
   const previousRtc = globalThis.RTCPeerConnection;
   const previousFetch = globalThis.fetch;
@@ -37,7 +37,7 @@ async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false) 
   host.deviceId = "123456789";
   host.token = "relay-routing-registration";
   host.capturing = true;
-  const credential = host.createInvitation().credential;
+  const credential = host.createInvitation(lifetimeSeconds).credential;
   if (rotateBeforeAccept) host.createInvitation();
   host.displayStream = { getVideoTracks: () => [{ getSettings: () => ({ width: 640, height: 480 }) }] };
   host.codecChoice = { name: "VP8", codec: "vp8" };
@@ -196,4 +196,98 @@ test("owner invitation expiry revokes without incoming traffic", t => {
   assert.notEqual(fresh, previous);
   t.mock.timers.tick(1000);
   assert.equal(host.endpointCredential, null);
+});
+
+// Causal connected-owner lifecycle gates. RTCPeerConnection/data channels are
+// controlled fixture boundaries; production WebHost, viewer handshake/record
+// crypto and session intent execute unchanged. This is not physical WebRTC.
+async function nextAuthenticatedPeer(t, host, credential, room) {
+  const viewer = new LuminaWebRtcViewer({ relayEndpoint: "https://relay.example.test", password: credential, onVideoPacket() {} });
+  viewer.pc = { close() {} };
+  let videoKey;
+  viewer.onE2ee = value => { videoKey = value.videoKey; };
+  const packets = [];
+  await host.acceptSession({ sessionId: room, sessionToken: `${room}-controlled-routing` });
+  const pc = host.pc;
+  const video = { label: "lumina-video", readyState: "open", send: bytes => packets.push(bytes), close() { this.readyState = "closed"; } };
+  const control = { label: "lumina-control", readyState: "open", send: bytes => viewer.handleControlBinary(bytes), close() {
+    if (this.readyState !== "closed") { this.readyState = "closed"; viewer.disconnect(); }
+  } };
+  viewer.controlChannel = { readyState: "open", bufferedAmount: 0, send: bytes => control.onmessage({ data: bytes }), close() { this.readyState = "closed"; } };
+  pc.ondatachannel({ channel: video }); pc.ondatachannel({ channel: control });
+  t.after(() => viewer.disconnect());
+  await viewer.runNativeHandshakeIfPossible();
+  assert.ok(videoKey, "fresh owner credential must complete the actual mutual proof");
+  return { viewer, pc, video, control, packets, videoKey };
+}
+
+async function freshEncryptedPicture(host, peer, value) {
+  host.sendEncodedChunk({ byteLength: 4, timestamp: value, type: "key", copyTo: bytes => bytes.fill(value) }, { type: "key" });
+  assert.equal(peer.packets.length, 1, "fresh generation must retain usable authenticated media");
+  const packet = parseVideoPacket(peer.packets[0]);
+  assert.equal(packet.encrypted, true);
+  assert.deepEqual(await decryptVideoPayload(peer.videoKey, packet.payload, packet), new Uint8Array(4).fill(value));
+}
+
+async function settleOwnerCallbacks() {
+  for (let index = 0; index < 8; index++) await new Promise(setImmediate);
+}
+
+function assertRetainedPeerClosed(peer) {
+  assert.equal(peer.pc.connectionState, "closed", "ended owner must close its retained peer connection");
+  assert.equal(peer.video.readyState, "closed", "ended owner must close its retained video channel");
+  assert.equal(peer.control.readyState, "closed", "ended owner must close its retained control channel");
+}
+
+test("idle invitation timer closes an authenticated retained peer and permits a fresh generation", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const endpoints = await linkedEndpoints(t, undefined, false, 1);
+  await endpoints.viewer.runNativeHandshakeIfPossible();
+  assert.equal(await endpoints.ready, "streaming");
+  const retired = { pc: endpoints.host.pc, video: endpoints.host.videoChannel, control: endpoints.host.controlChannel };
+  const capture = endpoints.host.displayStream;
+  t.mock.timers.tick(1000); await settleOwnerCallbacks();
+  assertRetainedPeerClosed(retired);
+  assert.equal(endpoints.host.endpointCredential, null);
+  assert.equal(endpoints.host.displayStream, capture);
+  assert.equal(endpoints.host.capturing, true, "owner authorization retirement does not revoke separately owned screen capture");
+  const freshCredential = endpoints.host.createInvitation(1).credential;
+  const fresh = await nextAuthenticatedPeer(t, endpoints.host, freshCredential, "timer-fresh");
+  await freshEncryptedPicture(endpoints.host, fresh, 7);
+});
+
+test("invitation rotation closes an authenticated retained peer and rejects its old key before fresh media", async t => {
+  const endpoints = await linkedEndpoints(t);
+  const oldCredential = endpoints.host.endpointCredential;
+  await endpoints.viewer.runNativeHandshakeIfPossible();
+  assert.equal(await endpoints.ready, "streaming");
+  const retired = { pc: endpoints.host.pc, video: endpoints.host.videoChannel, control: endpoints.host.controlChannel };
+  const capture = endpoints.host.displayStream;
+  const freshCredential = endpoints.host.createInvitation(30).credential;
+  await settleOwnerCallbacks();
+  assertRetainedPeerClosed(retired);
+  assert.ok(freshCredential !== oldCredential, "rotation must create independent fresh authority");
+  assert.equal(endpoints.host.displayStream, capture);
+  await assert.rejects(nextAuthenticatedPeer(t, endpoints.host, oldCredential, "rotated-denied"), /verified/);
+  assert.ok(endpoints.host.endpointCredential === freshCredential, "denying the old key cannot retire current owner authority");
+  const fresh = await nextAuthenticatedPeer(t, endpoints.host, freshCredential, "rotation-fresh");
+  await freshEncryptedPicture(endpoints.host, fresh, 8);
+});
+
+test("a retired generation timer cannot close the authenticated replacement peer", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const endpoints = await linkedEndpoints(t, undefined, false, 1);
+  await endpoints.viewer.runNativeHandshakeIfPossible();
+  assert.equal(await endpoints.ready, "streaming");
+  t.mock.timers.tick(500);
+  const freshCredential = endpoints.host.createInvitation(1).credential;
+  const fresh = await nextAuthenticatedPeer(t, endpoints.host, freshCredential, "late-old-timer");
+  t.mock.timers.tick(500); await settleOwnerCallbacks();
+  assert.equal(fresh.pc.connectionState, "connected", "the retired invitation deadline cannot close a fresh owner");
+  assert.equal(fresh.video.readyState, "open");
+  assert.equal(fresh.control.readyState, "open");
+  await freshEncryptedPicture(endpoints.host, fresh, 9);
+  t.mock.timers.tick(500); await settleOwnerCallbacks();
+  assertRetainedPeerClosed(fresh);
+  assert.equal(endpoints.host.endpointCredential, null);
 });
