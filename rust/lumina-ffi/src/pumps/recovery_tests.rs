@@ -876,3 +876,297 @@ fn fresh_real_keyframe_replaces_partially_drained_broken_prefix() {
     queue.close();
     assert!(queue.wait_take().is_none());
 }
+
+// The exact production source is included only in this test module so a local
+// clock can consume deterministic samples without a shipping setter or ABI.
+// Its own unit cases also exercise the actual global wrapper and concurrency.
+#[path = "../../../lumina-capture/src/capture_clock.rs"]
+mod actual_wall_capture_clock;
+
+fn sampled_clock_vp8_keyframe(
+    source_pts: u64,
+    color: u8,
+    encoder: &mut lumina_encode::vpx::VpxEncoder,
+) -> VideoPacket {
+    use lumina_capture::{CapturedFrame, PixelFormat};
+    use lumina_encode::MotionMetrics;
+
+    let source = CapturedFrame::from_cpu_pixels(
+        64,
+        64,
+        256,
+        source_pts,
+        [color, 128, 128, 255].repeat(64 * 64),
+        PixelFormat::Rgba,
+    );
+    let encoded = encoder
+        .encode(&source, true, &MotionMetrics::default())
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("actual VP8 output from the controlled capture source");
+    assert!(encoded.is_keyframe && !encoded.data.is_empty());
+    // This is the existing host publication rule, applied before encryption.
+    // Never replace metadata on a delayed decoder picture with current input.
+    VideoPacket {
+        timestamp_us: if encoded.timestamp_us == 0 {
+            source.timestamp_us
+        } else {
+            encoded.timestamp_us
+        },
+        width: encoded.width,
+        height: encoded.height,
+        keyframe: encoded.is_keyframe,
+        encrypted: false,
+        payload: encoded.data,
+    }
+}
+
+fn authenticate_sampled_clock_packet(
+    mut plain: VideoPacket,
+    encryptor: &mut lumina_crypto::Encryptor,
+    decryptor: &parking_lot::Mutex<lumina_crypto::Decryptor>,
+) -> VideoPacket {
+    let original_pts = plain.timestamp_us;
+    lumina_crypto::encrypt_video_packet(encryptor, &mut plain, &[]).unwrap();
+    let mut replay = plain.clone();
+    let mut forged = plain.clone();
+    forged.timestamp_us = original_pts.checked_add(1).unwrap();
+    assert!(
+        !crate::viewer_pump::maybe_decrypt_packet(&mut forged, decryptor),
+        "original capture PTS remains authenticated AAD"
+    );
+    assert!(
+        crate::viewer_pump::maybe_decrypt_packet(&mut plain, decryptor),
+        "fresh nonce authentication does not depend on source PTS ordering"
+    );
+    assert_eq!(plain.timestamp_us, original_pts);
+    assert!(
+        !crate::viewer_pump::maybe_decrypt_packet(&mut replay, decryptor),
+        "the same authenticated wire record must remain a strict crypto replay"
+    );
+    plain
+}
+
+fn assert_sampled_clock_pixels(frame: &crate::LuminaVideoFrame, source_pts: u64, red: u8) -> u64 {
+    assert_eq!((frame.width, frame.height, frame.stride), (64, 64, 256));
+    assert_eq!(frame.timestamp_us, source_pts);
+    assert_eq!(frame.data.len(), 64 * 64 * 4);
+    // VP8 is lossy; these controlled solid scenes differ by150 red levels.
+    // The24-level allowance covers codec/matrix quantization while their
+    // accepted ranges remain disjoint. Old pixels stamped anew cannot pass.
+    assert!(
+        frame.data.as_chunks::<4>().0.iter().all(|pixel| {
+            pixel[0].abs_diff(red) <= 24
+                && pixel[1].abs_diff(128) <= 24
+                && pixel[2].abs_diff(128) <= 24
+                && pixel[3] == 255
+        }),
+        "actual decoded pixels must identify this controlled source scene"
+    );
+    frame
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u64::from(pixel[0]))
+        .sum::<u64>()
+        / (64 * 64)
+}
+
+#[test]
+fn sampled_wall_provider_recovery_is_live_after_backward_civil_sample() {
+    use actual_wall_capture_clock::WallCaptureClock;
+    use lumina_crypto::{Decryptor, Encryptor};
+    use lumina_encode::{vpx::VpxEncoder, VideoEncoderConfig};
+
+    let _serial = crate::engine::lock_engine_tests();
+    let peer = ControlPeer::new();
+    let queue: EncodedQueue<VideoPacket> = EncodedQueue::default();
+    let mut clock = WallCaptureClock::default();
+    let base = Instant::now();
+    let mut encoder = VpxEncoder::new(VideoEncoderConfig {
+        codec: VideoCodec::Vp8,
+        encode_width: 64,
+        encode_height: 64,
+        ..VideoEncoderConfig::default()
+    })
+    .unwrap();
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let mut pump = crate::viewer_pump::DecodePumpState::for_session(peer.transport.session());
+    let (sent, received) = mpsc::channel();
+    let callback: Arc<dyn FrameCallback> = Arc::new(QueuePrefixPicture(sent));
+    let mut encryptor = Encryptor::new(&[96; 32]);
+    let decryptor = parking_lot::Mutex::new(Decryptor::new(&[96; 32]));
+    let mut original_submission = None;
+    let mut first_pts = None;
+    let mut red_means = Vec::new();
+
+    // SAME fixture in baseline and corrected producer: controlled wall samples
+    // enter the exact source helper before capture, encode, authentication or
+    // actual decoder output. No OS clock changes or fictional Picture metadata.
+    for (index, wall_sample) in [10_000_000_u64, 1_000_000_u64].into_iter().enumerate() {
+        let source_pts = clock
+            .stamp_sampled(base + Duration::from_micros(index as u64 * 16_666), || {
+                Ok(wall_sample)
+            })
+            .unwrap();
+        let plain =
+            sampled_clock_vp8_keyframe(source_pts, if index == 0 { 55 } else { 205 }, &mut encoder);
+        let packet = authenticate_sampled_clock_packet(plain, &mut encryptor, &decryptor);
+        assert!(queue.push(packet, true));
+        let (mut packet, _, epoch) = queue.wait_take().unwrap();
+        let picture = decode_owned_video_packet(
+            epoch,
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut pump,
+            &peer.recovery,
+        )
+        .expect("actual provider output must decode before the liveness assertion");
+        assert_eq!(picture.timestamp_us(), source_pts);
+        assert_eq!(picture.reference(), decoder.reference_identity());
+        let frame = received
+            .try_recv()
+            .expect("actual controlled source callback");
+        red_means.push(assert_sampled_clock_pixels(
+            &frame,
+            source_pts,
+            if index == 0 { 55 } else { 205 },
+        ));
+        eprintln!(
+            "actual sampled wall provider index={index} wall_sample={wall_sample} source_pts={source_pts} decoded_pts={} queue_epoch={epoch}",
+            picture.timestamp_us()
+        );
+        if index == 0 {
+            first_pts = Some(source_pts);
+            queue.invalidate();
+            peer.request(queue.epoch());
+            peer.observe_request(Instant::now() + Duration::from_millis(150));
+            original_submission = peer.recovery.last_submission();
+        }
+    }
+    assert_eq!(red_means.len(), 2);
+    assert!(
+        red_means[1] > red_means[0] + 100,
+        "both actual decoder pictures must represent independently different source scenes"
+    );
+    queue.invalidate();
+    peer.request(queue.epoch());
+    let submitted = original_submission.expect("real original recovery request");
+    // Baseline reaches this assertion with an actual authenticated/decode
+    // source PTS1000000. Corrected helper reaches it with PTS10016666. The
+    // assertion, samples, codec, owner, epoch and retry policy are unchanged.
+    peer.observe_request(submitted + Duration::from_millis(450));
+    assert!(submitted.elapsed() < Duration::from_millis(500));
+    assert_eq!(first_pts, Some(10_000_000));
+    queue.close();
+    assert!(queue.wait_take().is_none());
+}
+
+#[test]
+fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_reset() {
+    use actual_wall_capture_clock::WallCaptureClock;
+    use lumina_crypto::{Decryptor, Encryptor};
+    use lumina_encode::{vpx::VpxEncoder, VideoEncoderConfig};
+
+    let _serial = crate::engine::lock_engine_tests();
+    let peer = ControlPeer::new();
+    let queue: EncodedQueue<VideoPacket> = EncodedQueue::default();
+    let mut clock = WallCaptureClock::default();
+    let base = Instant::now();
+    let source_pts = clock.stamp_sampled(base, || Ok(10_000_000)).unwrap();
+    let mut encoder = VpxEncoder::new(VideoEncoderConfig {
+        codec: VideoCodec::Vp8,
+        encode_width: 64,
+        encode_height: 64,
+        ..VideoEncoderConfig::default()
+    })
+    .unwrap();
+    let original = sampled_clock_vp8_keyframe(source_pts, 55, &mut encoder);
+    let mut encryptor = Encryptor::new(&[97; 32]);
+    let decryptor = parking_lot::Mutex::new(Decryptor::new(&[97; 32]));
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let mut pump = crate::viewer_pump::DecodePumpState::for_session(peer.transport.session());
+    let (sent, received) = mpsc::channel();
+    let callback: Arc<dyn FrameCallback> = Arc::new(QueuePrefixPicture(sent));
+    let first = authenticate_sampled_clock_packet(original.clone(), &mut encryptor, &decryptor);
+    assert!(queue.push(first, true));
+    let (mut packet, _, epoch) = queue.wait_take().unwrap();
+    let picture = decode_owned_video_packet(
+        epoch,
+        &mut packet,
+        &mut decoder,
+        &callback,
+        None,
+        &mut pump,
+        &peer.recovery,
+    )
+    .expect("actual first capture picture");
+    assert_eq!(picture.timestamp_us(), source_pts);
+    assert_sampled_clock_pixels(&received.try_recv().unwrap(), source_pts, 55);
+
+    // A real new decoder retires its prior reference identity. Fresh AEAD
+    // nonce authenticates a duplicate actual AU, but cannot clear lifetime MAX.
+    decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    peer.recovery
+        .synchronize_decoder(decoder.reference_identity());
+    queue.invalidate();
+    peer.request(queue.epoch());
+    peer.observe_request(Instant::now() + Duration::from_millis(150));
+    let submitted = peer.recovery.last_submission().unwrap();
+    let duplicate = authenticate_sampled_clock_packet(original, &mut encryptor, &decryptor);
+    assert!(queue.push(duplicate, true));
+    let (mut packet, _, epoch) = queue.wait_take().unwrap();
+    let picture = decode_owned_video_packet(
+        epoch,
+        &mut packet,
+        &mut decoder,
+        &callback,
+        None,
+        &mut pump,
+        &peer.recovery,
+    )
+    .expect("actual duplicate source AU decodes on the real replacement backend");
+    assert_eq!(picture.timestamp_us(), source_pts);
+    assert_eq!(picture.reference(), decoder.reference_identity());
+    assert_sampled_clock_pixels(&received.try_recv().unwrap(), source_pts, 55);
+    queue.invalidate();
+    peer.request(queue.epoch());
+    assert_eq!(peer.recovery.last_submission(), Some(submitted));
+    assert!(peer
+        .received
+        .recv_timeout(Duration::from_millis(100))
+        .is_err());
+    assert!(submitted.elapsed() < Duration::from_millis(500));
+
+    // A genuinely new provider sample remains usable after that rejection.
+    let fresh_pts = clock
+        .stamp_sampled(base + Duration::from_micros(16_666), || Ok(10_016_666))
+        .unwrap();
+    assert!(fresh_pts > source_pts);
+    let fresh = sampled_clock_vp8_keyframe(fresh_pts, 205, &mut encoder);
+    let fresh = authenticate_sampled_clock_packet(fresh, &mut encryptor, &decryptor);
+    assert!(queue.push(fresh, true));
+    let (mut packet, _, epoch) = queue.wait_take().unwrap();
+    let picture = decode_owned_video_packet(
+        epoch,
+        &mut packet,
+        &mut decoder,
+        &callback,
+        None,
+        &mut pump,
+        &peer.recovery,
+    )
+    .expect("actual newer source picture must remain usable");
+    assert_eq!(picture.timestamp_us(), fresh_pts);
+    assert_sampled_clock_pixels(&received.try_recv().unwrap(), fresh_pts, 205);
+    queue.invalidate();
+    peer.request(queue.epoch());
+    peer.observe_request(submitted + Duration::from_millis(450));
+    assert!(submitted.elapsed() < Duration::from_millis(500));
+    queue.close();
+    assert!(queue.wait_take().is_none());
+}

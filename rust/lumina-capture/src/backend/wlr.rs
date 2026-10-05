@@ -182,7 +182,7 @@ impl CaptureBackend for WlrBackend {
             width,
             height,
             stride: width.saturating_mul(4),
-            timestamp_us: now_micros(),
+            timestamp_us: now_micros()?,
             data: image.into_raw(),
             format: PixelFormat::Rgba,
             #[cfg(all(feature = "sck", target_os = "macos"))]
@@ -199,10 +199,6 @@ fn map_wayshot(error: impl std::fmt::Display) -> LuminaError {
     LuminaError::Capture(format!("wlroots capture: {error}"))
 }
 
-fn now_micros() -> u64 {
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_micros();
-    u64::try_from(micros).unwrap_or(u64::MAX)
+fn now_micros() -> Result<u64> {
+    crate::capture_clock::now_micros()
 }

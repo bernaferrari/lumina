@@ -51,7 +51,7 @@ impl CaptureBackend for ScrapBackend {
                         width: self.width,
                         height: self.height,
                         stride: self.stride,
-                        timestamp_us: now_micros(),
+                        timestamp_us: now_micros()?,
                         data: frame.to_vec(),
                         format: PixelFormat::Bgra,
                         #[cfg(all(feature = "sck", target_os = "macos"))]
@@ -68,10 +68,6 @@ impl CaptureBackend for ScrapBackend {
     }
 }
 
-fn now_micros() -> u64 {
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_micros();
-    u64::try_from(micros).unwrap_or(u64::MAX)
+fn now_micros() -> Result<u64> {
+    crate::capture_clock::now_micros()
 }

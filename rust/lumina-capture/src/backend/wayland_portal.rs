@@ -572,7 +572,7 @@ impl CaptureBackend for WaylandPortalBackend {
                         width: self.width,
                         height: self.height,
                         stride: self.width.saturating_mul(4),
-                        timestamp_us: now_micros(),
+                        timestamp_us: now_micros()?,
                         data: frame.data,
                         format: PixelFormat::Rgba,
                         #[cfg(all(feature = "sck", target_os = "macos"))]
@@ -642,12 +642,8 @@ fn map_portal_error(error: impl std::fmt::Display) -> LuminaError {
     LuminaError::Capture(format!("Wayland portal capture: {error}"))
 }
 
-fn now_micros() -> u64 {
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_micros();
-    u64::try_from(micros).unwrap_or(u64::MAX)
+fn now_micros() -> Result<u64> {
+    crate::capture_clock::now_micros()
 }
 
 #[cfg(test)]

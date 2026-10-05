@@ -1,5 +1,8 @@
 mod backend;
 
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+mod capture_clock;
+
 pub mod audio;
 
 #[cfg(all(feature = "sck", target_os = "macos"))]

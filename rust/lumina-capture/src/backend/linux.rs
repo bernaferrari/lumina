@@ -111,7 +111,7 @@ impl CaptureBackend for LinuxBackend {
                         width,
                         height,
                         stride: width.saturating_mul(4),
-                        timestamp_us: now_micros(),
+                        timestamp_us: now_micros()?,
                         data: frame.raw,
                         format: PixelFormat::Rgba,
                         #[cfg(all(feature = "sck", target_os = "macos"))]
@@ -136,10 +136,6 @@ fn map_xcap(error: xcap::XCapError) -> LuminaError {
     LuminaError::Capture(error.to_string())
 }
 
-fn now_micros() -> u64 {
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_micros();
-    u64::try_from(micros).unwrap_or(u64::MAX)
+fn now_micros() -> Result<u64> {
+    crate::capture_clock::now_micros()
 }
