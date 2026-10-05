@@ -350,8 +350,11 @@ impl NativeViewerSession {
     pub fn tcp_tunnel_list(&self) -> Result<Vec<String>, LuminaFfiError> {
         crate::tunnel::tcp_tunnel_list_for(&self.lease)
     }
+}
 
-    #[cfg(feature = "webrtc")]
+#[cfg(feature = "webrtc")]
+#[uniffi::export]
+impl NativeViewerSession {
     pub fn webrtc_connect_viewer(
         &self,
         signaling_url: String,
@@ -371,7 +374,6 @@ impl NativeViewerSession {
         )
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_connect_host(
         &self,
         signaling_url: String,
@@ -389,24 +391,20 @@ impl NativeViewerSession {
         )
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_disconnect(&self) -> Result<(), LuminaFfiError> {
         self.require_session_id_alive()?;
         crate::webrtc_transport::disconnect_for_session(&self.lease);
         Ok(())
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_is_connected(&self) -> bool {
         crate::webrtc_transport::is_connected_for(&self.lease)
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_stop_pumps(&self) {
         crate::webrtc_transport::stop_pumps_for(&self.lease);
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_start_encoded_frame_pump(
         &self,
         callback: Box<dyn EncodedPacketCallback>,
@@ -419,7 +417,6 @@ impl NativeViewerSession {
         )
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_start_frame_pump(
         &self,
         frame_callback: Box<dyn FrameCallback>,
@@ -432,7 +429,6 @@ impl NativeViewerSession {
         )
     }
 
-    #[cfg(feature = "webrtc")]
     pub fn webrtc_start_control_pump(
         &self,
         clipboard_callback: Box<dyn ClipboardCallback>,
@@ -450,7 +446,10 @@ impl NativeViewerSession {
             chat_callback,
         )
     }
+}
 
+#[uniffi::export]
+impl NativeViewerSession {
     pub fn displays(&self) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
         #[cfg(feature = "webrtc")]
         if crate::webrtc_transport::is_connected_for(&self.lease) {
