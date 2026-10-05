@@ -525,16 +525,47 @@ fn decode_dav1d(
 ) -> Result<Option<DecodedFrame>> {
     use dav1d::{Error as Dav1dError, PlanarImageComponent};
 
+    if payload.len() > lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES {
+        return Err(LuminaError::Codec(
+            "AV1 input exceeds video payload limit".into(),
+        ));
+    }
     let pts = i64::try_from(timestamp_us)
         .map_err(|_| LuminaError::Codec("input timestamp exceeds decoder metadata range".into()))?;
+
+    // dav1d owns data retained by a previous Again. Do not submit or certify
+    // a new AU until that exact pending data has been consumed.
+    let prior_picture = match decoder.send_pending_data() {
+        Ok(()) => None,
+        Err(Dav1dError::Again) => {
+            let picture = decoder
+                .get_picture()
+                .map_err(|error| LuminaError::Codec(error.to_string()))?;
+            match decoder.send_pending_data() {
+                Ok(()) => Some(picture),
+                Err(Dav1dError::Again) => {
+                    return Err(LuminaError::Codec(
+                        "AV1 pending-data admission requires more output capacity".into(),
+                    ));
+                }
+                Err(error) => return Err(LuminaError::Codec(error.to_string())),
+            }
+        }
+        Err(error) => return Err(LuminaError::Codec(error.to_string())),
+    };
+
+    // One retained real picture and one retry bound backpressure handling. A
+    // capacity error above leaves the current input unadmitted, not Ok(NoOutput).
     let owned = payload.to_vec();
     match decoder.send_data(owned, None, Some(pts), None) {
-        Ok(()) => {}
-        Err(Dav1dError::Again) => {}
+        Ok(()) | Err(Dav1dError::Again) => {}
         Err(error) => return Err(LuminaError::Codec(error.to_string())),
     }
 
-    match decoder.get_picture() {
+    match prior_picture
+        .map(Ok)
+        .unwrap_or_else(|| decoder.get_picture())
+    {
         Ok(picture) => {
             let timestamp_us = decoder_output_timestamp(picture.timestamp())?;
             use crate::yuv::{i420_to_rgba, Matrix, Plane, Range};
@@ -654,6 +685,10 @@ pub fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, V
         None
     }
 }
+
+#[cfg(all(test, feature = "dav1d"))]
+#[path = "video/dav1d_admission_tests.rs"]
+mod dav1d_admission_tests;
 
 #[cfg(test)]
 mod tests {
