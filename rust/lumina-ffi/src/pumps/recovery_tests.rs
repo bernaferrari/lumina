@@ -614,3 +614,265 @@ fn candidate_bound_evicts_proof_conservatively_without_inventing_identity() {
     peer.recovery.decoded(&current);
     peer.observe_request(submitted + Duration::from_millis(450));
 }
+
+// Test-only observer of the actual production queue. A clear-all baseline must
+// fail within a bound; closing and joining on timeout cannot leave a waiter.
+fn take_queued_prefix_packet(
+    queue: &Arc<EncodedQueue<VideoPacket>>,
+) -> Option<(VideoPacket, usize, u64)> {
+    let watched = Arc::clone(queue);
+    let (sent, received) = mpsc::channel();
+    let worker = std::thread::spawn(move || sent.send(watched.wait_take()).unwrap());
+    let observed = received.recv_timeout(Duration::from_millis(150));
+    if observed.is_err() {
+        queue.close();
+    }
+    worker.join().expect("actual queue observer must retire");
+    observed.ok().flatten()
+}
+
+struct QueuePrefixPicture(mpsc::Sender<crate::LuminaVideoFrame>);
+
+impl FrameCallback for QueuePrefixPicture {
+    fn on_frame(&self, frame: crate::LuminaVideoFrame) {
+        self.0.send(frame).unwrap();
+    }
+}
+
+#[test]
+fn queued_recovery_keyframe_survives_burst_and_refills_only_after_real_decode() {
+    let _serial = crate::engine::lock_engine_tests();
+    let packets = encoded_packets();
+    assert!(packets[0].keyframe && packets[6].keyframe);
+    assert!(packets[7..12].iter().all(|packet| !packet.keyframe));
+    let peer = ControlPeer::new();
+    let queue: Arc<EncodedQueue<VideoPacket>> = Arc::new(EncodedQueue::default());
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let mut pump = crate::viewer_pump::DecodePumpState::for_session(peer.transport.session());
+    let (pictures, received) = mpsc::channel();
+    let callback: Arc<dyn FrameCallback> = Arc::new(QueuePrefixPicture(pictures));
+
+    for packet in &packets[..ENCODED_QUEUE_CAPACITY] {
+        assert!(queue.push(packet.clone(), packet.keyframe));
+    }
+    assert!(!queue.push(packets[4].clone(), false));
+    peer.request(queue.epoch());
+    peer.observe_request(Instant::now() + Duration::from_millis(150));
+    let original_submission = peer.recovery.last_submission().unwrap();
+    let response_epoch = queue.epoch();
+
+    // The genuine response AU is queued, never popped before this next burst.
+    for packet in &packets[6..10] {
+        assert!(queue.push(packet.clone(), packet.keyframe));
+    }
+    assert!(!queue.push(packets[10].clone(), false));
+    let next_broken_epoch = queue.epoch();
+    assert!(next_broken_epoch > response_epoch);
+    peer.request(next_broken_epoch);
+    for _ in 0..256 {
+        assert!(!queue.push(packets[11].clone(), false));
+        assert_eq!(queue.epoch(), next_broken_epoch);
+    }
+    assert!(
+        peer.received.try_recv().is_err(),
+        "encoded admission is not proof"
+    );
+
+    let (mut response, _, saved_epoch) = take_queued_prefix_packet(&queue)
+        .expect("burst overflow discarded the authenticated recovery keyframe before decode");
+    assert_eq!(response.timestamp_us, packets[6].timestamp_us);
+    assert_eq!(
+        saved_epoch, response_epoch,
+        "retained AUs keep their original identity"
+    );
+    let picture = decode_owned_video_packet(
+        saved_epoch,
+        &mut response,
+        &mut decoder,
+        &callback,
+        None,
+        &mut pump,
+        &peer.recovery,
+    )
+    .expect("actual retained VP8 recovery keyframe must decode");
+    assert_eq!(picture.timestamp_us(), response.timestamp_us);
+    let actual = received
+        .try_recv()
+        .expect("actual production frame callback");
+    assert_eq!((actual.width, actual.height, actual.stride), (64, 64, 256));
+    assert_eq!(actual.data.len(), 64 * 64 * 4);
+    assert_eq!(actual.timestamp_us, response.timestamp_us);
+    peer.observe_request(original_submission + Duration::from_millis(450));
+    assert!(
+        original_submission.elapsed() < Duration::from_millis(500),
+        "the actual new request must be observed before the unfulfilled retry interval"
+    );
+
+    for expected in &packets[7..10] {
+        let (mut packet, _, epoch) = take_queued_prefix_packet(&queue)
+            .expect("the admitted contiguous prefix must remain consumable");
+        assert_eq!(packet.timestamp_us, expected.timestamp_us);
+        assert_eq!(epoch, response_epoch);
+        decode_owned_video_packet(
+            epoch,
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut pump,
+            &peer.recovery,
+        )
+        .expect("actual VP8 prefix remains reference-complete");
+        assert_eq!(
+            received.try_recv().unwrap().timestamp_us,
+            expected.timestamp_us
+        );
+    }
+    assert!(
+        !queue.push(packets[11].clone(), false),
+        "free queue slots cannot reopen admission after the dropped dependency"
+    );
+    queue.close();
+    assert!(queue.wait_take().is_none());
+}
+
+#[test]
+fn burst_retains_real_interframe_prefix_matching_complete_reference_decode() {
+    let _serial = crate::engine::lock_engine_tests();
+    let packets = encoded_packets();
+    let mut oracle = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let expected: Vec<_> = packets[..5]
+        .iter()
+        .map(|packet| {
+            oracle
+                .decode(
+                    &packet.payload,
+                    packet.timestamp_us,
+                    packet.width,
+                    packet.height,
+                    packet.keyframe,
+                )
+                .unwrap()
+                .expect("real independent complete VP8 reference decode")
+                .rgba
+        })
+        .collect();
+    let peer = ControlPeer::new();
+    let queue: Arc<EncodedQueue<VideoPacket>> = Arc::new(EncodedQueue::default());
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let mut pump = crate::viewer_pump::DecodePumpState::for_session(peer.transport.session());
+    let (pictures, received) = mpsc::channel();
+    let callback: Arc<dyn FrameCallback> = Arc::new(QueuePrefixPicture(pictures));
+
+    assert!(queue.push(packets[0].clone(), true));
+    let (mut first, _, epoch) = take_queued_prefix_packet(&queue).unwrap();
+    decode_owned_video_packet(
+        epoch,
+        &mut first,
+        &mut decoder,
+        &callback,
+        None,
+        &mut pump,
+        &peer.recovery,
+    )
+    .expect("real baseline keyframe");
+    assert_eq!(received.try_recv().unwrap().data, expected[0]);
+    for packet in &packets[1..5] {
+        assert!(!packet.keyframe);
+        assert!(queue.push(packet.clone(), false));
+    }
+    assert!(!queue.push(packets[5].clone(), false));
+    let broken_epoch = queue.epoch();
+    peer.request(broken_epoch);
+    peer.observe_request(Instant::now() + Duration::from_millis(150));
+    for index in 1..5 {
+        let (mut packet, _, saved_epoch) = take_queued_prefix_packet(&queue)
+            .expect("overflow erased an already admitted valid predictive prefix");
+        assert_eq!(packet.timestamp_us, packets[index].timestamp_us);
+        assert_eq!(saved_epoch, epoch);
+        decode_owned_video_packet(
+            saved_epoch,
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut pump,
+            &peer.recovery,
+        )
+        .expect("real retained interframe must decode with complete references");
+        let actual = received.try_recv().unwrap();
+        assert_eq!(actual.timestamp_us, packets[index].timestamp_us);
+        assert_eq!(
+            actual.data, expected[index],
+            "retained pixels must match full reference decode"
+        );
+        assert!(!queue.push(packets[5].clone(), false));
+        assert_eq!(queue.epoch(), broken_epoch);
+    }
+    queue.close();
+    assert!(queue.wait_take().is_none());
+}
+
+#[test]
+fn fresh_real_keyframe_replaces_partially_drained_broken_prefix() {
+    let _serial = crate::engine::lock_engine_tests();
+    let packets = encoded_packets();
+    let peer = ControlPeer::new();
+    let queue: Arc<EncodedQueue<VideoPacket>> = Arc::new(EncodedQueue::default());
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Vp8).unwrap();
+    let mut pump = crate::viewer_pump::DecodePumpState::for_session(peer.transport.session());
+    let (pictures, received) = mpsc::channel();
+    let callback: Arc<dyn FrameCallback> = Arc::new(QueuePrefixPicture(pictures));
+    for packet in &packets[..4] {
+        assert!(queue.push(packet.clone(), packet.keyframe));
+    }
+    assert!(!queue.push(packets[4].clone(), false));
+    let broken_epoch = queue.epoch();
+    for expected in &packets[..2] {
+        let (mut packet, _, saved_epoch) = take_queued_prefix_packet(&queue)
+            .expect("the old authenticated prefix must survive before replacement");
+        assert_eq!(packet.timestamp_us, expected.timestamp_us);
+        assert!(saved_epoch < broken_epoch);
+        decode_owned_video_packet(
+            saved_epoch,
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut pump,
+            &peer.recovery,
+        )
+        .expect("real prefix decode before replacement");
+        assert_eq!(
+            received.try_recv().unwrap().timestamp_us,
+            expected.timestamp_us
+        );
+    }
+    // Only two slots remain; fullness must not be the replacement condition.
+    assert!(queue.push(packets[6].clone(), true));
+    assert!(queue.push(packets[7].clone(), false));
+    for expected in &packets[6..8] {
+        let (mut packet, _, epoch) = take_queued_prefix_packet(&queue).unwrap();
+        assert_eq!(
+            packet.timestamp_us, expected.timestamp_us,
+            "fresh KF supersedes older pending AUs"
+        );
+        assert_eq!(epoch, broken_epoch);
+        decode_owned_video_packet(
+            epoch,
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut pump,
+            &peer.recovery,
+        )
+        .expect("fresh real VP8 chain must remain decodable");
+        assert_eq!(
+            received.try_recv().unwrap().timestamp_us,
+            expected.timestamp_us
+        );
+    }
+    queue.close();
+    assert!(queue.wait_take().is_none());
+}

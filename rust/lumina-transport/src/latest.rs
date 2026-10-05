@@ -118,8 +118,9 @@ pub fn coalesce_latest_broadcast<T: Clone>(
 pub const ENCODED_QUEUE_CAPACITY: usize = 4;
 
 /// A decoder FIFO that never backpressures the network reader. On overflow,
-/// discard the queued reference chain and resume at a new keyframe. Dropping
-/// only the oldest interframe would corrupt every dependent frame after it.
+/// retain the already-admitted contiguous prefix, reject the overflowing AU and
+/// all subsequent dependents, and resume at a new keyframe. Dropping only the
+/// oldest interframe would corrupt every dependent frame after it.
 pub struct EncodedQueue<T> {
     state: Mutex<EncodedQueueState<T>>,
     notify: Condvar,
@@ -185,16 +186,20 @@ impl<T> EncodedQueue<T> {
             }
             return false;
         }
-        let overflow = state.frames.len() == ENCODED_QUEUE_CAPACITY;
+        // A full preserved prefix is already broken for future admission.
+        // Reject further dependents without erasing that prefix or advancing
+        // its replacement epoch again.
+        let overflow = !state.needs_keyframe && state.frames.len() == ENCODED_QUEUE_CAPACITY;
         if overflow {
-            state.frames.clear();
             state.needs_keyframe = true;
             if let Some(next) = state.epoch.checked_add(1) {
                 state.epoch = next;
             } else {
+                state.frames.clear();
                 state.closed = true;
             }
         }
+        let replaces_prefix = state.needs_keyframe && keyframe;
         if state.closed || !accept_encoded_frame(&mut state.needs_keyframe, keyframe) {
             if let Some(trace) = trace {
                 trace.finish(
@@ -211,6 +216,11 @@ impl<T> EncodedQueue<T> {
                 self.notify.notify_all();
             }
             return false;
+        }
+        if replaces_prefix {
+            // A fresh self-contained AU supersedes retained older work even
+            // after the decoder has partially drained that old prefix.
+            state.frames.clear();
         }
         let epoch = state.epoch;
         state.frames.push_back((frame, epoch));
@@ -281,12 +291,12 @@ pub fn accept_encoded_frame(needs_keyframe: &mut bool, keyframe: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ENCODED_QUEUE_CAPACITY, EncodedQueue, LatestSlot, accept_encoded_frame};
+    use super::{accept_encoded_frame, EncodedQueue, LatestSlot, ENCODED_QUEUE_CAPACITY};
     use std::sync::Arc;
     use std::time::Duration;
 
     #[test]
-    fn decoder_overflow_discards_the_entire_chain_until_a_fresh_keyframe() {
+    fn decoder_overflow_rejects_future_dependents_until_a_fresh_keyframe() {
         let queue = EncodedQueue::default();
         assert!(!queue.push(0, false));
         assert!(queue.push(1, true));
@@ -345,6 +355,70 @@ mod tests {
         assert_eq!(queue.epoch(), broken);
         assert!(queue.push(3, true));
         assert_eq!(queue.wait_take(), Some((3, 0, broken)));
+    }
+
+    #[test]
+    fn invalidation_clears_retained_prefix_even_when_overflow_already_broke_admission() {
+        let queue = EncodedQueue::default();
+        for i in 0..ENCODED_QUEUE_CAPACITY {
+            assert!(queue.push(i, i == 0));
+        }
+        assert!(!queue.push(4, false));
+        let broken = queue.epoch();
+        queue.invalidate();
+        assert_eq!(queue.epoch(), broken);
+        assert!(!queue.push(5, false));
+        queue.close();
+        assert_eq!(
+            queue.wait_take(),
+            None,
+            "authenticated framing loss retires even a preserved prefix"
+        );
+    }
+
+    #[test]
+    fn close_drains_only_the_original_admitted_prefix_and_never_reopens_admission() {
+        let queue = EncodedQueue::default();
+        let original_epoch = queue.epoch();
+        for i in 0..ENCODED_QUEUE_CAPACITY {
+            assert!(queue.push(i, i == 0));
+        }
+        assert!(!queue.push(4, false));
+        let broken = queue.epoch();
+        queue.close();
+        assert!(!queue.push(5, true));
+        for i in 0..ENCODED_QUEUE_CAPACITY {
+            assert_eq!(
+                queue.wait_take(),
+                Some((i, ENCODED_QUEUE_CAPACITY - i - 1, original_epoch))
+            );
+            assert!(!queue.push(6, false));
+            assert_eq!(queue.epoch(), broken);
+        }
+        assert_eq!(queue.wait_take(), None);
+    }
+
+    #[test]
+    fn exhausted_reference_epoch_retires_prefix_and_admits_nothing() {
+        let queue = Arc::new(EncodedQueue::default());
+        // Boundary setup avoids u64::MAX actual overflows; all admission and
+        // retirement behavior below goes through the production queue methods.
+        queue.state.lock().epoch = u64::MAX;
+        for i in 0..ENCODED_QUEUE_CAPACITY {
+            assert!(queue.push(i, i == 0));
+        }
+        assert!(!queue.push(4, false));
+        assert_eq!(queue.epoch(), u64::MAX);
+        assert!(!queue.push(5, true));
+        let watched = Arc::clone(&queue);
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || sent.send(watched.wait_take()).unwrap());
+        let observed = received.recv_timeout(Duration::from_millis(150));
+        if observed.is_err() {
+            queue.close();
+        }
+        worker.join().expect("exhausted queue observer must retire");
+        assert_eq!(observed.unwrap(), None);
     }
 
     #[test]
