@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -146,14 +149,47 @@ class SessionEngineObserverTest {
 
     private suspend fun awaitMetric(received: Channel<Double>): Double = withTimeout(5_000) { received.receive() }
 
+    @Test
+    fun mediaAttachmentKeepsOneControlCollectorAndRetainedFileResult() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = FakeProtocolEngine(initialFps = 0.0)
+        val events = Channel<ConnectionEvent>(Channel.UNLIMITED)
+        val transfers = Channel<List<FileTransferProgress>>(Channel.UNLIMITED)
+        val complete = FileTransferProgress("owned-empty", 0, 0, state = FileTransferState.Completed)
+        engine.fileTransfers.value = listOf(complete)
+        val observer = SessionEngineObserver(
+            scope = scope,
+            onFrameCaptured = { _, _ -> }, onMetrics = {}, onHostIdle = {}, onFrame = { _, _, _, _ -> },
+            onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, value -> transfers.send(value) },
+            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = {}, onChat = {},
+            onConnectionEvent = { _, event -> events.send(event) },
+        )
+        try {
+            observer.observeConnectionEvents(engine)
+            engine.connectionEvents.subscriptionCount.first { it == 1 }
+            engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            assertEquals(ConnectionEvent.ConnectionLost, withTimeout(5_000) { events.receive() })
+            assertEquals(listOf(complete), withTimeout(5_000) { transfers.receive() })
+            observer.observe(engine) { ViewportPreset.Full }
+            assertEquals(1, engine.connectionEvents.subscriptionCount.value)
+            assertEquals(null, withTimeoutOrNull(250) { events.receive() }, "Retained terminal events must not replay on media attachment")
+            assertEquals(null, withTimeoutOrNull(250) { transfers.receive() })
+        } finally {
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
     private class FakeProtocolEngine(initialFps: Double) : ProtocolEngine {
         override val transport: TransportType = TransportType.QUIC
         override val isConnected: Boolean = true
         val metrics = MutableStateFlow(StreamMetrics(fps = initialFps))
-        val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
+        val connectionEvents = MutableSharedFlow<ConnectionEvent>(replay = 1, extraBufferCapacity = 4)
+        val fileTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
         val frames = MutableSharedFlow<VideoFrame>()
 
         override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
+        override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
 

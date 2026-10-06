@@ -10,6 +10,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,8 +50,9 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.engine.protocol.PowerAction
+import com.lumina.engine.protocol.FileTransferState
+import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.components.ConnectionFailedIllustration
-import com.lumina.ui.components.LuminaFileTransferProgress
 import com.lumina.ui.components.LuminaSessionFloatingToolbar
 import com.lumina.ui.components.LuminaViewportPresetBar
 import com.lumina.ui.components.OmarchyAlertDialog
@@ -61,6 +65,7 @@ import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
 
 internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision): String? {
@@ -447,17 +452,13 @@ internal fun SessionBottomBar(
             onCycle = viewModel::cycleViewportPreset,
         )
 
-        state.fileTransferProgress?.let { transfer ->
-            val fraction =
-                if (transfer.totalBytes > 0) {
-                    transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()
-                } else {
-                    0f
-                }
-            LuminaFileTransferProgress(
-                label = state.fileTransferStatus ?: stringResource(Res.string.session_sending_file),
-                progress = { fraction.coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(0.92f),
+        if (state.fileTransfers.isNotEmpty()) {
+            SessionFileTransfers(
+                state,
+                onCancel = { viewModel.cancelFileTransfer(it) },
+                onRetryUpload = pickFile,
+                onRetryDownload = { viewModel.openRemoteFinder() },
+                onDismiss = { viewModel.dismissFileTransfer(it) },
             )
         }
 
@@ -468,6 +469,72 @@ internal fun SessionBottomBar(
                 pickFile = pickFile,
                 developerMode = developerMode,
             )
+        }
+    }
+}
+
+/** Bounded transfer history; completion comes from the receiver, never from a full meter. */
+@Composable
+internal fun SessionFileTransfers(
+    state: SessionUiState,
+    onCancel: (String) -> Unit,
+    onRetryUpload: () -> Unit,
+    onRetryDownload: () -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 640.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        LazyColumn(Modifier.heightIn(max = 240.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            items(state.fileTransfers, key = { it.transferId }) { transfer ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            formatFileTransferProgress(transfer),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        if (!transfer.state.isTerminal && transfer.canCancel) {
+                            OmarchyTextButton(
+                                onClick = { onCancel(transfer.transferId) },
+                                enabled = transfer.state != FileTransferState.Cancelling,
+                            ) { Text("Cancel") }
+                        }
+                        if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
+                            state.connectionStatus == ConnectionStatus.CONNECTED
+                        ) {
+                            OmarchyTextButton(
+                                onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
+                            ) { Text("Try again") }
+                        }
+                        if (transfer.state.isTerminal) {
+                            IconButton(onClick = { onDismiss(transfer.transferId) }) {
+                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Dismiss transfer")
+                            }
+                        }
+                    }
+                    if (!transfer.state.isTerminal) {
+                        if (transfer.totalBytes > 0 && transfer.state == FileTransferState.Transferring) {
+                            LinearProgressIndicator(
+                                progress = { (transfer.bytesTransferred.toDouble() / transfer.totalBytes).toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
         }
     }
 }

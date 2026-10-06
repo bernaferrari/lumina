@@ -1,3 +1,6 @@
+mod file_status;
+pub use file_status::*;
+
 use serde::de::{
     DeserializeOwned, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
 };

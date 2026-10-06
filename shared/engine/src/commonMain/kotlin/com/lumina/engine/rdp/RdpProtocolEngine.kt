@@ -17,6 +17,7 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
@@ -109,7 +110,9 @@ class RdpProtocolEngine(
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
-    override fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
+    private val fileTransfers = FileTransferSnapshots("rdp")
+
+    override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers.snapshots
 
     override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
 
@@ -180,6 +183,7 @@ class RdpProtocolEngine(
     }
 
     override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
+        fileTransfers.interruptActive()
         val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
         recoveryGeneration++
         lastSession = null
@@ -380,7 +384,7 @@ class RdpProtocolEngine(
             } else {
                 PlatformRust.rdpShareUploadLocal(request.path, fileName)
             }
-        FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
+        fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) { bytes }.getOrThrow()
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
@@ -404,7 +408,7 @@ class RdpProtocolEngine(
                     )
                 }
             }
-        FileTransferHandle(id = "rdp-download-$remotePath", totalBytes = bytes)
+        fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) { bytes }.getOrThrow()
     }
 
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
@@ -444,7 +448,7 @@ class RdpProtocolEngine(
                         PlatformRust.rdpShareUploadLocal(localPath, remotePath)
                     }
                 }
-            FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
+            fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) { bytes }.getOrThrow()
         }
     }
 

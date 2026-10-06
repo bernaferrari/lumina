@@ -1,0 +1,60 @@
+package com.lumina.engine.protocol
+
+import com.lumina.engine.quality.QualityLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Retains terminal results; stale progress cannot revive an operation after disconnect. */
+internal class FileTransferSnapshots(private val idPrefix: String) {
+    private val lock = QualityLock()
+    private val state = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+    val snapshots: StateFlow<List<FileTransferProgress>> = state.asStateFlow()
+    private var sequence = 0L
+
+    fun publish(progress: FileTransferProgress) = lock.withLock {
+        val previous = state.value.firstOrNull { it.transferId == progress.transferId }
+        if (previous?.state?.isTerminal == true) return@withLock
+        val merged = progress.copy(
+            fileName = progress.fileName.ifEmpty { previous?.fileName.orEmpty() },
+            canCancel = progress.canCancel && !progress.state.isTerminal,
+        )
+        val values = state.value.filterNot { it.transferId == progress.transferId }.toMutableList()
+        while (values.size >= 64) {
+            val terminal = values.indexOfFirst { it.state.isTerminal }
+            check(terminal >= 0) { "Too many active file transfers" }
+            values.removeAt(terminal)
+        }
+        state.value = values + merged
+    }
+
+    fun publishAll(transfers: List<FileTransferProgress>) { transfers.forEach(::publish) }
+
+    fun interruptActive() = lock.withLock {
+        state.value = state.value.map {
+            if (it.state.isTerminal) it else it.copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected, canCancel = false)
+        }
+    }
+
+    /** Blocking SFTP/share calls expose success only after their real operation returns. */
+    suspend fun blockingTransfer(fileName: String, direction: TransferDirection, operation: suspend () -> Long): Result<FileTransferHandle> {
+        val id = lock.withLock {
+            check(sequence < Long.MAX_VALUE) { "Transfer identity exhausted" }
+            "$idPrefix-${++sequence}"
+        }
+        publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Pending, fileName = fileName, direction = direction))
+        return try {
+            val bytes = operation()
+            publish(FileTransferProgress(id, bytes, bytes, state = FileTransferState.Completed, fileName = fileName, direction = direction))
+            Result.success(FileTransferHandle(id, bytes))
+        } catch (cancelled: CancellationException) {
+            // The underlying blocking API has no cancellation primitive. Do not claim remote cancellation.
+            publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected, fileName = fileName, direction = direction))
+            throw cancelled
+        } catch (error: Throwable) {
+            publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Failed, error = FileTransferFailure.WriteFailed, fileName = fileName, direction = direction))
+            Result.failure(error)
+        }
+    }
+}

@@ -196,12 +196,17 @@ pub struct QuicConnection {
 
 #[derive(Default)]
 struct SessionFeatures {
+    file_transfer_status: AtomicBool,
     video_receipts: AtomicBool,
     video_datagrams: AtomicBool,
     datagram_video_owned: AtomicBool,
 }
 
 impl QuicConnection {
+    pub fn file_transfer_status_enabled(&self) -> bool {
+        self.features.file_transfer_status.load(Ordering::Acquire)
+    }
+
     fn new(
         connection: Connection,
         client_endpoint: Option<Endpoint>,
@@ -311,6 +316,12 @@ impl QuicConnection {
 
     pub fn rtt_ms(&self) -> f64 {
         self.connection.rtt().as_secs_f64() * 1000.0
+    }
+
+    /// Observe Quinn's terminal connection state without network I/O. A
+    /// unreachable peer is terminal only after Quinn's normal idle timeout.
+    pub fn is_closed(&self) -> bool {
+        self.connection.close_reason().is_some()
     }
 
     /// Gracefully close the connection with an application error code.
@@ -855,6 +866,28 @@ impl ControlStream {
             .as_ref()
             .unwrap()
             .video_datagrams
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn file_transfer_status_enabled(&self) -> bool {
+        self.features
+            .as_ref()
+            .is_some_and(|features| features.file_transfer_status.load(Ordering::Acquire))
+    }
+    pub(crate) fn supports_file_transfer_status(&self) -> bool {
+        self.features.is_some()
+    }
+    pub(crate) fn enable_file_transfer_status(&mut self) -> Result<()> {
+        if !self.crypto_enabled() || self.outbound.is_some() {
+            return Err(LuminaError::Auth(
+                "file status requires an authenticated unsplit stream".into(),
+            ));
+        }
+        self.features
+            .as_ref()
+            .ok_or_else(|| LuminaError::Transport("file status requires owned connection".into()))?
+            .file_transfer_status
             .store(true, Ordering::Release);
         Ok(())
     }

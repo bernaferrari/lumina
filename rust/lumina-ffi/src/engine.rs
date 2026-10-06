@@ -74,6 +74,7 @@ pub(crate) struct EngineState {
     pub(crate) audio_enabled: bool,
     pub(crate) next_transfer_id: u64,
     pub(crate) upload_totals: HashMap<String, u64>,
+    pub(crate) file_tasks: Arc<crate::file_tasks::FileTasks>,
     pub(crate) negotiated_caps: CapabilitySet,
     pub(crate) companion_mode: bool,
     pub(crate) moq_active: bool,
@@ -135,6 +136,7 @@ impl Default for EngineState {
             audio_enabled: false,
             next_transfer_id: 1,
             upload_totals: HashMap::new(),
+            file_tasks: Arc::new(crate::file_tasks::FileTasks::default()),
             negotiated_caps: CapabilitySet::default(),
             companion_mode: false,
             moq_packet_rx: None,
@@ -237,6 +239,7 @@ impl EngineState {
 
     #[cfg(feature = "webrtc")]
     pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
+        self.file_tasks.interrupt_transport(lease.generation());
         let _ = self.transport_registry.close(lease);
         self.transport_leases
             .retain(|_, current| current.generation() != lease.generation());

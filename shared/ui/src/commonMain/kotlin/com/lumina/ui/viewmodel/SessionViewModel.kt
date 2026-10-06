@@ -33,6 +33,8 @@ import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.FileTransferState
+import com.lumina.engine.protocol.FileTransferFailure
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionStaleDestinationException
@@ -612,6 +614,7 @@ class SessionViewModel(
 
     private var backgroundCleanupJob: Job? = null
     private var deferredConnectionEvent: Pair<ProtocolEngine, ConnectionEvent>? = null
+    private val dismissedFileTransfers = mutableSetOf<String>()
 
     private data class AutomaticReconnectOwner(val generation: Long, val attempt: Int)
 
@@ -747,12 +750,13 @@ class SessionViewModel(
                     }
                 }
             },
-            onFileTransfer = { status, progress ->
+            onFileTransfer = { owner, transfers ->
+                sessionRemoteIo.onFileTransfers(owner, transfers)
                 intent {
+                    if (closed || engine !== owner || state.connectionStatus == ConnectionStatus.DISCONNECTED) return@intent
                     reduce {
                         state.copy(
-                            fileTransferStatus = status,
-                            fileTransferProgress = progress,
+                            fileTransfers = mergeFileTransfers(state.fileTransfers, transfers, dismissedFileTransfers),
                         )
                     }
                 }
@@ -1422,7 +1426,7 @@ class SessionViewModel(
             protocolEngine.setAppForeground(!sessionBackgrounded)
             kotlinx.coroutines.currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
                 if (cause is kotlinx.coroutines.CancellationException) {
-                    teardownScope.launch { runCatching { protocolEngine.disconnect() } }
+                    teardownScope.launch { runCatching { disposeProtocolEngine(protocolEngine) } }
                 }
             }
             // Transmission-boundary consent (N06): the host itself omits
@@ -1443,7 +1447,7 @@ class SessionViewModel(
                 )
             }
             if (!automaticConnectAllowed(automaticOwner)) {
-                teardownScope.launch { runCatching { protocolEngine.disconnect() } }
+                teardownScope.launch { runCatching { disposeProtocolEngine(protocolEngine) } }
                 return@intent
             }
             val connectResult =
@@ -1456,6 +1460,9 @@ class SessionViewModel(
             connectResult
                 .onSuccess {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // Retained native closure feedback must be observed before optional
+                    // post-connect control operations can fail on a just-closed peer.
+                    engineObserver.observeConnectionEvents(protocolEngine)
                     // The configuration sender captures the authenticated engine
                     // generation, so bind it only after connect has established it.
                     val adaptiveActive = setupAdaptiveQuality(
@@ -1508,6 +1515,7 @@ class SessionViewModel(
                         }
                     }
                     val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                    if (engine !== protocolEngine || !protocolEngine.isConnected) return@onSuccess
                     autoReconnectAttempts = 0
                     automaticConnectOwner = null
                     lastAutoReconnectMessage = null
@@ -1689,6 +1697,39 @@ class SessionViewModel(
         fun ownsEvent() = !closed && engine === owner && container.stateFlow.value.connectionStatus != ConnectionStatus.DISCONNECTED
         if (!ownsEvent()) return
         when (event) {
+            ConnectionEvent.Reconnected -> intent {
+                if (!ownsEvent() || !owner.isConnected) return@intent
+                if (sessionBackgrounded) {
+                    deferredConnectionEvent = owner to event
+                    return@intent
+                }
+                autoReconnectJob?.cancel()
+                autoReconnectJob = null
+                reconnectGeneration++
+                automaticConnectOwner = null
+                autoReconnectAttempts = 0
+                lastAutoReconnectMessage = null
+                lastAutoReconnectConfig = null
+                resetVideoStallWatch(armNow = true)
+                reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTED, errorMessage = null) }
+            }
+
+            ConnectionEvent.ConnectionLost -> intent {
+                if (!ownsEvent()) return@intent
+                if (sessionBackgrounded) {
+                    deferredConnectionEvent = owner to event
+                    return@intent
+                }
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.RECONNECTING,
+                        errorMessage = "Connection interrupted. Trying again…",
+                        fileTransfers = interruptFileTransfers(state.fileTransfers),
+                    )
+                }
+                scheduleAutoReconnect("Connection interrupted")
+            }
+
             is ConnectionEvent.Reconnecting -> intent {
                 if (!ownsEvent()) return@intent
                 if (sessionBackgrounded) {
@@ -1698,6 +1739,7 @@ class SessionViewModel(
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
+                        fileTransfers = interruptFileTransfers(state.fileTransfers),
                         errorMessage =
                         SessionLifecyclePolicy.reconnectingStatusMessage(
                             event.attempt - 1,
@@ -1709,6 +1751,10 @@ class SessionViewModel(
 
             is ConnectionEvent.UnrecoverableError -> intent {
                 if (!ownsEvent()) return@intent
+                autoReconnectJob?.cancel()
+                autoReconnectJob = null
+                reconnectGeneration++
+                automaticConnectOwner = null
                 lastAutoReconnectMessage = null
                 lastAutoReconnectConfig = null
                 if (sessionBackgrounded) {
@@ -1725,6 +1771,7 @@ class SessionViewModel(
                     state.copy(
                         connectionStatus = ConnectionStatus.ERROR,
                         errorMessage = message,
+                        fileTransfers = interruptFileTransfers(state.fileTransfers),
                     )
                 }
                 postSideEffect(SessionSideEffect.ShowToast(message))
@@ -1738,10 +1785,12 @@ class SessionViewModel(
         autoReconnectJob?.cancel()
         lastAutoReconnectMessage = message
         if (closed || sessionBackgrounded) return
+        // Cancelling a coroutine cannot recall an already queued Orbit intent.
+        // Every replacement chain therefore gets its own admission generation.
+        val generation = ++reconnectGeneration
         autoReconnectJob =
             scope.launch {
                 if (closed || sessionBackgrounded) return@launch
-                val generation = reconnectGeneration
                 val config = configRepository.getConfig()
                 if (closed || sessionBackgrounded || reconnectGeneration != generation) return@launch
                 val attempt = autoReconnectAttempts
@@ -1783,7 +1832,8 @@ class SessionViewModel(
                 }.join()
                 if (closed || sessionBackgrounded || reconnectGeneration != generation) return@launch
                 kotlinx.coroutines.delay(delayMs)
-                autoReconnectJob = null
+                if (closed || sessionBackgrounded || reconnectGeneration != generation) return@launch
+                if (autoReconnectJob === kotlinx.coroutines.currentCoroutineContext()[Job]) autoReconnectJob = null
                 // The engine teardown + reconnect below must run as an intent: Orbit
                 // serializes intents on its event loop, so this cannot interleave with
                 // connect/retryConnect/disconnect mutating [engine] concurrently.
@@ -1848,7 +1898,7 @@ class SessionViewModel(
         if (previousEngine != null) {
             // Native teardown off the intent loop; the engine field is nulled
             // above, so no later intent can act on the old engine.
-            teardownScope.launch { runCatching { previousEngine.disconnect() } }
+            teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
         }
         val owner = AutomaticReconnectOwner(generation, attempt)
         automaticConnectOwner = owner
@@ -1901,7 +1951,7 @@ class SessionViewModel(
             if (previousEngine != null) {
                 // Native teardown off the intent loop; the engine field is nulled
                 // above, so no later intent can act on the old engine.
-                teardownScope.launch { runCatching { previousEngine.disconnect() } }
+                teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
             }
             trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession, allowFromDisconnected = true))
         }
@@ -1953,6 +2003,7 @@ class SessionViewModel(
                     viewportPresetBarVisible = false,
                     clipboardSyncActive = false,
                     clipboardPreview = null,
+                    fileTransfers = interruptFileTransfers(state.fileTransfers),
                     audioEnabled = false,
                     recordingEnabled = false,
                     adaptiveQualityActive = false,
@@ -1981,7 +2032,7 @@ class SessionViewModel(
                         }
                     }
                     runCatching { sessionMedia.stopAll(engineToTeardown) }
-                    runCatching { engineToTeardown?.disconnect() }
+                    runCatching { disposeProtocolEngine(engineToTeardown) }
                 }
             }
         }
@@ -2035,7 +2086,7 @@ class SessionViewModel(
             if (!captured) println("engine teardown snapshot timed out")
             lifecycleJob.cancel()
             runCatching { sessionMedia.stopAll(snapshot) }
-            runCatching { snapshot?.disconnect() }
+            runCatching { disposeProtocolEngine(snapshot) }
             sessionMedia.close()
         }
     }
@@ -3031,14 +3082,15 @@ class SessionViewModel(
         val owner = engine
         owner?.setAppForeground(false)
         reconnectGeneration++
-        val generation = reconnectGeneration
         autoReconnectJob?.cancel()
         autoReconnectJob = null
         if (automaticConnectOwner != null) activeConnectJob?.cancel()
         automaticConnectOwner = null
         sunshineOrchestrator.stopSunshineStream(resumeOnForeground = true)
         backgroundCleanupJob = intent {
-            if (closed || reconnectGeneration != generation || engine !== owner) return@intent
+            // Recovery feedback can retire a retry generation while this cleanup
+            // is queued. Held input still belongs to the captured engine.
+            if (closed || !sessionBackgrounded || engine !== owner) return@intent
             literalInputDispatcher.releaseHeld()
             sessionInput.flushModifiers(owner)
             if (lastAutoReconnectMessage != null && state.connectionStatus == ConnectionStatus.CONNECTING) {
@@ -3339,7 +3391,60 @@ class SessionViewModel(
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
             }
     }
+
+    fun cancelFileTransfer(id: String) = intent {
+        val owner = engine ?: return@intent
+        val transfer = state.fileTransfers.firstOrNull { it.transferId == id } ?: return@intent
+        if (!transfer.canCancel || transfer.state.isTerminal || transfer.state == FileTransferState.Cancelling) return@intent
+        reduce { state.copy(fileTransfers = state.fileTransfers.map { if (it.transferId == id) it.copy(state = FileTransferState.Cancelling) else it }) }
+        // Native delivery is bounded but must not hold the serialized input intent queue.
+        scope.launch {
+            val result = try {
+                owner.cancelFileTransfer(id)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+            intent {
+                if (closed || engine !== owner) return@intent
+                result.onFailure {
+                    reduce {
+                        state.copy(
+                            fileTransfers = state.fileTransfers.map { current ->
+                                if (current.transferId == id && current.state == FileTransferState.Cancelling) transfer else current
+                            },
+                        )
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast("Couldn't stop this transfer. Try again."))
+                }
+            }
+        }
+    }
+
+    private suspend fun disposeProtocolEngine(owner: ProtocolEngine?) {
+        if (owner == null) return
+        try {
+            sessionRemoteIo.retireEngine(owner)
+        } finally {
+            try {
+                owner.disconnect()
+            } finally {
+                // A staged source can stay open until native transfer teardown completes.
+                sessionRemoteIo.retireEngine(owner)
+            }
+        }
+    }
+
+    fun dismissFileTransfer(id: String) = intent {
+        val transfer = state.fileTransfers.firstOrNull { it.transferId == id } ?: return@intent
+        if (!transfer.state.isTerminal) return@intent
+        dismissedFileTransfers.add(id)
+        if (dismissedFileTransfers.size > 64) dismissedFileTransfers.remove(dismissedFileTransfers.first())
+        reduce { state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id }) }
+    }
 }
+
 
 /**
  * User-friendly connection-failure copy. Classification itself lives in the engine's

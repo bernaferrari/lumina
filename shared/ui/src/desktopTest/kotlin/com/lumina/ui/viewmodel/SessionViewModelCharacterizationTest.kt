@@ -29,6 +29,8 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
@@ -556,6 +558,135 @@ class SessionViewModelCharacterizationTest {
 
     // ── Scenario 2: transient failure retries through the backoff ──────────────
 
+    @Test
+    fun successfulEngineRecoveryRestoresConnectedStateAndLiteralInput() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.Reconnecting(1))
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.vm.sendRemoteKeyDown(65).join()
+            assertFalse(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 65 })
+            harness.engine.connectionEvents.emit(ConnectionEvent.Reconnected)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && it.errorMessage == null }
+            harness.vm.sendRemoteKeyDown(66).join()
+            assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 66 && it.pressed })
+            assertEquals(1, harness.engine.connectCalls.get(), "The recovering engine already opened its transport")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun unexpectedOwnedConnectionLossRecoversOnceAndRestoresInput() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.vm.onSessionBackground()
+            harness.settle(2_500)
+            assertEquals(1, harness.engine.connectCalls.get(), "Background time cannot consume another reconnect attempt")
+            harness.vm.onSessionForeground()
+            harness.vm.onSessionForeground()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.vm.sendRemoteKeyDown(67).join()
+            assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 67 && it.pressed })
+            assertEquals(2, harness.engine.connectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun explicitExitRetiresDeferredOwnedLossBeforeForeground() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.vm.onSessionBackground()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.settle(100)
+            harness.vm.disconnect().join()
+            harness.vm.onSessionForeground()
+            harness.settle(2_500)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(1, harness.engine.connectCalls.get())
+            assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun fileCancellationDoesNotBlockInputAndRetainsTruthfulTerminalResult() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            val uploading = FileTransferProgress("owned-file", 512, 512, state = FileTransferState.WaitingForReceiver, fileName = "notes.txt", canCancel = true)
+            harness.engine.fileTransfers.value = listOf(uploading)
+            harness.awaitFinalState { it.fileTransfers.singleOrNull() == uploading }
+            assertEquals("Finishing notes.txt…", formatFileTransferProgress(uploading))
+            harness.engine.cancelGate = CompletableDeferred()
+            harness.vm.cancelFileTransfer(uploading.transferId).join()
+            harness.awaitFinalState { it.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelling }
+            harness.vm.sendRemoteKeyDown(68).join()
+            assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 68 && it.pressed })
+            assertFalse(harness.engine.cancelGate!!.isCompleted, "Input must work while file cancellation is parked")
+            harness.engine.cancelGate!!.complete(Unit)
+            val cancelled = uploading.copy(state = FileTransferState.Cancelled)
+            harness.engine.fileTransfers.value = listOf(cancelled)
+            harness.awaitFinalState { it.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelled }
+            harness.vm.dismissFileTransfer(uploading.transferId).join()
+            assertTrue(harness.vm.container.stateFlow.value.fileTransfers.isEmpty())
+            // A later retained snapshot includes the dismissed terminal task.
+            val next = uploading.copy(transferId = "next-file", state = FileTransferState.Pending)
+            harness.engine.fileTransfers.value = listOf(cancelled, next)
+            harness.awaitFinalState { it.fileTransfers == listOf(next) }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun interruptionPreservesCompletedFilesAndRejectsStaleNonterminalProgress() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            val completed = FileTransferProgress("complete", 0, 0, state = FileTransferState.Completed)
+            val active = FileTransferProgress("active", 20, 100, state = FileTransferState.Transferring)
+            harness.engine.fileTransfers.value = listOf(completed, active)
+            harness.awaitFinalState { it.fileTransfers.size == 2 }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.vm.onSessionBackground()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.settle(100)
+            harness.vm.onSessionForeground()
+            harness.awaitFinalState { it.fileTransfers.lastOrNull()?.state == FileTransferState.Interrupted }
+            harness.engine.fileTransfers.value = listOf(completed, active.copy(bytesTransferred = 30))
+            harness.settle(100)
+            assertEquals(FileTransferState.Completed, harness.vm.container.stateFlow.value.fileTransfers.first().state)
+            assertEquals(FileTransferState.Interrupted, harness.vm.container.stateFlow.value.fileTransfers.last().state)
+        } finally {
+            harness.close()
+        }
+    }
+
     // Use the real VM dispatcher and bounded native-connect gates: all five production
     // backoff slots are observed without a virtual clock racing Orbit's intent queue.
     @Test
@@ -750,6 +881,14 @@ class SessionViewModelCharacterizationTest {
 
         val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 16)
         override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
+        val fileTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+        override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers
+        @Volatile
+        var cancelGate: CompletableDeferred<Unit>? = null
+        override suspend fun cancelFileTransfer(id: String): Result<Unit> {
+            cancelGate?.await()
+            return Result.success(Unit)
+        }
 
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()

@@ -1,0 +1,249 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.engine.protocol.FileTransferFailure
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferState
+import com.lumina.engine.protocol.TransferDirection
+import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.viewmodel.SessionUiState
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Real transfer-row pointer interactions; VM/native outcomes are covered by their separate caller tests. */
+@OptIn(ExperimentalComposeUiApi::class)
+class SessionFileTransfersTest {
+    @Test
+    fun cancelRequestsOwnedTransferOnceAndDisablesWhileStopping() = fixture(active(canCancel = true)) {
+        tap(button("Cancel"))
+        assertEquals(listOf("transfer-1"), cancellations)
+        assertEquals(FileTransferState.Cancelling, state.fileTransfers.single().state)
+        val stopping = button("Cancel")
+        assertTrue(stopping.config.contains(SemanticsProperties.Disabled))
+        tap(stopping)
+        assertEquals(listOf("transfer-1"), cancellations, "Disabled cancellation must not send another request")
+        assertTrue(texts().any { it == "Stopping notes.txt…" })
+        assertTrue(dismissButtons().isEmpty(), "Pending cancellation must remain visible until a terminal result")
+    }
+
+    @Test
+    fun unsupportedCancellationHasNoButtonOrCancelInvocation() = fixture(active(canCancel = false)) {
+        assertTrue(buttons("Cancel").isEmpty())
+        assertTrue(dismissButtons().isEmpty())
+        assertTrue(buttons("Try again").isEmpty())
+        assertTrue(cancellations.isEmpty())
+        assertTrue(texts().any { it.startsWith("Sending notes.txt") })
+    }
+
+    @Test
+    fun failedUploadRetryOpensPickerWithoutDismissingOrClaimingCompletion() = fixture(failed(TransferDirection.UPLOAD)) {
+        tap(button("Try again"))
+        assertEquals(1, uploadRetries)
+        assertEquals(0, downloadRetries)
+        assertEquals(FileTransferState.Failed, state.fileTransfers.single().state)
+        assertTrue(dismissals.isEmpty())
+        assertTrue(texts().any { it.contains("Couldn't read this file") })
+        assertTrue(buttons("Cancel").isEmpty())
+    }
+
+    @Test
+    fun interruptedDownloadRetryOpensRemoteFinder() = fixture(
+        failed(TransferDirection.DOWNLOAD).copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected),
+    ) {
+        tap(button("Try again"))
+        assertEquals(0, uploadRetries)
+        assertEquals(1, downloadRetries)
+        assertEquals(FileTransferState.Interrupted, state.fileTransfers.single().state)
+        assertTrue(dismissals.isEmpty())
+    }
+
+    @Test
+    fun disconnectedFailureCanBeDismissedButCannotRetry() = fixture(failed(TransferDirection.UPLOAD)) {
+        state = state.copy(connectionStatus = ConnectionStatus.DISCONNECTED)
+        draw()
+        assertTrue(buttons("Try again").isEmpty())
+        tap(dismissButtons().single())
+        assertEquals(listOf("transfer-1"), dismissals)
+        assertTrue(state.fileTransfers.isEmpty())
+        assertEquals(0, uploadRetries)
+        assertEquals(0, downloadRetries)
+    }
+
+    @Test
+    fun fullByteCountStillWaitsForReceiverBeforeTerminalDismissal() = fixture(
+        active(canCancel = false).copy(bytesTransferred = 100, totalBytes = 100),
+    ) {
+        assertTrue(texts().any { it.contains("100%") })
+        assertFalse(texts().any { it.contains("Complete") })
+        assertTrue(dismissButtons().isEmpty())
+        state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(state = FileTransferState.WaitingForReceiver) })
+        draw()
+        assertTrue("Finishing notes.txt…" in texts())
+        assertTrue(dismissButtons().isEmpty())
+        state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(state = FileTransferState.Completed) })
+        draw()
+        assertTrue("notes.txt · Complete" in texts())
+        tap(dismissButtons().single())
+        assertEquals(listOf("transfer-1"), dismissals)
+        assertTrue(state.fileTransfers.isEmpty())
+    }
+
+    @Test
+    fun dismissTargetsTheSelectedTerminalTransferAndRetainsOtherHistory() = fixture(
+        failed(TransferDirection.UPLOAD).copy(transferId = "failed-file"),
+    ) {
+        state = state.copy(
+            fileTransfers = listOf(
+                active().copy(transferId = "completed-file", state = FileTransferState.Completed, fileName = "complete.txt"),
+                state.fileTransfers.single(),
+            ),
+        )
+        draw()
+        val dismissButtons = dismissButtons()
+        assertEquals(2, dismissButtons.size)
+        tap(dismissButtons.maxBy { it.boundsInRoot.center.y })
+        assertEquals(listOf("failed-file"), dismissals)
+        assertEquals(listOf("completed-file"), state.fileTransfers.map { it.transferId })
+        assertTrue("complete.txt · Complete" in texts())
+    }
+
+    @Test
+    fun longFilenameAtLargeFontKeepsRetryAndDismissVisibleAndFullStatusAccessible() {
+        val filename = "VeryLongRemoteFilename".repeat(12).take(250) + ".txt"
+        fixture(
+            failed(TransferDirection.UPLOAD).copy(fileName = filename, error = FileTransferFailure.PermissionDenied),
+            width = 320,
+            height = 280,
+            fontScale = 1.5f,
+        ) {
+            assertTrue(texts().any { filename in it }, "Ellipsis must retain the complete accessible status")
+            val retry = button("Try again")
+            val dismiss = dismissButtons().single()
+            for (action in listOf(retry, dismiss)) {
+                val bounds = action.boundsInRoot
+                assertTrue(bounds.height >= 48f, "Actions retain their full touch target")
+                assertTrue(bounds.top >= 0f && bounds.bottom <= 280f, "Actions stay visible within the transfer viewport")
+            }
+            tap(retry)
+            assertEquals(1, uploadRetries)
+            tap(dismissButtons().single())
+            assertEquals(listOf("transfer-1"), dismissals)
+        }
+    }
+
+    private fun active(canCancel: Boolean = false) = FileTransferProgress(
+        transferId = "transfer-1",
+        bytesTransferred = 20,
+        totalBytes = 100,
+        fileName = "notes.txt",
+        canCancel = canCancel,
+    )
+
+    private fun failed(direction: TransferDirection) = active().copy(
+        state = FileTransferState.Failed,
+        error = FileTransferFailure.SourceReadFailed,
+        direction = direction,
+    )
+
+    private fun fixture(
+        transfer: FileTransferProgress,
+        width: Int = 640,
+        height: Int = 320,
+        fontScale: Float = 1f,
+        block: Fixture.() -> Unit,
+    ) {
+        val fixture = Fixture(transfer, width, height, fontScale)
+        try {
+            fixture.draw()
+            fixture.block()
+        } finally {
+            fixture.scene.close()
+        }
+    }
+
+    private class Fixture(transfer: FileTransferProgress, width: Int, height: Int, fontScale: Float) {
+        var state by mutableStateOf(
+            SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, fileTransfers = listOf(transfer)),
+        )
+        val cancellations = mutableListOf<String>()
+        val dismissals = mutableListOf<String>()
+        var uploadRetries = 0
+        var downloadRetries = 0
+        val scene = ImageComposeScene(width, height, Density(1f, fontScale)) {
+            LuminaTheme {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    SessionFileTransfers(
+                        state = state,
+                        onCancel = { id ->
+                            cancellations += id
+                            state = state.copy(
+                                fileTransfers = state.fileTransfers.map {
+                                    if (it.transferId == id) it.copy(state = FileTransferState.Cancelling) else it
+                                },
+                            )
+                        },
+                        onRetryUpload = { uploadRetries++ },
+                        onRetryDownload = { downloadRetries++ },
+                        onDismiss = { id ->
+                            dismissals += id
+                            state = state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id })
+                        },
+                    )
+                }
+            }
+        }
+        private var frameTime = System.nanoTime()
+
+        fun draw() {
+            repeat(4) {
+                Snapshot.sendApplyNotifications()
+                frameTime += 16_666_667L
+                scene.render(frameTime)
+            }
+        }
+
+        fun tap(node: SemanticsNode) {
+            val point = node.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Touch)
+            draw()
+        }
+
+        private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+
+        private fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+
+        fun texts() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+
+        fun buttons(label: String) = nodes().filter { node ->
+            node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                descendants(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
+        }
+
+        fun button(label: String) = buttons(label).single()
+
+        fun dismissButtons() = nodes().filter { node ->
+            node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                descendants(node).any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss transfer") == true }
+        }
+    }
+}

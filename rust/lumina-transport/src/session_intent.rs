@@ -4,11 +4,12 @@ use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
     ControlMessage, SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload,
     MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT,
-    SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_REMOTE_CURSOR,
-    SESSION_FEATURE_VIDEO, SESSION_FEATURE_VIDEO_DATAGRAMS, SESSION_FEATURE_VIDEO_PROFILE,
-    SESSION_FEATURE_VIDEO_RECEIPTS, SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES,
-    SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_PROTOCOL_VERSION,
-    SESSION_UNSUPPORTED_VERSION_CODE, SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY,
+    SESSION_FEATURE_FILE_TRANSFER_STATUS, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
+    SESSION_FEATURE_VIDEO_DATAGRAMS, SESSION_FEATURE_VIDEO_PROFILE, SESSION_FEATURE_VIDEO_RECEIPTS,
+    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
+    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
+    SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -16,6 +17,14 @@ use lumina_core::error::{LuminaError, Result};
 /// Media intent uses one parser/ACK contract across direct and relayed sessions.
 pub trait SessionIntentIo: HandshakeIo {
     fn crypto_enabled(&self) -> bool;
+    fn supports_file_transfer_status(&self) -> bool {
+        false
+    }
+    fn enable_file_transfer_status(&mut self) -> Result<()> {
+        Err(LuminaError::Transport(
+            "transport cannot enable file status".into(),
+        ))
+    }
     fn supports_companion_deflate(&self) -> bool {
         false
     }
@@ -43,6 +52,12 @@ pub trait SessionIntentIo: HandshakeIo {
 }
 
 impl SessionIntentIo for ControlStream {
+    fn supports_file_transfer_status(&self) -> bool {
+        ControlStream::supports_file_transfer_status(self)
+    }
+    fn enable_file_transfer_status(&mut self) -> Result<()> {
+        ControlStream::enable_file_transfer_status(self)
+    }
     fn crypto_enabled(&self) -> bool {
         ControlStream::crypto_enabled(self)
     }
@@ -68,6 +83,12 @@ impl SessionIntentIo for ControlStream {
 
 #[cfg(feature = "webrtc")]
 impl SessionIntentIo for crate::handshake::WebRtcHandshakeIo<'_> {
+    fn supports_file_transfer_status(&self) -> bool {
+        true
+    }
+    fn enable_file_transfer_status(&mut self) -> Result<()> {
+        self.connection.enable_file_transfer_status()
+    }
     fn crypto_enabled(&self) -> bool {
         self.connection.control_crypto_enabled()
     }
@@ -214,6 +235,11 @@ pub async fn client(stream: &mut dyn SessionIntentIo, video: bool) -> Result<()>
 /// Send the versioned session-intent shape when both peers support LF-10.
 pub async fn client_versioned(stream: &mut dyn SessionIntentIo, video: bool) -> Result<()> {
     let mut payload = SessionOpenPayload::versioned(video);
+    if stream.supports_file_transfer_status() {
+        payload
+            .features
+            .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
+    }
     if video && stream.supports_video_receipts() {
         payload
             .features
@@ -270,6 +296,11 @@ async fn client_with_codec_features(
     profile: Option<StreamConfigPayload>,
 ) -> Result<(VideoCodec, bool, Option<StreamConfigPayload>)> {
     let mut payload = SessionOpenPayload::versioned(true);
+    if stream.supports_file_transfer_status() {
+        payload
+            .features
+            .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
+    }
     if stream.supports_video_datagrams() {
         payload
             .features
@@ -381,6 +412,18 @@ async fn client_with_payload_ack(
         return Err(LuminaError::Transport(
             "host acknowledged a different media mode".into(),
         ));
+    }
+    if requested
+        .payload
+        .features
+        .iter()
+        .any(|f| f == SESSION_FEATURE_FILE_TRANSFER_STATUS)
+        && ack
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_FILE_TRANSFER_STATUS)
+    {
+        stream.enable_file_transfer_status()?;
     }
     if requested
         .payload
@@ -562,6 +605,16 @@ async fn server_with_codec_policy(
     if cursor_enabled {
         ack.features.push(SESSION_FEATURE_REMOTE_CURSOR.to_owned());
     }
+    let file_status = stream.supports_file_transfer_status()
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_FILE_TRANSFER_STATUS);
+    if file_status {
+        ack.features
+            .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
+    }
     let companion_deflate = stream.supports_companion_deflate()
         && requested
             .payload
@@ -600,6 +653,9 @@ async fn server_with_codec_policy(
             payload: encode_ack(&ack)?,
         })
         .await?;
+    if file_status {
+        stream.enable_file_transfer_status()?;
+    }
     if companion_deflate {
         stream.enable_companion_deflate()?;
     }

@@ -13,7 +13,6 @@ import com.lumina.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,10 +38,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override fun observeRemoteCursor(): Flow<RemoteCursor?> = _remoteCursor.asStateFlow()
 
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-    private val _fileProgress = MutableSharedFlow<FileTransferProgress>(
-        extraBufferCapacity = 128,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
+    private val fileTransfers = FileTransferSnapshots("native")
     private val _collabCursors = MutableSharedFlow<CollaboratorCursor>(extraBufferCapacity = 16)
     private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 64)
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
@@ -56,6 +52,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         onRetired = {
             // The guard has already retired native callbacks atomically. Keep nativeSessionOpen
             // until normal disconnect completes native teardown; this callback performs no I/O.
+            fileTransfers.interruptActive()
             isConnected = false
             connectedEndpoint = null
             controlLease?.close()
@@ -94,7 +91,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override fun observeClipboard(): Flow<ClipboardPayload> = streams.clipboard.asSharedFlow()
 
-    override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
+    override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers.snapshots
 
     override fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = _collabCursors.asSharedFlow()
 
@@ -321,6 +318,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        fileTransfers.interruptActive()
         // Retire before monitor cancellation/feedback reset: a racing terminal observation
         // either publishes before this retirement or is rejected without refilling feedback.
         connectionGeneration.retire()
@@ -346,9 +344,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private fun emitFileProgress(progress: FileTransferProgress) {
-        if (!_fileProgress.tryEmit(progress)) {
-            println("WARN [LuminaProtocolEngine] Dropped file progress event for ${progress.transferId}")
-        }
+        fileTransfers.publish(progress)
     }
 
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {

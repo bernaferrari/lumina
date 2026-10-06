@@ -68,26 +68,64 @@ pub(crate) fn fetch_remote_directory_for(
     Ok(to_remote_listing(listing))
 }
 
+pub(crate) fn file_transfers_for(
+    session: &SessionLease,
+) -> Result<Vec<crate::types::LuminaFileTransfer>, LuminaFfiError> {
+    let tasks = ENGINE
+        .lock()
+        .with_session(session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(tasks.snapshot())
+}
+
+fn next_id(session: &SessionLease) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "xfer_{}_{}",
+        session.generation(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 pub(crate) fn request_remote_file_download_for(
     session: &SessionLease,
     path: String,
 ) -> Result<String, LuminaFfiError> {
-    let transfer_id = ENGINE
+    let sender = FileControlSender::capture(session)?;
+    let tasks = ENGINE
         .lock()
-        .with_session_mut(session, |state| {
-            let id = format!("xfer_{}_{}", session.generation(), state.next_transfer_id);
-            state.next_transfer_id = state
-                .next_transfer_id
-                .checked_add(1)
-                .ok_or(LuminaFfiError::FileTransfer)?;
-            Ok::<_, LuminaFfiError>(id)
-        })
-        .ok_or(LuminaFfiError::NotInitialized)??;
-    crate::engine::dispatch_control_message_for(
-        session,
-        ControlMessage::file_download_request(path, transfer_id.clone()),
+        .with_session(session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let id = next_id(session);
+    let task = tasks.admit(
+        crate::types::LuminaFileTransfer {
+            transfer_id: id.clone(),
+            bytes_transferred: 0,
+            total_bytes: 0,
+            state: crate::types::LuminaFileTransferState::Pending,
+            error: None,
+            file_name: Path::new(&path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("download")
+                .into(),
+            direction: crate::types::LuminaFileTransferDirection::Download,
+            can_cancel: true,
+        },
+        sender.transport.clone(),
+        false,
     )?;
-    Ok(transfer_id)
+    if let Err(error) = sender.send(ControlMessage::file_download_request(path, id.clone())) {
+        tasks.failed(
+            &task,
+            crate::types::LuminaFileTransferState::Interrupted,
+            crate::types::LuminaFileTransferFailure::Disconnected,
+        );
+        return Err(error);
+    }
+    thread::spawn(move || tasks.wait_terminal(&task));
+    Ok(id)
 }
 
 pub(crate) fn start_file_transfer_for(
@@ -96,49 +134,108 @@ pub(crate) fn start_file_transfer_for(
     direction: String,
     remote_path: Option<String>,
 ) -> Result<String, LuminaFfiError> {
-    if !Path::new(&path).is_file() {
+    use crate::types::{
+        LuminaFileTransfer, LuminaFileTransferDirection as Direction,
+        LuminaFileTransferFailure as Failure, LuminaFileTransferState as State,
+    };
+    if !direction.eq_ignore_ascii_case("upload") {
+        return Err(LuminaFfiError::InvalidInput(
+            "Use request download for a remote file".into(),
+        ));
+    }
+    // Open the real source before admission; picker staging may be retired after return.
+    let mut source = File::open(&path).map_err(|_| LuminaFfiError::FileTransfer)?;
+    let metadata = source
+        .metadata()
+        .map_err(|_| LuminaFfiError::FileTransfer)?;
+    if !metadata.is_file() {
         return Err(LuminaFfiError::FileTransfer);
     }
     let sender = FileControlSender::capture(session)?;
-    let chunk_size = sender.chunk_size();
-    let (transfer_id, file_name, total_bytes) = {
-        let mut registry = ENGINE.lock();
-        registry
-            .with_session_mut(session, |state| {
-                let transfer_id =
-                    format!("xfer_{}_{}", session.generation(), state.next_transfer_id);
-                state.next_transfer_id = state
-                    .next_transfer_id
-                    .checked_add(1)
-                    .ok_or(LuminaFfiError::FileTransfer)?;
-                let file_name = Path::new(&path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("upload.bin")
-                    .to_string();
-                let total_bytes = fs::metadata(&path)
-                    .map_err(|_| LuminaFfiError::FileTransfer)?
-                    .len();
-                state.upload_totals.insert(transfer_id.clone(), total_bytes);
-                Ok::<_, LuminaFfiError>((transfer_id, file_name, total_bytes))
-            })
-            .ok_or(LuminaFfiError::NotInitialized)??
-    };
-
+    let tasks = ENGINE
+        .lock()
+        .with_session(session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let id = next_id(session);
+    let file_name = Path::new(&path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("upload.bin")
+        .to_string();
     let start = FileStartPayload {
-        transfer_id: transfer_id.clone(),
-        file_name,
-        total_bytes,
+        transfer_id: id.clone(),
+        file_name: file_name.clone(),
+        total_bytes: metadata.len(),
         direction,
         remote_path,
     };
+    let task = tasks.admit(
+        LuminaFileTransfer {
+            transfer_id: id.clone(),
+            bytes_transferred: 0,
+            total_bytes: metadata.len(),
+            state: State::Pending,
+            error: None,
+            file_name,
+            direction: Direction::Upload,
+            can_cancel: true,
+        },
+        sender.transport.clone(),
+        true,
+    )?;
     thread::spawn(move || {
-        let result = send_upload_file(&path, &start, chunk_size, |message| sender.send(message));
+        let result = send_upload_reader(&mut source, &start, sender.chunk_size(), |message| {
+            if task.cancelled() {
+                return Err(LuminaFfiError::FileTransfer);
+            }
+            sender.send(message)
+        });
+        // Release source handles before any terminal callback permits staging deletion.
+        drop(source);
         if let Err(error) = result {
-            tracing::warn!("background session-owned file upload failed: {error}");
+            if !task.transport.is_active() {
+                tasks.failed(&task, State::Interrupted, Failure::Disconnected);
+            } else if !task.cancelled() {
+                let failure = if matches!(error, LuminaFfiError::FileTransfer) {
+                    Failure::SourceReadFailed
+                } else if matches!(error, LuminaFfiError::Timeout(_)) {
+                    Failure::TimedOut
+                } else {
+                    Failure::Disconnected
+                };
+                let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
+                tasks.failed(&task, State::Failed, failure);
+            }
         }
+        tasks.worker_finished(&task);
+        tasks.wait_terminal(&task);
     });
-    Ok(transfer_id)
+    Ok(id)
+}
+
+pub(crate) fn cancel_file_transfer_for(
+    session: &SessionLease,
+    id: String,
+) -> Result<(), LuminaFfiError> {
+    let sender = FileControlSender::capture(session)?;
+    let tasks = ENGINE
+        .lock()
+        .with_session(session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let task = tasks.find(&id).ok_or(LuminaFfiError::FileTransfer)?;
+    if task.transport.generation() != sender.transport.generation() {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    tasks.cancel(&id)?;
+    if let Err(error) = sender.send(ControlMessage::file_transfer_cancel(id)) {
+        tasks.failed(
+            &task,
+            crate::types::LuminaFileTransferState::Interrupted,
+            crate::types::LuminaFileTransferFailure::Disconnected,
+        );
+        return Err(error);
+    }
+    Ok(())
 }
 
 enum FileControlWriter {
@@ -157,7 +254,7 @@ struct FileControlSender {
 
 impl FileControlSender {
     fn capture(session: &SessionLease) -> Result<Self, LuminaFfiError> {
-        let (transport, runtime, control, bound_transport) = ENGINE
+        let (transport, runtime, control, bound_transport, file_status) = ENGINE
             .lock()
             .with_session(session, |state| {
                 (
@@ -167,6 +264,10 @@ impl FileControlSender {
                     state.runtime.clone(),
                     state.control_stream.clone(),
                     state.control_transport.clone(),
+                    state
+                        .quic_connection
+                        .as_ref()
+                        .is_some_and(|connection| connection.file_transfer_status_enabled()),
                 )
             })
             .ok_or(LuminaFfiError::NotInitialized)?;
@@ -182,6 +283,9 @@ impl FileControlSender {
                 transport,
                 writer: FileControlWriter::WebRtc(writer),
             });
+        }
+        if !file_status {
+            return Err(LuminaFfiError::PeerUpdateRequired);
         }
         if transport.kind() != NativeTransportKind::Quic
             || bound_transport
@@ -255,10 +359,19 @@ fn send_upload_file(
     mut send: impl FnMut(ControlMessage) -> Result<(), LuminaFfiError>,
 ) -> Result<(), LuminaFfiError> {
     let mut file = File::open(path).map_err(|_| LuminaFfiError::FileTransfer)?;
+    send_upload_reader(&mut file, start, chunk_size, send)
+}
+
+fn send_upload_reader(
+    file: &mut impl Read,
+    start: &FileStartPayload,
+    chunk_size: usize,
+    mut send: impl FnMut(ControlMessage) -> Result<(), LuminaFfiError>,
+) -> Result<(), LuminaFfiError> {
     send(ControlMessage::file_start(start))?;
     let mut chunks = FileChunker::new(chunk_size);
     while let Some((offset, eof, bytes)) = chunks
-        .next_chunk(&mut file)
+        .next_chunk(file)
         .map_err(|_| LuminaFfiError::FileTransfer)?
     {
         send(ControlMessage::file_chunk(

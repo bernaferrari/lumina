@@ -10,6 +10,7 @@ mod discovery;
 mod engine;
 mod errors;
 mod file_api;
+mod file_tasks;
 mod file_channel;
 mod frame_c;
 mod host;

@@ -64,8 +64,8 @@ interface ProtocolEngine {
     /** Clipboard content received from the remote host (text and/or image). */
     fun observeClipboard(): Flow<ClipboardPayload> = emptyFlow()
 
-    /** File transfer progress events. */
-    fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
+    /** Bounded retained transfer snapshots, including terminal outcomes. */
+    fun observeFileTransfers(): Flow<List<FileTransferProgress>> = kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun observeRemoteCursor(): Flow<RemoteCursor?> = kotlinx.coroutines.flow.flowOf(null)
 
@@ -162,6 +162,10 @@ interface ProtocolEngine {
     suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
 
     suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle>
+
+    /** Cancels one transfer; a retry requires a fresh source selection and creates a new task. */
+    suspend fun cancelFileTransfer(transferId: String): Result<Unit> =
+        unsupportedProtocolOperation("File transfer cancellation is unavailable for this transport")
 
     suspend fun listRemoteDirectory(path: String = ""): Result<RemoteDirectoryListing> =
         unsupportedProtocolOperation("Remote finder unavailable")
@@ -388,4 +392,3 @@ enum class TransferDirection { UPLOAD, DOWNLOAD }
 
 data class FileTransferHandle(val id: String, val totalBytes: Long)
 
-data class FileTransferProgress(val transferId: String, val bytesTransferred: Long, val totalBytes: Long)

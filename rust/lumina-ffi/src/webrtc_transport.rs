@@ -462,6 +462,13 @@ pub(crate) fn file_sender_for(
     {
         return Err(LuminaFfiError::NotInitialized);
     }
+    if !state
+        .connection
+        .as_ref()
+        .is_some_and(|connection| connection.file_transfer_status_enabled())
+    {
+        return Err(LuminaFfiError::PeerUpdateRequired);
+    }
     Ok((
         state
             .runtime

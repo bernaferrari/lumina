@@ -1,0 +1,75 @@
+package com.lumina.ui.viewmodel
+
+import com.lumina.engine.protocol.FileTransferFailure
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferState
+import com.lumina.engine.protocol.TransferDirection
+
+internal fun mergeFileTransfers(
+    previous: List<FileTransferProgress>,
+    updates: List<FileTransferProgress>,
+    dismissed: Set<String>,
+): List<FileTransferProgress> {
+    val latest = updates.associateBy { it.transferId }
+    return (previous.map { current ->
+        val update = latest[current.transferId]
+        when {
+            update == null -> current
+            current.state == FileTransferState.Completed -> current
+            current.state.isTerminal && !update.state.isTerminal -> current
+            current.state == FileTransferState.Cancelling && !update.state.isTerminal -> current
+            else -> update
+        }
+    } + updates.filter { update -> previous.none { it.transferId == update.transferId } })
+        .filterNot { it.transferId in dismissed }
+        .takeLast(16)
+}
+
+internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = transfers.map {
+    if (it.state.isTerminal) it else it.copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected)
+}
+
+internal fun formatFileTransferProgress(progress: FileTransferProgress): String {
+    val name = progress.fileName.ifBlank { "File" }
+    return when (progress.state) {
+        FileTransferState.Pending -> "Preparing $name…"
+        FileTransferState.WaitingForReceiver -> "Finishing $name…"
+        FileTransferState.Cancelling -> "Stopping $name…"
+        FileTransferState.Completed -> "$name · Complete"
+        FileTransferState.Cancelled -> "$name · Cancelled"
+        FileTransferState.Interrupted -> "$name · Interrupted. Select the file to try again."
+        FileTransferState.Failed -> "$name · ${fileTransferFailureMessage(progress.error)}"
+        FileTransferState.Transferring -> {
+            val action = if (progress.direction == TransferDirection.DOWNLOAD) "Receiving" else "Sending"
+            val total = progress.totalBytes
+            val transferred = progress.bytesTransferred.coerceAtLeast(0)
+            // A full byte count still awaits the receiver's explicit completion.
+            val amount = if (total > 0) {
+                val percent = (transferred.toDouble() * 100 / total).toInt().coerceIn(0, 100)
+                "$percent% · ${formatBytes(transferred)} of ${formatBytes(total)}"
+            } else {
+                formatBytes(transferred)
+            }
+            "$action $name · $amount"
+        }
+    }
+}
+
+private fun fileTransferFailureMessage(error: FileTransferFailure?): String = when (error) {
+    FileTransferFailure.PermissionDenied -> "File access denied. Check the computer's permissions."
+    FileTransferFailure.DestinationUnavailable -> "Folder unavailable. Choose another folder."
+    FileTransferFailure.DestinationExists -> "File already exists. Rename it or choose another folder."
+    FileTransferFailure.SourceReadFailed -> "Couldn't read this file. Select it again."
+    FileTransferFailure.WriteFailed -> "Couldn't save the file. Check free space and folder access."
+    FileTransferFailure.Incomplete -> "Transfer interrupted. Select the file to try again."
+    FileTransferFailure.PeerUpdateRequired -> "Update Lumina on the other computer to transfer files."
+    FileTransferFailure.Disconnected -> "Connection interrupted. Reconnect and select the file again."
+    FileTransferFailure.TimedOut -> "Transfer timed out. Select the file to try again."
+    FileTransferFailure.InvalidResponse, null -> "Couldn't transfer this file. Try again."
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
+    bytes >= 1_000 -> "${bytes / 1_000} KB"
+    else -> "$bytes B"
+}

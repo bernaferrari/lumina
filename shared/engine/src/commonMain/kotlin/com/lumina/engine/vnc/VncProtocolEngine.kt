@@ -18,6 +18,7 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
@@ -113,7 +114,9 @@ class VncProtocolEngine(
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
-    override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
+    private val fileTransfers = FileTransferSnapshots("vnc")
+
+    override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers.snapshots
 
     override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
 
@@ -196,6 +199,7 @@ class VncProtocolEngine(
     }
 
     override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
+        fileTransfers.interruptActive()
         val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
         recoveryGeneration++
         lastSession = null
@@ -398,73 +402,29 @@ class VncProtocolEngine(
         )
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
-        requireConnected("File transfer")
-        if (sshTunnel != null) {
-            if (request.direction != TransferDirection.UPLOAD) {
-                throw UnsupportedProtocolOperation(
-                    "VNC SSH transfer does not support generic downloads; use downloadRemoteFile",
-                )
-            }
-            val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
-            val remotePath = fileName
-            val bytes = PlatformRust.vncSftpUpload(request.path, remotePath)
-            return@runCatching FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
-        }
-        if (!fileChannel.isOpen()) {
-            fileChannel.open(vncHostAddress, fileChannelCredential)
-        }
-        check(fileChannel.isOpen()) {
-            throw FailedProtocolOperation(
-                "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT).",
-            )
-        }
-        val id = fileChannel.startTransfer(request.path, request.direction)
-        FileTransferHandle(id = id, totalBytes = 0)
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> {
+        if (request.direction != TransferDirection.UPLOAD) return unsupportedProtocolOperation("Use Remote files to download a file")
+        return uploadFileToRemote(request.path, "")
     }
 
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
-        requireConnected("Remote file download")
-        if (sshTunnel != null) {
-            val fileName = remotePath.substringAfterLast('/')
-            val localPath = "${resolveIncomingDirectory()}/$fileName"
-            val bytes = PlatformRust.vncSftpDownload(remotePath, localPath)
-            return@runCatching FileTransferHandle(id = "sftp-download-$remotePath", totalBytes = bytes)
-        }
-        if (!fileChannel.isOpen()) {
-            fileChannel.open(vncHostAddress, fileChannelCredential)
-        }
-        check(fileChannel.isOpen()) {
-            throw FailedProtocolOperation(
-                "File download requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT).",
-            )
-        }
-        val id = fileChannel.requestDownload(remotePath)
-        FileTransferHandle(id = id, totalBytes = 0)
-    }
-
-    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
-        if (sshTunnel == null && remoteDirectory.isNotBlank()) {
-            throw UnsupportedProtocolOperation(
-                "VNC file-channel uploads cannot select a remote directory",
-            )
-        }
-        requireConnected("File upload")
-        if (sshTunnel != null) {
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> {
+        if (sshTunnel == null) return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        val fileName = remotePath.substringAfterLast('/')
+        return fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) {
+            requireConnected("Remote file download")
             ensureSftpOpen()
-            val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-            val remotePath =
-                if (remoteDirectory.isBlank()) {
-                    fileName
-                } else {
-                    "${remoteDirectory.trimEnd('/')}/$fileName"
-                }
-            val bytes = PlatformRust.vncSftpUpload(localPath, remotePath)
-            FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
-        } else {
-            requestFileTransfer(
-                FileTransferRequest(localPath, TransferDirection.UPLOAD),
-            ).getOrThrow()
+            PlatformRust.vncSftpDownload(remotePath, "${resolveIncomingDirectory()}/$fileName")
+        }
+    }
+
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
+        if (sshTunnel == null) return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
+        return fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
+            requireConnected("File upload")
+            ensureSftpOpen()
+            val remotePath = if (remoteDirectory.isBlank()) fileName else "${remoteDirectory.trimEnd('/')}/$fileName"
+            PlatformRust.vncSftpUpload(localPath, remotePath)
         }
     }
 

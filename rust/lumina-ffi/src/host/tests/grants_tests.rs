@@ -993,3 +993,137 @@ fn admitted_old_recovery_cannot_request_a_replacement_session_keyframe() {
     });
     *CONTROL_DISPATCH_PAUSE.lock() = None;
 }
+
+// Real embedded receiver/wire contract: a byte count, including zero, is not a terminal result.
+#[test]
+fn actual_host_empty_upload_acknowledges_committed_completion() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let credential = host.invitation(30, &["view", "file_transfer"]);
+    let directory = FileStatusDirectory::new(host.address.port());
+    let id = format!("empty_status_{}", host.address.port());
+    runtime.block_on(async {
+        let (_connection, mut control) = connected(&host, &credential).await;
+        let start = lumina_core::control::FileStartPayload {
+            transfer_id: id.clone(),
+            file_name: "empty.txt".into(),
+            total_bytes: 0,
+            direction: "upload".into(),
+            remote_path: None,
+        };
+        control
+            .send_message(&ControlMessage::file_start(&start))
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::file_chunk(&id, 0, &[], true))
+            .await
+            .unwrap();
+        let response = read_terminal_file_response(&mut control, &id).await;
+        assert_eq!(
+            response["state"], "completed",
+            "receiver must confirm successful EOF, not only ACK zero bytes"
+        );
+        assert_eq!(response["total_bytes"], 0);
+        let path = directory.path.join(format!("{id}_empty.txt"));
+        assert!(
+            path.is_file(),
+            "completion must follow actual committed file creation"
+        );
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+    });
+}
+
+#[test]
+fn actual_host_incomplete_upload_and_unknown_chunk_return_terminal_failure() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let credential = host.invitation(30, &["view", "file_transfer"]);
+    let directory = FileStatusDirectory::new(host.address.port());
+    let id = format!("short_status_{}", host.address.port());
+    runtime.block_on(async {
+        let (_connection, mut control) = connected(&host, &credential).await;
+        let start = lumina_core::control::FileStartPayload {
+            transfer_id: id.clone(),
+            file_name: "short.txt".into(),
+            total_bytes: 4,
+            direction: "upload".into(),
+            remote_path: None,
+        };
+        control
+            .send_message(&ControlMessage::file_start(&start))
+            .await
+            .unwrap();
+        control
+            .send_message(&ControlMessage::file_chunk(&id, 0, b"ab", true))
+            .await
+            .unwrap();
+        let response = read_terminal_file_response(&mut control, &id).await;
+        assert_eq!(
+            response["state"], "failed",
+            "incomplete EOF must never be reported as completion or progress only"
+        );
+        assert_eq!(response["error"], "incomplete");
+        assert!(!directory.path.join(format!("{id}_short.txt")).exists());
+        let unknown = format!("unknown_status_{}", host.address.port());
+        control
+            .send_message(&ControlMessage::file_chunk(&unknown, 0, &[], true))
+            .await
+            .unwrap();
+        let response = read_terminal_file_response(&mut control, &unknown).await;
+        assert_eq!(
+            response["state"], "failed",
+            "unknown zero-byte transfer cannot complete"
+        );
+        assert_eq!(response["error"], "unknown_transfer");
+    });
+}
+
+async fn read_terminal_file_response(control: &mut ControlStream, id: &str) -> serde_json::Value {
+    loop {
+        let message = tokio::time::timeout(deadline(), control.recv_message())
+            .await
+            .expect("real receiver did not return a file response")
+            .unwrap();
+        if message.kind != MSG_FILE_ACK {
+            continue;
+        }
+        let response: serde_json::Value = serde_json::from_slice(&message.payload).unwrap();
+        if response["transfer_id"] != id {
+            continue;
+        }
+        assert!(
+            response.get("state").is_some(),
+            "actual FILE_ACK has no typed completion/failure state: byte count is insufficient"
+        );
+        if matches!(
+            response["state"].as_str(),
+            Some("completed" | "failed" | "cancelled")
+        ) {
+            return response;
+        }
+    }
+}
+
+struct FileStatusDirectory {
+    path: PathBuf,
+    previous: PathBuf,
+}
+impl FileStatusDirectory {
+    fn new(port: u16) -> Self {
+        let previous = lumina_core::file_transfer::incoming_directory().unwrap();
+        let path =
+            std::env::temp_dir().join(format!("lumina-file-status-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        lumina_core::file_transfer::set_incoming_directory(&path).unwrap();
+        Self { path, previous }
+    }
+}
+impl Drop for FileStatusDirectory {
+    fn drop(&mut self) {
+        let _ = lumina_core::file_transfer::set_incoming_directory(&self.previous);
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}

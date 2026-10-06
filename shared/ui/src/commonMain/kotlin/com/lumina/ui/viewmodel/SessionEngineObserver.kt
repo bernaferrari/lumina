@@ -32,7 +32,7 @@ internal class SessionEngineObserver(
     private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset, SessionFramePublication.Lease) -> Unit,
     private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
     private val onClipboardPreview: suspend (String, Boolean) -> Unit,
-    private val onFileTransfer: suspend (String?, FileTransferProgress?) -> Unit,
+    private val onFileTransfer: suspend (ProtocolEngine, List<FileTransferProgress>) -> Unit,
     private val onRemoteAudio: suspend (AudioFrame) -> Unit,
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
@@ -42,6 +42,8 @@ internal class SessionEngineObserver(
     private val framePublication: SessionFramePublication = SessionFramePublication(),
 ) {
     private var observationJob: Job? = null
+    private var controlObservationJob: Job? = null
+    private var observedControlEngine: ProtocolEngine? = null
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
@@ -59,7 +61,8 @@ internal class SessionEngineObserver(
     private var lastPresets: List<ViewportPreset>? = null
 
     fun observe(protocolEngine: ProtocolEngine, currentViewportPreset: () -> ViewportPreset) {
-        stopObserving()
+        stopMediaObserving()
+        startControlObservation(protocolEngine)
         val frameLease = framePublication.begin()
         val parent = SupervisorJob(scope.coroutineContext[Job])
         observationJob = parent
@@ -117,11 +120,6 @@ internal class SessionEngineObserver(
         }
         startLocalClipboardSync(protocolEngine, observationScope)
         observationScope.launch {
-            protocolEngine.observeFileTransferProgress().collectLatest { progress ->
-                onFileTransfer(formatFileTransferProgress(progress), progress)
-            }
-        }
-        observationScope.launch {
             protocolEngine.observeCollaboratorCursors().collectLatest { cursor ->
                 onCollabCursor(cursor)
             }
@@ -151,31 +149,41 @@ internal class SessionEngineObserver(
                 onChat(message)
             }
         }
+    }
+
+    /** Control-only sessions still observe connection recovery and file transfers. */
+    fun observeConnectionEvents(protocolEngine: ProtocolEngine) {
+        stopMediaObserving()
+        startControlObservation(protocolEngine)
+    }
+
+    private fun startControlObservation(protocolEngine: ProtocolEngine) {
+        if (observedControlEngine === protocolEngine && controlObservationJob?.isActive == true) return
+        controlObservationJob?.cancel()
+        observedControlEngine = protocolEngine
+        val parent = SupervisorJob(scope.coroutineContext[Job])
+        controlObservationJob = parent
+        val observationScope = CoroutineScope(parent + Dispatchers.Default)
         observationScope.launch {
-            protocolEngine.observeConnectionEvents().collectLatest { event ->
+            protocolEngine.observeConnectionEvents().collect { event ->
                 onConnectionEvent(protocolEngine, event)
             }
         }
-    }
-
-    /**
-     * Companion sessions subscribe to connection lifecycle events only — enough
-     * for Reconnecting/UnrecoverableError to reach the UI — while the video,
-     * clipboard and file-transfer flows stay unsubscribed.
-     */
-    fun observeConnectionEvents(protocolEngine: ProtocolEngine) {
-        stopObserving()
-        val parent = SupervisorJob(scope.coroutineContext[Job])
-        observationJob = parent
-        val observationScope = CoroutineScope(parent + Dispatchers.Default)
         observationScope.launch {
-            protocolEngine.observeConnectionEvents().collectLatest { event ->
-                onConnectionEvent(protocolEngine, event)
+            protocolEngine.observeFileTransfers().collect { transfers ->
+                onFileTransfer(protocolEngine, transfers)
             }
         }
     }
 
     fun stopObserving() {
+        stopMediaObserving()
+        controlObservationJob?.cancel()
+        controlObservationJob = null
+        observedControlEngine = null
+    }
+
+    private fun stopMediaObserving() {
         framePublication.retire()
         observationJob?.cancel()
         observationJob = null
@@ -189,7 +197,7 @@ internal class SessionEngineObserver(
     }
 
     /** True when no engine observation is currently attached. Test-visible on purpose. */
-    fun hasNoActiveObservation(): Boolean = observationJob == null
+    fun hasNoActiveObservation(): Boolean = observationJob == null && controlObservationJob == null
 
     private fun startLocalClipboardSync(protocolEngine: ProtocolEngine, observationScope: CoroutineScope) {
         clipboardSyncJob?.cancel()
@@ -282,20 +290,4 @@ internal class SessionEngineObserver(
         current.id == "match_stream" && streamPreset != null -> streamPreset
         else -> current
     }
-}
-
-internal fun formatFileTransferProgress(progress: FileTransferProgress): String {
-    val total = progress.totalBytes
-    val transferred = progress.bytesTransferred
-    if (total > 0) {
-        val percent = (transferred * 100 / total).coerceIn(0, 100)
-        return "$percent% · ${formatBytes(transferred)} of ${formatBytes(total)}"
-    }
-    return formatBytes(transferred)
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
-    bytes >= 1_000 -> "${bytes / 1_000} KB"
-    else -> "$bytes B"
 }

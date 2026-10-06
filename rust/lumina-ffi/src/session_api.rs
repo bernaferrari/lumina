@@ -81,6 +81,7 @@ fn authenticated_quic_endpoint(state: &crate::engine::EngineState) -> Option<Str
     state
         .quic_connection
         .as_ref()
+        .filter(|peer| !peer.is_closed())
         .map(|peer| peer.remote_address().to_string())
 }
 
@@ -256,7 +257,14 @@ impl NativeViewerSession {
         }
         ENGINE
             .lock()
-            .with_session(&self.lease, |state| state.connection.is_connected())
+            .with_session(&self.lease, |state| {
+                state.connection.is_connected()
+                    && (state.negotiated_caps.transport != TransportKind::Quic
+                        || state
+                            .quic_connection
+                            .as_ref()
+                            .is_some_and(|peer| !peer.is_closed()))
+            })
             .unwrap_or(false)
     }
 
@@ -619,6 +627,14 @@ impl NativeViewerSession {
         remote_path: Option<String>,
     ) -> Result<String, LuminaFfiError> {
         crate::file_api::start_file_transfer_for(&self.lease, path, direction, remote_path)
+    }
+
+    pub fn file_transfers(&self) -> Result<Vec<crate::types::LuminaFileTransfer>, LuminaFfiError> {
+        crate::file_api::file_transfers_for(&self.lease)
+    }
+
+    pub fn cancel_file_transfer(&self, transfer_id: String) -> Result<(), LuminaFfiError> {
+        crate::file_api::cancel_file_transfer_for(&self.lease, transfer_id)
     }
 
     /// Send a semantic desktop action through this session's control stream.

@@ -147,8 +147,74 @@ pub trait ClipboardCallback: Send + Sync {
     fn on_clipboard_image(&self, mime_type: String, data: Vec<u8>);
 }
 
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminaFileTransferState {
+    Pending,
+    Transferring,
+    WaitingForReceiver,
+    Cancelling,
+    Completed,
+    Cancelled,
+    Failed,
+    Interrupted,
+}
+impl LuminaFileTransferState {
+    pub(crate) fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Cancelled | Self::Failed | Self::Interrupted
+        )
+    }
+}
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminaFileTransferFailure {
+    PermissionDenied,
+    DestinationUnavailable,
+    DestinationExists,
+    SourceReadFailed,
+    WriteFailed,
+    Incomplete,
+    PeerUpdateRequired,
+    Disconnected,
+    TimedOut,
+    InvalidResponse,
+}
+impl From<lumina_core::control::FileTransferFailure> for LuminaFileTransferFailure {
+    fn from(failure: lumina_core::control::FileTransferFailure) -> Self {
+        use lumina_core::control::FileTransferFailure as Wire;
+        match failure {
+            Wire::PermissionDenied => Self::PermissionDenied,
+            Wire::DestinationUnavailable => Self::DestinationUnavailable,
+            Wire::DestinationExists => Self::DestinationExists,
+            Wire::SourceUnavailable | Wire::ReadFailed => Self::SourceReadFailed,
+            Wire::WriteFailed => Self::WriteFailed,
+            Wire::Incomplete => Self::Incomplete,
+            Wire::UnknownTransfer | Wire::InvalidTransfer | Wire::TooManyTransfers => {
+                Self::InvalidResponse
+            }
+        }
+    }
+}
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminaFileTransferDirection {
+    Upload,
+    Download,
+}
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct LuminaFileTransfer {
+    pub transfer_id: String,
+    pub bytes_transferred: u64,
+    pub total_bytes: u64,
+    pub state: LuminaFileTransferState,
+    pub error: Option<LuminaFileTransferFailure>,
+    pub file_name: String,
+    pub direction: LuminaFileTransferDirection,
+    pub can_cancel: bool,
+}
+
 #[uniffi::export(callback_interface)]
 pub trait FileTransferCallback: Send + Sync {
+    fn on_transfers_changed(&self, transfers: Vec<LuminaFileTransfer>) {}
     fn on_progress(&self, transfer_id: String, bytes_transferred: u64, total_bytes: u64);
 }
 

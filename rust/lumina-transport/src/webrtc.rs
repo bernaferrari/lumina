@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -123,6 +123,7 @@ pub struct WebRtcConnection {
     // the receiver by control_rx through authentication, preserving nonce order.
     control_crypto: parking_lot::Mutex<Option<(Encryptor, Decryptor)>>,
     rtt_ms: Arc<AtomicU64>,
+    file_transfer_status: AtomicBool,
 }
 
 impl WebRtcConnection {
@@ -258,6 +259,19 @@ impl WebRtcConnection {
 
     pub fn control_crypto_enabled(&self) -> bool {
         self.require_open().is_ok() && self.control_crypto.lock().is_some()
+    }
+
+    pub fn file_transfer_status_enabled(&self) -> bool {
+        !self.is_closed() && self.file_transfer_status.load(Ordering::Acquire)
+    }
+    pub(crate) fn enable_file_transfer_status(&self) -> Result<()> {
+        if !self.control_crypto_enabled() {
+            return Err(LuminaError::Auth(
+                "file status requires authenticated control".into(),
+            ));
+        }
+        self.file_transfer_status.store(true, Ordering::Release);
+        Ok(())
     }
 
     pub fn is_closed(&self) -> bool {
@@ -488,6 +502,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,
+        file_transfer_status: AtomicBool::new(false),
         control_crypto: parking_lot::Mutex::new(None),
         rtt_ms,
     })
@@ -994,6 +1009,7 @@ mod tests {
             video_tx: Arc::new(Mutex::new(None)),
             control_rx: Mutex::new(control_rx),
             control_tx: Arc::new(Mutex::new(None)),
+            file_transfer_status: AtomicBool::new(false),
             control_crypto: parking_lot::Mutex::new(None),
             rtt_ms,
         }

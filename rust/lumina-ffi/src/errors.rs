@@ -7,6 +7,7 @@ pub enum LuminaFfiError {
     NegotiationFailed(String),
     Transport,
     FileTransfer,
+    PeerUpdateRequired,
     /// E2EE handshake failed: the peer could not be authenticated (wrong
     /// credential / unauthorized viewer) or the handshake was malformed.
     AuthFailed,
@@ -31,6 +32,9 @@ impl std::fmt::Display for LuminaFfiError {
             Self::NegotiationFailed(msg) => write!(f, "video negotiation failed: {msg}"),
             Self::Transport => write!(f, "transport error"),
             Self::FileTransfer => write!(f, "file transfer failed"),
+            Self::PeerUpdateRequired => {
+                write!(f, "update the peer to confirm file transfer completion")
+            }
             Self::AuthFailed => write!(f, "authentication failed"),
             Self::Crypto => write!(f, "cryptography error"),
             Self::InvalidInput(msg) => write!(f, "invalid input: {msg}"),

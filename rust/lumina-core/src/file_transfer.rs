@@ -1,3 +1,6 @@
+mod receiver;
+pub use receiver::FileTransferReceiver;
+
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -23,8 +26,24 @@ struct ActiveTransfer {
 static INCOMING_DIR: LazyLock<Mutex<PathBuf>> =
     LazyLock::new(|| Mutex::new(PathBuf::from(".lumina/incoming")));
 
-static ACTIVE_TRANSFERS: LazyLock<Mutex<HashMap<String, ActiveTransfer>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ACTIVE_TRANSFERS: LazyLock<Mutex<IncomingFileTransfers>> =
+    LazyLock::new(|| Mutex::new(IncomingFileTransfers::default()));
+
+/// Files belonging to one authenticated connection. Retiring the connection
+/// deletes only its unfinished destinations; committed files have left this table.
+#[derive(Default, Debug)]
+pub struct IncomingFileTransfers {
+    transfers: HashMap<String, ActiveTransfer>,
+}
+
+impl Drop for IncomingFileTransfers {
+    fn drop(&mut self) {
+        for (_, transfer) in self.transfers.drain() {
+            drop(transfer.file);
+            let _ = fs::remove_file(transfer.path);
+        }
+    }
+}
 
 /// Configure where received files are written (viewer downloads and host uploads).
 pub fn set_incoming_directory(path: impl AsRef<Path>) -> Result<()> {
@@ -44,155 +63,194 @@ pub fn register_incoming_transfer(start: &FileStartPayload) -> Result<PathBuf> {
     register_incoming_transfer_to(start, None)
 }
 
-pub fn register_incoming_transfer_to(
-    start: &FileStartPayload,
-    destination_dir: Option<&Path>,
-) -> Result<PathBuf> {
-    start.validate()?;
-    let custom_dir = destination_dir.is_some();
-    let dir = match destination_dir {
-        Some(path) => {
-            fs::create_dir_all(path)?;
-            path.to_path_buf()
+impl IncomingFileTransfers {
+    pub fn register(&mut self, start: &FileStartPayload) -> Result<PathBuf> {
+        self.register_to(start, None)
+    }
+    pub fn register_to(
+        &mut self,
+        start: &FileStartPayload,
+        destination_dir: Option<&Path>,
+    ) -> Result<PathBuf> {
+        start.validate()?;
+        let custom_dir = destination_dir.is_some();
+        let dir = match destination_dir {
+            Some(path) => {
+                fs::create_dir_all(path)?;
+                path.to_path_buf()
+            }
+            None => incoming_directory()?,
+        };
+
+        // Wire-controlled fields are never trusted to build the on-disk path.
+        // Both `file_name` and `transfer_id` are reduced to a leaf-only segment
+        // (no '/', no '..', no separators) through the same sanitizer; `transfer_id`
+        // only disambiguates concurrent transfers of the same file name. This
+        // closes the path-traversal vector where `transfer_id = "../../.ssh/..."`
+        // escaped the incoming dir because `PathBuf::join` does not neutralize "..".
+        let safe_name = sanitize_file_name(&start.file_name);
+        let unique_name = if custom_dir {
+            safe_name
+        } else {
+            format!("{}_{}", sanitize_file_name(&start.transfer_id), safe_name)
+        };
+
+        // Defense in depth: a leaf name must never carry a root or parent component.
+        if Path::new(&unique_name)
+            .components()
+            .any(|component| matches!(component, Component::RootDir | Component::ParentDir))
+        {
+            return Err(LuminaError::Transport(
+                "unsafe incoming transfer file name".into(),
+            ));
         }
-        None => incoming_directory()?,
-    };
 
-    // Wire-controlled fields are never trusted to build the on-disk path.
-    // Both `file_name` and `transfer_id` are reduced to a leaf-only segment
-    // (no '/', no '..', no separators) through the same sanitizer; `transfer_id`
-    // only disambiguates concurrent transfers of the same file name. This
-    // closes the path-traversal vector where `transfer_id = "../../.ssh/..."`
-    // escaped the incoming dir because `PathBuf::join` does not neutralize "..".
-    let safe_name = sanitize_file_name(&start.file_name);
-    let unique_name = if custom_dir {
-        safe_name
-    } else {
-        format!("{}_{}", sanitize_file_name(&start.transfer_id), safe_name)
-    };
+        // Admit the ID before opening anything: a second start must not replace
+        // the open file belonging to a transfer already in progress.
+        let transfers = &mut self.transfers;
+        if transfers.contains_key(&start.transfer_id) {
+            return Err(LuminaError::Transport(
+                "transfer already in progress".into(),
+            ));
+        }
+        let canonical_dir = dir.canonicalize().map_err(LuminaError::Io)?;
+        let path = canonical_dir.join(&unique_name);
+        // Exclusive creation refuses existing files and symlinks atomically. Never
+        // truncate a chosen destination or follow its symlink before validating it.
+        let file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
 
-    // Defense in depth: a leaf name must never carry a root or parent component.
-    if Path::new(&unique_name)
-        .components()
-        .any(|component| matches!(component, Component::RootDir | Component::ParentDir))
-    {
-        return Err(LuminaError::Transport(
-            "unsafe incoming transfer file name".into(),
-        ));
+        transfers.insert(
+            start.transfer_id.clone(),
+            ActiveTransfer {
+                file_name: unique_name,
+                total_bytes: start.total_bytes,
+                path: path.clone(),
+                file,
+                written_bytes: 0,
+            },
+        );
+        Ok(path)
     }
 
-    // Admit the ID before opening anything: a second start must not replace
-    // the open file belonging to a transfer already in progress.
-    let mut transfers = ACTIVE_TRANSFERS.lock();
-    if transfers.contains_key(&start.transfer_id) {
-        return Err(LuminaError::Transport(
-            "transfer already in progress".into(),
-        ));
-    }
-    let canonical_dir = dir.canonicalize().map_err(LuminaError::Io)?;
-    let path = canonical_dir.join(&unique_name);
-    // Exclusive creation refuses existing files and symlinks atomically. Never
-    // truncate a chosen destination or follow its symlink before validating it.
-    let file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)?;
+    pub fn write(&mut self, transfer_id: &str, offset: u64, data: &[u8]) -> Result<u64> {
+        let transfers = &mut self.transfers;
+        let transfer = transfers
+            .get_mut(transfer_id)
+            .ok_or_else(|| LuminaError::Transport(format!("unknown transfer {transfer_id}")))?;
 
-    transfers.insert(
-        start.transfer_id.clone(),
-        ActiveTransfer {
-            file_name: unique_name,
-            total_bytes: start.total_bytes,
-            path: path.clone(),
-            file,
-            written_bytes: 0,
-        },
-    );
-    Ok(path)
-}
+        // Reject writes that would extend the file past the declared total size.
+        // Without this bound an attacker-controlled offset creates a sparse file
+        // far larger than `total_bytes` and exhausts disk (disk-exhaustion DoS).
+        let chunk_len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        let end = offset
+            .checked_add(chunk_len)
+            .ok_or_else(|| LuminaError::Transport("chunk offset + length overflows u64".into()))?;
+        if end > transfer.total_bytes {
+            return Err(LuminaError::Transport(format!(
+                "chunk end {end} exceeds declared total {} bytes",
+                transfer.total_bytes
+            )));
+        }
 
-pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Result<u64> {
-    let mut transfers = ACTIVE_TRANSFERS.lock();
-    let transfer = transfers
-        .get_mut(transfer_id)
-        .ok_or_else(|| LuminaError::Transport(format!("unknown transfer {transfer_id}")))?;
+        // File chunks travel on an ordered control stream. Require the next
+        // contiguous offset; holes and duplicate/overlapping writes are failures.
+        if offset != transfer.written_bytes {
+            return Err(LuminaError::Transport(format!(
+                "chunk offset {offset} does not match received bytes {}",
+                transfer.written_bytes
+            )));
+        }
 
-    // Reject writes that would extend the file past the declared total size.
-    // Without this bound an attacker-controlled offset creates a sparse file
-    // far larger than `total_bytes` and exhausts disk (disk-exhaustion DoS).
-    let chunk_len = u64::try_from(data.len()).unwrap_or(u64::MAX);
-    let end = offset
-        .checked_add(chunk_len)
-        .ok_or_else(|| LuminaError::Transport("chunk offset + length overflows u64".into()))?;
-    if end > transfer.total_bytes {
-        return Err(LuminaError::Transport(format!(
-            "chunk end {end} exceeds declared total {} bytes",
-            transfer.total_bytes
-        )));
+        transfer.file.seek(SeekFrom::Start(offset))?;
+        let write_result = transfer
+            .file
+            .write_all(data)
+            .and_then(|()| transfer.file.flush());
+        if let Err(error) = write_result {
+            return Err(LuminaError::Io(error));
+        }
+
+        // Only a successful write_all+flush counts toward the durable total.
+        transfer.written_bytes = end;
+        Ok(end)
     }
 
-    // File chunks travel on an ordered control stream. Require the next
-    // contiguous offset; holes and duplicate/overlapping writes are failures.
-    if offset != transfer.written_bytes {
-        return Err(LuminaError::Transport(format!(
-            "chunk offset {offset} does not match received bytes {}",
-            transfer.written_bytes
-        )));
+    pub fn written_bytes(&self, id: &str) -> Option<u64> {
+        self.transfers
+            .get(id)
+            .map(|transfer| transfer.written_bytes)
     }
-
-    transfer.file.seek(SeekFrom::Start(offset))?;
-    let write_result = transfer
-        .file
-        .write_all(data)
-        .and_then(|()| transfer.file.flush());
-    if let Err(error) = write_result {
-        return Err(LuminaError::Io(error));
+    pub fn total_bytes(&self, id: &str) -> Option<u64> {
+        self.transfers.get(id).map(|transfer| transfer.total_bytes)
     }
-
-    // Only a successful write_all+flush counts toward the durable total.
-    transfer.written_bytes = end;
-    Ok(end)
-}
-
-/// Durable (successfully written) byte count for an active transfer.
-pub fn transfer_written_bytes(transfer_id: &str) -> Option<u64> {
-    ACTIVE_TRANSFERS
-        .lock()
-        .get(transfer_id)
-        .map(|transfer| transfer.written_bytes)
-}
-
-pub fn transfer_total_bytes(transfer_id: &str) -> Option<u64> {
-    ACTIVE_TRANSFERS
-        .lock()
-        .get(transfer_id)
-        .map(|transfer| transfer.total_bytes)
-}
-
-pub fn transfer_file_name(transfer_id: &str) -> Option<String> {
-    ACTIVE_TRANSFERS
-        .lock()
-        .get(transfer_id)
-        .map(|transfer| transfer.file_name.clone())
-}
-
-pub fn finish_transfer(transfer_id: &str) -> Option<PathBuf> {
-    let mut transfers = ACTIVE_TRANSFERS.lock();
-    let transfer = transfers.remove(transfer_id)?;
-    if transfer.written_bytes != transfer.total_bytes {
-        // Truncated/incomplete transfer: do not report success. Remove the
-        // partial file so callers cannot mistake a hole-riddled download for
-        // a completed one.
-        tracing::warn!(
+    pub fn file_name(&self, id: &str) -> Option<String> {
+        self.transfers
+            .get(id)
+            .map(|transfer| transfer.file_name.clone())
+    }
+    pub fn len(&self) -> usize {
+        self.transfers.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.transfers.is_empty()
+    }
+    pub fn cancel(&mut self, id: &str) -> Option<(u64, u64)> {
+        let transfer = self.transfers.remove(id)?;
+        let counts = (transfer.written_bytes, transfer.total_bytes);
+        drop(transfer.file);
+        let _ = fs::remove_file(transfer.path);
+        Some(counts)
+    }
+    pub fn finish(&mut self, transfer_id: &str) -> Option<PathBuf> {
+        let transfers = &mut self.transfers;
+        let transfer = transfers.remove(transfer_id)?;
+        if transfer.written_bytes != transfer.total_bytes {
+            // Truncated/incomplete transfer: do not report success. Remove the
+            // partial file so callers cannot mistake a hole-riddled download for
+            // a completed one.
+            tracing::warn!(
             "transfer {transfer_id} incomplete: {} of {} bytes written; removing partial file {}",
             transfer.written_bytes,
             transfer.total_bytes,
             transfer.path.display()
         );
-        let _ = fs::remove_file(&transfer.path);
-        return None;
+            drop(transfer.file);
+            let _ = fs::remove_file(&transfer.path);
+            return None;
+        }
+        if transfer.file.sync_all().is_err() {
+            drop(transfer.file);
+            let _ = fs::remove_file(&transfer.path);
+            return None;
+        }
+        drop(transfer.file);
+        Some(transfer.path)
     }
-    Some(transfer.path)
+}
+
+pub fn register_incoming_transfer_to(
+    start: &FileStartPayload,
+    destination_dir: Option<&Path>,
+) -> Result<PathBuf> {
+    ACTIVE_TRANSFERS.lock().register_to(start, destination_dir)
+}
+pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Result<u64> {
+    ACTIVE_TRANSFERS.lock().write(transfer_id, offset, data)
+}
+pub fn transfer_written_bytes(transfer_id: &str) -> Option<u64> {
+    ACTIVE_TRANSFERS.lock().written_bytes(transfer_id)
+}
+pub fn transfer_total_bytes(transfer_id: &str) -> Option<u64> {
+    ACTIVE_TRANSFERS.lock().total_bytes(transfer_id)
+}
+pub fn transfer_file_name(transfer_id: &str) -> Option<String> {
+    ACTIVE_TRANSFERS.lock().file_name(transfer_id)
+}
+pub fn finish_transfer(transfer_id: &str) -> Option<PathBuf> {
+    ACTIVE_TRANSFERS.lock().finish(transfer_id)
 }
 
 /// Read-driven chunk plan for one outbound file transfer.

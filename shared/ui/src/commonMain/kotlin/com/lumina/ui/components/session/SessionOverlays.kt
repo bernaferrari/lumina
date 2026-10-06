@@ -153,7 +153,7 @@ internal fun SessionDevMetrics(state: SessionUiState) {
             }
             if (state.clipboardSyncActive) add("Clipboard · syncing")
             state.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
-            state.fileTransferStatus?.let { add("Sending · $it") }
+            state.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it)) }
             if (state.watchOnlyMode) {
                 add("Input · watch only")
             } else {
