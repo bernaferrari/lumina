@@ -41,6 +41,7 @@ import com.lumina.ui.platform.readClipboardText
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 
 private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Code, Support }
@@ -112,12 +113,24 @@ internal fun OmarchySetupSheet(
     // Invitations contain private endpoint keys; never serialize this field in saved UI state.
     var address by remember(initialAddress) { mutableStateOf(initialAddress) }
     var clipboardEmpty by remember { mutableStateOf(false) }
+    var addressValidationAttempted by remember(initialAddress) { mutableStateOf(false) }
     fun submitAddress() {
         val value = address.trim()
         if (busy || value.isEmpty()) return
-        pairingErrorDismissed = false
-        if (isPairingInvitation(value)) onPreview(value) else onAddress(value)
+        if (isPairingInvitation(value)) {
+            pairingErrorDismissed = false
+            onPreview(value)
+        } else {
+            pairingErrorDismissed = true
+            addressValidationAttempted = true
+            val validated = HomeConnectValidation.validateManualAddress(value) ?: return
+            onAddress(validated)
+        }
     }
+    val addressInvalid = addressValidationAttempted &&
+        !busy &&
+        !isPairingInvitation(address) &&
+        HomeConnectValidation.validateManualAddress(address) == null
     val visibleError = error.takeUnless {
         pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
     }
@@ -256,6 +269,7 @@ internal fun OmarchySetupSheet(
                     },
                     busy = busy,
                     clipboardEmpty = clipboardEmpty,
+                    addressInvalid = addressInvalid,
                     onSubmit = ::submitAddress,
                     prefillNote = when {
                         initialAddress.isBlank() -> null
@@ -338,6 +352,7 @@ private fun AddressOrInvitation(
     onValueChange: (String) -> Unit,
     busy: Boolean,
     clipboardEmpty: Boolean,
+    addressInvalid: Boolean,
     onSubmit: () -> Unit,
     /** Where a prefilled address came from, so the prefill is legible and checkable. */
     prefillNote: String? = null,
@@ -365,12 +380,19 @@ private fun AddressOrInvitation(
         singleLine = !isPairingInvitation(value),
         maxLines = 4,
         enabled = !busy,
+        isError = addressInvalid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
         onSubmit = onSubmit,
         supportingText = {
             FormFieldHint(
-                stringResource(if (clipboardEmpty) Res.string.ux_clipboard_empty else Res.string.add_address_hint),
-                isError = clipboardEmpty,
+                stringResource(
+                    when {
+                        clipboardEmpty -> Res.string.ux_clipboard_empty
+                        addressInvalid -> Res.string.protocol_invalid_address
+                        else -> Res.string.add_address_hint
+                    },
+                ),
+                isError = clipboardEmpty || addressInvalid,
             )
         },
     )

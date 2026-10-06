@@ -155,6 +155,7 @@
     <string name="session_connect_help">Confirm the host is sharing, awake, and reachable on your network or relay.</string>
     <string name="session_go_back">Go back</string>
     <string name="session_try_again">Try again</string>
+    <string name="session_display_switch_failed">Couldn’t switch displays. Try again.</string>
     <string name="session_controls_hint">Controls float over the video once connected.</string>
     <string name="session_diagnostic_title">Connection diagnostics</string>
     <string name="session_diagnostic_label_route">Route</string>

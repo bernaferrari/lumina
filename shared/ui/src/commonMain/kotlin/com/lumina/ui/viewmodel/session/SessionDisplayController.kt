@@ -2,14 +2,21 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_display_switch_failed
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import org.jetbrains.compose.resources.getString
 import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.syntax.Syntax
 
 /**
  * Remote display selection (picker sheet + select/cycle), extracted from
@@ -49,9 +56,7 @@ class SessionDisplayController(
 
     fun selectDisplay(index: Int) = host.intent {
         val display = state.displays.find { it.index == index } ?: return@intent
-        engineProvider()?.selectDisplay(display.index)
-        reduce { state.copy(selectedDisplayIndex = display.index, displayPickerVisible = false) }
-        postSideEffect(SessionSideEffect.ShowToast("Showing ${display.name}"))
+        switchDisplay(display, closePicker = true)
     }
 
     fun cycleDisplay() = host.intent {
@@ -63,8 +68,40 @@ class SessionDisplayController(
         }
         val currentIndex = displays.indexOfFirst { it.index == state.selectedDisplayIndex }.coerceAtLeast(0)
         val next = displays[(currentIndex + 1) % displays.size]
-        engineProvider()?.selectDisplay(next.index)
-        reduce { state.copy(selectedDisplayIndex = next.index) }
-        postSideEffect(SessionSideEffect.ShowToast("Showing ${next.name}"))
+        switchDisplay(next, closePicker = false)
+    }
+
+    private suspend fun Syntax<SessionUiState, SessionSideEffect>.switchDisplay(display: RemoteDisplay, closePicker: Boolean) {
+        val engine = engineProvider()
+        val hostId = state.hostId
+        val generation = engine?.sessionGeneration
+        val accepted = if (engine == null) {
+            false
+        } else {
+            try {
+                engine.selectDisplay(display.index).getOrThrow()
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        val failureMessage = if (accepted) null else getString(Res.string.session_display_switch_failed)
+        if (engine !== engineProvider() ||
+            hostId != state.hostId ||
+            (engine != null && (!engine.isConnected || engine.sessionGeneration != generation))
+        ) {
+            return
+        }
+        if (!accepted) {
+            postSideEffect(SessionSideEffect.ShowToast(requireNotNull(failureMessage)))
+            return
+        }
+        reduce {
+            state.copy(selectedDisplayIndex = display.index, displayPickerVisible = if (closePicker) false else state.displayPickerVisible)
+        }
+        postSideEffect(SessionSideEffect.ShowToast("Showing ${display.name}"))
     }
 }

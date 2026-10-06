@@ -23,7 +23,7 @@ fun observeLocalClipboardChanges(
         }
         when (content) {
             is ClipboardContent.Text -> {
-                val current = content.value.trim()
+                val current = content.value
                 if (current.isNotEmpty() && current != lastText) {
                     lastText = current
                     lastImageHash = null
