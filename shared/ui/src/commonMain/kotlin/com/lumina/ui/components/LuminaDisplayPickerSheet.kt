@@ -36,7 +36,6 @@ fun LuminaDisplayPickerSheet(
                     icon = com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
                     onClick = {
                         onSelect(display.index)
-                        onDismiss()
                     },
                     modifier = Modifier.semantics { this.selected = selected },
                     trailing = if (selected) {
