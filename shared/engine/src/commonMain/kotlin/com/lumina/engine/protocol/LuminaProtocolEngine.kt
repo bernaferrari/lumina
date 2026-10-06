@@ -50,6 +50,23 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val connectionGeneration = ConnectionGenerationGuard()
     private var controlLease: NativeControlLease? = null
     private var companionAssets: CompanionAssetResolver? = null
+    private val connectionLossMonitor = NativeConnectionLossMonitor(
+        generations = connectionGeneration,
+        readEndpoint = { withContext(Dispatchers.IO) { bridge.connectedEndpoint() } },
+        onRetired = {
+            // The guard has already retired native callbacks atomically. Keep nativeSessionOpen
+            // until normal disconnect completes native teardown; this callback performs no I/O.
+            isConnected = false
+            connectedEndpoint = null
+            controlLease?.close()
+            controlLease = null
+            companionAssets = null
+            streams.clearVideoFrames()
+            _remoteCursor.value = null
+            _displays.value = emptyList()
+            streams.metrics.value = StreamMetrics()
+        },
+    )
 
     /**
      * True between a successful [bridge.connect] and the matching teardown in [disconnect].
@@ -57,6 +74,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
      * failed) is still torn down while [disconnect] stays idempotent for callers.
      */
     private var nativeSessionOpen = false
+
+    override fun setAppForeground(foreground: Boolean) {
+        connectionLossMonitor.setAppForeground(foreground)
+    }
+
+    override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionLossMonitor.events
 
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
 
@@ -95,6 +118,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         connectedEndpoint = null
         _remoteCursor.value = null
         val generation = connectionGeneration.begin()
+        connectionLossMonitor.stop()
         streams.clearVideoFrames()
         controlLease?.close()
         controlLease = NativeControlLease(
@@ -280,6 +304,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 // Connected only once every pump has registered.
                 isConnected = true
                 connectedEndpoint = actualEndpoint
+                if (transport == TransportType.QUIC) connectionLossMonitor.start(generation)
             }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
@@ -296,10 +321,11 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
-        if (!isConnected && !nativeSessionOpen) return@runCatching
-        // Retire the token before touching the native bridge. Native callbacks
-        // may race with teardown, and must not publish into the next session.
+        // Retire before monitor cancellation/feedback reset: a racing terminal observation
+        // either publishes before this retirement or is rejected without refilling feedback.
         connectionGeneration.retire()
+        connectionLossMonitor.stop()
+        if (!isConnected && !nativeSessionOpen) return@runCatching
         streams.clearVideoFrames()
         _remoteCursor.value = null
         controlLease?.close()
@@ -578,6 +604,17 @@ internal class ConnectionGenerationGuard {
 
     /** The session token live callbacks currently publish under. */
     fun current(): Long = lock.withLock { currentGeneration }
+
+    /** Retires one current owner and publishes its terminal state in the same critical section. */
+    fun retireIfCurrent(generation: Long, publish: () -> Unit): Boolean = lock.withLock {
+        if (currentGeneration != generation) {
+            false
+        } else {
+            ++currentGeneration
+            publish()
+            true
+        }
+    }
 
     fun publishIfCurrent(generation: Long, publish: () -> Unit): Boolean = lock.withLock {
         if (currentGeneration != generation) {

@@ -449,7 +449,7 @@ class SessionViewModel(
             // queued behind a stalled earlier dispatch while the viewer's
             // input rights or the connection went away.
             val current = container.stateFlow.value
-            current.connectionStatus == ConnectionStatus.CONNECTED && current.permissions.allowsInput()
+            !sessionBackgrounded && current.connectionStatus == ConnectionStatus.CONNECTED && current.permissions.allowsInput()
         },
         heldStateHandoff = { handoff ->
             // Diagnostics only: an unconfirmed handoff means the old route
@@ -600,6 +600,26 @@ class SessionViewModel(
 
     /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
     private var autoReconnectJob: Job? = null
+
+    @Volatile
+    private var sessionBackgrounded = false
+
+    @Volatile
+    private var foregroundResuming = false
+
+    @Volatile
+    private var visibilityGeneration = 0L
+
+    private var backgroundCleanupJob: Job? = null
+    private var deferredConnectionEvent: Pair<ProtocolEngine, ConnectionEvent>? = null
+
+    private data class AutomaticReconnectOwner(val generation: Long, val attempt: Int)
+
+    @Volatile
+    private var automaticConnectOwner: AutomaticReconnectOwner? = null
+
+    private fun automaticConnectAllowed(owner: AutomaticReconnectOwner?) =
+        owner == null || (!sessionBackgrounded && owner.generation == reconnectGeneration)
 
     /**
      * Bumped by [disconnect] so an auto-reconnect chain whose completing intent
@@ -830,6 +850,11 @@ class SessionViewModel(
         launchCredential: SessionLaunchCredential? = null,
     ): Job {
         activeConnectJob?.takeIf { it.isActive }?.let { return it }
+        reconnectGeneration++
+        automaticConnectOwner = null
+        deferredConnectionEvent = null
+        lastAutoReconnectMessage = null
+        lastAutoReconnectConfig = null
         return trackConnectJob(connectInternal(hostId, profile, companionMode, launchCredential?.consume(hostId)))
     }
 
@@ -845,8 +870,9 @@ class SessionViewModel(
         companionMode: Boolean = false,
         launchCredential: SessionLaunchCredential.Value? = null,
         allowFromDisconnected: Boolean = false,
+        automaticOwner: AutomaticReconnectOwner? = null,
     ): Job = intent {
-        if (closed) return@intent
+        if (closed || !automaticConnectAllowed(automaticOwner)) return@intent
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -867,6 +893,7 @@ class SessionViewModel(
         ) {
             return@intent
         }
+        automaticOwner?.let { autoReconnectAttempts = it.attempt + 1 }
         val videoAddress = sunshineAddressOf(hostId)
             ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null }
         val pairedHost = videoAddress?.let { sessionConnect.pairedHostForSunshine(it) }
@@ -876,7 +903,7 @@ class SessionViewModel(
                     credentialVault.saveSunshineIdentity(pairedHost, pairedHost, it)
                 }
             }
-            trackConnectJob(connectInternal(pairedHost, companionMode = true, allowFromDisconnected = allowFromDisconnected))
+            trackConnectJob(connectInternal(pairedHost, companionMode = true, allowFromDisconnected = allowFromDisconnected, automaticOwner = automaticOwner))
             return@intent
         }
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
@@ -1131,6 +1158,7 @@ class SessionViewModel(
             negotiated = negotiated,
             streaming = streaming,
             qualityProfile = qualityProfile,
+            automaticOwner = automaticOwner,
         )
     }
 
@@ -1371,8 +1399,10 @@ class SessionViewModel(
         negotiated: NegotiatedSession,
         streaming: StreamingSettings,
         qualityProfile: StreamQualityProfile,
+        automaticOwner: AutomaticReconnectOwner? = null,
     ) = trackConnectJob(
         intent {
+            if (closed || !automaticConnectAllowed(automaticOwner)) return@intent
             stopAdaptiveQuality()
             val relayEndpoint = negotiated.relayEndpoint
             if (relayEndpoint != null) {
@@ -1382,12 +1412,19 @@ class SessionViewModel(
             }
 
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!automaticConnectAllowed(automaticOwner)) return@intent
             val protocolEngine =
                 engineFactory.create(
                     transport = negotiated.agreed.transport,
                     capabilities = negotiated.agreed,
                 )
             engine = protocolEngine
+            protocolEngine.setAppForeground(!sessionBackgrounded)
+            kotlinx.coroutines.currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause is kotlinx.coroutines.CancellationException) {
+                    teardownScope.launch { runCatching { protocolEngine.disconnect() } }
+                }
+            }
             // Transmission-boundary consent (N06): the host itself omits
             // notification content unless this computer's session opted in.
             protocolEngine.setNotificationContentSubscription(state.notificationContentEnabled)
@@ -1404,6 +1441,10 @@ class SessionViewModel(
                     nativeVideoSession = !companionSession && negotiated.agreed.transport == TransportType.QUIC,
                     companionDeckVisible = companionSession || (!companionSession && negotiated.agreed.transport == TransportType.QUIC),
                 )
+            }
+            if (!automaticConnectAllowed(automaticOwner)) {
+                teardownScope.launch { runCatching { protocolEngine.disconnect() } }
+                return@intent
             }
             val connectResult =
                 if (companionSession) {
@@ -1468,6 +1509,9 @@ class SessionViewModel(
                     }
                     val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
                     autoReconnectAttempts = 0
+                    automaticConnectOwner = null
+                    lastAutoReconnectMessage = null
+                    lastAutoReconnectConfig = null
                     reduce {
                         state.copy(
                             connectionStatus = ConnectionStatus.CONNECTED,
@@ -1641,9 +1685,16 @@ class SessionViewModel(
     }
 
     /** Engine-reported mid-session lifecycle events (reconnects, unrecoverable loss). */
-    private fun onEngineConnectionEvent(event: ConnectionEvent) {
+    private fun onEngineConnectionEvent(owner: ProtocolEngine, event: ConnectionEvent) {
+        fun ownsEvent() = !closed && engine === owner && container.stateFlow.value.connectionStatus != ConnectionStatus.DISCONNECTED
+        if (!ownsEvent()) return
         when (event) {
             is ConnectionEvent.Reconnecting -> intent {
+                if (!ownsEvent()) return@intent
+                if (sessionBackgrounded) {
+                    deferredConnectionEvent = owner to event
+                    return@intent
+                }
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
@@ -1657,6 +1708,13 @@ class SessionViewModel(
             }
 
             is ConnectionEvent.UnrecoverableError -> intent {
+                if (!ownsEvent()) return@intent
+                lastAutoReconnectMessage = null
+                lastAutoReconnectConfig = null
+                if (sessionBackgrounded) {
+                    deferredConnectionEvent = owner to event
+                    return@intent
+                }
                 val message = classifyConnectionError(event.cause)
                 interactionLogger.state(
                     "screen.session",
@@ -1674,15 +1732,18 @@ class SessionViewModel(
         }
     }
 
-    private fun scheduleAutoReconnect(message: String) {
+    private fun scheduleAutoReconnect(message: String, resumeImmediately: Boolean = false) {
         // Cancel-and-replace: a second transient failure while a chain waits
         // restarts one backoff instead of racing two chains.
         autoReconnectJob?.cancel()
+        lastAutoReconnectMessage = message
+        if (closed || sessionBackgrounded) return
         autoReconnectJob =
             scope.launch {
-                if (closed) return@launch
+                if (closed || sessionBackgrounded) return@launch
                 val generation = reconnectGeneration
                 val config = configRepository.getConfig()
+                if (closed || sessionBackgrounded || reconnectGeneration != generation) return@launch
                 val attempt = autoReconnectAttempts
                 lastAutoReconnectConfig = config
                 lastAutoReconnectMessage = message
@@ -1698,6 +1759,7 @@ class SessionViewModel(
                     AutoReconnectDecision.SKIP -> return@launch
                     AutoReconnectDecision.EXHAUSTED -> {
                         intent {
+                            if (closed || sessionBackgrounded || reconnectGeneration != generation) return@intent
                             reduce {
                                 state.copy(
                                     connectionStatus = ConnectionStatus.ERROR,
@@ -1714,8 +1776,12 @@ class SessionViewModel(
                     }
                     AutoReconnectDecision.WAIT -> Unit
                 }
-                val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
-                intent { beginAutoReconnectAttempt(attempt, delayMs) }
+                val delayMs = if (resumeImmediately) 0L else SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
+                intent {
+                    if (closed || sessionBackgrounded || reconnectGeneration != generation) return@intent
+                    beginAutoReconnectAttempt(attempt, delayMs, generation)
+                }.join()
+                if (closed || sessionBackgrounded || reconnectGeneration != generation) return@launch
                 kotlinx.coroutines.delay(delayMs)
                 autoReconnectJob = null
                 // The engine teardown + reconnect below must run as an intent: Orbit
@@ -1729,8 +1795,11 @@ class SessionViewModel(
         "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
 
     /** Runs inside an intent — single-writer alongside the other connection intents. */
-    private suspend fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
-        autoReconnectAttempts = attempt + 1
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.beginAutoReconnectAttempt(
+        attempt: Int,
+        delayMs: Long,
+        generation: Long,
+    ) {
         stopAdaptiveQuality()
         framePublication.retire { frameSink.value = null }
         clearCollaboratorCursors()
@@ -1738,17 +1807,12 @@ class SessionViewModel(
         lastFrameViewport = null
         // The old stream's frame clock is meaningless for the attempt ahead.
         resetVideoStallWatch(armNow = false)
-        intent {
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.RECONNECTING,
-                    errorMessage =
-                    SessionLifecyclePolicy.reconnectingStatusMessage(
-                        attempt,
-                        delayMs,
-                    ),
-                )
-            }
+        if (closed || sessionBackgrounded || reconnectGeneration != generation) return
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.RECONNECTING,
+                errorMessage = SessionLifecyclePolicy.reconnectingStatusMessage(attempt, delayMs),
+            )
         }
     }
 
@@ -1760,9 +1824,9 @@ class SessionViewModel(
      * left RECONNECTING, and aborts instead of resurrecting the session.
      */
     private fun completeAutoReconnect(attempt: Int, generation: Long) = intent {
-        if (closed) return@intent
+        if (closed || sessionBackgrounded) return@intent
         if (reconnectGeneration != generation) return@intent
-        if (autoReconnectAttempts != attempt + 1) return@intent
+        if (autoReconnectAttempts != attempt) return@intent
         val profile = lastProfile ?: return@intent
         // Post-delay consult of the same policy decision point: the user-cancel
         // bail (status left RECONNECTING) can only be evaluated once the wait
@@ -1786,7 +1850,9 @@ class SessionViewModel(
             // above, so no later intent can act on the old engine.
             teardownScope.launch { runCatching { previousEngine.disconnect() } }
         }
-        trackConnectJob(connectInternal(state.hostId, profile, allowFromDisconnected = true))
+        val owner = AutomaticReconnectOwner(generation, attempt)
+        automaticConnectOwner = owner
+        trackConnectJob(connectInternal(state.hostId, profile, allowFromDisconnected = true, automaticOwner = owner))
     }
 
     private fun isVncAuthFailure(error: Throwable): Boolean {
@@ -1797,6 +1863,11 @@ class SessionViewModel(
     }
 
     fun retryConnect(): Job {
+        reconnectGeneration++
+        automaticConnectOwner = null
+        deferredConnectionEvent = null
+        lastAutoReconnectMessage = null
+        lastAutoReconnectConfig = null
         adaptiveQualityDelivery?.retire()
         return intent {
             stopAdaptiveQuality()
@@ -1846,6 +1917,10 @@ class SessionViewModel(
         // Invalidate any auto-reconnect chain whose completing intent already
         // sits in the serialized queue: cancelling its job cannot recall it.
         reconnectGeneration++
+        automaticConnectOwner = null
+        deferredConnectionEvent = null
+        lastAutoReconnectMessage = null
+        lastAutoReconnectConfig = null
         return intent {
             stopAdaptiveQuality()
             performanceComparison.stop()
@@ -1984,27 +2059,27 @@ class SessionViewModel(
     fun toggleRecording() = featureController.toggleRecording()
 
     fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendSpecialKey(engine, key, state.isVncSession, state.permissions)
     }
 
     fun sendRemoteKey(keyCode: Int) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendKeyCode(engine, keyCode, state.isVncSession, state.permissions)
     }
 
     fun sendRemoteKeyDown(keyCode: Int, nowMs: Long = sessionInput.nowMs()) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendKeyDown(engine, keyCode, nowMs, state.permissions)
     }
 
     fun sendRemoteKeyUp(keyCode: Int) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendKeyUp(engine, keyCode, state.permissions)
     }
 
     fun pollRemoteKeyRepeat(nowMs: Long = sessionInput.nowMs()) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.pollKeyRepeat(engine, nowMs, state.permissions)
     }
 
@@ -2013,7 +2088,7 @@ class SessionViewModel(
     }
 
     fun sendImeCommit(text: String) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || text.isEmpty()) {
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || text.isEmpty()) {
             return@intent
         }
         sessionInput.sendImeCommit(engine, text, state.permissions)
@@ -2075,7 +2150,7 @@ class SessionViewModel(
     fun closeTunnel(tunnelId: String) = tunnelController.closeTunnel(tunnelId)
 
     fun sendRemoteInput(event: InputEvent) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendEvent(engine, event, state.permissions)
     }
 
@@ -2943,10 +3018,61 @@ class SessionViewModel(
 
     fun startSunshineStream() = sunshineOrchestrator.startSunshineStream()
 
-    fun stopSunshineStream() = sunshineOrchestrator.stopSunshineStream()
+    fun stopSunshineStream() = sunshineOrchestrator.stopSunshineStream(resumeOnForeground = false)
 
     /** Resume once after app foregrounding; a failed stream gets one explicit lifecycle retry. */
     fun resumeSunshineStream() = sunshineOrchestrator.resumeSunshineStream()
+
+    fun onSessionBackground() {
+        if (closed || (sessionBackgrounded && !foregroundResuming)) return
+        sessionBackgrounded = true
+        visibilityGeneration++
+        foregroundResuming = false
+        val owner = engine
+        owner?.setAppForeground(false)
+        reconnectGeneration++
+        val generation = reconnectGeneration
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        if (automaticConnectOwner != null) activeConnectJob?.cancel()
+        automaticConnectOwner = null
+        sunshineOrchestrator.stopSunshineStream(resumeOnForeground = true)
+        backgroundCleanupJob = intent {
+            if (closed || reconnectGeneration != generation || engine !== owner) return@intent
+            literalInputDispatcher.releaseHeld()
+            sessionInput.flushModifiers(owner)
+            if (lastAutoReconnectMessage != null && state.connectionStatus == ConnectionStatus.CONNECTING) {
+                reduce { state.copy(connectionStatus = ConnectionStatus.RECONNECTING) }
+            }
+        }
+    }
+
+    fun onSessionForeground() {
+        if (closed || !sessionBackgrounded || foregroundResuming) return
+        foregroundResuming = true
+        val visibilityOwner = ++visibilityGeneration
+        val generation = reconnectGeneration
+        val hostId = container.stateFlow.value.hostId
+        scope.launch {
+            // Release the previous foreground's held keys before new input is
+            // admitted; repeated foreground notifications share this recovery.
+            backgroundCleanupJob?.join()
+            if (closed || visibilityGeneration != visibilityOwner) return@launch
+            sessionBackgrounded = false
+            foregroundResuming = false
+            engine?.setAppForeground(true)
+            sunshineOrchestrator.resumeSunshineStream()
+            intent {
+                if (closed || sessionBackgrounded || reconnectGeneration != generation || state.hostId != hostId || lastProfile == null) return@intent
+                val deferred = deferredConnectionEvent
+                deferredConnectionEvent = null
+                if (deferred != null) onEngineConnectionEvent(deferred.first, deferred.second)
+                if (state.connectionStatus == ConnectionStatus.RECONNECTING || state.connectionStatus == ConnectionStatus.ERROR) {
+                    lastAutoReconnectMessage?.let { scheduleAutoReconnect(it, resumeImmediately = true) }
+                }
+            }
+        }
+    }
 
     /** Opens the deck on a Sunshine-only computer: its stream, pairing and input, without desktop controls. */
     private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.startSunshineOnly(
@@ -3004,7 +3130,7 @@ class SessionViewModel(
     }
 
     fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
         val drag =
             sessionInput.trackpadDragResult(
@@ -3094,7 +3220,7 @@ class SessionViewModel(
 
     fun sendAbsoluteButtonUp(button: Int) = intent {
         if (button !in 0..2) return@intent
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val reference = frameSink.value?.let { LiteralInputReferenceSize(it.width, it.height) }
         deliverLiteralInput(listOf(SunshineInputEvent.Button(button, false)), reference)
     }

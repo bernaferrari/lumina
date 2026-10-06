@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel.session
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.security.CredentialVault
 import com.lumina.engine.sunshine.SunshineServerInfo
@@ -23,7 +24,12 @@ import kotlin.test.assertEquals
 class SunshineStartRecoveryTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container = scope.container<SessionUiState, SessionSideEffect>(
-            SessionUiState(hostId = "box", resolvedEndpoint = "box.local", sunshineOnly = true),
+            SessionUiState(
+                hostId = "box",
+                resolvedEndpoint = "box.local",
+                sunshineOnly = true,
+                connectionStatus = ConnectionStatus.CONNECTED,
+            ),
         )
     }
     private class Backend(override var phase: SunshineStreamPhase) : SunshineStartBackend {

@@ -6,11 +6,19 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use lumina_core::control::{ControlMessage, FileStartPayload, FILE_CHUNK_SIZE};
-use lumina_core::file_transfer::set_incoming_directory as configure_incoming_directory;
+use lumina_core::file_transfer::{
+    set_incoming_directory as configure_incoming_directory, FileChunker,
+};
 
 use crate::engine::{send_control_message, SessionLease, ENGINE};
 use crate::errors::LuminaFfiError;
+use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{to_remote_listing, LuminaRemoteDirListing};
+use lumina_transport::quic::ControlSendHalf;
+use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
 
 /// Fetch a directory through one captured direct-QUIC session. The pending
 /// response is stored on that session rather than on the active compatibility
@@ -91,7 +99,9 @@ pub(crate) fn start_file_transfer_for(
     if !Path::new(&path).is_file() {
         return Err(LuminaFfiError::FileTransfer);
     }
-    let (transfer_id, file_name, total_bytes, file_callback) = {
+    let sender = FileControlSender::capture(session)?;
+    let chunk_size = sender.chunk_size();
+    let (transfer_id, file_name, total_bytes) = {
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(session, |state| {
@@ -110,12 +120,7 @@ pub(crate) fn start_file_transfer_for(
                     .map_err(|_| LuminaFfiError::FileTransfer)?
                     .len();
                 state.upload_totals.insert(transfer_id.clone(), total_bytes);
-                Ok::<_, LuminaFfiError>((
-                    transfer_id,
-                    file_name,
-                    total_bytes,
-                    state.file_callback.clone(),
-                ))
+                Ok::<_, LuminaFfiError>((transfer_id, file_name, total_bytes))
             })
             .ok_or(LuminaFfiError::NotInitialized)??
     };
@@ -127,61 +132,143 @@ pub(crate) fn start_file_transfer_for(
         direction,
         remote_path,
     };
-    #[cfg(feature = "webrtc")]
-    let chunk_size = if crate::webrtc_transport::is_connected_for(session) {
-        FILE_CHUNK_SIZE / 2
-    } else {
-        FILE_CHUNK_SIZE
-    };
-    #[cfg(not(feature = "webrtc"))]
-    let chunk_size = FILE_CHUNK_SIZE;
-    let upload_path = path;
-    let chunk_transfer_id = transfer_id.clone();
-    let owner = session.clone();
     thread::spawn(move || {
-        let result: Result<(), LuminaFfiError> = (|| {
-            let mut file = File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
-            let mut buffer = vec![0u8; chunk_size];
-            let send_owned = |message: ControlMessage| {
-                if !ENGINE.lock().owns_session(&owner) {
-                    return Err(LuminaFfiError::NotInitialized);
-                }
-                crate::engine::dispatch_control_message_for(&owner, message)
-            };
-            send_owned(ControlMessage::file_start(&start))?;
-            let mut offset = 0u64;
-            loop {
-                let read_len = file
-                    .read(&mut buffer)
-                    .map_err(|_| LuminaFfiError::FileTransfer)?;
-                if read_len == 0 {
-                    break;
-                }
-                let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
-                offset = offset.saturating_add(chunk_len);
-                let eof = offset >= total_bytes;
-                send_owned(ControlMessage::file_chunk(
-                    &chunk_transfer_id,
-                    offset.saturating_sub(chunk_len),
-                    &buffer[..read_len],
-                    eof,
-                ))?;
-                if ENGINE.lock().owns_session(&owner) {
-                    if let Some(callback) = file_callback.as_ref() {
-                        callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
-                    }
-                }
-                if eof {
-                    break;
-                }
-            }
-            Ok(())
-        })();
+        let result = send_upload_file(&path, &start, chunk_size, |message| sender.send(message));
         if let Err(error) = result {
             tracing::warn!("background session-owned file upload failed: {error}");
         }
     });
     Ok(transfer_id)
+}
+
+enum FileControlWriter {
+    Quic(Arc<tokio::sync::Mutex<ControlSendHalf>>),
+    #[cfg(feature = "webrtc")]
+    WebRtc(crate::webrtc_transport::WebRtcFileSender),
+}
+
+/// A transfer's writer and transport are captured before the worker is queued.
+/// A reconnect can retire them, never substitute another stream between chunks.
+struct FileControlSender {
+    runtime: Arc<tokio::runtime::Runtime>,
+    transport: TransportLease,
+    writer: FileControlWriter,
+}
+
+impl FileControlSender {
+    fn capture(session: &SessionLease) -> Result<Self, LuminaFfiError> {
+        let (transport, runtime, control, bound_transport) = ENGINE
+            .lock()
+            .with_session(session, |state| {
+                (
+                    state
+                        .transport_lease(NativeTransportKind::WebRtc)
+                        .or_else(|| state.transport_lease(NativeTransportKind::Quic)),
+                    state.runtime.clone(),
+                    state.control_stream.clone(),
+                    state.control_transport.clone(),
+                )
+            })
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let transport = transport.ok_or(LuminaFfiError::NotInitialized)?;
+        if !crate::engine::transport_is_current(&transport) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        #[cfg(feature = "webrtc")]
+        if transport.kind() == NativeTransportKind::WebRtc {
+            let (runtime, writer) = crate::webrtc_transport::file_sender_for(session, &transport)?;
+            return Ok(Self {
+                runtime,
+                transport,
+                writer: FileControlWriter::WebRtc(writer),
+            });
+        }
+        if transport.kind() != NativeTransportKind::Quic
+            || bound_transport
+                .as_ref()
+                .is_none_or(|bound| bound.generation() != transport.generation())
+        {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        Ok(Self {
+            runtime: runtime.ok_or(LuminaFfiError::NotInitialized)?,
+            transport,
+            writer: FileControlWriter::Quic(control.ok_or(LuminaFfiError::NotInitialized)?),
+        })
+    }
+
+    fn chunk_size(&self) -> usize {
+        match &self.writer {
+            FileControlWriter::Quic(_) => FILE_CHUNK_SIZE,
+            #[cfg(feature = "webrtc")]
+            FileControlWriter::WebRtc(_) => FILE_CHUNK_SIZE / 2,
+        }
+    }
+
+    fn send(&self, message: ControlMessage) -> Result<(), LuminaFfiError> {
+        if !crate::engine::transport_is_current(&self.transport) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        self.runtime.block_on(async {
+            let deadline = tokio::time::Instant::now() + crate::engine::CONTROL_SEND_TIMEOUT;
+            match &self.writer {
+                FileControlWriter::Quic(control) => {
+                    let mut writer = tokio::select! {
+                        biased;
+                        _ = self.transport.cancelled() => return Err(LuminaFfiError::NotInitialized),
+                        result = tokio::time::timeout_at(deadline, control.lock()) =>
+                            result.map_err(|_| LuminaFfiError::Timeout("File transfer writer is busy.".into()))?,
+                    };
+                    // The previous owner may have retired while this write was queued.
+                    if !crate::engine::transport_is_current(&self.transport) {
+                        return Err(LuminaFfiError::NotInitialized);
+                    }
+                    let result = tokio::time::timeout_at(deadline, writer.send_message(&message)).await;
+                    match result {
+                        Ok(result) => result.map_err(|_| LuminaFfiError::Transport)?,
+                        Err(_) => {
+                            // A deadline may interrupt a partially written envelope.
+                            // Retire this exact writer, never reuse that partial record.
+                            writer.abort_pending_record();
+                            return Err(LuminaFfiError::Timeout("File transfer write timed out.".into()));
+                        }
+                    }
+                }
+                #[cfg(feature = "webrtc")]
+                FileControlWriter::WebRtc(writer) => {
+                    tokio::time::timeout_at(deadline, writer.send(&message, &self.transport)).await
+                        .map_err(|_| LuminaFfiError::Timeout("File transfer write timed out.".into()))??;
+                }
+            }
+            if !crate::engine::transport_is_current(&self.transport) {
+                return Err(LuminaFfiError::NotInitialized);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn send_upload_file(
+    path: &str,
+    start: &FileStartPayload,
+    chunk_size: usize,
+    mut send: impl FnMut(ControlMessage) -> Result<(), LuminaFfiError>,
+) -> Result<(), LuminaFfiError> {
+    let mut file = File::open(path).map_err(|_| LuminaFfiError::FileTransfer)?;
+    send(ControlMessage::file_start(start))?;
+    let mut chunks = FileChunker::new(chunk_size);
+    while let Some((offset, eof, bytes)) = chunks
+        .next_chunk(&mut file)
+        .map_err(|_| LuminaFfiError::FileTransfer)?
+    {
+        send(ControlMessage::file_chunk(
+            &start.transfer_id,
+            offset,
+            bytes,
+            eof,
+        ))?;
+    }
+    Ok(())
 }
 
 #[uniffi::export]

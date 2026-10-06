@@ -426,6 +426,56 @@ pub(crate) fn video_recovery_sender_for(
     ))
 }
 
+pub(crate) struct WebRtcFileSender {
+    connection: Arc<WebRtcConnection>,
+}
+
+impl WebRtcFileSender {
+    pub(crate) async fn send(
+        &self,
+        message: &ControlMessage,
+        transport: &TransportLease,
+    ) -> Result<(), LuminaFfiError> {
+        if !crate::engine::transport_is_current(transport) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        self.connection
+            .send_control(&message.encode())
+            .await
+            .map_err(|_| LuminaFfiError::Transport)
+    }
+}
+
+pub(crate) fn file_sender_for(
+    session: &crate::engine::SessionLease,
+    transport: &TransportLease,
+) -> Result<(Arc<Runtime>, WebRtcFileSender), LuminaFfiError> {
+    let registry = WEBRTC.lock();
+    let state = registry
+        .state_for(session)
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    if state.role != Some(WebRtcRole::Viewer)
+        || state
+            .transport
+            .as_ref()
+            .is_none_or(|current| current.generation() != transport.generation())
+    {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    Ok((
+        state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?,
+        WebRtcFileSender {
+            connection: state
+                .connection
+                .clone()
+                .ok_or(LuminaFfiError::NotInitialized)?,
+        },
+    ))
+}
+
 pub(crate) fn send_control_for(
     session: &crate::engine::SessionLease,
     message: ControlMessage,

@@ -65,7 +65,7 @@ class SessionFramePublicationRaceTest {
             },
             onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
             onRemoteAudio = {}, onCollabCursor = {}, onClipboardSyncActive = {},
-            onChat = {}, onConnectionEvent = {},
+            onChat = {}, onConnectionEvent = { _, _ -> },
         )
         try {
             observer.observe(oldEngine) { ViewportPreset.Full }

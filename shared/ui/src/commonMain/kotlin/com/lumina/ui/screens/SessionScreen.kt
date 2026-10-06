@@ -140,8 +140,8 @@ fun SessionScreen(
         }
     }
     ObserveSessionStreamBackground(
-        onBackground = { viewModel.stopSunshineStream() },
-        onForeground = { viewModel.resumeSunshineStream() },
+        onBackground = { viewModel.onSessionBackground() },
+        onForeground = { viewModel.onSessionForeground() },
     )
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())

@@ -15,9 +15,8 @@ struct ActiveTransfer {
     total_bytes: u64,
     path: PathBuf,
     file: File,
-    /// Bytes actually written to disk (write_all + flush succeeded). Unlike
-    /// the file length this never counts holes in a sparse file, so a dropped
-    /// middle chunk cannot masquerade as a complete transfer.
+    /// Contiguous bytes accepted by write_all + flush. Repeated or skipped
+    /// offsets cannot inflate this count or create holes in a received file.
     written_bytes: u64,
 }
 
@@ -82,26 +81,24 @@ pub fn register_incoming_transfer_to(
         ));
     }
 
-    let path = dir.join(&unique_name);
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&path)?;
-
-    // Containment check: the canonicalized file must live inside the
-    // canonicalized destination dir. If a future change lets the leaf escape,
-    // refuse it and remove the stray file instead of writing outside the dir.
-    let canonical_dir = dir.canonicalize().map_err(LuminaError::Io)?;
-    let canonical_path = path.canonicalize().map_err(LuminaError::Io)?;
-    if !canonical_path.starts_with(&canonical_dir) {
-        let _ = fs::remove_file(&canonical_path);
+    // Admit the ID before opening anything: a second start must not replace
+    // the open file belonging to a transfer already in progress.
+    let mut transfers = ACTIVE_TRANSFERS.lock();
+    if transfers.contains_key(&start.transfer_id) {
         return Err(LuminaError::Transport(
-            "incoming transfer path escapes destination directory".into(),
+            "transfer already in progress".into(),
         ));
     }
+    let canonical_dir = dir.canonicalize().map_err(LuminaError::Io)?;
+    let path = canonical_dir.join(&unique_name);
+    // Exclusive creation refuses existing files and symlinks atomically. Never
+    // truncate a chosen destination or follow its symlink before validating it.
+    let file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)?;
 
-    ACTIVE_TRANSFERS.lock().insert(
+    transfers.insert(
         start.transfer_id.clone(),
         ActiveTransfer {
             file_name: unique_name,
@@ -134,10 +131,16 @@ pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Resu
         )));
     }
 
-    transfer
-        .file
-        .seek(SeekFrom::Start(offset))
-        .map_err(LuminaError::Io)?;
+    // File chunks travel on an ordered control stream. Require the next
+    // contiguous offset; holes and duplicate/overlapping writes are failures.
+    if offset != transfer.written_bytes {
+        return Err(LuminaError::Transport(format!(
+            "chunk offset {offset} does not match received bytes {}",
+            transfer.written_bytes
+        )));
+    }
+
+    transfer.file.seek(SeekFrom::Start(offset))?;
     let write_result = transfer
         .file
         .write_all(data)
@@ -147,7 +150,7 @@ pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Resu
     }
 
     // Only a successful write_all+flush counts toward the durable total.
-    transfer.written_bytes = transfer.written_bytes.saturating_add(chunk_len);
+    transfer.written_bytes = end;
     Ok(end)
 }
 
@@ -297,7 +300,7 @@ mod tests {
 
     fn scratch_incoming_dir() -> PathBuf {
         let n = SEQ.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!("lumina-core-ft-{n}"))
+        std::env::temp_dir().join(format!("lumina-core-ft-{}-{n}", std::process::id()))
     }
 
     fn start_payload(transfer_id: &str, file_name: &str, total_bytes: u64) -> FileStartPayload {
@@ -393,6 +396,82 @@ mod tests {
         let _ = finish_transfer("abc");
         let _ = set_incoming_directory(&previous);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn destination_symlink_rejection_preserves_the_outside_file() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+        let root = scratch_incoming_dir();
+        let dir = root.join("incoming");
+        fs::create_dir_all(&dir).unwrap();
+        let victim = root.join("original.txt");
+        fs::write(&victim, b"keep original content").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join("chosen.txt")).unwrap();
+        let start = start_payload("symlink", "chosen.txt", 4);
+        let result = register_incoming_transfer_to(&start, Some(&dir));
+        let original = fs::read(&victim);
+        let _ = finish_transfer(&start.transfer_id);
+        let _ = fs::remove_dir_all(&root);
+        assert!(result.is_err(), "a destination symlink must be refused");
+        assert_eq!(original.unwrap(), b"keep original content");
+    }
+
+    #[test]
+    fn existing_destination_is_preserved_when_a_transfer_starts() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = scratch_incoming_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let destination = dir.join("chosen.txt");
+        fs::write(&destination, b"original").unwrap();
+        let start = start_payload("existing", "chosen.txt", 4);
+        let result = register_incoming_transfer_to(&start, Some(&dir));
+        let content = fs::read(&destination).unwrap();
+        let _ = finish_transfer(&start.transfer_id);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            result.is_err(),
+            "a new upload must not silently replace an existing file"
+        );
+        assert_eq!(content, b"original");
+    }
+
+    #[test]
+    fn duplicate_transfer_id_cannot_replace_an_active_destination() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = scratch_incoming_dir();
+        let start = start_payload("duplicate", "first.txt", 4);
+        let first = register_incoming_transfer_to(&start, Some(&dir)).unwrap();
+        write_incoming_chunk(&start.transfer_id, 0, b"safe").unwrap();
+        let other = start_payload("duplicate", "second.txt", 4);
+        let result = register_incoming_transfer_to(&other, Some(&dir));
+        let finished = finish_transfer(&start.transfer_id);
+        let content = fs::read(&first).unwrap();
+        let second_exists = dir.join("second.txt").exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(result.is_err());
+        assert_eq!(finished, Some(first));
+        assert_eq!(content, b"safe");
+        assert!(!second_exists);
+    }
+
+    #[test]
+    fn overlapping_chunks_cannot_fake_a_completed_transfer() {
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = scratch_incoming_dir();
+        let start = start_payload("overlap", "chosen.txt", 8);
+        let path = register_incoming_transfer_to(&start, Some(&dir)).unwrap();
+        write_incoming_chunk(&start.transfer_id, 0, b"first").unwrap();
+        let repeated = write_incoming_chunk(&start.transfer_id, 0, b"bad");
+        let finished = finish_transfer(&start.transfer_id);
+        let remains = path.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            repeated.is_err(),
+            "overlap must not count toward file completeness"
+        );
+        assert!(finished.is_none(), "the last three bytes never arrived");
+        assert!(!remains, "an incomplete received file must be removed");
     }
 
     /// Drive one chunker to exhaustion, returning `(offset, len, eof)` per

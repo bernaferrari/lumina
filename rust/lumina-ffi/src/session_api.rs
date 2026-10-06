@@ -2230,3 +2230,7 @@ mod tests {
         state.connection.cancel_connect();
     }
 }
+
+#[cfg(test)]
+#[path = "session_api/connection_close_tests.rs"]
+mod connection_close_tests;

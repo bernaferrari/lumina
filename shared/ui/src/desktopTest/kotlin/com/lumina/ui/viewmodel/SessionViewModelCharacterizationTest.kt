@@ -25,6 +25,7 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import com.lumina.engine.protocol.AudioFrame
+import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
@@ -58,6 +59,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -70,11 +72,11 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Characterization tests for [SessionViewModel] connection orchestration,
@@ -160,9 +162,9 @@ class SessionViewModelCharacterizationTest {
         }
 
         /** Releases the currently parked connect (one at a time) and re-arms the gate. */
-        suspend fun releaseParkedConnect() {
+        suspend fun releaseParkedConnect(timeoutMs: Long = 15_000) {
             withContext(Dispatchers.Default) {
-                withTimeout(15_000) {
+                withTimeout(timeoutMs) {
                     while (engine.parked.get() < 1) delay(10)
                 }
             }
@@ -182,6 +184,7 @@ class SessionViewModelCharacterizationTest {
         connectError: Throwable? = null,
         endpointResolver: HostEndpointResolver = StaticVncEndpointResolver,
         onUncaught: ((Throwable) -> Unit)? = null,
+        realTime: Boolean = false,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -189,7 +192,8 @@ class SessionViewModelCharacterizationTest {
         val exceptionHandler = onUncaught?.let { callback ->
             CoroutineExceptionHandler { _, error -> callback(error) }
         } ?: EmptyCoroutineContext
-        val vmScope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob() + exceptionHandler)
+        val vmContext = if (realTime) Dispatchers.Default else coroutineContext.minusKey(Job)
+        val vmScope = CoroutineScope(vmContext + SupervisorJob() + exceptionHandler)
         val engine = ScriptedProtocolEngine().apply { this.connectError = connectError }
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
@@ -433,18 +437,130 @@ class SessionViewModelCharacterizationTest {
         }
     }
 
+    @Test
+    fun backgroundSuspendsNativeRetryAndForegroundResumesOnce() = runTest {
+        val harness = newHarness(connectError = transientFailure, realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.vm.onSessionBackground()
+            harness.settle(2_500)
+            assertEquals(1, harness.engine.connectCalls.get(), "Background must not consume another connection attempt")
+            harness.engine.connectError = null
+            harness.vm.onSessionForeground()
+            harness.vm.onSessionForeground()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(2, harness.engine.connectCalls.get(), "Foreground resumes the current session once")
+            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun foregroundAfterBackgroundExitCannotResurrectNativeSession() = runTest {
+        val harness = newHarness(connectError = transientFailure, realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.vm.onSessionBackground()
+            harness.vm.disconnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.engine.connectError = null
+            harness.vm.onSessionForeground()
+            harness.vm.onSessionForeground()
+            harness.settle(2_500)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(1, harness.engine.connectCalls.get())
+            assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun backgroundRetiresAParkedAutomaticConnectBeforeForegroundRecovery() = runTest {
+        val harness = newHarness(connectError = transientFailure, realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.armConnectGate()
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.parked.get() == 0) delay(10) }
+            }
+            harness.vm.onSessionBackground()
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.parked.get() != 0) delay(10) }
+            }
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            assertEquals(1, harness.engine.connectCalls.get(), "The cancelled open cannot publish a connection")
+            harness.engine.connectError = null
+            harness.vm.onSessionForeground()
+            harness.releaseParkedConnect()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(2, harness.engine.connectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun backgroundReleasesHeldKeysAndRejectsNewKeysUntilForeground() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.vm.sendRemoteKeyDown(65).join()
+            harness.vm.onSessionBackground()
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    while (harness.engine.inputEvents.none { it is InputEvent.Key && it.keyCode == 65 && !it.pressed }) delay(10)
+                }
+            }
+            harness.vm.sendRemoteKeyDown(66).join()
+            harness.vm.pollRemoteKeyRepeat(Long.MAX_VALUE).join()
+            assertFalse(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 66 })
+            assertEquals(1, harness.engine.inputEvents.count { it is InputEvent.Key && it.keyCode == 65 && it.pressed })
+            harness.vm.onSessionForeground()
+            harness.settle(100)
+            harness.vm.sendRemoteKeyDown(66).join()
+            assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 66 && it.pressed })
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun backgroundDefersTerminalEngineFeedbackUntilForeground() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.vm.onSessionBackground()
+            harness.engine.connectionEvents.emit(ConnectionEvent.UnrecoverableError(RuntimeException("authentication denied")))
+            harness.settle(100)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(0, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
+            harness.vm.onSessionForeground()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            harness.settle(2_500)
+            assertEquals(1, harness.engine.connectCalls.get(), "A fatal engine error must not reuse an old network-retry reason")
+            assertEquals(1, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
+        } finally {
+            harness.close()
+        }
+    }
+
     // ── Scenario 2: transient failure retries through the backoff ──────────────
 
-    // Full-policy walk (5 gated hops → exhausted ERROR + toast). The gates keep
-    // each attempt observable, but runTest's idle virtual-clock auto-advance can
-    // still fire a backoff slot before its begin-intent commits on Orbit's
-    // Dispatchers.Default loop, tripping the attempt-counter guard — seen only
-    // after several consecutive hops. Stable through two hops; enable once the
-    // Orbit intent loop can be driven from the TestScheduler.
-    @Ignore
+    // Use the real VM dispatcher and bounded native-connect gates: all five production
+    // backoff slots are observed without a virtual clock racing Orbit's intent queue.
     @Test
-    fun transientFailureArmsPolicyAndRetriesThroughBackoff() = runTest {
-        val harness = newHarness(connectError = transientFailure)
+    fun transientFailureArmsPolicyAndRetriesThroughBackoff() = runTest(timeout = 90.seconds) {
+        val harness = newHarness(connectError = transientFailure, realTime = true)
         try {
             harness.armConnectGate()
             harness.vm.connect(vncHost, vncProfile)
@@ -456,18 +572,19 @@ class SessionViewModelCharacterizationTest {
                     it.connectionStatus == ConnectionStatus.RECONNECTING &&
                         it.errorMessage.orEmpty().contains("try ${attempt + 1} of 5")
                 }
-                // Fire this attempt's slot; the parked engine connect freezes the
-                // cascade until released, so every policy step is observable and
-                // the completing intent always sees a consistent attempt counter.
-                harness.advanceVirtualTime(delays[attempt])
-                harness.releaseParkedConnect()
+                // Wait for the actual backoff to admit native contact, then release that
+                // one held connect. The next hop cannot run before its status is observed.
+                harness.releaseParkedConnect(timeoutMs = delays[attempt] + 5_000)
             }
 
             // The budget is spent: ERROR with the exhausted copy and toast.
             val final =
                 harness.awaitFinalState {
                     it.connectionStatus == ConnectionStatus.ERROR &&
-                        it.errorMessage == "Couldn't reconnect after 5 tries. Tap Retry."
+                        it.errorMessage == "Couldn't reconnect after 5 tries. Tap Retry." &&
+                        harness.sideEffects().any { effect ->
+                            effect is SessionSideEffect.ShowToast && effect.message == "Couldn't reconnect after 5 tries"
+                        }
                 }
             assertEquals(ConnectionStatus.ERROR, final.connectionStatus)
             assertEquals(6, harness.engine.connectCalls.get(), "Initial connect + 5 policy attempts")
@@ -483,11 +600,9 @@ class SessionViewModelCharacterizationTest {
 
     // ── Scenario 3: recovery through the chain and via retryConnect ───────────
 
-    // Same harness race as the full-policy walk above (see its note).
-    @Ignore
     @Test
     fun recoveryThroughBackoffAndRetryConnectFromDisconnected() = runTest {
-        val harness = newHarness(connectError = transientFailure)
+        val harness = newHarness(connectError = transientFailure, realTime = true)
         try {
             val vm = harness.vm
             harness.armConnectGate()
@@ -499,7 +614,6 @@ class SessionViewModelCharacterizationTest {
 
             // The host comes back mid-backoff: the pending attempt reconnects.
             harness.engine.connectError = null
-            harness.advanceVirtualTime(2_000L)
             harness.releaseParkedConnect()
             val recovered = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
             assertEquals(null, recovered.errorMessage)
@@ -585,6 +699,7 @@ class SessionViewModelCharacterizationTest {
     private class ScriptedProtocolEngine : ProtocolEngine {
         val connectCalls = AtomicInteger()
         val disconnectCalls = AtomicInteger()
+        @Volatile
         var connectError: Throwable? = null
 
         /**
@@ -609,8 +724,11 @@ class SessionViewModelCharacterizationTest {
             val gate = connectGate
             if (gate != null) {
                 parked.incrementAndGet()
-                gate.await()
-                parked.decrementAndGet()
+                try {
+                    gate.await()
+                } finally {
+                    parked.decrementAndGet()
+                }
             }
             // Count only connects that actually ran: a parked-then-cancelled
             // attempt must not register as a reconnect.
@@ -630,9 +748,17 @@ class SessionViewModelCharacterizationTest {
             return Result.success(Unit)
         }
 
+        val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 16)
+        override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
+
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
-        override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = Result.success(Unit)
+        val inputEvents = ConcurrentLinkedQueue<InputEvent>()
+
+        override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
+            inputEvents.add(event)
+            return Result.success(Unit)
+        }
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)
         override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
             Result.success(FileTransferHandle(id = "test", totalBytes = 0))

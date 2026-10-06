@@ -20,6 +20,7 @@ import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.RemoteDesktopSessionBackend
 import com.lumina.engine.protocol.RemoteDirShortcut
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
@@ -29,6 +30,8 @@ import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.protocol.requireConnected
 import com.lumina.engine.protocol.unsupportedProtocolOperation
+import kotlin.math.min
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,19 +39,20 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.min
-import kotlin.time.Clock
 
 /** Microsoft RDP viewer — Rust [lumina-rdp] / IronRDP on desktop and Android. */
 class RdpProtocolEngine(
@@ -65,6 +69,11 @@ class RdpProtocolEngine(
         private set
 
     private var sessionJob: Job? = null
+    private var nativeSessionBackend: RemoteDesktopSessionBackend? = null
+
+    internal constructor(scope: CoroutineScope, nativeSessionBackend: RemoteDesktopSessionBackend) : this(scope = scope) {
+        this.nativeSessionBackend = nativeSessionBackend
+    }
 
     /**
      * True between a successful [PlatformRust.rdpConnectConfig] and the matching teardown in
@@ -77,6 +86,9 @@ class RdpProtocolEngine(
     // exhaustion is reported through connectionEvents instead of crashing.
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
+    private var recoveryGeneration = 0L
+    private val appForeground = MutableStateFlow(true)
+
     private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
@@ -90,6 +102,10 @@ class RdpProtocolEngine(
     private var pointerX = 0
     private var pointerY = 0
     private var buttonMask = 0
+
+    override fun setAppForeground(foreground: Boolean) {
+        appForeground.value = foreground
+    }
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
@@ -117,7 +133,22 @@ class RdpProtocolEngine(
         if (error is CancellationException) throw error
     }
 
-    private suspend fun openSession(session: NegotiatedSession) = withContext(Dispatchers.IO) {
+    private suspend fun openSession(session: NegotiatedSession, recoveryOwner: Long? = null) = withContext(Dispatchers.IO) {
+        if (recoveryOwner != null) {
+            if (!awaitRecoveryForeground(session, recoveryOwner)) throw CancellationException("Recovery owner retired")
+            // Count a retry only when it is admitted to native contact, after all visibility waits.
+            reconnectAttempts++
+        }
+        nativeSessionBackend?.let { backend ->
+            backend.open(session)
+            nativeSessionOpen = true
+            currentCoroutineContext().ensureActive()
+            isConnected = true
+            if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
+            sessionJob?.cancel()
+            sessionJob = scope.launch { pumpFrames() }
+            return@withContext
+        }
         val endpoint =
             parseRdpEndpoint(session.hostAddress)
                 ?: error("RDP host address missing (expected rdp://host:3389)")
@@ -132,6 +163,7 @@ class RdpProtocolEngine(
         )
         sshTunnel = session.sshTunnel
         nativeSessionOpen = true
+        currentCoroutineContext().ensureActive()
         refreshDisplays()
         if (session.sshTunnel != null) {
             runCatching { openSftp(session.sshTunnel!!) }
@@ -139,29 +171,39 @@ class RdpProtocolEngine(
         }
         // Connected only once the native session, displays, and SFTP transport
         // are fully open, so the pump never observes a half-open session.
+        currentCoroutineContext().ensureActive()
         isConnected = true
+        if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
         // A previous pump from an earlier attempt must never race this session.
         sessionJob?.cancel()
         sessionJob = scope.launch { pumpFrames() }
     }
 
     override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
-        if (!isConnected && !nativeSessionOpen) return@runSuspendCatching
-        sessionJob?.cancel()
+        val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
+        recoveryGeneration++
+        lastSession = null
+        reconnectAttempts = 0
+        val retiringJob = sessionJob
         sessionJob = null
+        retiringJob?.cancel()
         // Observable/session state is cleared FIRST so racing pumps observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
-        lastSession = null
-        reconnectAttempts = 0
         pointerX = 0
         pointerY = 0
         buttonMask = 0
         _displays.value = emptyList()
         _metrics.value = StreamMetrics()
         sshTunnel = null
-        teardownNativeSession()
-        closeConnectionEvents()
+        // A failed open may already have closed native resources while its pump still owns
+        // a delayed or foreground-waiting retry. Retire that owner even when no native close is needed.
+        if (!hadSession) return@runSuspendCatching
+        withContext(NonCancellable) {
+            retiringJob?.join()
+            if (nativeSessionOpen) teardownNativeSession()
+            closeConnectionEvents()
+        }
     }
 
     /**
@@ -170,6 +212,12 @@ class RdpProtocolEngine(
      * native failures are logged and never abort the remaining teardown steps.
      */
     private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
+        nativeSessionBackend?.let { backend ->
+            runCatching { backend.close() }
+                .onFailure { println("WARN [RdpProtocolEngine] native close failed: ${it.message}") }
+            nativeSessionOpen = false
+            return@withContext
+        }
         runCatching { PlatformRust.rdpDisconnect() }
             .onFailure { println("WARN [RdpProtocolEngine] rdpDisconnect failed: ${it.message}") }
         runCatching { closeSftp() }
@@ -509,41 +557,46 @@ class RdpProtocolEngine(
         )
     }
 
+    private fun pollNativeFrame(): VideoFrame? {
+        PlatformRust.rdpRequestFrame()
+        PlatformRust.rdpRequestRemoteClipboard()
+        PlatformRust.rdpPollClipboardText()?.let { text ->
+            if (text.isNotBlank()) {
+                _clipboard.tryEmit(ClipboardPayload(text = text))
+            }
+        }
+        PlatformRust.rdpPollClipboardImage()?.let { png ->
+            if (png.isNotEmpty()) {
+                _clipboard.tryEmit(
+                    ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
+                )
+            }
+        }
+        if (audioEnabled) {
+            val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
+            PlatformRust.rdpPollAudioPcm().forEach { pcm ->
+                if (pcm.isNotEmpty()) {
+                    _remoteAudio.tryEmit(
+                        AudioFrame(
+                            samples = pcm,
+                            sampleRate = 44_100,
+                            channels = 2,
+                            timestampUs = timestampUs,
+                        ),
+                    )
+                }
+            }
+        }
+        return PlatformRust.rdpPoll()
+    }
+
     private suspend fun pumpFrames() {
         var frames = 0
         var windowStart = Clock.System.now().toEpochMilliseconds()
         try {
             while (scope.isActive && isConnected) {
-                PlatformRust.rdpRequestFrame()
-                PlatformRust.rdpRequestRemoteClipboard()
-                PlatformRust.rdpPollClipboardText()?.let { text ->
-                    if (text.isNotBlank()) {
-                        _clipboard.tryEmit(ClipboardPayload(text = text))
-                    }
-                }
-                PlatformRust.rdpPollClipboardImage()?.let { png ->
-                    if (png.isNotEmpty()) {
-                        _clipboard.tryEmit(
-                            ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
-                        )
-                    }
-                }
-                if (audioEnabled) {
-                    val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    PlatformRust.rdpPollAudioPcm().forEach { pcm ->
-                        if (pcm.isNotEmpty()) {
-                            _remoteAudio.tryEmit(
-                                AudioFrame(
-                                    samples = pcm,
-                                    sampleRate = 44_100,
-                                    channels = 2,
-                                    timestampUs = timestampUs,
-                                ),
-                            )
-                        }
-                    }
-                }
-                val frame = PlatformRust.rdpPoll()
+                val backend = nativeSessionBackend
+                val frame = if (backend == null) pollNativeFrame() else backend.poll()
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
                     _videoFrames.tryEmit(frame.copy(timestampUs = timestampUs))
@@ -575,20 +628,27 @@ class RdpProtocolEngine(
      * or a failed retry is reported via [ConnectionEvent.UnrecoverableError]
      * so the ViewModel can surface ERROR without an unhandled exception.
      */
+    private suspend fun awaitRecoveryForeground(session: NegotiatedSession, generation: Long): Boolean {
+        appForeground.first { it }
+        currentCoroutineContext().ensureActive()
+        return recoveryGeneration == generation && lastSession === session
+    }
+
     private suspend fun attemptReconnect(cause: Throwable) {
-        val session = lastSession ?: run {
-            connectionEventsChannel.trySend(ConnectionEvent.UnrecoverableError(cause))
-            return
-        }
+        val session = lastSession ?: return
+        val generation = recoveryGeneration
         while (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-            reconnectAttempts++
-            connectionEventsChannel.trySend(ConnectionEvent.Reconnecting(reconnectAttempts))
-            delay(min(30_000L, 1_000L shl (reconnectAttempts - 1)))
-            // Retire the dead native session before retrying so the next
-            // attempt never stacks on a half-open one.
+            if (!awaitRecoveryForeground(session, generation)) return
+            val nextAttempt = reconnectAttempts + 1
+            connectionEventsChannel.trySend(ConnectionEvent.Reconnecting(nextAttempt))
+            delay(min(30_000L, 1_000L shl (nextAttempt - 1)))
+            if (!awaitRecoveryForeground(session, generation)) return
+            // Native cleanup may suspend. Admission inside openSession checks visibility and
+            // ownership again before spending a retry or contacting the host.
             teardownNativeSession()
-            if (runSuspendCatching { openSession(session) }.isSuccess) return
+            if (runSuspendCatching { openSession(session, recoveryOwner = generation) }.isSuccess) return
         }
+        if (!awaitRecoveryForeground(session, generation)) return
         reconnectAttempts = 0
         connectionEventsChannel.trySend(ConnectionEvent.UnrecoverableError(cause))
     }

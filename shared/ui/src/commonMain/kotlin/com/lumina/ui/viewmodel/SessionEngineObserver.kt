@@ -38,7 +38,7 @@ internal class SessionEngineObserver(
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
     private val onChat: suspend (ChatMessage) -> Unit,
     private val onRemoteCursor: suspend (com.lumina.engine.protocol.RemoteCursor?) -> Unit = {},
-    private val onConnectionEvent: suspend (ConnectionEvent) -> Unit,
+    private val onConnectionEvent: suspend (ProtocolEngine, ConnectionEvent) -> Unit,
     private val framePublication: SessionFramePublication = SessionFramePublication(),
 ) {
     private var observationJob: Job? = null
@@ -153,7 +153,7 @@ internal class SessionEngineObserver(
         }
         observationScope.launch {
             protocolEngine.observeConnectionEvents().collectLatest { event ->
-                onConnectionEvent(event)
+                onConnectionEvent(protocolEngine, event)
             }
         }
     }
@@ -170,7 +170,7 @@ internal class SessionEngineObserver(
         val observationScope = CoroutineScope(parent + Dispatchers.Default)
         observationScope.launch {
             protocolEngine.observeConnectionEvents().collectLatest { event ->
-                onConnectionEvent(event)
+                onConnectionEvent(protocolEngine, event)
             }
         }
     }

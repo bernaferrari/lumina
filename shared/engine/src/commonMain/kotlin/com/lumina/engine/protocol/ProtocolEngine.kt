@@ -27,6 +27,13 @@ interface ProtocolEngine {
 
     suspend fun disconnect(): Result<Unit>
 
+    /**
+     * Records app visibility without performing I/O. Recovery-capable engines pause automatic
+     * retry admission while backgrounded; explicit connection and native teardown remain caller-owned.
+     * Repeated notifications are idempotent and do not create additional recovery workers.
+     */
+    fun setAppForeground(foreground: Boolean) = Unit
+
     /** Incoming decoded video frames (RGBA or GPU texture handle per platform). */
     fun observeVideoFrames(): Flow<VideoFrame>
 
@@ -279,6 +286,12 @@ data class ChatMessage(
 sealed interface ConnectionEvent {
     /** A reconnect attempt is starting (1-based attempt number). */
     data class Reconnecting(val attempt: Int) : ConnectionEvent
+
+    /** The current engine completed a native recovery and can accept input again. */
+    data object Reconnected : ConnectionEvent
+
+    /** The owned native QUIC transport closed unexpectedly; retry policy belongs to the session UI. */
+    data object ConnectionLost : ConnectionEvent
 
     /** Reconnect budget exhausted or no session to retry — the session is lost. */
     data class UnrecoverableError(val cause: Throwable) : ConnectionEvent

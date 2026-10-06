@@ -23,6 +23,8 @@ import com.lumina.ui.viewmodel.sunshinePreferredCodec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.orbitmvi.orbit.OrbitContainerHost
 import kotlin.concurrent.Volatile
@@ -56,6 +58,10 @@ internal class SunshineSessionOrchestrator(
     @Volatile
     private var wasLiveOnBackground = false
 
+    @Volatile
+    private var backgrounded = false
+    private var backgroundSessionKey: String? = null
+
     /** Invalidates a probe that is suspended while the app/session is being stopped. */
     @Volatile
     private var startGeneration = 0L
@@ -75,12 +81,18 @@ internal class SunshineSessionOrchestrator(
         autoStartSession = null
         startGeneration++
         wasLiveOnBackground = false
+        backgrounded = false
+        backgroundSessionKey = null
         startBackend.stop()
     }
 
     /** Composition teardown: cancels pairing and releases the stream controller. */
     fun close() {
         pairingJob?.cancel()
+        startGeneration++
+        wasLiveOnBackground = false
+        backgrounded = false
+        backgroundSessionKey = null
         streamController.close()
     }
 
@@ -270,7 +282,9 @@ internal class SunshineSessionOrchestrator(
     fun startSunshineStream() = startStream(autoStart = false)
 
     fun startStream(autoStart: Boolean) = host.intent {
-        if (!state.sunshineVideoEnabled || (autoStart && !companionSessionProvider())) return@intent
+        if (backgrounded || state.connectionStatus != ConnectionStatus.CONNECTED ||
+            !state.sunshineVideoEnabled || (autoStart && !companionSessionProvider())
+        ) return@intent
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
         val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
@@ -300,8 +314,11 @@ internal class SunshineSessionOrchestrator(
             return@intent
         }
         val generation = ++startGeneration
+        fun ownsStart() = startGeneration == generation &&
+            !backgrounded && state.connectionStatus == ConnectionStatus.CONNECTED &&
+            state.hostId == hostId && state.resolvedEndpoint == endpoint
         val identity = credentialVault.sunshineIdentity(state.hostId)
-        if (startGeneration != generation || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
+        if (!ownsStart()) return@intent
         if (identity.isNullOrBlank()) {
             reduce {
                 state.copy(
@@ -313,10 +330,7 @@ internal class SunshineSessionOrchestrator(
         }
         val probe = probeHost(sunshineTarget).getOrElse { error ->
             reduce {
-                if (startGeneration == generation &&
-                    state.hostId == hostId &&
-                    state.resolvedEndpoint == endpoint
-                ) {
+                if (ownsStart()) {
                     state.copy(
                         sunshineSelectedCodec = null,
                         sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
@@ -327,7 +341,7 @@ internal class SunshineSessionOrchestrator(
             }
             return@intent
         }
-        if (startGeneration != generation || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
+        if (!ownsStart()) return@intent
         if (autoStart && (!state.sunshineVideoEnabled || autoStartSession != sessionKey)) return@intent
         val codec = sunshinePreferredCodec(
             probe.serverCodecModeSupport,
@@ -356,13 +370,8 @@ internal class SunshineSessionOrchestrator(
             )
         }
         val quality = streamQualityProvider()
-        if (startGeneration != generation ||
-            state.hostId != hostId ||
-            state.resolvedEndpoint != endpoint ||
-            !state.sunshineVideoEnabled
-        ) {
-            return@intent
-        }
+        currentCoroutineContext().ensureActive()
+        if (!ownsStart() || !state.sunshineVideoEnabled) return@intent
         // Manual recovery replaces the stale native session even when its phase
         // still says STREAMING. Automatic composition starts remain idempotent.
         if (!autoStart) startBackend.stop()
@@ -376,30 +385,39 @@ internal class SunshineSessionOrchestrator(
         )
     }
 
-    fun stopSunshineStream() {
-        startGeneration++
+    /** Lifecycle pause is resumable; an explicit user stop is not. */
+    fun stopSunshineStream(resumeOnForeground: Boolean = true) {
+        if (resumeOnForeground && backgrounded) return
+        val snapshot = host.container.stateFlow.value
+        backgrounded = resumeOnForeground
+        backgroundSessionKey = if (resumeOnForeground) "${snapshot.hostId}|${snapshot.resolvedEndpoint}" else null
+        wasLiveOnBackground = resumeOnForeground && startBackend.phase in setOf(
+            SunshineStreamPhase.WAITING_FOR_SURFACE,
+            SunshineStreamPhase.CONNECTING,
+            SunshineStreamPhase.STREAMING,
+        )
+        val generation = ++startGeneration
         host.intent {
+            if (startGeneration != generation || state.hostId != snapshot.hostId || state.resolvedEndpoint != snapshot.resolvedEndpoint) {
+                return@intent
+            }
             reduce { state.copy(sunshineSelectedCodec = null) }
-            // Remember whether a stream was actually live so the foreground
-            // resume can restart exactly what backgrounding stopped.
-            wasLiveOnBackground =
-                when (streamController.state.value.phase) {
-                    SunshineStreamPhase.WAITING_FOR_SURFACE,
-                    SunshineStreamPhase.CONNECTING,
-                    SunshineStreamPhase.STREAMING,
-                    -> true
-
-                    else -> false
-                }
             startBackend.stop()
         }
     }
 
     /** Resume once after app foregrounding; a failed stream gets one explicit lifecycle retry. */
     fun resumeSunshineStream() {
-        if (!host.container.stateFlow.value.sunshineVideoEnabled) return
+        if (!backgrounded) return
+        backgrounded = false
+        val snapshot = host.container.stateFlow.value
+        val sessionKey = backgroundSessionKey
+        backgroundSessionKey = null
         val resumeWasLive = wasLiveOnBackground
         wasLiveOnBackground = false
+        if (!snapshot.sunshineVideoEnabled || snapshot.connectionStatus != ConnectionStatus.CONNECTED ||
+            sessionKey != "${snapshot.hostId}|${snapshot.resolvedEndpoint}"
+        ) return
         autoStartSession = null
         startGeneration++
         if (resumeWasLive) {
