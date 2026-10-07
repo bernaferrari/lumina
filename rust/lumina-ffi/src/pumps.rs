@@ -466,7 +466,10 @@ pub(crate) fn start_frame_pump_for(
                     .sampler
                     .record_queue_depth(depth, lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
                 let _ = decode_owned_video_packet(
-                    epoch,
+                    DecodePacketContext {
+                        epoch,
+                        transport_latency_ms: None,
+                    },
                     &mut packet,
                     &mut decoder,
                     &callback,
@@ -800,8 +803,14 @@ pub fn start_cursor_pump(callback: Box<dyn crate::types::CursorCallback>) {
 }
 
 #[cfg(feature = "software-decode")]
-fn decode_owned_video_packet(
-    epoch: u64,
+pub(crate) struct DecodePacketContext {
+    pub(crate) epoch: u64,
+    pub(crate) transport_latency_ms: Option<f64>,
+}
+
+#[cfg(feature = "software-decode")]
+pub(crate) fn decode_owned_video_packet(
+    context: DecodePacketContext,
     packet: &mut lumina_core::protocol::VideoPacket,
     decoder: &mut VideoDecoder,
     callback: &Arc<dyn FrameCallback>,
@@ -811,14 +820,20 @@ fn decode_owned_video_packet(
 ) -> Option<crate::viewer_pump::DecodedPicture> {
     recovery.synchronize_decoder(decoder.reference_identity());
     let picture = crate::viewer_pump::process_video_packet(
-        packet, None, decoder, callback, metrics, pump_state, None,
+        packet,
+        None,
+        decoder,
+        callback,
+        metrics,
+        pump_state,
+        context.transport_latency_ms,
     );
     let reference = decoder.reference_identity();
     recovery.synchronize_decoder(reference);
     if reference.is_some() && pump_state.submitted_reference == reference {
         // A stall fallback consumed the AU in the retired hardware backend.
         // Never register it as an input to the newly installed software decoder.
-        recovery.submitted_input(epoch, packet.timestamp_us, packet.keyframe);
+        recovery.submitted_input(context.epoch, packet.timestamp_us, packet.keyframe);
     }
     if let Some(picture) = picture.as_ref() {
         recovery.decoded(picture);

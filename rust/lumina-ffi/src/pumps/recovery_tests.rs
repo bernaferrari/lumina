@@ -440,7 +440,10 @@ fn ongoing_native_decode_retries_an_unfulfilled_known_break_after_500ms() {
     assert!(queue.push(malformed, true));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
     assert!(decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut packet,
         &mut decoder,
         &callback,
@@ -455,7 +458,10 @@ fn ongoing_native_decode_retries_an_unfulfilled_known_break_after_500ms() {
     std::thread::sleep(Duration::from_millis(505));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
     let _ = decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut packet,
         &mut decoder,
         &callback,
@@ -686,7 +692,10 @@ fn queued_recovery_keyframe_survives_burst_and_refills_only_after_real_decode() 
         "retained AUs keep their original identity"
     );
     let picture = decode_owned_video_packet(
-        saved_epoch,
+        DecodePacketContext {
+            epoch: saved_epoch,
+            transport_latency_ms: None,
+        },
         &mut response,
         &mut decoder,
         &callback,
@@ -714,7 +723,10 @@ fn queued_recovery_keyframe_survives_burst_and_refills_only_after_real_decode() 
         assert_eq!(packet.timestamp_us, expected.timestamp_us);
         assert_eq!(epoch, response_epoch);
         decode_owned_video_packet(
-            epoch,
+            DecodePacketContext {
+                epoch,
+                transport_latency_ms: None,
+            },
             &mut packet,
             &mut decoder,
             &callback,
@@ -767,7 +779,10 @@ fn burst_retains_real_interframe_prefix_matching_complete_reference_decode() {
     assert!(queue.push(packets[0].clone(), true));
     let (mut first, _, epoch) = take_queued_prefix_packet(&queue).unwrap();
     decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut first,
         &mut decoder,
         &callback,
@@ -791,7 +806,10 @@ fn burst_retains_real_interframe_prefix_matching_complete_reference_decode() {
         assert_eq!(packet.timestamp_us, packets[index].timestamp_us);
         assert_eq!(saved_epoch, epoch);
         decode_owned_video_packet(
-            saved_epoch,
+            DecodePacketContext {
+                epoch: saved_epoch,
+                transport_latency_ms: None,
+            },
             &mut packet,
             &mut decoder,
             &callback,
@@ -834,7 +852,10 @@ fn fresh_real_keyframe_replaces_partially_drained_broken_prefix() {
         assert_eq!(packet.timestamp_us, expected.timestamp_us);
         assert!(saved_epoch < broken_epoch);
         decode_owned_video_packet(
-            saved_epoch,
+            DecodePacketContext {
+                epoch: saved_epoch,
+                transport_latency_ms: None,
+            },
             &mut packet,
             &mut decoder,
             &callback,
@@ -859,7 +880,10 @@ fn fresh_real_keyframe_replaces_partially_drained_broken_prefix() {
         );
         assert_eq!(epoch, broken_epoch);
         decode_owned_video_packet(
-            epoch,
+            DecodePacketContext {
+                epoch,
+                transport_latency_ms: None,
+            },
             &mut packet,
             &mut decoder,
             &callback,
@@ -1017,7 +1041,10 @@ fn sampled_wall_provider_recovery_is_live_after_backward_civil_sample() {
         assert!(queue.push(packet, true));
         let (mut packet, _, epoch) = queue.wait_take().unwrap();
         let picture = decode_owned_video_packet(
-            epoch,
+            DecodePacketContext {
+                epoch,
+                transport_latency_ms: None,
+            },
             &mut packet,
             &mut decoder,
             &callback,
@@ -1096,7 +1123,10 @@ fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_rese
     assert!(queue.push(first, true));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
     let picture = decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut packet,
         &mut decoder,
         &callback,
@@ -1121,7 +1151,10 @@ fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_rese
     assert!(queue.push(duplicate, true));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
     let picture = decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut packet,
         &mut decoder,
         &callback,
@@ -1152,7 +1185,10 @@ fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_rese
     assert!(queue.push(fresh, true));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
     let picture = decode_owned_video_packet(
-        epoch,
+        DecodePacketContext {
+            epoch,
+            transport_latency_ms: None,
+        },
         &mut packet,
         &mut decoder,
         &callback,

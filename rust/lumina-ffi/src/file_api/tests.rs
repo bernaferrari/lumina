@@ -20,14 +20,22 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(2);
 
 type TerminalWatch = Arc<parking_lot::Mutex<Option<(String, PathBuf, mpsc::Sender<bool>)>>>;
+// Optional test-only exact-ID observer; existing fixture callbacks remain unchanged.
+type SnapshotWatch =
+    Arc<parking_lot::Mutex<Option<(String, mpsc::Sender<crate::types::LuminaFileTransfer>)>>>;
 struct Progress {
     sender: mpsc::Sender<(String, u64, u64)>,
     terminal_watch: TerminalWatch,
+    snapshot_watch: SnapshotWatch,
 }
 
 impl FileTransferCallback for Progress {
     fn on_transfers_changed(&self, transfers: Vec<crate::types::LuminaFileTransfer>) {
         for transfer in transfers {
+            let watched = self.snapshot_watch.lock().clone();
+            if let Some((_, sender)) = watched.filter(|(id, _)| id == &transfer.transfer_id) {
+                let _ = sender.send(transfer.clone());
+            }
             if transfer.state == crate::types::LuminaFileTransferState::Failed
                 && transfer.error == Some(crate::types::LuminaFileTransferFailure::TimedOut)
             {
@@ -103,6 +111,7 @@ struct UploadPeer {
     progress: mpsc::Receiver<(String, u64, u64)>,
     received_chats: mpsc::Receiver<String>,
     terminal_watch: TerminalWatch,
+    snapshot_watch: SnapshotWatch,
     peer: tokio::task::JoinHandle<()>,
     close_control: tokio::sync::mpsc::UnboundedSender<()>,
     closed_control: mpsc::Receiver<bool>,
@@ -220,12 +229,14 @@ impl UploadPeer {
         let (progress_tx, progress) = mpsc::channel();
         let (chat_tx, received_chats) = mpsc::channel();
         let terminal_watch: TerminalWatch = Arc::new(parking_lot::Mutex::new(None));
+        let snapshot_watch: SnapshotWatch = Arc::new(parking_lot::Mutex::new(None));
         owner
             .start_control_pump(
                 Box::new(Noop),
                 Box::new(Progress {
                     sender: progress_tx,
                     terminal_watch: terminal_watch.clone(),
+                    snapshot_watch: snapshot_watch.clone(),
                 }),
                 Box::new(Noop),
                 Box::new(Noop),
@@ -240,6 +251,7 @@ impl UploadPeer {
             progress,
             received_chats,
             terminal_watch,
+            snapshot_watch,
             peer,
             close_control,
             closed_control,
@@ -1604,4 +1616,334 @@ fn owned_upload_credit_inactivity_times_out_and_releases_two_sources() {
     assert!(!complete_callback);
     assert!(extra_chunks.is_empty());
     assert!(control_before && control_after);
+}
+
+// The callback is a full table snapshot, so an unchanged terminal row may be
+// reported again when another owned transfer changes. Assert one stable outcome,
+// never pretend that a snapshot API promises one callback invocation per row.
+fn watched_upload_terminal(
+    updates: &mpsc::Receiver<crate::types::LuminaFileTransfer>,
+) -> (
+    crate::types::LuminaFileTransfer,
+    Vec<crate::types::LuminaFileTransfer>,
+) {
+    let end = std::time::Instant::now() + DEADLINE;
+    let mut observed = Vec::new();
+    loop {
+        let remaining = end
+            .checked_duration_since(std::time::Instant::now())
+            .expect("owned receiver denial must publish a terminal callback within 2s");
+        let update = updates
+            .recv_timeout(remaining)
+            .expect("owned receiver denial must reach the real file callback");
+        let terminal = update.state.is_terminal();
+        observed.push(update.clone());
+        if terminal {
+            return (update, observed);
+        }
+    }
+}
+
+fn assert_stable_upload_denial(
+    observed: &[crate::types::LuminaFileTransfer],
+    id: &str,
+    failure: crate::types::LuminaFileTransferFailure,
+    received: u64,
+    total: u64,
+) {
+    use crate::types::LuminaFileTransferState as State;
+    let mut saw_terminal = false;
+    for update in observed {
+        assert_eq!(update.transfer_id, id);
+        assert!(update.received_file_token.is_none());
+        if update.state.is_terminal() {
+            assert_eq!(update.state, State::Failed);
+            assert_eq!(update.error, Some(failure));
+            assert_eq!(
+                (update.bytes_transferred, update.total_bytes),
+                (received, total)
+            );
+            assert!(!update.can_cancel);
+            saw_terminal = true;
+        } else {
+            assert!(
+                !saw_terminal,
+                "a denied terminal outcome must never become active again"
+            );
+        }
+    }
+    assert!(
+        saw_terminal,
+        "the real callback must contain the denied outcome"
+    );
+}
+
+// Observe owned peer cancellation by joining it on both success and ordinary
+// assertion failure. Original assertion payloads are resumed after exact cleanup.
+fn with_owned_upload_denial_peer(exercise: impl FnOnce(&UploadPeer)) {
+    let mut peer = UploadPeer::new();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&peer)));
+    let retired = peer.owner.disconnect().is_ok();
+    peer.peer.abort();
+    let joined = peer._runtime.block_on(async {
+        match tokio::time::timeout(DEADLINE, &mut peer.peer).await {
+            Ok(Ok(())) => true,
+            Ok(Err(error)) => error.is_cancelled(),
+            Err(_) => false,
+        }
+    });
+    drop(peer);
+    if let Err(original) = outcome {
+        std::panic::resume_unwind(original);
+    }
+    assert!(
+        retired && joined,
+        "owned denial fixture must retire and join its exact peer"
+    );
+}
+
+#[test]
+fn owned_upload_destination_refusal_publishes_failed_without_payload_or_receipt() {
+    use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
+    use lumina_core::control::{
+        FileTransferFailure as WireFailure, FileTransferState as WireState,
+    };
+    let _serial = lock_engine_tests();
+    with_owned_upload_denial_peer(|peer| {
+        let bytes = b"private owned source remains untouched";
+        let source = peer.source("destination-refused.bin", bytes);
+        let id = peer.upload(source.clone());
+        let start = peer.next_message().parse_file_start().unwrap();
+        assert_eq!(start.transfer_id, id);
+        let (update_tx, updates) = mpsc::channel();
+        *peer.snapshot_watch.lock() = Some((id.clone(), update_tx));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            exact_source_fd_count(&source),
+            1,
+            "credit wait must retain this source"
+        );
+        let destination = peer.scratch.join("refused-destination");
+        std::fs::create_dir(&destination).unwrap();
+        let prior = destination.join(&start.file_name);
+        let preserved = b"pre-existing destination must remain unchanged";
+        std::fs::write(&prior, preserved).unwrap();
+        let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+        // This is real exclusive filesystem admission failure, not an injected
+        // response or mocked terminal state. The path is inside this own fixture.
+        let refused = receiver.start(&start, Some(&destination));
+        assert_eq!(refused.state, WireState::Failed);
+        assert_eq!(refused.error, Some(WireFailure::DestinationExists));
+        assert_eq!(
+            (refused.bytes_received, refused.total_bytes),
+            (0, bytes.len() as u64)
+        );
+        assert!(receiver.committed_file(&id).is_none());
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&refused))
+            .unwrap();
+        let (terminal, mut observed) = watched_upload_terminal(&updates);
+        assert_eq!(terminal.state, State::Failed);
+        assert_eq!(terminal.error, Some(Failure::DestinationExists));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            exact_source_fd_count(&source),
+            0,
+            "source must close before Failed callback"
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        assert_eq!(std::fs::read(&prior).unwrap(), preserved);
+        assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1);
+        // A replayed START and late EOF remain the same genuine receiver denial;
+        // neither may reopen the prior file or commit a completion capability.
+        assert_eq!(receiver.start(&start, Some(&destination)), refused);
+        assert_eq!(receiver.chunk(&id, 0, true, bytes), refused);
+        assert!(receiver.take_committed_file(&id).is_none());
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&refused))
+            .unwrap();
+        let marker = "private-destination-denial-ordered-barrier";
+        peer.replies
+            .send(ControlMessage::chat(marker, true))
+            .unwrap();
+        assert_eq!(peer.received_chats.recv_timeout(DEADLINE).unwrap(), marker);
+        observed.extend(updates.try_iter());
+        assert_stable_upload_denial(
+            &observed,
+            &id,
+            Failure::DestinationExists,
+            0,
+            bytes.len() as u64,
+        );
+        let rows: Vec<_> = peer
+            .owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.transfer_id == id)
+            .collect();
+        assert_eq!(rows.len(), 1, "one retained owned terminal row");
+        assert_eq!(rows[0].state, State::Failed);
+        assert_eq!(rows[0].error, Some(Failure::DestinationExists));
+        assert!(rows[0].received_file_token.is_none());
+        // Actual ordinary control proves the writer survives denial and serves
+        // as an ordered witness that no data/EOF escaped without acceptance.
+        peer.owner.send_chat(marker.into()).unwrap();
+        let (control_seen, chunks) = observe_upload_credit_wait(peer, &id, marker);
+        assert!(control_seen);
+        assert!(
+            chunks.is_empty(),
+            "refused upload must send no payload or EOF"
+        );
+    });
+}
+
+#[test]
+fn owned_upload_permission_refusal_removes_only_its_partial_and_keeps_other_upload_live() {
+    use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
+    use lumina_core::control::{
+        FileTransferFailure as WireFailure, FileTransferState as WireState, FILE_CHUNK_SIZE,
+    };
+    let _serial = lock_engine_tests();
+    with_owned_upload_denial_peer(|peer| {
+        let bytes = vec![0x49; FILE_CHUNK_SIZE * 2 + 1];
+        let source = peer.source("permission-refused.bin", &bytes);
+        let id = peer.upload(source.clone());
+        let start = peer.next_message().parse_file_start().unwrap();
+        assert_eq!(start.transfer_id, id);
+        let (update_tx, updates) = mpsc::channel();
+        *peer.snapshot_watch.lock() = Some((id.clone(), update_tx));
+        let destination = peer.scratch.join("permission-destination");
+        let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+        let accepted = receiver.start(&start, Some(&destination));
+        assert_eq!(accepted.state, WireState::Accepted);
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&accepted))
+            .unwrap();
+        let first = peer.next_message().parse_file_chunk().unwrap();
+        assert_eq!(
+            (&first.0, first.1, first.2, first.3.len()),
+            (&id, 0, false, FILE_CHUNK_SIZE)
+        );
+        let progress = receiver.chunk(&id, first.1, first.2, &first.3);
+        assert_eq!(progress.state, WireState::Progress);
+        let partial = destination.join(&start.file_name);
+        assert_eq!(std::fs::read(&partial).unwrap(), bytes[..FILE_CHUNK_SIZE]);
+        // Do not ACK the prefix: keep the source genuinely blocked on its actual
+        // credit wait until the real receiver denial wakes this exact task.
+        #[cfg(target_os = "linux")]
+        assert_eq!(exact_source_fd_count(&source), 1);
+        let other_bytes = b"independent upload survives first receiver refusal";
+        let other_source = peer.source("other-upload.bin", other_bytes);
+        let other_id = peer.upload(other_source.clone());
+        let other_start = peer.next_message().parse_file_start().unwrap();
+        assert_eq!(other_start.transfer_id, other_id);
+        let other_destination = peer.scratch.join("other-upload-destination");
+        let mut other_receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+        let other_accepted = other_receiver.start(&other_start, Some(&other_destination));
+        assert_eq!(other_accepted.state, WireState::Accepted);
+        // Authority rejection uses the same actual receiver cleanup seam as the
+        // host's file-permission guard. No task or callback state is manufactured.
+        let refused = receiver.reject(&id, start.total_bytes, WireFailure::PermissionDenied);
+        assert_eq!(refused.state, WireState::Failed);
+        assert_eq!(refused.error, Some(WireFailure::PermissionDenied));
+        assert_eq!(
+            (refused.bytes_received, refused.total_bytes),
+            (FILE_CHUNK_SIZE as u64, bytes.len() as u64)
+        );
+        assert!(
+            !partial.exists(),
+            "receiver must remove its prefix before sending denial"
+        );
+        assert!(receiver.committed_file(&id).is_none());
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&refused))
+            .unwrap();
+        let (terminal, mut observed) = watched_upload_terminal(&updates);
+        assert_eq!(terminal.state, State::Failed);
+        assert_eq!(terminal.error, Some(Failure::PermissionDenied));
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(exact_source_fd_count(&source), 0);
+            assert_eq!(exact_source_fd_count(&other_source), 1);
+        }
+        assert!(!partial.exists());
+        assert!(receiver.take_committed_file(&id).is_none());
+        assert_eq!(
+            std::fs::read(other_destination.join(&other_start.file_name)).unwrap(),
+            Vec::<u8>::new(),
+            "rejecting A must preserve B's already-admitted file"
+        );
+        assert_eq!(
+            receiver.chunk(&id, FILE_CHUNK_SIZE as u64, true, &bytes[FILE_CHUNK_SIZE..]),
+            refused
+        );
+        assert!(
+            !partial.exists(),
+            "late EOF must not recreate a denied prefix"
+        );
+        let pending_other = peer
+            .owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.transfer_id == other_id)
+            .unwrap();
+        assert!(
+            !pending_other.state.is_terminal(),
+            "denying A must not retire B"
+        );
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&refused))
+            .unwrap();
+        let marker = "private-permission-denial-ordered-barrier";
+        peer.replies
+            .send(ControlMessage::chat(marker, true))
+            .unwrap();
+        assert_eq!(peer.received_chats.recv_timeout(DEADLINE).unwrap(), marker);
+        peer.owner.send_chat(marker.into()).unwrap();
+        let (control_seen, denied_chunks) = observe_upload_credit_wait(peer, &id, marker);
+        assert!(control_seen);
+        assert!(
+            denied_chunks.is_empty(),
+            "denied source must not resume credit or send EOF"
+        );
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&other_accepted))
+            .unwrap();
+        let completed = finish_credit_upload(peer, &mut other_receiver, Vec::new());
+        assert_eq!(completed.transfer_id, other_id);
+        assert_eq!(completed.state, WireState::Completed);
+        let other = status(peer, &other_id, State::Completed);
+        assert_eq!(other.bytes_transferred, other_bytes.len() as u64);
+        assert_eq!(
+            std::fs::read(other_destination.join(&other_start.file_name)).unwrap(),
+            other_bytes
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        let completed_marker = "private-other-upload-completed-barrier";
+        peer.replies
+            .send(ControlMessage::chat(completed_marker, true))
+            .unwrap();
+        assert_eq!(
+            peer.received_chats.recv_timeout(DEADLINE).unwrap(),
+            completed_marker
+        );
+        observed.extend(updates.try_iter());
+        assert_stable_upload_denial(
+            &observed,
+            &id,
+            Failure::PermissionDenied,
+            FILE_CHUNK_SIZE as u64,
+            bytes.len() as u64,
+        );
+        let rows = peer.owner.file_transfers().unwrap();
+        assert_eq!(rows.iter().filter(|row| row.transfer_id == id).count(), 1);
+        assert_eq!(
+            rows.iter().find(|row| row.transfer_id == id).unwrap().state,
+            State::Failed
+        );
+        assert!(!partial.exists());
+        assert!(receiver.committed_file(&id).is_none());
+    });
 }
