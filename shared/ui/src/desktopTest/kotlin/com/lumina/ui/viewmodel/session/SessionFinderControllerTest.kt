@@ -11,8 +11,8 @@ import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
-import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteDirShortcut
+import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
@@ -46,6 +46,7 @@ class SessionFinderControllerTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container = scope.container<SessionUiState, SessionSideEffect>(SessionUiState(hostId = "box", finderVisible = true))
         val executions = mutableListOf<IntentExecution>()
+
         // Observe Orbit's execution job: its public tracking job completes even
         // when the underlying request is cancelled.
         override fun intent(registerIdling: Boolean, transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit): Job =

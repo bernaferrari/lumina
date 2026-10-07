@@ -30,9 +30,16 @@ class LuminaRemoteFinderErrorTest {
                 LuminaRemoteFinderSheet(
                     visible = true,
                     loading = loading,
-                    listing = RemoteDirectoryListing(currentPath = "/current", parentPath = "/", error = "Couldn't open this folder. Try again or choose another folder."),
+                    listing = RemoteDirectoryListing(
+                        currentPath = "/current",
+                        parentPath = "/",
+                        error = "Couldn't open this folder. Try again or choose another folder.",
+                    ),
                     onDismiss = {},
-                    onRefresh = { refreshes++; loading = true },
+                    onRefresh = {
+                        refreshes++
+                        loading = true
+                    },
                     onNavigateUp = {}, onOpenPath = {}, onDownloadFile = {}, onUploadHere = {},
                 )
             }
@@ -49,9 +56,10 @@ class LuminaRemoteFinderErrorTest {
         fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
         fun texts() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
         fun button(label: String) = nodes().single { node ->
-            node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
-            }
+            node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                descendants(node).any {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                }
         }
         fun text(label: String) = nodes().single {
             it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
@@ -70,7 +78,12 @@ class LuminaRemoteFinderErrorTest {
         }
         try {
             draw()
-            assertFalse(texts().any { "find devices" in it || "Wi‑Fi" in it || "9-digit" in it }, "Remote folders cannot show discovery troubleshooting")
+            assertFalse(
+                texts().any {
+                    "find devices" in it || "Wi‑Fi" in it || "9-digit" in it
+                },
+                "Remote folders cannot show discovery troubleshooting",
+            )
             val before = bounds()
             tap(button("Try again"))
             assertEquals(1, refreshes)

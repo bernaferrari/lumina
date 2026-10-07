@@ -116,7 +116,9 @@ class SessionFinderController(
                 if (error is CancellationException) throw error
                 recordFailure("upload", error::class.simpleName ?: "Unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn't upload this file. Select it again and try again.")),
+                    SessionSideEffect.ShowToast(
+                        fileTransferErrorMessage(error, "Couldn't upload this file. Select it again and try again."),
+                    ),
                 )
             }
     }
@@ -182,7 +184,8 @@ class SessionFinderController(
     private fun fileTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {
         // These messages come from the local admission and staging guards.
         "No file selected", "File transfer is disabled", "Session is not connected",
-        "Connection interrupted. Reconnect to send the file." -> message.orEmpty()
+        "Connection interrupted. Reconnect to send the file.",
+        -> message.orEmpty()
         else -> fallback
     }
 }

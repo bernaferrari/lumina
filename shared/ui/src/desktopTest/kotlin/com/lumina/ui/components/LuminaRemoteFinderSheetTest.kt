@@ -45,8 +45,12 @@ class LuminaRemoteFinderSheetTest {
                 assertEquals(folderBefore, fixture.buttonText("Projects").boundsInRoot)
                 val requestsBeforeStaleClicks = fixture.requests.toList()
                 for (node in listOf(
-                    fixture.buttonText("notes.txt"), fixture.buttonText("Projects"), fixture.buttonText("Home"),
-                    fixture.buttonNamed("Go up"), fixture.buttonNamed("Refresh"), fixture.buttonNamed("Upload here"),
+                    fixture.buttonText("notes.txt"),
+                    fixture.buttonText("Projects"),
+                    fixture.buttonText("Home"),
+                    fixture.buttonNamed("Go up"),
+                    fixture.buttonNamed("Refresh"),
+                    fixture.buttonNamed("Upload here"),
                 )) {
                     assertTrue(node.config.contains(SemanticsProperties.Disabled), "Old folder actions must wait for the current reply")
                     fixture.tap(node)
@@ -60,7 +64,11 @@ class LuminaRemoteFinderSheetTest {
                 assertEquals(viewportBefore, fixture.viewportBounds())
                 assertFalse(fixture.buttonText("notes.txt").config.contains(SemanticsProperties.Disabled))
                 fixture.tap(fixture.buttonText("notes.txt"))
-                assertEquals(listOf("/home/ber/Documents/notes.txt"), fixture.downloads, "A completed reply restores ordinary file interaction")
+                assertEquals(
+                    listOf("/home/ber/Documents/notes.txt"),
+                    fixture.downloads,
+                    "A completed reply restores ordinary file interaction",
+                )
             }
         }
     }
@@ -100,9 +108,18 @@ class LuminaRemoteFinderSheetTest {
                         loading = loading,
                         listing = initialListing,
                         onDismiss = { dismissals++ },
-                        onRefresh = { requests += "refresh"; loading = true },
-                        onNavigateUp = { requests += "up"; loading = true },
-                        onOpenPath = { requests += it; loading = true },
+                        onRefresh = {
+                            requests += "refresh"
+                            loading = true
+                        },
+                        onNavigateUp = {
+                            requests += "up"
+                            loading = true
+                        },
+                        onOpenPath = {
+                            requests += it
+                            loading = true
+                        },
                         onDownloadFile = { downloads += it.path },
                         onUploadHere = { uploads++ },
                     )
@@ -138,9 +155,10 @@ class LuminaRemoteFinderSheetTest {
             it.config.getOrNull(SemanticsActions.OnClick) != null && hasText(it, label)
         }
         fun buttonNamed(label: String) = nodes().single { node ->
-            node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
-            }
+            node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                descendants(node).any {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+                }
         }
         fun controlBounds() = mapOf(
             "title" to text("Remote files").boundsInRoot,
