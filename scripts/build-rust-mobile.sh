@@ -108,10 +108,18 @@ unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATI
 
 if [[ "$MOBILE_SCOPE" == "android" ]]; then
   unset VPX_VERSION
-  echo "==> Kotlin bindings from the shipped Android export surface"
+  echo "==> Kotlin bindings from the same Android build before stripping"
+  # UniFFI reads the regular ELF symbol table, which release JNI stripping removes.
+  # Extract metadata from the same Cargo build; validate both shipped ABIs below.
+  mobile_target_dir="$(cargo metadata --locked --offline --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+  android_metadata_library="$mobile_target_dir/aarch64-linux-android/$TARGET/liblumina_ffi.so"
+  if [[ ! -f "$android_metadata_library" ]]; then
+    echo "error: missing same-build Android UniFFI metadata library: $android_metadata_library" >&2
+    exit 1
+  fi
   mkdir -p ../shared/engine/generated/uniffi
   cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
-    --out-dir ../shared/engine/generated/uniffi "$JNI_OUT/arm64-v8a/liblumina_ffi.so"
+    --out-dir ../shared/engine/generated/uniffi "$android_metadata_library"
   "$ROOT/scripts/check-android-jni.sh"
   echo "==> iOS targets skipped (MOBILE_SCOPE=android)"
   exit 0
