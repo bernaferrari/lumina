@@ -58,10 +58,12 @@ internal suspend fun releaseStagedTransfer(lease: StagedTransferLease): Boolean 
 }
 
 internal suspend fun discardUnclaimedStagedTransfer(path: String) {
-    val lease = stagingLock.withLock {
-        stagedTransfers[path]?.takeUnless { it.claimed }?.also { it.claimed = true }?.lease
-    } ?: return
-    releaseStagedTransfer(lease)
+    withContext(NonCancellable) {
+        val lease = stagingLock.withLock {
+            stagedTransfers[path]?.takeUnless { it.claimed }?.also { it.claimed = true }?.lease
+        } ?: return@withContext
+        releaseStagedTransfer(lease)
+    }
 }
 
 /** Only the minted leaf, marker, and empty task directory are removed; unknown contents survive. */

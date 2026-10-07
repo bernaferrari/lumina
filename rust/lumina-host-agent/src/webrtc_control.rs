@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use lumina_capture::list_displays;
 use lumina_core::control::{
-    ControlMessage, MSG_CLIPBOARD, MSG_FILE_DOWNLOAD_REQUEST, MSG_INPUT, MSG_LIST_DIR,
-    MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
+    ControlMessage, MSG_CLIPBOARD, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
+    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
 };
 use lumina_core::file_browser::list_directory;
 use lumina_encode::EncodedAudioFrame;
@@ -32,7 +32,10 @@ pub async fn run_webrtc_control_loop(
     let mut files = lumina_transport::file_transfers::FileTransferSession::new(
         lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
         connection.file_transfer_status_enabled(),
-    );
+    )
+    .with_completion_callback(crate::audit::file_transfer_completion_callback(
+        session_id.clone(),
+    ));
     let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
     let lease_registry = companion_lease::global_registry();
     if permissions.view {

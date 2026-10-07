@@ -235,7 +235,6 @@ impl EngineState {
 
     #[cfg(feature = "webrtc")]
     pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
-        self.file_tasks.interrupt_transport(lease.generation());
         let _ = self.transport_registry.close(lease);
         self.transport_leases
             .retain(|_, current| current.generation() != lease.generation());
@@ -618,7 +617,6 @@ pub(crate) fn retire_closed_control_for(
             state.pending_display_response = None;
             state.pending_directory_response = None;
             state.pending_companion.clear();
-            state.file_tasks.interrupt_transport(transport.generation());
             Some((state.quic_connection.take(), state.file_tasks.clone()))
         })
         .flatten();
@@ -628,8 +626,32 @@ pub(crate) fn retire_closed_control_for(
     if let Some(connection) = connection {
         connection.close(0, b"mandatory control stream closed");
     }
+    tasks.interrupt_transport(transport.generation());
     tasks.notify();
     true
+}
+
+/// Retire the captured WebRTC transport under ENGINE, then clean its file tasks without ENGINE.
+#[cfg(feature = "webrtc")]
+pub(crate) fn close_transport_and_files(transport: &TransportLease) {
+    let tasks = {
+        let mut registry = ENGINE.lock();
+        let tasks = registry
+            .with_session(&transport.session(), |state| {
+                state
+                    .owns_transport(transport)
+                    .then(|| state.file_tasks.clone())
+            })
+            .flatten();
+        if tasks.is_some() {
+            registry.close_transport(transport);
+        }
+        tasks
+    };
+    if let Some(tasks) = tasks {
+        tasks.interrupt_transport(transport.generation());
+        tasks.notify();
+    }
 }
 
 pub(crate) fn transport_is_current(lease: &TransportLease) -> bool {

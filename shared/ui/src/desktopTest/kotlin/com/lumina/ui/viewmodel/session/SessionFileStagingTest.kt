@@ -19,10 +19,14 @@ import com.lumina.ui.platform.purgeStaleFilesIn
 import com.lumina.ui.platform.releaseStagedTransfer
 import com.lumina.ui.platform.stageTransfer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -263,6 +267,80 @@ class SessionFileStagingTest {
             assertEquals("keep", fs.read(extra) { readUtf8() })
             assertEquals("keep", fs.read(foreign / "untouched.txt") { readUtf8() })
             discardUnclaimedStagedTransfer(path)
+        }
+    }
+
+    @Test fun cancelledTerminalCleanupDoesNotRetainAnAlreadyReleasedCapability() = privateFiles { root ->
+        runBlocking {
+            withTimeout(5_000) {
+                val released = CompletableDeferred<Unit>()
+                val returnRelease = CompletableDeferred<Unit>()
+                var releaseCalls = 0
+                val staging = SessionFileStaging { lease ->
+                    releaseCalls++
+                    val removed = releaseStagedTransfer(lease)
+                    if (removed) {
+                        // Actual file and minted registry entry are already gone. Park only
+                        // the result handoff before SessionFileStaging removes its owner record.
+                        released.complete(Unit)
+                        returnRelease.await()
+                    }
+                    removed
+                }
+                val engine = Engine()
+                val path = stage(root)
+                staging.send(engine, path) { Result.success(FileTransferHandle("released", 7)) }.getOrThrow()
+                val cleanup = launch {
+                    staging.onTransfers(engine, listOf(FileTransferProgress("released", 7, 7, FileTransferState.Completed)))
+                }
+                try {
+                    released.await()
+                    assertFalse(fs.exists(path.toPath()), "The real staged copy was removed before cancellation")
+                    cleanup.cancel()
+                    returnRelease.complete(Unit)
+                    cleanup.join()
+                    assertTrue(cleanup.isCancelled, "The actual cleanup caller was cancelled")
+                    // Repeat actual owner retirement without reflecting private lists. A
+                    // consumed capability must no longer be retried as a pending deletion.
+                    staging.retire(engine)
+                    staging.retire(engine)
+                    assertEquals(1, releaseCalls, "Retirement retained an already released minted capability")
+                    assertFalse(fs.exists(path.toPath()))
+                } finally {
+                    returnRelease.complete(Unit)
+                    cleanup.cancel()
+                    cleanup.join()
+                }
+            }
+        }
+    }
+
+    @Test fun cancelledDiscardDoesNotStrandItsMintedStagedFile() = privateFiles { root ->
+        runBlocking {
+            withTimeout(5_000) {
+                val path = stage(root)
+                val discard = launch(start = CoroutineStart.UNDISPATCHED) {
+                    currentCoroutineContext().cancel()
+                    // Exercise the real uncontended claim followed by its actual IO dispatch,
+                    // without a production hook or any private registry reflection.
+                    discardUnclaimedStagedTransfer(path)
+                }
+                try {
+                    discard.join()
+                    assertTrue(discard.isCancelled, "The actual discard caller entered cancellation")
+                    val existedAfterCancellation = fs.exists(path.toPath())
+                    discardUnclaimedStagedTransfer(path)
+                    assertFalse(
+                        fs.exists(path.toPath()),
+                        "A claimed minted copy survived cancelled discard and public retry; existed after cancellation=$existedAfterCancellation",
+                    )
+                } finally {
+                    discard.cancel()
+                    discard.join()
+                    // privateFiles removes only this test-owned scratch tree even if the
+                    // original bug has made its minted capability inaccessible to public retry.
+                }
+            }
         }
     }
 }

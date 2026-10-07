@@ -19,17 +19,39 @@ use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(2);
 
-struct Progress(mpsc::Sender<(String, u64, u64)>);
+type TerminalWatch = Arc<parking_lot::Mutex<Option<(String, PathBuf, mpsc::Sender<bool>)>>>;
+struct Progress {
+    sender: mpsc::Sender<(String, u64, u64)>,
+    terminal_watch: TerminalWatch,
+}
 
 impl FileTransferCallback for Progress {
     fn on_transfers_changed(&self, transfers: Vec<crate::types::LuminaFileTransfer>) {
         for transfer in transfers {
+            if transfer.state == crate::types::LuminaFileTransferState::Failed
+                && transfer.error == Some(crate::types::LuminaFileTransferFailure::TimedOut)
+            {
+                let witness = {
+                    let mut watch = self.terminal_watch.lock();
+                    if watch
+                        .as_ref()
+                        .is_some_and(|(id, _, _)| id == &transfer.transfer_id)
+                    {
+                        watch.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some((_, path, sender)) = witness {
+                    let _ = sender.send(path.exists());
+                }
+            }
             if matches!(
                 transfer.state,
                 crate::types::LuminaFileTransferState::Transferring
                     | crate::types::LuminaFileTransferState::Completed
             ) {
-                let _ = self.0.send((
+                let _ = self.sender.send((
                     transfer.transfer_id,
                     transfer.bytes_transferred,
                     transfer.total_bytes,
@@ -72,6 +94,7 @@ struct UploadPeer {
     received: mpsc::Receiver<ControlMessage>,
     replies: tokio::sync::mpsc::UnboundedSender<ControlMessage>,
     progress: mpsc::Receiver<(String, u64, u64)>,
+    terminal_watch: TerminalWatch,
     peer: tokio::task::JoinHandle<()>,
     close_control: tokio::sync::mpsc::UnboundedSender<()>,
     closed_control: mpsc::Receiver<bool>,
@@ -187,10 +210,14 @@ impl UploadPeer {
                 .unwrap();
         }
         let (progress_tx, progress) = mpsc::channel();
+        let terminal_watch: TerminalWatch = Arc::new(parking_lot::Mutex::new(None));
         owner
             .start_control_pump(
                 Box::new(Noop),
-                Box::new(Progress(progress_tx)),
+                Box::new(Progress {
+                    sender: progress_tx,
+                    terminal_watch: terminal_watch.clone(),
+                }),
                 Box::new(Noop),
                 Box::new(Noop),
                 Box::new(Noop),
@@ -202,6 +229,7 @@ impl UploadPeer {
             received,
             replies,
             progress,
+            terminal_watch,
             peer,
             close_control,
             closed_control,
@@ -725,6 +753,10 @@ fn owned_download_rejects_sender_completion_and_cancellation_removes_local_parti
             .transfer_id,
         id
     );
+    // Local download cancellation is authoritative after the local receiver removes its partial.
+    // The peer remains silent until this terminal/file observation completes.
+    assert_eq!(status(&peer, &id, State::Cancelled).bytes_transferred, 2);
+    assert!(!path.exists());
     peer.replies
         .send(ControlMessage::file_transfer_response(
             &lumina_core::control::FileTransferResponse {
@@ -742,4 +774,245 @@ fn owned_download_rejects_sender_completion_and_cancellation_removes_local_parti
         "local receiver partial must be removed before terminal callback"
     );
     drop(previous);
+}
+
+struct DownloadDestination {
+    previous: PathBuf,
+    path: PathBuf,
+}
+impl DownloadDestination {
+    fn new(peer: &UploadPeer, name: &str) -> Self {
+        let previous = lumina_core::file_transfer::incoming_directory().unwrap();
+        let path = peer.scratch.join(name);
+        lumina_core::file_transfer::set_incoming_directory(&path).unwrap();
+        Self { previous, path }
+    }
+}
+impl Drop for DownloadDestination {
+    fn drop(&mut self) {
+        let _ = lumina_core::file_transfer::set_incoming_directory(&self.previous);
+    }
+}
+fn start_download(peer: &UploadPeer, name: &str, total: u64) -> String {
+    let id = peer
+        .owner
+        .request_remote_file_download(name.into())
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_download_request()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    peer.replies
+        .send(ControlMessage::file_start(
+            &lumina_core::control::FileStartPayload {
+                transfer_id: id.clone(),
+                file_name: name.into(),
+                total_bytes: total,
+                direction: "download".into(),
+                remote_path: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_response()
+            .unwrap()
+            .state,
+        lumina_core::control::FileTransferState::Accepted
+    );
+    id
+}
+fn short_download_wait(peer: &UploadPeer, id: &str) -> std::thread::JoinHandle<()> {
+    let tasks = {
+        let registry = ENGINE.lock();
+        let lease = registry
+            .session_by_generation(peer.owner.generation())
+            .unwrap();
+        registry
+            .with_session(&lease, |state| state.file_tasks.clone())
+            .unwrap()
+    };
+    let task = tasks.find(id).unwrap();
+    std::thread::spawn(move || tasks.wait_terminal_for(&task, Duration::from_millis(200)))
+}
+
+#[test]
+fn stalled_owned_download_removes_partial_before_timeout_and_rejects_late_eof() {
+    use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let destination = DownloadDestination::new(&peer, "timeout-destination");
+    let id = start_download(&peer, "timed-out.txt", 4);
+    peer.replies
+        .send(ControlMessage::file_chunk(&id, 0, b"ab", false))
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_response()
+            .unwrap()
+            .bytes_received,
+        2
+    );
+    let path = destination.path.join(format!("{id}_timed-out.txt"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"ab");
+    let (witness_tx, witness) = mpsc::channel();
+    *peer.terminal_watch.lock() = Some((id.clone(), path.clone(), witness_tx));
+    let waiter = short_download_wait(&peer, &id);
+    let terminal = status(&peer, &id, State::Failed);
+    let existed_at_public_failure = witness.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(terminal.error, Some(Failure::TimedOut));
+    waiter.join().unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_cancel()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    let removed_at_terminal = !path.exists();
+    // Actual same-peer late EOF traverses the production receiver; it cannot revive a failed task.
+    peer.replies
+        .send(ControlMessage::file_chunk(&id, 2, b"cd", true))
+        .unwrap();
+    let late = peer.next_message().parse_file_transfer_response().unwrap();
+    let exists_after_late_eof = path.exists();
+    assert!(!existed_at_public_failure,
+        "partial existed at actual first Failed/TimedOut callback; late receiver state={:?}, file exists after EOF={exists_after_late_eof}", late.state);
+    assert!(removed_at_terminal,
+        "actual timeout retained partial; late receiver state={:?}, file exists after EOF={exists_after_late_eof}", late.state);
+    assert!(!exists_after_late_eof);
+    assert!(late.is_terminal());
+    assert_ne!(
+        late.state,
+        lumina_core::control::FileTransferState::Completed
+    );
+    assert_eq!(
+        status(&peer, &id, State::Failed).error,
+        Some(Failure::TimedOut)
+    );
+}
+
+#[test]
+fn valid_owned_download_progress_renews_inactivity_until_real_commit() {
+    use crate::types::LuminaFileTransferState as State;
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let destination = DownloadDestination::new(&peer, "healthy-destination");
+    let contents = b"abcdefghij";
+    let id = start_download(&peer, "healthy.txt", contents.len() as u64);
+    let waiter = short_download_wait(&peer, &id);
+    let started = std::time::Instant::now();
+    for (index, byte) in contents.iter().enumerate() {
+        std::thread::sleep(Duration::from_millis(50));
+        let eof = index + 1 == contents.len();
+        peer.replies
+            .send(ControlMessage::file_chunk(&id, index as u64, &[*byte], eof))
+            .unwrap();
+        let message = peer.next_message();
+        let actual = peer
+            .owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .find(|record| record.transfer_id == id)
+            .unwrap();
+        assert_ne!(actual.state, State::Failed,
+            "valid owned receiver progress failed at byte {}, elapsed {:?}, error {:?}, actual control kind {}",
+            index + 1, started.elapsed(), actual.error, message.kind);
+        let response = message.parse_file_transfer_response().unwrap();
+        assert_eq!(response.bytes_received, (index + 1) as u64);
+        assert_eq!(
+            response.state,
+            if eof {
+                lumina_core::control::FileTransferState::Completed
+            } else {
+                lumina_core::control::FileTransferState::Progress
+            }
+        );
+    }
+    assert!(
+        started.elapsed() > Duration::from_millis(400),
+        "actual progress must span more than two inactivity deadlines"
+    );
+    waiter.join().unwrap();
+    assert_eq!(
+        status(&peer, &id, State::Completed).bytes_transferred,
+        contents.len() as u64
+    );
+    assert_eq!(
+        std::fs::read(destination.path.join(format!("{id}_healthy.txt"))).unwrap(),
+        contents
+    );
+}
+
+#[test]
+fn pending_owned_download_cancel_is_local_and_rejects_late_start_and_eof() {
+    use crate::types::LuminaFileTransferState as State;
+    use lumina_core::control::FileTransferState as WireState;
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let destination = DownloadDestination::new(&peer, "cancel-before-start");
+    let id = peer
+        .owner
+        .request_remote_file_download("late.txt".into())
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_download_request()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    peer.owner.cancel_file_transfer(id.clone()).unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_cancel()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    // No peer response has arrived. Capture the actual local state before sending a late START.
+    let before_start = peer
+        .owner
+        .file_transfers()
+        .unwrap()
+        .into_iter()
+        .find(|record| record.transfer_id == id)
+        .unwrap();
+    peer.replies
+        .send(ControlMessage::file_start(
+            &lumina_core::control::FileStartPayload {
+                transfer_id: id.clone(),
+                file_name: "late.txt".into(),
+                total_bytes: 2,
+                direction: "download".into(),
+                remote_path: None,
+            },
+        ))
+        .unwrap();
+    let late_start = peer.next_message().parse_file_transfer_response().unwrap();
+    peer.replies
+        .send(ControlMessage::file_chunk(&id, 0, b"ab", true))
+        .unwrap();
+    let late_eof = peer.next_message().parse_file_transfer_response().unwrap();
+    let after_eof = peer
+        .owner
+        .file_transfers()
+        .unwrap()
+        .into_iter()
+        .find(|record| record.transfer_id == id)
+        .unwrap();
+    assert_eq!(before_start.state, State::Cancelled,
+        "silent peer must not delay local cancellation; late START={:?}, EOF={:?}, final state={:?}",
+        late_start.state, late_eof.state, after_eof.state);
+    assert!(!before_start.can_cancel);
+    assert!(late_start.is_terminal());
+    assert_ne!(late_start.state, WireState::Completed);
+    assert!(late_eof.is_terminal());
+    assert_ne!(late_eof.state, WireState::Completed);
+    assert_eq!(after_eof.state, State::Cancelled);
+    assert!(!destination.path.join(format!("{id}_late.txt")).exists());
 }

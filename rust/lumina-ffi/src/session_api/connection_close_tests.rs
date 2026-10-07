@@ -77,12 +77,10 @@ impl AuthenticatedPeer {
                 .await
                 .expect("real endpoint authentication must succeed");
             assert!(control.crypto_enabled());
-            let requested_video = lumina_transport::session_intent::server_with_media_policy(
-                &mut control,
-                false,
-            )
-            .await
-            .expect("real authenticated control-only intent must succeed");
+            let requested_video =
+                lumina_transport::session_intent::server_with_media_policy(&mut control, false)
+                    .await
+                    .expect("real authenticated control-only intent must succeed");
             assert!(!requested_video);
             control
                 .send_message(&ControlMessage::display_list(&[]))
@@ -108,11 +106,24 @@ impl AuthenticatedPeer {
             task: Some(task),
             scratch,
         };
-        fixture.owner.set_credential(Some(CREDENTIAL.into())).unwrap();
-        fixture.owner.connect().expect("public NativeViewerSession.connect");
-        fixture.peer = Some(peer_rx.recv_timeout(DEADLINE).expect("authenticated host receipt"));
+        fixture
+            .owner
+            .set_credential(Some(CREDENTIAL.into()))
+            .unwrap();
+        fixture
+            .owner
+            .connect()
+            .expect("public NativeViewerSession.connect");
+        fixture.peer = Some(
+            peer_rx
+                .recv_timeout(DEADLINE)
+                .expect("authenticated host receipt"),
+        );
         assert!(fixture.owner.is_connected());
-        assert_eq!(fixture.owner.connected_endpoint(), Some(fixture.address.clone()));
+        assert_eq!(
+            fixture.owner.connected_endpoint(),
+            Some(fixture.address.clone())
+        );
         fixture
     }
 
@@ -120,22 +131,33 @@ impl AuthenticatedPeer {
         let (runtime, client) = ENGINE
             .lock()
             .with_session(&self.owner.lease, |state| {
-                (state.runtime.clone().unwrap(), state.quic_connection.clone().unwrap())
+                (
+                    state.runtime.clone().unwrap(),
+                    state.quic_connection.clone().unwrap(),
+                )
             })
             .unwrap();
-        self.peer.as_ref().unwrap().close(0, b"owned authenticated remote disconnect");
+        self.peer
+            .as_ref()
+            .unwrap()
+            .close(0, b"owned authenticated remote disconnect");
         let result = runtime.block_on(async {
             tokio::time::timeout(DEADLINE, client.accept_bi_stream())
                 .await
                 .expect("real client must observe the peer close within its deadline")
         });
-        assert!(result.is_err(), "OS QUIC close receipt, not a logical phase assignment");
+        assert!(
+            result.is_err(),
+            "OS QUIC close receipt, not a logical phase assignment"
+        );
     }
 
     fn assert_input_usable(&self, marker: &str) {
         self.owner.send_input(marker.into()).unwrap();
         assert_eq!(
-            self.received.recv_timeout(DEADLINE).expect("fresh encrypted control receipt"),
+            self.received
+                .recv_timeout(DEADLINE)
+                .expect("fresh encrypted control receipt"),
             ControlMessage::input(marker),
         );
     }
@@ -165,7 +187,10 @@ fn owned_is_connected_clears_after_authenticated_peer_close() {
     let closed = AuthenticatedPeer::connect();
     closed.assert_input_usable("before real peer close");
     closed.close_peer_and_observe_client();
-    assert!(!closed.owner.is_connected(), "a closed QUIC peer cannot remain connected");
+    assert!(
+        !closed.owner.is_connected(),
+        "a closed QUIC peer cannot remain connected"
+    );
     assert_eq!(closed.owner.connected_endpoint(), None);
 }
 
@@ -176,10 +201,17 @@ fn owned_endpoint_clears_without_retiring_an_unrelated_authenticated_owner() {
     let healthy = AuthenticatedPeer::connect();
     healthy.owner.activate().unwrap();
     closed.close_peer_and_observe_client();
-    assert_eq!(closed.owner.connected_endpoint(), None, "closed owner's route must disappear");
+    assert_eq!(
+        closed.owner.connected_endpoint(),
+        None,
+        "closed owner's route must disappear"
+    );
     assert!(!closed.owner.is_connected());
     assert!(healthy.owner.is_connected());
-    assert_eq!(healthy.owner.connected_endpoint(), Some(healthy.address.clone()));
+    assert_eq!(
+        healthy.owner.connected_endpoint(),
+        Some(healthy.address.clone())
+    );
     assert_eq!(super::connected_endpoint(), Some(healthy.address.clone()));
     healthy.assert_input_usable("unrelated authenticated owner survived");
 }
@@ -193,11 +225,17 @@ fn a_retired_old_peer_cannot_change_the_fresh_authenticated_owner() {
     let fresh = AuthenticatedPeer::connect();
     assert_ne!(old_generation, fresh.owner.generation());
     fresh.owner.activate().unwrap();
-    old.peer.as_ref().unwrap().close(0, b"late old peer close after replacement");
+    old.peer
+        .as_ref()
+        .unwrap()
+        .close(0, b"late old peer close after replacement");
     assert!(!old.owner.is_connected());
     assert_eq!(old.owner.connected_endpoint(), None);
     assert!(fresh.owner.is_connected());
-    assert_eq!(fresh.owner.connected_endpoint(), Some(fresh.address.clone()));
+    assert_eq!(
+        fresh.owner.connected_endpoint(),
+        Some(fresh.address.clone())
+    );
     assert_eq!(super::connected_endpoint(), Some(fresh.address.clone()));
     fresh.assert_input_usable("replacement owner remains usable");
 }

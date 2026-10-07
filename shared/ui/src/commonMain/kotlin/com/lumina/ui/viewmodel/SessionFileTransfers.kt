@@ -11,7 +11,7 @@ internal fun mergeFileTransfers(
     dismissed: Set<String>,
 ): List<FileTransferProgress> {
     val latest = updates.associateBy { it.transferId }
-    return (
+    val merged = (
         previous.map { current ->
             val update = latest[current.transferId]
             when {
@@ -24,7 +24,10 @@ internal fun mergeFileTransfers(
         } + updates.filter { update -> previous.none { it.transferId == update.transferId } }
         )
         .filterNot { it.transferId in dismissed }
-        .takeLast(16)
+    val active = merged.filterNot { it.state.isTerminal }.takeLast(16)
+    val completed = merged.filter { it.state.isTerminal }.takeLast(16 - active.size)
+    val retainedIds = (active + completed).mapTo(mutableSetOf()) { it.transferId }
+    return merged.filter { it.transferId in retainedIds }
 }
 
 internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = transfers.map {

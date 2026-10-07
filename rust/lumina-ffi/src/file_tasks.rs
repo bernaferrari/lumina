@@ -1,10 +1,15 @@
 //! Bounded transfer state owned by one native viewer. No callback runs under ENGINE.
 use crate::transport_registry::TransportLease;
+use crate::types::LuminaFileTransferDirection as Direction;
 use crate::types::{
     FileTransferCallback, LuminaFileTransfer, LuminaFileTransferFailure as Failure,
     LuminaFileTransferState as State,
 };
-use lumina_core::control::{FileTransferResponse, FileTransferState as WireState};
+use lumina_core::control::{
+    FileStartPayload, FileTransferFailure as WireFailure, FileTransferResponse,
+    FileTransferState as WireState,
+};
+use lumina_core::file_transfer::FileTransferReceiver;
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
 use std::sync::{
@@ -22,6 +27,8 @@ pub(crate) struct FileTask {
     cancelled: AtomicBool,
     worker_active: AtomicBool,
     total_known: AtomicBool,
+    receiver: Mutex<FileTransferReceiver>,
+    last_progress: Mutex<Instant>,
     record: Mutex<LuminaFileTransfer>,
     deferred_terminal: Mutex<Option<LuminaFileTransfer>>,
 }
@@ -86,6 +93,8 @@ impl FileTasks {
             total_known: AtomicBool::new(
                 record.direction == crate::types::LuminaFileTransferDirection::Upload,
             ),
+            receiver: Mutex::new(FileTransferReceiver::default()),
+            last_progress: Mutex::new(Instant::now()),
             record: Mutex::new(record),
             deferred_terminal: Mutex::new(None),
         });
@@ -106,56 +115,110 @@ impl FileTasks {
             .find(id)
             .ok_or(crate::errors::LuminaFfiError::FileTransfer)?;
         let mut record = task.record.lock();
-        if record.state.is_terminal() {
+        if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
             return Err(crate::errors::LuminaFfiError::FileTransfer);
         }
         task.cancel();
         record.state = State::Cancelling;
+        if record.direction == Direction::Download {
+            if task.total_known.load(Ordering::Acquire) {
+                let response = task.receiver.lock().cancel(id);
+                Self::apply_response_locked(&task, &mut record, &response, true);
+            } else {
+                // No destination or worker exists before FILE_START. Late starts are rejected
+                // by this same retained terminal task instead of opening a new local file.
+                record.state = State::Cancelled;
+                record.error = None;
+                record.can_cancel = false;
+            }
+        }
         drop(record);
         self.notify();
         Ok(task)
     }
-    pub(crate) fn begin_download(
+    pub(crate) fn receive_start(
         &self,
         transport: &TransportLease,
-        start: &lumina_core::control::FileStartPayload,
-    ) -> bool {
-        let Some(task) = self.find(&start.transfer_id) else {
-            return false;
+        start: &FileStartPayload,
+    ) -> FileTransferResponse {
+        let Some(task) = self.download_task(transport, &start.transfer_id) else {
+            return unknown(&start.transfer_id, start.total_bytes);
         };
-        if task.transport.generation() != transport.generation() {
-            return false;
-        }
         let mut record = task.record.lock();
-        if record.state.is_terminal()
-            || record.direction != crate::types::LuminaFileTransferDirection::Download
+        let response = if record.state.is_terminal()
+            || task.deferred_terminal.lock().is_some()
+            || task.total_known.load(Ordering::Acquire)
         {
-            return false;
-        }
-        if task.total_known.load(Ordering::Acquire) {
-            return false;
-        }
-        record.total_bytes = start.total_bytes;
-        record.file_name = start.file_name.clone();
-        task.total_known.store(true, Ordering::Release);
-        true
+            task.receiver.lock().reject(
+                &start.transfer_id,
+                record.total_bytes,
+                WireFailure::InvalidTransfer,
+            )
+        } else {
+            record.total_bytes = start.total_bytes;
+            record.file_name = start.file_name.clone();
+            task.total_known.store(true, Ordering::Release);
+            let mut receiver = task.receiver.lock();
+            let accepted = receiver.start(start, None);
+            if task.cancelled() && accepted.state == WireState::Accepted {
+                receiver.cancel(&start.transfer_id)
+            } else {
+                accepted
+            }
+        };
+        Self::apply_response_locked(&task, &mut record, &response, true);
+        drop(record);
+        self.notify();
+        response
+    }
+    pub(crate) fn receive_chunk(
+        &self,
+        transport: &TransportLease,
+        id: &str,
+        offset: u64,
+        eof: bool,
+        data: &[u8],
+    ) -> FileTransferResponse {
+        let Some(task) = self.download_task(transport, id) else {
+            return unknown(id, 0);
+        };
+        let mut record = task.record.lock();
+        let response = if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
+            task.receiver
+                .lock()
+                .reject(id, record.total_bytes, WireFailure::InvalidTransfer)
+        } else if task.cancelled() {
+            task.receiver.lock().cancel(id)
+        } else {
+            task.receiver.lock().chunk(id, offset, eof, data)
+        };
+        Self::apply_response_locked(&task, &mut record, &response, true);
+        drop(record);
+        self.notify();
+        response
+    }
+    pub(crate) fn receive_cancel(
+        &self,
+        transport: &TransportLease,
+        id: &str,
+    ) -> FileTransferResponse {
+        let Some(task) = self.download_task(transport, id) else {
+            return unknown(id, 0);
+        };
+        let mut record = task.record.lock();
+        let response = task.receiver.lock().cancel(id);
+        Self::apply_response_locked(&task, &mut record, &response, true);
+        drop(record);
+        self.notify();
+        response
+    }
+    fn download_task(&self, transport: &TransportLease, id: &str) -> Option<Arc<FileTask>> {
+        let task = self.find(id)?;
+        let valid = task.transport.generation() == transport.generation()
+            && task.record.lock().direction == Direction::Download;
+        valid.then_some(task)
     }
     pub(crate) fn response(&self, transport: &TransportLease, response: FileTransferResponse) {
-        self.apply_response(transport, response, false);
-    }
-    pub(crate) fn receiver_response(
-        &self,
-        transport: &TransportLease,
-        response: FileTransferResponse,
-    ) {
-        self.apply_response(transport, response, true);
-    }
-    fn apply_response(
-        &self,
-        transport: &TransportLease,
-        response: FileTransferResponse,
-        local_receiver: bool,
-    ) {
         let Some(task) = self.find(&response.transfer_id) else {
             return;
         };
@@ -163,15 +226,35 @@ impl FileTasks {
             return;
         }
         let mut record = task.record.lock();
-        let download = record.direction == crate::types::LuminaFileTransferDirection::Download;
-        if (local_receiver && !download)
+        if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
+            return;
+        }
+        let response = if record.direction == Direction::Download {
+            // Only a local receiver can certify completion. A sending peer may abort it.
+            if !matches!(response.state, WireState::Failed | WireState::Cancelled) {
+                return;
+            }
+            task.receiver.lock().remote_terminal(response)
+        } else {
+            response
+        };
+        Self::apply_response_locked(&task, &mut record, &response, false);
+        drop(record);
+        self.notify();
+    }
+    fn apply_response_locked(
+        task: &FileTask,
+        record: &mut LuminaFileTransfer,
+        response: &FileTransferResponse,
+        local_receiver: bool,
+    ) {
+        let download = record.direction == Direction::Download;
+        if response.validate().is_err()
+            || (local_receiver && !download)
             || (download
                 && !local_receiver
                 && !matches!(response.state, WireState::Failed | WireState::Cancelled))
-        {
-            return;
-        }
-        if record.state.is_terminal()
+            || record.state.is_terminal()
             || task.deferred_terminal.lock().is_some()
             || (task.total_known.load(Ordering::Acquire)
                 && response.total_bytes != record.total_bytes)
@@ -185,36 +268,45 @@ impl FileTasks {
         next.total_bytes = response.total_bytes;
         next.bytes_transferred = response.bytes_received;
         next.state = match response.state {
-            WireState::Accepted => State::Transferring,
-            WireState::Progress => State::Transferring,
+            WireState::Accepted | WireState::Progress => State::Transferring,
             WireState::Completed => State::Completed,
             WireState::Failed => State::Failed,
             WireState::Cancelled => State::Cancelled,
         };
         next.error = response.error.map(Failure::from);
+        if !task.cancelled()
+            && (next.bytes_transferred > record.bytes_transferred
+                || (response.state == WireState::Accepted
+                    && matches!(record.state, State::Pending | State::WaitingForReceiver)))
+        {
+            *task.last_progress.lock() = Instant::now();
+        }
         if next.state.is_terminal() {
             next.can_cancel = false;
             task.cancel();
             if task.worker_active.load(Ordering::Acquire) {
                 *task.deferred_terminal.lock() = Some(next);
                 record.can_cancel = false;
-                drop(record);
-                self.changed.notify_all();
                 return;
             }
         } else if record.state == State::Cancelling {
             next.state = State::Cancelling;
         }
         *record = next;
-        drop(record);
-        self.notify();
     }
     pub(crate) fn failed(&self, task: &FileTask, state: State, failure: Failure) {
         let mut record = task.record.lock();
-        if record.state.is_terminal() {
-            return;
-        }
-        if task.deferred_terminal.lock().is_some() {
+        Self::fail_locked(task, &mut record, state, failure);
+        drop(record);
+        self.notify();
+    }
+    fn fail_locked(
+        task: &FileTask,
+        record: &mut LuminaFileTransfer,
+        state: State,
+        failure: Failure,
+    ) {
+        if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
             return;
         }
         let mut terminal = record.clone();
@@ -222,14 +314,12 @@ impl FileTasks {
         terminal.error = Some(failure);
         terminal.can_cancel = false;
         task.cancel();
-        if task.worker_active.load(Ordering::Acquire) {
+        if task.worker_active.load(Ordering::Acquire) || record.direction == Direction::Download {
             *task.deferred_terminal.lock() = Some(terminal);
             record.can_cancel = false;
         } else {
             *record = terminal;
         }
-        drop(record);
-        self.notify();
     }
     pub(crate) fn worker_finished(&self, task: &FileTask) {
         let mut record = task.record.lock();
@@ -245,21 +335,28 @@ impl FileTasks {
         self.notify();
     }
     pub(crate) fn wait_terminal(&self, task: &FileTask) {
-        let end = Instant::now() + RECEIVER_DEADLINE;
+        self.wait_terminal_for(task, RECEIVER_DEADLINE);
+    }
+    pub(crate) fn wait_terminal_for(&self, task: &FileTask, inactivity: Duration) {
         let mut record = task.record.lock();
         while !record.state.is_terminal() {
             if !task.transport.is_active() {
+                Self::fail_locked(task, &mut record, State::Interrupted, Failure::Disconnected);
                 drop(record);
-                self.failed(task, State::Interrupted, Failure::Disconnected);
+                self.notify();
                 return;
             }
-            if Instant::now() >= end {
+            let end = *task.last_progress.lock() + inactivity;
+            let now = Instant::now();
+            if now >= end {
+                // Mark expiry while holding the same lock as accepted local progress.
+                Self::fail_locked(task, &mut record, State::Failed, Failure::TimedOut);
                 drop(record);
-                self.failed(task, State::Failed, Failure::TimedOut);
+                self.notify();
                 return;
             }
             self.changed
-                .wait_for(&mut record, Duration::from_millis(100));
+                .wait_for(&mut record, (end - now).min(Duration::from_millis(100)));
         }
     }
     pub(crate) fn interrupt_transport(&self, generation: u64) {
@@ -272,7 +369,9 @@ impl FileTasks {
                     terminal.state = State::Interrupted;
                     terminal.error = Some(Failure::Disconnected);
                     terminal.can_cancel = false;
-                    if task.worker_active.load(Ordering::Acquire) {
+                    if task.worker_active.load(Ordering::Acquire)
+                        || record.direction == Direction::Download
+                    {
                         let mut pending = task.deferred_terminal.lock();
                         if pending.is_none() {
                             *pending = Some(terminal);
@@ -286,12 +385,67 @@ impl FileTasks {
         }
         self.changed.notify_all();
     }
+    fn finalize_downloads(&self) {
+        // Called outside ENGINE; release the task table before filesystem work or foreign callbacks.
+        let tasks: Vec<_> = self.entries.lock().iter().cloned().collect();
+        for task in tasks {
+            let mut record = task.record.lock();
+            if record.direction != Direction::Download || task.worker_active.load(Ordering::Acquire)
+            {
+                continue;
+            }
+            let Some(mut terminal) = task.deferred_terminal.lock().take() else {
+                continue;
+            };
+            if record.state.is_terminal() {
+                continue;
+            }
+            let wanted = if terminal.error == Some(Failure::TimedOut) {
+                WireFailure::TimedOut
+            } else {
+                WireFailure::InvalidTransfer
+            };
+            let response =
+                task.receiver
+                    .lock()
+                    .reject(&record.transfer_id, record.total_bytes, wanted);
+            terminal.bytes_transferred = response.bytes_received;
+            terminal.total_bytes = response.total_bytes;
+            match response.state {
+                WireState::Completed => {
+                    terminal.state = State::Completed;
+                    terminal.error = None;
+                }
+                WireState::Cancelled => {
+                    terminal.state = State::Cancelled;
+                    terminal.error = None;
+                }
+                _ if response.error != Some(wanted) => {
+                    terminal.state = State::Failed;
+                    terminal.error = response.error.map(Failure::from);
+                }
+                _ => {}
+            }
+            *record = terminal;
+        }
+    }
     pub(crate) fn notify(&self) {
+        self.finalize_downloads();
         self.changed.notify_all();
         let callback = self.callback.lock().clone();
         if let Some(callback) = callback {
             callback.on_transfers_changed(self.snapshot());
         }
+    }
+}
+
+fn unknown(id: &str, total: u64) -> FileTransferResponse {
+    FileTransferResponse {
+        transfer_id: id.into(),
+        bytes_received: 0,
+        total_bytes: total,
+        state: WireState::Failed,
+        error: Some(WireFailure::UnknownTransfer),
     }
 }
 
@@ -368,5 +522,71 @@ mod tests {
         tasks.worker_finished(&task);
         assert_eq!(tasks.snapshot()[0].state, State::Interrupted);
         assert!(!tasks.snapshot()[0].can_cancel);
+    }
+    #[test]
+    fn control_retirement_does_not_hold_engine_while_receiver_record_is_busy() {
+        use crate::engine::{lock_engine_tests, retire_closed_control_for, ENGINE};
+        use crate::session_api::NativeViewerSession;
+        let _serial = lock_engine_tests();
+        let owner = NativeViewerSession::open("busy-receiver".into(), None, "{}".into()).unwrap();
+        let other = NativeViewerSession::open("unrelated-owner".into(), None, "{}".into()).unwrap();
+        let (session, other_session, transport, tasks) = {
+            let mut registry = ENGINE.lock();
+            let session = registry.session_by_generation(owner.generation()).unwrap();
+            let other_session = registry.session_by_generation(other.generation()).unwrap();
+            let (transport, tasks) = registry
+                .with_session_mut(&session, |state| {
+                    let transport = state
+                        .install_transport(&session, NativeTransportKind::Quic)
+                        .unwrap();
+                    state.control_generation = 1;
+                    state.control_transport = Some(transport.clone());
+                    (transport, state.file_tasks.clone())
+                })
+                .unwrap();
+            (session, other_session, transport, tasks)
+        };
+        let task = tasks
+            .admit(
+                LuminaFileTransfer {
+                    transfer_id: "busy-receiver-record".into(),
+                    bytes_transferred: 0,
+                    total_bytes: 0,
+                    state: State::Pending,
+                    error: None,
+                    file_name: "waiting.txt".into(),
+                    direction: LuminaFileTransferDirection::Download,
+                    can_cancel: true,
+                },
+                transport.clone(),
+                false,
+            )
+            .unwrap();
+        // Hold the actual receiver serialization boundary without fabricating a disk error.
+        let held = task.record.lock();
+        let retired_transport = transport.clone();
+        let worker =
+            std::thread::spawn(move || retire_closed_control_for(&session, &retired_transport, 1));
+        let end = Instant::now() + Duration::from_secs(2);
+        while transport.is_active() && Instant::now() < end {
+            std::thread::yield_now();
+        }
+        let exact_transport_retired = !transport.is_active();
+        let mut other_owner_reachable = false;
+        while Instant::now() < end {
+            if let Some(registry) = ENGINE.try_lock() {
+                other_owner_reachable = registry.owns_session(&other_session);
+                break;
+            }
+            std::thread::yield_now();
+        }
+        // Release before asserting even on the original implementation, so the worker retires.
+        drop(held);
+        assert!(worker.join().unwrap());
+        assert!(exact_transport_retired);
+        assert!(
+            other_owner_reachable,
+            "file cleanup must not park the global ENGINE lock"
+        );
     }
 }

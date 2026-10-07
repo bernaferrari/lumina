@@ -13,7 +13,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class NativeConnectionLossMonitorTest {
@@ -130,7 +129,14 @@ class NativeConnectionLossMonitorTest {
         val cause = IllegalStateException("native getter failed")
         monitor.start(generation)
         nextProbe().completeExceptionally(cause)
-        assertSame(cause, assertIs<ConnectionEvent.UnrecoverableError>(nextEvent()).cause)
+        val reported = assertIs<IllegalStateException>(assertIs<ConnectionEvent.UnrecoverableError>(nextEvent()).cause)
+        assertEquals(cause.message, reported.message)
+        assertTrue(
+            generateSequence<Throwable>(reported) {
+                it.cause
+            }.any { it === cause },
+            "Suspend stacktrace recovery must retain the original cause",
+        )
         assertFalse(generations.isCurrent(generation))
         assertNull(withTimeoutOrNull(600) { probes.receive() })
     }
@@ -146,7 +152,14 @@ class NativeConnectionLossMonitorTest {
         assertNull(withTimeoutOrNull(600) { monitor.events.first() })
         assertTrue(generations.isCurrent(generation))
         monitor.setAppForeground(true)
-        assertSame(cause, assertIs<ConnectionEvent.UnrecoverableError>(nextEvent()).cause)
+        val reported = assertIs<IllegalStateException>(assertIs<ConnectionEvent.UnrecoverableError>(nextEvent()).cause)
+        assertEquals(cause.message, reported.message)
+        assertTrue(
+            generateSequence<Throwable>(reported) {
+                it.cause
+            }.any { it === cause },
+            "Suspend stacktrace recovery must retain the original cause",
+        )
         assertFalse(generations.isCurrent(generation))
     }
 

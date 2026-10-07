@@ -122,7 +122,7 @@ internal class SessionFileStaging(private val release: suspend (StagedTransferLe
         }
     }
 
-    private suspend fun cleanup(state: Owner, uploads: List<Upload>) {
+    private suspend fun cleanup(state: Owner, uploads: List<Upload>) = withContext(NonCancellable) {
         for (upload in uploads) {
             if (release(upload.lease)) lock.withLock { state.uploads.remove(upload) }
         }

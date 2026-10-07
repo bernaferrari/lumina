@@ -507,6 +507,7 @@ internal fun SessionFileTransfers(
                         if (!transfer.state.isTerminal && transfer.canCancel) {
                             OmarchyTextButton(
                                 onClick = { onCancel(transfer.transferId) },
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 enabled = transfer.state != FileTransferState.Cancelling,
                             ) { Text("Cancel") }
                         }
@@ -515,10 +516,11 @@ internal fun SessionFileTransfers(
                         ) {
                             OmarchyTextButton(
                                 onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("Try again") }
                         }
                         if (transfer.state.isTerminal) {
-                            IconButton(onClick = { onDismiss(transfer.transferId) }) {
+                            IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {
                                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Dismiss transfer")
                             }
                         }

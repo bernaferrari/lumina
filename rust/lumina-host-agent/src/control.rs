@@ -17,10 +17,10 @@ use lumina_capture::list_displays;
 use lumina_core::companion::CompanionActionKind;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
-    MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME,
-    MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
-    MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD,
+    MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_INPUT, MSG_LIST_DIR,
+    MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
+    MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START,
+    MSG_VPN_STOP, MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::list_directory;
 
@@ -207,7 +207,10 @@ async fn run_control_loop_with_replies(
     let mut files = lumina_transport::file_transfers::FileTransferSession::new(
         lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
         supported_files,
-    );
+    )
+    .with_completion_callback(crate::audit::file_transfer_completion_callback(
+        session_id.clone(),
+    ));
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
     // companion control lease.

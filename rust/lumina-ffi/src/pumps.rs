@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::thread;
 
 use lumina_core::control::{
-    MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_COMPANION_RESPONSE, MSG_DESKTOP_IDLE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
-    MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
+    MSG_COLLAB_PARTICIPANT, MSG_COMPANION_RESPONSE, MSG_DESKTOP_IDLE, MSG_DIR_LIST,
+    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES,
+    MSG_VIEWER_VIDEO,
 };
 
 use lumina_crypto::Decryptor;
@@ -583,7 +584,6 @@ pub(crate) fn start_control_pump_for(
             return;
         };
         runtime.block_on(async move {
-            let mut incoming_files = lumina_core::file_transfer::FileTransferReceiver::default();
             #[cfg(feature = "audio-encode")]
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
 
@@ -633,15 +633,12 @@ pub(crate) fn start_control_pump_for(
                     }
                     MSG_FILE_START => {
                         if let (Some(sender), Ok(start)) = (file_sender.as_ref(), message.parse_file_start()) {
-                            let response = if file_tasks.begin_download(&transport, &start) {
-                                incoming_files.start(&start, None)
-                            } else { incoming_files.reject(&start.transfer_id, start.total_bytes, lumina_core::control::FileTransferFailure::UnknownTransfer) };
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_start(&transport, &start);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_FILE_ACK => {
-                        if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, incoming_files.remote_terminal(response)); }
+                        if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, response); }
                     }
                     MSG_DISPLAY_LIST => {
                         if let Ok(displays) = message.parse_display_list() {
@@ -664,15 +661,13 @@ pub(crate) fn start_control_pump_for(
                     }
                     MSG_FILE_CHUNK => {
                         if let (Some(sender), Ok((id, offset, eof, data))) = (file_sender.as_ref(), message.parse_file_chunk()) {
-                            let response = incoming_files.chunk(&id, offset, eof, &data);
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_chunk(&transport, &id, offset, eof, &data);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     lumina_core::control::MSG_FILE_CANCEL => {
                         if let (Some(sender), Ok(cancel)) = (file_sender.as_ref(), message.parse_file_transfer_cancel()) {
-                            let response = incoming_files.cancel(&cancel.transfer_id);
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_cancel(&transport, &cancel.transfer_id);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }

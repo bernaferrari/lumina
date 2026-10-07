@@ -738,7 +738,7 @@ pub(crate) fn webrtc_connect_viewer_for(
         }
     };
     if !published {
-        crate::engine::ENGINE.lock().close_transport(&transport);
+        crate::engine::close_transport_and_files(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
     guard.complete();
@@ -914,7 +914,7 @@ pub(crate) fn webrtc_connect_host_for(
         }
     };
     if !published {
-        crate::engine::ENGINE.lock().close_transport(&transport);
+        crate::engine::close_transport_and_files(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
     guard.complete();
@@ -1119,7 +1119,7 @@ async fn run_webrtc_host_control_loop(
         .state_for_transport_mut(&transport)
         .and_then(WebRtcEngineState::disconnect);
     if let Some(retired) = retired {
-        crate::engine::ENGINE.lock().close_transport(&retired);
+        crate::engine::close_transport_and_files(&retired);
     }
 }
 
@@ -1202,7 +1202,7 @@ pub(crate) fn webrtc_host_send_control(message: &ControlMessage) -> Result<(), L
 pub(crate) fn disconnect_for_session(session: &crate::engine::SessionLease) {
     let transport = WEBRTC.lock().disconnect(session);
     if let Some(transport) = transport {
-        crate::engine::ENGINE.lock().close_transport(&transport);
+        crate::engine::close_transport_and_files(&transport);
     }
 }
 
@@ -1529,7 +1529,7 @@ pub(crate) fn webrtc_start_control_pump_for(
         return Err(LuminaFfiError::NotInitialized);
     };
 
-    let file_tasks = ENGINE
+    let file_tasks = crate::engine::ENGINE
         .lock()
         .with_session(&session, |state| state.file_tasks.clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
@@ -1537,7 +1537,6 @@ pub(crate) fn webrtc_start_control_pump_for(
     let file_sender = crate::file_api::FileControlSender::capture(&session).ok();
     thread::spawn(move || {
         runtime.block_on(async move {
-            let mut incoming_files = lumina_core::file_transfer::FileTransferReceiver::default();
             #[cfg(feature = "audio-encode")]
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
 
@@ -1659,23 +1658,20 @@ pub(crate) fn webrtc_start_control_pump_for(
                     }
                     MSG_FILE_START => {
                         if let (Some(sender), Ok(start)) = (file_sender.as_ref(), message.parse_file_start()) {
-                            let response = if file_tasks.begin_download(&transport, &start) { incoming_files.start(&start, None) } else { incoming_files.reject(&start.transfer_id, start.total_bytes, lumina_core::control::FileTransferFailure::UnknownTransfer) };
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_start(&transport, &start);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_FILE_CHUNK => {
                         if let (Some(sender), Ok((id, offset, eof, data))) = (file_sender.as_ref(), message.parse_file_chunk()) {
-                            let response = incoming_files.chunk(&id, offset, eof, &data);
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_chunk(&transport, &id, offset, eof, &data);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
-                    MSG_FILE_ACK => { if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, incoming_files.remote_terminal(response)); } }
+                    MSG_FILE_ACK => { if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, response); } }
                     lumina_core::control::MSG_FILE_CANCEL => {
                         if let (Some(sender), Ok(cancel)) = (file_sender.as_ref(), message.parse_file_transfer_cancel()) {
-                            let response = incoming_files.cancel(&cancel.transfer_id);
-                            file_tasks.receiver_response(&transport, response.clone());
+                            let response = file_tasks.receive_cancel(&transport, &cancel.transfer_id);
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }

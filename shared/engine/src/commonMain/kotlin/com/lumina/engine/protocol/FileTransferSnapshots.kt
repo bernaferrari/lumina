@@ -11,11 +11,20 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
     private val lock = QualityLock()
     private val state = MutableStateFlow<List<FileTransferProgress>>(emptyList())
     val snapshots: StateFlow<List<FileTransferProgress>> = state.asStateFlow()
+    private val instanceId = nextInstanceId()
     private var sequence = 0L
 
     fun publish(progress: FileTransferProgress) = lock.withLock {
         val previous = state.value.firstOrNull { it.transferId == progress.transferId }
-        if (previous?.state?.isTerminal == true) return@withLock
+        if (previous?.state?.isTerminal == true &&
+            (
+                previous.state != FileTransferState.Interrupted ||
+                    !progress.state.isTerminal ||
+                    progress.state == FileTransferState.Interrupted
+                )
+        ) {
+            return@withLock
+        }
         val merged = progress.copy(
             fileName = progress.fileName.ifEmpty { previous?.fileName.orEmpty() },
             canCancel = progress.canCancel && !progress.state.isTerminal,
@@ -47,6 +56,16 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         }
     }
 
+    private companion object {
+        val instanceLock = QualityLock()
+        var instanceSequence = 0L
+
+        fun nextInstanceId(): Long = instanceLock.withLock {
+            check(instanceSequence < Long.MAX_VALUE) { "Transfer owner identity exhausted" }
+            ++instanceSequence
+        }
+    }
+
     /** Blocking SFTP/share calls expose success only after their real operation returns. */
     suspend fun blockingTransfer(
         fileName: String,
@@ -55,7 +74,7 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
     ): Result<FileTransferHandle> {
         val id = lock.withLock {
             check(sequence < Long.MAX_VALUE) { "Transfer identity exhausted" }
-            "$idPrefix-${++sequence}"
+            "$idPrefix-$instanceId-${++sequence}"
         }
         publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Pending, fileName = fileName, direction = direction))
         return try {

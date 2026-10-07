@@ -38,7 +38,11 @@ impl FileTransferSender {
         }
     }
 }
+/// Reports a receiver-confirmed completion; filenames contain no directory path.
+pub type FileTransferCompletionCallback = Arc<dyn Fn(&str, &str, u64) + Send + Sync>;
+
 struct Download {
+    file_name: String,
     abort: tokio::task::AbortHandle,
     total: Arc<AtomicU64>,
     received: u64,
@@ -50,6 +54,8 @@ pub struct FileTransferSession {
     incoming: FileTransferReceiver,
     downloads: Arc<Mutex<HashMap<String, Download>>>,
     admission: Arc<dyn Fn() -> bool + Send + Sync>,
+    completion: Option<FileTransferCompletionCallback>,
+    upload_names: HashMap<String, String>,
 }
 impl Drop for FileTransferSession {
     fn drop(&mut self) {
@@ -66,11 +72,33 @@ impl FileTransferSession {
             incoming: FileTransferReceiver::default(),
             downloads: Arc::new(Mutex::new(HashMap::new())),
             admission: Arc::new(|| true),
+            completion: None,
+            upload_names: HashMap::new(),
         }
     }
     pub fn with_admission_guard(mut self, admission: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.admission = admission;
         self
+    }
+    pub fn with_completion_callback(mut self, completion: FileTransferCompletionCallback) -> Self {
+        self.completion = Some(completion);
+        self
+    }
+    fn incoming_outcome(&mut self, response: &Response) {
+        if !response.is_terminal() {
+            return;
+        }
+        let Some(name) = self.upload_names.remove(&response.transfer_id) else {
+            return;
+        };
+        if response.state == State::Completed {
+            self.completed("upload", &name, response.bytes_received);
+        }
+    }
+    fn completed(&self, direction: &str, name: &str, size: u64) {
+        if let Some(completion) = &self.completion {
+            completion(direction, name, size);
+        }
     }
     /// Returns false for non-file control. All task state belongs to this one connection.
     pub async fn handle(&mut self, message: &ControlMessage, permitted: bool) -> Result<bool> {
@@ -115,6 +143,17 @@ impl FileTransferSession {
                 } else {
                     self.incoming.start(&start, None)
                 };
+                if response.state == State::Accepted {
+                    let name = start
+                        .file_name
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("received.bin")
+                        .to_owned();
+                    self.upload_names.insert(start.transfer_id, name);
+                }
+                self.incoming_outcome(&response);
                 self.sender
                     .send(ControlMessage::file_transfer_response(&response))
                     .await?;
@@ -126,6 +165,7 @@ impl FileTransferSession {
                 } else {
                     self.incoming.reject(&id, 0, Failure::PermissionDenied)
                 };
+                self.incoming_outcome(&response);
                 self.sender
                     .send(ControlMessage::file_transfer_response(&response))
                     .await?;
@@ -145,21 +185,34 @@ impl FileTransferSession {
                 } else {
                     self.incoming.cancel(&cancel.transfer_id)
                 };
+                self.incoming_outcome(&response);
                 self.sender
                     .send(ControlMessage::file_transfer_response(&response))
                     .await?;
             }
             MSG_FILE_ACK => {
                 let response = message.parse_file_transfer_response()?;
-                let mut tasks = self.downloads.lock();
-                if let Some(task) = tasks.get_mut(&response.transfer_id) {
-                    if response.total_bytes == task.total.load(Ordering::Acquire) {
-                        task.received = response.bytes_received;
-                        if response.is_terminal() {
-                            if let Some(task) = tasks.remove(&response.transfer_id) {
-                                task.abort.abort();
+                let terminal = {
+                    let mut tasks = self.downloads.lock();
+                    if let Some(task) = tasks.get_mut(&response.transfer_id) {
+                        if response.total_bytes == task.total.load(Ordering::Acquire) {
+                            task.received = response.bytes_received;
+                            if response.is_terminal() {
+                                tasks.remove(&response.transfer_id)
+                            } else {
+                                None
                             }
+                        } else {
+                            None
                         }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(task) = terminal {
+                    task.abort.abort();
+                    if response.state == State::Completed {
+                        self.completed("download", &task.file_name, response.bytes_received);
                     }
                 }
             }
@@ -205,6 +258,7 @@ impl FileTransferSession {
                         return Ok(true);
                     }
                 };
+                let file_name = opened.1.clone();
                 let total = Arc::new(AtomicU64::new(opened.2));
                 let sender = self.sender.clone();
                 let id = request.transfer_id.clone();
@@ -257,6 +311,7 @@ impl FileTransferSession {
                 self.downloads.lock().insert(
                     request.transfer_id,
                     Download {
+                        file_name,
                         abort: worker.abort_handle(),
                         total,
                         received: 0,
@@ -354,14 +409,21 @@ mod tests {
                 QuicClient::new(QuicConfig::client_for(address), server.identity()).unwrap();
             let (host, viewer) = tokio::join!(server.accept(), client.connect(address));
             let (host, viewer) = (host.unwrap(), viewer.unwrap());
-            let (control, viewer_control) =
-                tokio::join!(host.accept_control_stream(), viewer.open_control_stream());
-            let (mut control, mut viewer_control) = (control.unwrap(), viewer_control.unwrap());
-            let (host_auth, viewer_auth) = tokio::join!(
-                crate::server_handshake(&mut control, b"file-session-fixture"),
-                crate::client_handshake(&mut viewer_control, b"file-session-fixture")
-            );
-            host_auth.unwrap();
+            let mut viewer_control = viewer.open_control_stream().await.unwrap();
+            let (mut control, viewer_auth) = tokio::time::timeout(DEADLINE, async {
+                tokio::join!(
+                    async {
+                        let mut control = host.accept_control_stream().await.unwrap();
+                        crate::server_handshake(&mut control, b"file-session-fixture")
+                            .await
+                            .unwrap();
+                        control
+                    },
+                    crate::client_handshake(&mut viewer_control, b"file-session-fixture")
+                )
+            })
+            .await
+            .expect("real control handshake timed out");
             viewer_auth.unwrap();
             let (host_intent, viewer_intent) = tokio::join!(
                 crate::session_intent::server_with_media_policy(&mut control, false),
@@ -402,6 +464,15 @@ mod tests {
                 .unwrap()
         }
     }
+    type Completions = Arc<Mutex<Vec<(String, String, u64)>>>;
+    fn audited(files: FileTransferSession) -> (FileTransferSession, Completions) {
+        let completed = Arc::new(Mutex::new(Vec::new()));
+        let records = completed.clone();
+        let files = files.with_completion_callback(Arc::new(move |direction, name, size| {
+            records.lock().push((direction.into(), name.into(), size));
+        }));
+        (files, completed)
+    }
     fn start(dir: &Directory, id: &str) -> FileStartPayload {
         FileStartPayload {
             transfer_id: id.into(),
@@ -414,7 +485,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_receiver_permission_failure_and_cancel_remove_actual_partials() {
         let mut pair = Pair::new().await;
-        let mut files = pair.files();
+        let (mut files, completed) = audited(pair.files());
         let dir = Directory::new();
         assert_eq!(
             pair.request(
@@ -480,11 +551,15 @@ mod tests {
                 .error,
             Some(Failure::DestinationUnavailable)
         );
+        assert!(
+            completed.lock().is_empty(),
+            "Failed and cancelled receivers are not completed transfers"
+        );
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_download_waits_for_committed_receiver_ack() {
         let mut pair = Pair::new().await;
-        let mut files = pair.files();
+        let (mut files, completed) = audited(pair.files());
         let source = Directory::new();
         let destination = Directory::new();
         let bytes = vec![0x5a; FILE_CHUNK_SIZE + 1];
@@ -493,7 +568,7 @@ mod tests {
         pair.viewer
             .send_message(&ControlMessage::file_download_request(
                 source_path.to_string_lossy().into_owned(),
-                "download".into(),
+                "download",
             ))
             .await
             .unwrap();
@@ -527,6 +602,21 @@ mod tests {
             files.downloads.lock().contains_key("download"),
             "send EOF is still waiting for receiver commit ACK"
         );
+        assert!(
+            completed.lock().is_empty(),
+            "Sending EOF cannot certify remote commit"
+        );
+        let mut wrong_total = terminal.clone();
+        wrong_total.total_bytes += 1;
+        wrong_total.bytes_received += 1;
+        files
+            .handle(&ControlMessage::file_transfer_response(&wrong_total), true)
+            .await
+            .unwrap();
+        assert!(
+            completed.lock().is_empty(),
+            "A foreign-sized completion cannot audit this task"
+        );
         pair.viewer
             .send_message(&ControlMessage::file_transfer_response(&terminal))
             .await
@@ -534,6 +624,71 @@ mod tests {
         let message = pair.host.recv_message().await.unwrap();
         files.handle(&message, true).await.unwrap();
         assert!(files.downloads.lock().is_empty());
+        assert_eq!(
+            *completed.lock(),
+            vec![("download".into(), "download.bin".into(), bytes.len() as u64)]
+        );
+        files
+            .handle(&ControlMessage::file_transfer_response(&terminal), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            completed.lock().len(),
+            1,
+            "A repeated terminal ACK must not duplicate the audit"
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_completion_is_audited_once_after_actual_commit() {
+        let mut pair = Pair::new().await;
+        let (mut files, completed) = audited(pair.files());
+        let dir = Directory::new();
+        let mut start = start(&dir, "audited-upload");
+        start.file_name = "private/source/incoming.txt".into();
+        assert_eq!(
+            pair.request(&mut files, ControlMessage::file_start(&start), true)
+                .await
+                .state,
+            State::Accepted
+        );
+        assert!(completed.lock().is_empty());
+        pair.request(
+            &mut files,
+            ControlMessage::file_chunk("audited-upload", 0, b"ab", false),
+            true,
+        )
+        .await;
+        assert!(
+            completed.lock().is_empty(),
+            "Durable partial bytes are not completion"
+        );
+        let final_chunk = ControlMessage::file_chunk("audited-upload", 2, b"cd", true);
+        assert_eq!(
+            pair.request(&mut files, final_chunk.clone(), true)
+                .await
+                .state,
+            State::Completed
+        );
+        assert_eq!(std::fs::read(dir.0.join("incoming.txt")).unwrap(), b"abcd");
+        assert_eq!(
+            *completed.lock(),
+            vec![("upload".into(), "incoming.txt".into(), 4)]
+        );
+        assert_eq!(
+            pair.request(&mut files, final_chunk, true).await.state,
+            State::Completed
+        );
+        assert_eq!(
+            pair.request(&mut files, ControlMessage::file_start(&start), true)
+                .await
+                .state,
+            State::Completed
+        );
+        assert_eq!(
+            completed.lock().len(),
+            1,
+            "Replayed receiver outcomes cannot repeat an audit"
+        );
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn download_task_is_published_before_worker_admission_and_retired_on_guard_failure() {
@@ -556,7 +711,7 @@ mod tests {
         pair.viewer
             .send_message(&ControlMessage::file_download_request(
                 source_path.to_string_lossy().into_owned(),
-                "published".into(),
+                "published",
             ))
             .await
             .unwrap();

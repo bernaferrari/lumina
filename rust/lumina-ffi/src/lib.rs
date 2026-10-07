@@ -20,9 +20,9 @@ mod present_c;
 mod presentation;
 mod pumps;
 mod rdp;
-mod reference_chain;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
+mod reference_chain;
 mod runtime_identity;
 mod secret;
 mod session_api;
@@ -67,7 +67,7 @@ pub use vpx_decode::*;
 // Internal engine state / helpers used across transport modules.
 #[cfg(feature = "webrtc")]
 pub(crate) use control_api::dispatch_clipboard_payload;
-pub(crate) use engine::{send_control_message, to_lumina_display, ENGINE};
+pub(crate) use engine::{to_lumina_display, ENGINE};
 pub(crate) use lumina_transport::handshake::{client_handshake, server_handshake};
 
 uniffi::setup_scaffolding!();

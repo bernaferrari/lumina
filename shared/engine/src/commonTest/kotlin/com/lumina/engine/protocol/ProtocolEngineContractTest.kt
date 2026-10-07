@@ -97,7 +97,9 @@ class ProtocolEngineContractTest {
             assertUnavailable(rdp.sendClipboard(ClipboardPayload(text = "clipboard")))
             assertUnavailable(vnc.listRemoteDirectory())
             assertUnavailable(rdp.listRemoteDirectory())
-            assertUnavailable(vnc.downloadRemoteFile("remote.txt"))
+            // VNC file downloads require SSH SFTP; the legacy unconfirmed QUIC file
+            // channel is explicitly unsupported, even before connection.
+            assertUnsupported(vnc.downloadRemoteFile("remote.txt"))
             assertUnavailable(rdp.downloadRemoteFile("remote.txt"))
 
             assertUnsupported(vnc.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
@@ -107,8 +109,8 @@ class ProtocolEngineContractTest {
             assertUnsupported(vnc.sendPermissionResponse("input", false, PermissionScope.ONCE))
             assertUnsupported(rdp.sendPermissionResponse("input", false, PermissionScope.ONCE))
 
-            // VNC's QUIC file channel has no target-directory parameter; it must
-            // reject the request before opening a transport and dropping the path.
+            // VNC file uploads also require SSH SFTP; no legacy QUIC fallback
+            // may drop the selected destination or claim saved-file completion.
             assertUnsupported(vnc.uploadFileToRemote("local.txt", "share:/target"))
             // RDP accepts only directory identities it advertises in listings.
             assertUnsupported(rdp.uploadFileToRemote("local.txt", "unqualified-target"))
@@ -150,15 +152,11 @@ class ProtocolEngineContractTest {
             ).forEach { result ->
                 assertUnavailable(result)
             }
-            if (engine is WebRtcProtocolEngine) {
-                assertUnsupported(engine.listRemoteDirectory())
-                assertUnsupported(engine.downloadRemoteFile("remote.txt"))
-                assertUnsupported(engine.uploadFileToRemote("local.txt", "remote"))
-            } else {
-                assertUnavailable(engine.listRemoteDirectory())
-                assertUnavailable(engine.downloadRemoteFile("remote.txt"))
-                assertUnavailable(engine.uploadFileToRemote("local.txt", "remote"))
-            }
+            // QUIC and WebRTC now implement file browsing through their exact owned
+            // native session. Before connection they fail as unavailable, not unsupported.
+            assertUnavailable(engine.listRemoteDirectory())
+            assertUnavailable(engine.downloadRemoteFile("remote.txt"))
+            assertUnavailable(engine.uploadFileToRemote("local.txt", "remote"))
         }
     }
 

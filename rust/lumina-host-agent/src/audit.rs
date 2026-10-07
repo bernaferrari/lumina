@@ -170,6 +170,15 @@ pub fn record_auth_attempt(session_id: &str, success: bool) {
     );
 }
 
+/// Binds shared transfer completion to the exact standalone host session.
+pub fn file_transfer_completion_callback(
+    session_id: String,
+) -> lumina_transport::file_transfers::FileTransferCompletionCallback {
+    Arc::new(move |direction, filename, size| {
+        record_file_transfer(&session_id, direction, filename, size);
+    })
+}
+
 /// Record a file transfer. `direction` is `"upload"` (viewer→host) or
 /// `"download"` (host→viewer).
 pub fn record_file_transfer(session_id: &str, direction: &str, filename: &str, size: u64) {
@@ -540,7 +549,7 @@ mod tests {
 
         record_viewer_connected("sess-1", "203.0.113.7:4433");
         record_auth_attempt("sess-1", true);
-        record_file_transfer("sess-1", "download", "report.pdf", 4096);
+        file_transfer_completion_callback("sess-1".into())("download", "report.pdf", 4096);
         record_clipboard_sync("sess-1", "to_host");
         record_input_injection("sess-1", "mouse");
         record_viewer_disconnected("sess-1", "completed", Duration::from_secs(42));
@@ -561,6 +570,8 @@ mod tests {
         assert_eq!(all[1].details["success"], true);
 
         assert_eq!(all[2].event_type, event::FILE_TRANSFER);
+        assert_eq!(all[2].details["session_id"], "sess-1");
+        assert_eq!(all[2].details["filename"], "report.pdf");
         assert_eq!(all[2].details["direction"], "download");
         assert_eq!(all[2].details["size"], 4096);
 

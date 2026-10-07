@@ -36,6 +36,7 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionStaleDestinationException
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.PowerAction
@@ -123,6 +124,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -648,6 +650,27 @@ class SessionViewModel(
     val qualityPreset: StateFlow<QualityPreset> = _qualityPreset.asStateFlow()
     private var pendingNegotiated: NegotiatedSession? = null
     private var pendingVncNegotiated: NegotiatedSession? = null
+    private data class PendingFileTransferUi(val owner: ProtocolEngine, val transfers: List<FileTransferProgress>)
+    private val pendingFileTransferUi = MutableStateFlow<PendingFileTransferUi?>(null)
+
+    init {
+        // Exact staging cleanup stays on the control collector. Only UI publication waits
+        // for Orbit, with one retained pending snapshot and at most one submitted intent.
+        scope.launch(Dispatchers.Default) {
+            pendingFileTransferUi.collect { pending ->
+                if (pending == null) return@collect
+                intent {
+                    if (closed || engine !== pending.owner || state.connectionStatus == ConnectionStatus.DISCONNECTED) return@intent
+                    reduce {
+                        state.copy(
+                            fileTransfers = mergeFileTransfers(state.fileTransfers, pending.transfers, dismissedFileTransfers),
+                        )
+                    }
+                }.join()
+            }
+        }
+    }
+
     private val engineObserver =
         SessionEngineObserver(
             scope = scope,
@@ -751,12 +774,12 @@ class SessionViewModel(
             },
             onFileTransfer = { owner, transfers ->
                 sessionRemoteIo.onFileTransfers(owner, transfers)
-                intent {
-                    if (closed || engine !== owner || state.connectionStatus == ConnectionStatus.DISCONNECTED) return@intent
-                    reduce {
-                        state.copy(
-                            fileTransfers = mergeFileTransfers(state.fileTransfers, transfers, dismissedFileTransfers),
-                        )
+                pendingFileTransferUi.update { previous ->
+                    if (closed || engine !== owner) {
+                        previous
+                    } else {
+                        val retained = previous?.takeIf { it.owner === owner }?.transfers.orEmpty()
+                        PendingFileTransferUi(owner, mergeFileTransfers(retained, transfers, emptySet()))
                     }
                 }
             },

@@ -1128,6 +1128,7 @@ impl ControlOutbound {
 /// Send-only handle to a control stream's outbound writer. Long-running
 /// outbound flows (e.g. remote file downloads) hold one so they do not
 /// stall other sends.
+#[derive(Clone)]
 pub struct SharedControlSender(std::sync::Arc<ControlOutbound>);
 
 impl SharedControlSender {

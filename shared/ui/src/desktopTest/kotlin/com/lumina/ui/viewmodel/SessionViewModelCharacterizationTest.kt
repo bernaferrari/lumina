@@ -59,11 +59,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -72,6 +75,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -695,6 +700,122 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun newerCompletedTransfersKeepTheActiveTransferVisibleAndCancellable() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            val active = FileTransferProgress(
+                "long-running-transfer",
+                256,
+                1_000_000,
+                state = FileTransferState.Transferring,
+                fileName = "large.zip",
+                canCancel = true,
+            )
+            harness.engine.fileTransfers.value = listOf(active)
+            harness.awaitFinalState { it.fileTransfers == listOf(active) }
+            val completed = (1..16).map { index ->
+                FileTransferProgress(
+                    "tiny-$index",
+                    1,
+                    1,
+                    state = FileTransferState.Completed,
+                    fileName = "tiny-$index.txt",
+                )
+            }
+            // Each retained snapshot is consumed by the actual observer and Orbit reducer.
+            for (count in 1..16) {
+                harness.engine.fileTransfers.value = listOf(active) + completed.take(count)
+                harness.awaitFinalState { state ->
+                    state.fileTransfers.any { it.transferId == "tiny-$count" }
+                }
+            }
+            val retained = harness.vm.container.stateFlow.value.fileTransfers
+            assertTrue(active in retained, "Completed history must not hide the still-active transfer or its Cancel action")
+            assertEquals(16, retained.size)
+            assertEquals((2..16).map { "tiny-$it" }, retained.filter { it.state.isTerminal }.map { it.transferId })
+            harness.engine.cancelGate = CompletableDeferred()
+            harness.vm.cancelFileTransfer(active.transferId).join()
+            harness.awaitFinalState { state ->
+                state.fileTransfers.any { it.transferId == active.transferId && it.state == FileTransferState.Cancelling }
+            }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    while (harness.engine.cancelledTransfers.isEmpty()) delay(10)
+                }
+            }
+            assertEquals(listOf(active.transferId), harness.engine.cancelledTransfers.toList())
+        } finally {
+            harness.engine.cancelGate?.complete(Unit)
+            harness.close()
+        }
+    }
+
+    @Test
+    fun retainedFileProgressKeepsOneUiIntentWhileOrbitDispatchIsBusy() = runTest {
+        val harness = newHarness(realTime = true)
+        val releaseDispatch = CountDownLatch(1)
+        var heldIntent: Job? = null
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            val delivered = Channel<List<FileTransferProgress>>(Channel.UNLIMITED)
+            harness.engine.fileTransferDeliveries = delivered
+            val progress = FileTransferProgress("busy-transfer", 0, 100, state = FileTransferState.Transferring)
+            harness.engine.fileTransfers.value = listOf(progress)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (delivered.receive() != listOf(progress)) Unit }
+            }
+            harness.awaitFinalState { it.fileTransfers == listOf(progress) }
+            harness.vm.container.joinIntents()
+            val dispatchEntered = CompletableDeferred<Unit>()
+            heldIntent = harness.vm.intent {
+                // Orbit launches intents Unconfined on its Default event loop. A synchronous,
+                // bounded wait holds actual dispatch; a suspending wait would let it continue.
+                dispatchEntered.complete(Unit)
+                check(releaseDispatch.await(10, TimeUnit.SECONDS)) { "Test-held Orbit dispatch timed out" }
+            }
+            val completed = progress.copy(bytesTransferred = 100, state = FileTransferState.Completed)
+            val next = FileTransferProgress("next-transfer", 77, 200, state = FileTransferState.Transferring)
+            val queuedIntents: Int
+            try {
+                queuedIntents = withContext(Dispatchers.Default) {
+                    withTimeout(5_000) {
+                        dispatchEntered.await()
+                        val parent = checkNotNull(harness.vm.container.scope.coroutineContext[Job])
+                            .children.first { candidate -> candidate.children.any { it === heldIntent } }
+                        // Acknowledge each actual observer callback returning, so a native-style
+                        // retained StateFlow cannot silently skip the deliberately paced burst.
+                        for (bytes in 1L..40L) {
+                            val snapshot = listOf(progress.copy(bytesTransferred = bytes))
+                            harness.engine.fileTransfers.value = snapshot
+                            while (delivered.receive() != snapshot) Unit
+                        }
+                        val finalSnapshot = listOf(completed, next)
+                        harness.engine.fileTransfers.value = finalSnapshot
+                        while (delivered.receive() != finalSnapshot) Unit
+                        check(!heldIntent!!.isCompleted) { "Actual Orbit dispatch was not held" }
+                        parent.children.count()
+                    }
+                }
+            } finally {
+                // Release the real worker before all assertions and joins, including RED.
+                releaseDispatch.countDown()
+            }
+            checkNotNull(heldIntent).join()
+            harness.awaitFinalState { it.fileTransfers == listOf(completed, next) }
+            harness.vm.sendRemoteKeyDown(68).join()
+            assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 68 && it.pressed })
+            assertTrue(queuedIntents <= 2, "Expected held probe plus at most one file UI intent; actual queued intents: $queuedIntents")
+        } finally {
+            releaseDispatch.countDown()
+            heldIntent?.join()
+            harness.close()
+        }
+    }
+
+    @Test
     fun interruptionPreservesCompletedFilesAndRejectsStaleNonterminalProgress() = runTest {
         val harness = newHarness(realTime = true)
         try {
@@ -917,11 +1038,21 @@ class SessionViewModelCharacterizationTest {
         val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 16)
         override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
         val fileTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
-        override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers
+
+        @Volatile
+        var fileTransferDeliveries: Channel<List<FileTransferProgress>>? = null
+        override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = flow {
+            fileTransfers.collect { snapshot ->
+                emit(snapshot)
+                fileTransferDeliveries?.send(snapshot)
+            }
+        }
 
         @Volatile
         var cancelGate: CompletableDeferred<Unit>? = null
+        val cancelledTransfers = ConcurrentLinkedQueue<String>()
         override suspend fun cancelFileTransfer(id: String): Result<Unit> {
+            cancelledTransfers.add(id)
             cancelGate?.await()
             return Result.success(Unit)
         }

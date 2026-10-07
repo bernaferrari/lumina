@@ -6,7 +6,7 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::frame_layout::FrameLayout;
 use vpx_sys::*;
 
-use crate::yuv::{Matrix, Plane, Range, i420_to_rgba as convert_i420};
+use crate::yuv::{i420_to_rgba as convert_i420, Matrix, Plane, Range};
 
 pub struct VpxDecoder {
     ctx: vpx_codec_ctx_t,

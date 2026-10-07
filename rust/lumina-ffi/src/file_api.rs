@@ -82,7 +82,7 @@ fn next_id(session: &SessionLease) -> Result<String, LuminaFfiError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let sequence = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .map_err(|_| LuminaFfiError::FileTransfer)?;

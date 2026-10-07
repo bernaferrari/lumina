@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -151,7 +152,14 @@ class NativeFileTransferAdmissionTest {
             admit = { throw failure },
             cancel = { cancellations.incrementAndGet() },
         )
-        assertSame(failure, result.exceptionOrNull())
+        val reported = assertIs<IllegalStateException>(result.exceptionOrNull())
+        assertEquals(failure.message, reported.message)
+        assertTrue(
+            generateSequence<Throwable>(reported) {
+                it.cause
+            }.any { it === failure },
+            "Suspend stacktrace recovery must retain the original failure",
+        )
         assertEquals(0, cancellations.get())
     }
 

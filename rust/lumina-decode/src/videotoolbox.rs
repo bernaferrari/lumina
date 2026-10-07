@@ -126,15 +126,11 @@ impl VideoToolboxDecoder {
         }
     }
 
+    #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
     pub(crate) fn reference_epoch(&self) -> Option<u64> {
-        #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
-        {
-            // The serialized caller owns this handle; native callbacks take the same lock.
-            let epoch = unsafe { ffi::vt_decode_reference_epoch(self.handle) };
-            (epoch != u64::MAX).then_some(epoch)
-        }
-        #[cfg(not(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios"))))]
-        None
+        // The serialized caller owns this handle; native callbacks take the same lock.
+        let epoch = unsafe { ffi::vt_decode_reference_epoch(self.handle) };
+        (epoch != u64::MAX).then_some(epoch)
     }
 
     pub fn ensure_dimensions(&mut self, width: u32, height: u32) -> Result<()> {
