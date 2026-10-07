@@ -141,7 +141,6 @@ impl ChainRecovery {
         self.request_if_needed();
     }
 
-    #[cfg(feature = "software-decode")]
     pub(crate) fn tick(self: &Arc<Self>) {
         // NoOutput is not evidence of a break. Only retry a break already known
         // to this exact owner, using the unchanged unfulfilled retry interval.

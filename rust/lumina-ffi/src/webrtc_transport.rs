@@ -16,7 +16,7 @@ use lumina_transport::str0m_webrtc::{
 // message size); file chunks must respect it. Video frames are fragmented by
 // the transport itself (lumina_transport::video_fragment) and reassembled in
 // the receive pumps below.
-use lumina_transport::video_fragment::FrameReassembler;
+use lumina_transport::video_fragment::{FrameReassembler, ReassemblyOutcome};
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
@@ -1265,8 +1265,13 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
         // Oversized frames arrive as SCTP-sized chunks; stitch them back
         // together before decoding so the decoder sees whole packets.
         let mut reassembler = FrameReassembler::default();
+        let recovery = crate::reference_chain::ChainRecovery::new(
+            receive_transport.clone(),
+            lumina_core::stage_trace::owner_id(),
+        );
         runtime.block_on(async move {
-            let mut needs_keyframe = true;
+            let mut chain = NativeWebRtcChain::new();
+            let mut last_timestamp = None;
             loop {
                 if stop.is_stopped() {
                     tracing::info!("webrtc encoded-frame pump stopped by request");
@@ -1287,43 +1292,68 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
                     break;
                 }
                 let encoded = match reassembler.push(encoded) {
-                    Some(frame) => frame,
-                    None => continue,
+                    ReassemblyOutcome::Pending => continue,
+                    ReassemblyOutcome::Complete(frame) => frame,
+                    ReassemblyOutcome::Discontinuity { complete } => {
+                        if !chain.rejected_access_unit(&recovery) {
+                            break;
+                        }
+                        let Some(frame) = complete else {
+                            continue;
+                        };
+                        frame
+                    }
                 };
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => {
-                        needs_keyframe = true;
+                        if !chain.rejected_access_unit(&recovery) {
+                            break;
+                        }
                         continue;
                     }
                 };
                 if let Some(decryptor) = decryptor.as_ref() {
                     if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
-                        needs_keyframe = true;
+                        if !chain.rejected_access_unit(&recovery) {
+                            break;
+                        }
                         continue;
                     }
                 } else if packet.encrypted {
-                    needs_keyframe = true;
+                    if !chain.rejected_access_unit(&recovery) {
+                        break;
+                    }
                     continue;
                 }
-                if !lumina_transport::latest::accept_encoded_frame(
-                    &mut needs_keyframe,
-                    packet.keyframe,
-                ) {
+                // Keep timestamp rejection at the SAME admission boundary as
+                // reference-chain state. A keyframe discarded later cannot
+                // authorize its dependents. None admits a valid initial PTS0.
+                if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
+                    if !chain.rejected_access_unit(&recovery) {
+                        break;
+                    }
                     continue;
                 }
+                if !chain.admit(packet.keyframe) {
+                    recovery.tick();
+                    continue;
+                }
+                let timestamp = packet.timestamp_us;
                 tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,
                     result = packet_tx.send(packet) => if result.is_err() { break; },
                 }
+                // Only successful ordered queue admission advances freshness;
+                // cancellation/closed consumer retires this chain instead.
+                last_timestamp = Some(timestamp);
             }
         });
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(0.0);
-        let mut last_timestamp = None;
 
         while let Some(packet) = packet_rx.blocking_recv() {
             if consumer_stop.is_stopped() || !crate::engine::transport_is_current(&transport) {
@@ -1333,10 +1363,6 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
                 packet_rx.len(),
                 lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
             );
-            if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
-                continue;
-            }
-            last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(metrics_connection.rtt_ms());
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             callback.on_packet(LuminaEncodedPacket {
@@ -1355,13 +1381,11 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
     Ok(())
 }
 
-#[cfg(feature = "software-decode")]
 struct NativeWebRtcChain {
     needs_keyframe: bool,
     epoch: u64,
 }
 
-#[cfg(feature = "software-decode")]
 impl NativeWebRtcChain {
     fn new() -> Self {
         Self {
@@ -1370,7 +1394,7 @@ impl NativeWebRtcChain {
         }
     }
 
-    fn rejected_complete_packet(
+    fn rejected_access_unit(
         &mut self,
         recovery: &Arc<crate::reference_chain::ChainRecovery>,
     ) -> bool {
@@ -1497,27 +1521,37 @@ pub(crate) fn webrtc_start_frame_pump_for(
                     break;
                 }
                 let encoded = match reassembler.push(encoded) {
-                    Some(frame) => frame,
-                    None => continue,
+                    ReassemblyOutcome::Pending => continue,
+                    ReassemblyOutcome::Complete(frame) => frame,
+                    ReassemblyOutcome::Discontinuity { complete } => {
+                        if !chain.rejected_access_unit(&recovery) {
+                            break;
+                        }
+                        let Some(frame) = complete else {
+                            continue;
+                        };
+                        frame
+                    }
                 };
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => {
-                        if !chain.rejected_complete_packet(&recovery) {
+                        if !chain.rejected_access_unit(&recovery) {
                             break;
                         }
                         continue;
                     }
                 };
                 // Authenticate the complete AU before trusting its keyframe header.
-                // Buffered decode and an incomplete fragment are not known gaps.
+                // Pending fragments and buffered decode are not known gaps; discarded
+                // partials have already invalidated this exact chain above.
                 let authenticated = if let Some(decryptor) = decryptor.as_deref() {
                     viewer_pump::maybe_decrypt_packet(&mut packet, decryptor)
                 } else {
                     !packet.encrypted
                 };
                 if !authenticated {
-                    if !chain.rejected_complete_packet(&recovery) {
+                    if !chain.rejected_access_unit(&recovery) {
                         break;
                     }
                     continue;
@@ -1883,7 +1917,9 @@ mod tests {
                                     fragment.len()
                                         <= lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE
                                 );
-                                if let Some(received) = reassembler.push(fragment) {
+                                if let ReassemblyOutcome::Complete(received) =
+                                    reassembler.push(fragment)
+                                {
                                     assert_eq!(received, frame);
                                     break;
                                 }
@@ -2486,7 +2522,9 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 let mut reassembler = FrameReassembler::default();
                 loop {
-                    if let Some(frame) = reassembler.push(video.recv().await.unwrap()) {
+                    if let ReassemblyOutcome::Complete(frame) =
+                        reassembler.push(video.recv().await.unwrap())
+                    {
                         break lumina_core::protocol::VideoPacket::decode(&frame).unwrap();
                     }
                 }
@@ -3114,6 +3152,14 @@ mod tests {
     #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
     impl ControlPeers {
         fn native_video_peer(&mut self, room: &str) -> NativeVideoPeer {
+            self.native_video_peer_with_pump(room, false)
+        }
+
+        fn native_encoded_video_peer(&mut self, room: &str) -> NativeVideoPeer {
+            self.native_video_peer_with_pump(room, true)
+        }
+
+        fn native_video_peer_with_pump(&mut self, room: &str, encoded: bool) -> NativeVideoPeer {
             // Reserve a silent loopback destination for this fixture only.
             let stun_guard = std::net::UdpSocket::bind("127.0.0.1:0")
                 .expect("fixture must own its loopback STUN destination");
@@ -3193,6 +3239,19 @@ mod tests {
                         .expect("bounded18-AU fixture callback storage must not overflow");
                 }
             }
+            impl EncodedPacketCallback for Picture {
+                fn on_packet(&self, packet: LuminaEncodedPacket) {
+                    assert_eq!((packet.width, packet.height), (320, 240));
+                    assert!(!packet.payload.is_empty());
+                    // The actual decrypted libvpx VP8 frame tag must agree with
+                    // the authenticated packet header; this is callback admission,
+                    // not an assertion that a hardware decoder presented output.
+                    assert_eq!(packet.keyframe, packet.payload[0] & 1 == 0);
+                    self.sender
+                        .try_send(packet.timestamp_us)
+                        .expect("bounded18-AU encoded callback storage must not overflow");
+                }
+            }
             impl Drop for Picture {
                 fn drop(&mut self) {
                     let _ = self.retired.try_send(());
@@ -3204,15 +3263,19 @@ mod tests {
             }
             let (sender, pictures) = std::sync::mpsc::sync_channel(32);
             let (retired_sender, retired) = std::sync::mpsc::sync_channel(1);
-            viewer
-                .webrtc_start_frame_pump(
-                    Box::new(Picture {
-                        sender,
-                        retired: retired_sender,
-                    }),
-                    Box::new(Metrics),
-                )
-                .unwrap();
+            let picture = Box::new(Picture {
+                sender,
+                retired: retired_sender,
+            });
+            if encoded {
+                viewer
+                    .webrtc_start_encoded_frame_pump(picture, Box::new(Metrics))
+                    .unwrap();
+            } else {
+                viewer
+                    .webrtc_start_frame_pump(picture, Box::new(Metrics))
+                    .unwrap();
+            }
             NativeVideoPeer {
                 viewer,
                 host,
@@ -3257,7 +3320,7 @@ mod tests {
                     .pictures
                     .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
                     .unwrap_or_else(|error| {
-                        panic!("missing actual decoded PTS{barrier} barrier: {error}; observed={observed:?}")
+                        panic!("missing actual callback PTS{barrier} barrier: {error}; observed={observed:?}")
                     });
                 observed.push(pts);
                 assert!(
@@ -3541,6 +3604,324 @@ mod tests {
             2,
             "each known gap needs an owned request after actual keyframe recovery"
         );
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[derive(Clone, Copy, Debug)]
+    enum NativePartialGap {
+        PlainSupersedesPartial,
+        MissingMiddleFragment,
+        NewFirstFragmentSupersedesPartial,
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    fn native_fragment_of(wire: &[u8], index: u16, final_chunk: bool, bytes: &[u8]) -> Vec<u8> {
+        let mut fragment = Vec::with_capacity(11 + bytes.len());
+        fragment.extend_from_slice(&lumina_transport::video_fragment::FRAGMENT_MAGIC);
+        fragment.extend_from_slice(&(wire.len() as u32).to_le_bytes());
+        fragment.extend_from_slice(&index.to_le_bytes());
+        fragment.push(if final_chunk {
+            lumina_transport::video_fragment::FLAG_FINAL_CHUNK
+        } else {
+            0
+        });
+        fragment.extend_from_slice(bytes);
+        fragment
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    fn native_known_partial_gap(mode: NativePartialGap) {
+        let _serial = crate::engine::lock_engine_tests();
+        let packets = native_vp8_packets();
+        let mut peers = ControlPeers::new();
+        let mut tested = peers.native_video_peer("native-partial-gap-tested");
+        let mut unrelated = peers.native_video_peer("native-partial-gap-unrelated");
+        // Actual credential proof, SESSION_OPEN, software VP8 keyframe decode
+        // and independent owner progress must precede the loss hypothesis.
+        tested.send(packets[0].clone());
+        assert_eq!(tested.pictures_through(1), vec![1]);
+        unrelated.send(packets[0].clone());
+        assert_eq!(unrelated.pictures_through(1), vec![1]);
+        unrelated.viewer.activate().unwrap();
+
+        let omitted = tested.seal(packets[1].clone());
+        assert!(omitted.len() < lumina_transport::video_fragment::MAX_CHUNK_MESSAGE);
+        let split = omitted.len() / 3;
+        assert!(
+            split > 0,
+            "real encrypted VP8 AU must have fragmentable content"
+        );
+        // This is deliberate APPLICATION-level multipart omission over a real
+        // reliable/ordered SCTP channel, not a claim of UDP losing SCTP records.
+        // The existing positive native fragment fixture uses this same legal
+        // native LMF1 framing with compact chunks of a real encrypted VP8 AU.
+        tested.send_wire(&native_fragment_of(&omitted, 0, false, &omitted[..split]));
+        let mut next = 2;
+        match mode {
+            NativePartialGap::PlainSupersedesPartial => {}
+            NativePartialGap::MissingMiddleFragment => {
+                tested.send_wire(&native_fragment_of(
+                    &omitted,
+                    2,
+                    true,
+                    &omitted[split * 2..],
+                ));
+            }
+            NativePartialGap::NewFirstFragmentSupersedesPartial => {
+                let replacement = tested.seal(packets[2].clone());
+                let midpoint = replacement.len() / 2;
+                tested.send_wire(&native_fragment_of(
+                    &replacement,
+                    0,
+                    false,
+                    &replacement[..midpoint],
+                ));
+                tested.send_wire(&native_fragment_of(
+                    &replacement,
+                    1,
+                    true,
+                    &replacement[midpoint..],
+                ));
+                next = 3;
+            }
+        }
+        for packet in &packets[next..8] {
+            tested.send(packet.clone());
+        }
+        // Real K7/P8 decode is a positive ordered media barrier. A timeout
+        // before it is a fixture/progress failure, not the expected bug RED.
+        let observed = tested.pictures_through(8);
+        unrelated.send(packets[1].clone());
+        assert_eq!(unrelated.pictures_through(2), vec![2]);
+        let mut controls = tested.controls_through("tested-partial-gap-control-barrier");
+        controls.extend(tested.remaining_controls());
+        let mut unrelated_controls =
+            unrelated.controls_through("unrelated-partial-control-barrier");
+        unrelated_controls.extend(unrelated.remaining_controls());
+        eprintln!("native WebRTC application multipart omission mode={mode:?}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+        assert_eq!(
+            observed,
+            vec![7, 8],
+            "dependents crossed a known discarded partial AU"
+        );
+        assert_eq!(
+            controls
+                .iter()
+                .filter(|&&kind| kind == lumina_core::control::MSG_REQUEST_KEYFRAME)
+                .count(),
+            1,
+            "the tested owner must request one fresh keyframe after abandoning a partial AU"
+        );
+        assert!(
+            !unrelated_controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME),
+            "the active unrelated facade must not receive another owner's recovery"
+        );
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_abandoned_partial_withholds_dependents_and_recovers_exact_owner() {
+        native_known_partial_gap(NativePartialGap::PlainSupersedesPartial);
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_missing_middle_fragment_withholds_dependents_and_recovers_exact_owner() {
+        native_known_partial_gap(NativePartialGap::MissingMiddleFragment);
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_replaced_partial_withholds_dependents_and_recovers_exact_owner() {
+        native_known_partial_gap(NativePartialGap::NewFirstFragmentSupersedesPartial);
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_duplicate_first_after_continuation_preserves_authenticated_chain() {
+        let _serial = crate::engine::lock_engine_tests();
+        let packets = native_vp8_packets();
+        let mut peers = ControlPeers::new();
+        let mut tested = peers.native_video_peer("native-duplicate-first-after-continuation");
+        tested.send(packets[0].clone());
+        assert_eq!(tested.pictures_through(1), vec![1]);
+        let wire = tested.seal(packets[1].clone());
+        let split = wire.len() / 3;
+        assert!(split > 0);
+        let fragments = [
+            native_fragment_of(&wire, 0, false, &wire[..split]),
+            native_fragment_of(&wire, 1, false, &wire[split..split * 2]),
+            native_fragment_of(&wire, 2, true, &wire[split * 2..]),
+        ];
+        // Repeating the byte-identical start after two accepted parts restarts
+        // the same bytes, without claiming any cryptographic AU identity.
+        for index in [0, 1, 0, 1, 2] {
+            tested.send_wire(&fragments[index]);
+        }
+        tested.send(packets[2].clone());
+        assert_eq!(tested.pictures_through(3), vec![2, 3]);
+        let mut controls = tested.controls_through("duplicate-first-control-barrier");
+        controls.extend(tested.remaining_controls());
+        assert!(
+            !controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME),
+            "byte-identical first-fragment restart must preserve normal assembly"
+        );
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    fn native_encoded_partial_gap_with_stale_keyframe(stale_keyframe_pts: u64) {
+        let _serial = crate::engine::lock_engine_tests();
+        assert!(stale_keyframe_pts <= 100);
+        let packets = native_vp8_packets();
+        let mut peers = ControlPeers::new();
+        let mut tested = peers.native_encoded_video_peer("native-encoded-stale-tested");
+        let mut unrelated = peers.native_video_peer("native-encoded-stale-unrelated");
+        let mut initial = packets[0].clone();
+        initial.timestamp_us = 100;
+        tested.send(initial);
+        assert_eq!(tested.pictures_through(100), vec![100]);
+        unrelated.send(packets[0].clone());
+        assert_eq!(unrelated.pictures_through(1), vec![1]);
+        unrelated.viewer.activate().unwrap();
+
+        let mut omitted = packets[1].clone();
+        omitted.timestamp_us = 101;
+        let omitted = tested.seal(omitted);
+        let split = omitted.len() / 3;
+        assert!(split > 0);
+        tested.send_wire(&native_fragment_of(&omitted, 0, false, &omitted[..split]));
+
+        // The genuine K7 bitstream uses a NEW AEAD nonce but stale/equal PTS.
+        // It supersedes the partial P2. If admission trusts this header before
+        // the later timestamp discard, its following P8 crosses the known gap.
+        let mut stale = packets[6].clone();
+        assert!(stale.keyframe);
+        stale.timestamp_us = stale_keyframe_pts;
+        tested.send(stale);
+        let mut dependent = packets[7].clone();
+        assert!(!dependent.keyframe);
+        dependent.timestamp_us = 102;
+        tested.send(dependent);
+
+        let mut fresh = packets[12].clone();
+        assert!(fresh.keyframe);
+        fresh.timestamp_us = 103;
+        tested.send(fresh);
+        let mut following = packets[13].clone();
+        assert!(!following.keyframe);
+        following.timestamp_us = 104;
+        tested.send(following);
+        // Positive fresh K13/P14 callback barrier distinguishes behavior RED
+        // from negotiation, encrypted video, callback or progress SETUP failure.
+        let observed = tested.pictures_through(104);
+        unrelated.send(packets[1].clone());
+        assert_eq!(unrelated.pictures_through(2), vec![2]);
+        let mut controls = tested.controls_through("encoded-stale-control-barrier");
+        controls.extend(tested.remaining_controls());
+        let mut unrelated_controls =
+            unrelated.controls_through("encoded-unrelated-control-barrier");
+        unrelated_controls.extend(unrelated.remaining_controls());
+        eprintln!("native encrypted encoded admission staleKF={stale_keyframe_pts}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+        assert_eq!(
+            observed,
+            vec![103, 104],
+            "a stale/equal PTS keyframe dropped before callback reopened a broken encoded chain"
+        );
+        assert_eq!(
+            controls
+                .iter()
+                .filter(|&&kind| kind == lumina_core::control::MSG_REQUEST_KEYFRAME)
+                .count(),
+            1,
+            "the tested encoded owner must request one fresh keyframe after the known gap"
+        );
+        assert!(!unrelated_controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_encoded_stale_pts_keyframe_does_not_reopen_partial_gap() {
+        native_encoded_partial_gap_with_stale_keyframe(99);
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_encoded_equal_pts_keyframe_does_not_reopen_partial_gap() {
+        native_encoded_partial_gap_with_stale_keyframe(100);
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_encoded_timestamp_zero_bootstrap_is_admitted() {
+        let _serial = crate::engine::lock_engine_tests();
+        let packets = native_vp8_packets();
+        let mut peers = ControlPeers::new();
+        let mut tested = peers.native_encoded_video_peer("native-encoded-zero-bootstrap");
+        let mut initial = packets[0].clone();
+        initial.timestamp_us = 0;
+        tested.send(initial);
+        assert_eq!(tested.pictures_through(0), vec![0]);
+        let mut dependent = packets[1].clone();
+        dependent.timestamp_us = 1;
+        tested.send(dependent);
+        assert_eq!(tested.pictures_through(1), vec![1]);
+        let mut controls = tested.controls_through("encoded-zero-control-barrier");
+        controls.extend(tested.remaining_controls());
+        assert!(!controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
+    }
+
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[test]
+    fn native_webrtc_mismatching_continuation_total_withholds_dependents_and_recovers_exact_owner()
+    {
+        let _serial = crate::engine::lock_engine_tests();
+        let packets = native_vp8_packets();
+        let mut peers = ControlPeers::new();
+        let mut tested = peers.native_video_peer("native-mismatching-total-tested");
+        let mut unrelated = peers.native_video_peer("native-mismatching-total-unrelated");
+        tested.send(packets[0].clone());
+        assert_eq!(tested.pictures_through(1), vec![1]);
+        unrelated.send(packets[0].clone());
+        assert_eq!(unrelated.pictures_through(1), vec![1]);
+        unrelated.viewer.activate().unwrap();
+
+        // Both fragments contain one genuine encrypted VP8 P2. The matching
+        // index/final payload would reconstruct and authenticate perfectly if
+        // the transport ignored its contradictory continuation total header.
+        // This is malformed application framing on reliable ordered SCTP;
+        // neither UDP packet loss nor a corrupted AEAD tag is being simulated.
+        let wire = tested.seal(packets[1].clone());
+        let split = wire.len() / 2;
+        assert!(split > 0);
+        tested.send_wire(&native_fragment_of(&wire, 0, false, &wire[..split]));
+        let mut continuation = native_fragment_of(&wire, 1, true, &wire[split..]);
+        continuation[4..8].copy_from_slice(&(wire.len() as u32 + 1).to_le_bytes());
+        tested.send_wire(&continuation);
+        for packet in &packets[2..8] {
+            tested.send(packet.clone());
+        }
+        // Genuine K7/P8 decode is the positive barrier. Missing this barrier
+        // is a setup/progress failure; receiving earlier dependents is RED.
+        let observed = tested.pictures_through(8);
+        unrelated.send(packets[1].clone());
+        assert_eq!(unrelated.pictures_through(2), vec![2]);
+        let mut controls = tested.controls_through("mismatching-total-control-barrier");
+        controls.extend(tested.remaining_controls());
+        let mut unrelated_controls =
+            unrelated.controls_through("mismatching-total-unrelated-barrier");
+        unrelated_controls.extend(unrelated.remaining_controls());
+        eprintln!("native encrypted VP8 conflicting continuation total: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+        assert_eq!(
+            observed,
+            vec![7, 8],
+            "dependents crossed a rejected transport reference AU"
+        );
+        assert_eq!(
+            controls.iter().filter(|&&kind| kind == lumina_core::control::MSG_REQUEST_KEYFRAME).count(),
+            1,
+            "the tested owner must request one fresh keyframe after rejecting malformed continuation"
+        );
+        assert!(!unrelated_controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
     }
 
     #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]

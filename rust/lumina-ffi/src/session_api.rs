@@ -182,13 +182,6 @@ impl NativeViewerSession {
         }))
     }
 
-    #[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
-    pub fn create_mobile_video_decoder(
-        &self,
-    ) -> Result<Arc<crate::NativeMobileVideoDecoder>, LuminaFfiError> {
-        crate::NativeMobileVideoDecoder::for_owner(self.lease.clone())
-    }
-
     /// Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
     /// the platform saver; the returned stride always describes raw pixels.
     pub fn capture_screenshot(&self) -> Result<crate::types::LuminaVideoFrame, LuminaFfiError> {
@@ -357,6 +350,16 @@ impl NativeViewerSession {
 
     pub fn tcp_tunnel_list(&self) -> Result<Vec<String>, LuminaFfiError> {
         crate::tunnel::tcp_tunnel_list_for(&self.lease)
+    }
+}
+
+#[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
+#[uniffi::export]
+impl NativeViewerSession {
+    pub fn create_mobile_video_decoder(
+        &self,
+    ) -> Result<Arc<crate::NativeMobileVideoDecoder>, LuminaFfiError> {
+        crate::NativeMobileVideoDecoder::for_owner(self.lease.clone())
     }
 }
 
