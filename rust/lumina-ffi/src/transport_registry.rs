@@ -5,6 +5,7 @@
 //! frames.  Replacing one transport invalidates only that session/transport
 //! pair; another live session is unaffected.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -26,6 +27,7 @@ pub(crate) struct TransportLease {
     kind: NativeTransportKind,
     generation: u64,
     active: Arc<AtomicBool>,
+    publication: Arc<Mutex<()>>,
     retired: Arc<tokio::sync::Notify>,
 }
 
@@ -56,8 +58,21 @@ impl TransportLease {
         notified.await;
     }
 
+    /// Session then transport gates share the same order for every local-data publication.
+    /// Only bounded memory insertion belongs here; descriptor I/O and retirement stay outside.
+    pub(crate) fn publish_if_active<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
+        self.session
+            .publish_if_active(|| {
+                let _publication = self.publication.lock();
+                self.active.load(Ordering::Acquire).then(publish)
+            })
+            .flatten()
+    }
     fn invalidate(&self) {
-        self.active.store(false, Ordering::Release);
+        {
+            let _publication = self.publication.lock();
+            self.active.store(false, Ordering::Release);
+        }
         self.retired.notify_waiters();
     }
 }
@@ -107,6 +122,7 @@ impl TransportRegistry {
             kind,
             generation,
             active: Arc::new(AtomicBool::new(true)),
+            publication: Arc::new(Mutex::new(())),
             retired: Arc::new(tokio::sync::Notify::new()),
         };
         self.transports.insert(

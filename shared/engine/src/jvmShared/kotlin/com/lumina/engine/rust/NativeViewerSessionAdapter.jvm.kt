@@ -400,4 +400,5 @@ private fun uniffi.lumina_ffi.LuminaFileTransfer.toFileProgress() = FileTransfer
         uniffi.lumina_ffi.LuminaFileTransferDirection.DOWNLOAD -> TransferDirection.DOWNLOAD
     },
     canCancel = canCancel,
+    receivedFileToken = receivedFileToken,
 )

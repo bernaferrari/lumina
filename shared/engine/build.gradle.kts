@@ -173,6 +173,16 @@ koinCompiler {
     strictSafety = true
 }
 
+val desktopTestNativeProfile = providers.gradleProperty("lumina.nativeProfile")
+    .orElse(providers.environmentVariable("LUMINA_NATIVE_PROFILE"))
+    .orElse("release")
+tasks.named<Test>("desktopTest") {
+    val profile = desktopTestNativeProfile.get()
+    require(profile in listOf("debug", "release")) { "Invalid native build profile" }
+    environment("LUMINA_NATIVE_PROFILE", profile)
+    systemProperty("jna.library.path", rootProject.file("rust/target/$profile").absolutePath)
+}
+
 // CocoaPods otherwise misses newly added Swift files until a manual pod install.
 tasks.named("podInstallSyntheticIos") {
     inputs.property(

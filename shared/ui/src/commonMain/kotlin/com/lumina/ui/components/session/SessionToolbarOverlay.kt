@@ -459,6 +459,11 @@ internal fun SessionBottomBar(
                 onRetryUpload = pickFile,
                 onRetryDownload = { viewModel.openRemoteFinder() },
                 onDismiss = { viewModel.dismissFileTransfer(it) },
+                onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() }) {
+                    { viewModel.exportReceivedFile(it) }
+                } else {
+                    null
+                },
                 onShowReceivedFiles = if (remember { com.lumina.ui.platform.canRevealReceivedFiles() }) {
                     { viewModel.showReceivedFiles() }
                 } else {
@@ -487,6 +492,7 @@ internal fun SessionFileTransfers(
     onRetryDownload: () -> Unit,
     onDismiss: (String) -> Unit,
     onShowReceivedFiles: (() -> Unit)? = null,
+    onExportReceivedFile: ((String) -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 640.dp),
@@ -535,6 +541,19 @@ internal fun SessionFileTransfers(
                                 onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("Try again") }
+                        }
+                        val token = transfer.receivedFileToken
+                        if (onExportReceivedFile != null &&
+                            token != null &&
+                            transfer.state == FileTransferState.Completed &&
+                            transfer.direction == TransferDirection.DOWNLOAD
+                        ) {
+                            val preparing = token in state.exportingReceivedFileTokens
+                            OmarchyTextButton(
+                                onClick = { onExportReceivedFile(token) },
+                                enabled = !preparing,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(if (preparing) "Preparing…" else "Save file…") }
                         }
                         if (transfer.state.isTerminal) {
                             IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {

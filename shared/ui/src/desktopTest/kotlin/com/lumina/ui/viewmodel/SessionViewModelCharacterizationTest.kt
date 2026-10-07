@@ -108,8 +108,9 @@ import kotlin.time.Duration.Companion.seconds
  * collaborators [ConnectivityManager], [ProtocolEngineFactory],
  * [ProtocolEngine] and [HostEndpointResolver] are in-memory fakes; the
  * class-deps that cannot be substituted without forking production code
- * ([RustEngineBridge] — `expect class`, never invoked here because the VNC
- * fixture negotiates e2ee=false, so no cert fingerprint FFI happens) and the
+ * ([RustEngineBridge] — `expect class`; the VNC
+ * fixtures negotiate e2ee=false, while one pin-validation control calls only
+ * the actual public-certificate fingerprint function without opening a viewer) and the
  * media/plugin/log collaborators are the real instances over temp/in-memory
  * storage, matching the existing coordinator-test pattern.
  */
@@ -195,6 +196,7 @@ class SessionViewModelCharacterizationTest {
         realTime: Boolean = false,
         config: LuminaConfig = LuminaConfig(),
         replacementEngine: ProtocolEngine? = null,
+        loggerScope: CoroutineScope? = null,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -247,7 +249,7 @@ class SessionViewModelCharacterizationTest {
                     JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
                     configRepository,
                     eventBus,
-                    vmScope,
+                    loggerScope ?: vmScope,
                 ),
                 // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
                 rustBridge = RustEngineBridge(),
@@ -259,6 +261,414 @@ class SessionViewModelCharacterizationTest {
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
         return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
     }
+
+    @Test
+    fun transientRouteFailureDuringAutomaticRecoveryContinuesToOneReplacementOwner() = runTest {
+        val resolutionCalls = AtomicInteger()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+                if (resolutionCalls.incrementAndGet() == 2) {
+                    Result.failure(java.net.SocketTimeoutException("Route probe timed out"))
+                } else {
+                    StaticVncEndpointResolver.resolve(hostId, profile)
+                }
+        }
+        val replacement = ScriptedProtocolEngine()
+        val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (resolutionCalls.get() < 2) delay(10) }
+            }
+            // The first real policy retry reaches the resolver and times out. Its
+            // next 4s backoff must remain live; there is no manual Retry or foreground.
+            harness.awaitFinalState(timeoutMs = 10_000) {
+                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+            }
+            assertEquals(3, resolutionCalls.get(), "Initial route plus failed and recovered policy attempts")
+            assertEquals(1, harness.engine.connectCalls.get(), "Failed resolution cannot open another old transport")
+            assertEquals(1, replacement.connectCalls.get(), "The recovered route creates one replacement connection")
+            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+        } finally {
+            println(
+                "resolver_recovery calls=${resolutionCalls.get()} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.close()
+        }
+    }
+
+    @Test
+    fun typedEngineOpenTransportFailureContinuesToOneReplacementOwner() = runTest {
+        assertRecoveryAfterEngineOpenFailure(com.lumina.engine.rust.FfiException("Opaque transport failure", code = "Transport"))
+    }
+
+    @Test
+    fun plainEngineOpenConnectionFailureContinuesToOneReplacementOwner() = runTest {
+        assertRecoveryAfterEngineOpenFailure(com.lumina.engine.rust.FfiException("connection failed", code = "ConnectionFailed"))
+    }
+
+    private suspend fun TestScope.assertRecoveryAfterEngineOpenFailure(failure: Throwable) {
+        val replacement = ScriptedProtocolEngine()
+        val harness = newHarness(connectError = failure, realTime = true, replacementEngine = replacement)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState(timeoutMs = 10_000) {
+                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+            }
+            assertEquals(1, harness.engine.connectCalls.get())
+            assertEquals(1, replacement.connectCalls.get())
+            // A failed old engine has no retained lifecycle observer. Its late
+            // public event cannot retire the authenticated replacement owner.
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.settle(250)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(1, replacement.connectCalls.get())
+            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+        } finally {
+            println(
+                "engine_open_recovery category=${failure.javaClass.simpleName} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.close()
+        }
+    }
+
+    @Test
+    fun terminalResolverOutcomeSurvivesBackgroundBeforeErrorPublication() = runTest {
+        assertTerminalOutcomeAtLoggerBoundary(engineFailure = false)
+    }
+
+    @Test
+    fun terminalEngineOpenOutcomeSurvivesBackgroundBeforeErrorPublication() = runTest {
+        assertTerminalOutcomeAtLoggerBoundary(engineFailure = true)
+    }
+
+    @Test
+    fun disconnectAtTerminalPublicationBoundaryCannotResurrectTheSession() = runTest {
+        assertTerminalOutcomeAtLoggerBoundary(engineFailure = false, disconnectAtBoundary = true)
+    }
+
+    private suspend fun TestScope.assertTerminalOutcomeAtLoggerBoundary(engineFailure: Boolean, disconnectAtBoundary: Boolean = false) {
+        val calls = AtomicInteger()
+        val armed = java.util.concurrent.atomic.AtomicBoolean()
+        val entered = CompletableDeferred<ConnectionStatus>()
+        val queuedLogs = ConcurrentLinkedQueue<Runnable>()
+        lateinit var harness: Harness
+        val loggerDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                // InteractionLogger's public scope is intentionally separate from
+                // the real VM/Orbit scope. No container or reducer is replaced.
+                if (armed.compareAndSet(true, false)) {
+                    val status = harness.vm.container.stateFlow.value.connectionStatus
+                    harness.vm.onSessionBackground()
+                    if (disconnectAtBoundary) harness.vm.disconnect()
+                    entered.complete(status)
+                }
+                queuedLogs.add(block)
+            }
+        }
+        val loggerJob = SupervisorJob()
+        val loggerScope = CoroutineScope(loggerJob + loggerDispatcher)
+        val failure = com.lumina.engine.rust.FfiException("No common video codec", code = "NegotiationFailed")
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                val call = calls.incrementAndGet()
+                if (call == 2) {
+                    armed.set(true)
+                    if (!engineFailure) return Result.failure(failure)
+                }
+                return StaticVncEndpointResolver.resolve(hostId, profile)
+            }
+        }
+        val replacement = ScriptedProtocolEngine().apply { if (engineFailure) connectError = failure }
+        harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement, loggerScope = loggerScope)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            val boundaryStatus = withContext(Dispatchers.Default) { withTimeout(5_000) { entered.await() } }
+            assertEquals(ConnectionStatus.CONNECTING, boundaryStatus, "The lifecycle event must precede terminal ERROR publication")
+            harness.vm.onSessionForeground()
+            if (disconnectAtBoundary) {
+                harness.awaitFinalState(timeoutMs = 5_000) { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            } else {
+                val error = harness.awaitFinalState(timeoutMs = 5_000) { it.connectionStatus == ConnectionStatus.ERROR }
+                assertEquals("No common video codec", error.errorMessage)
+            }
+            harness.settle(2_500)
+            assertEquals(2, calls.get(), "A terminal outcome cannot re-arm the previous interrupted-session reason")
+            assertEquals(if (engineFailure) 1 else 0, replacement.connectCalls.get())
+            assertEquals(
+                if (disconnectAtBoundary) ConnectionStatus.DISCONNECTED else ConnectionStatus.ERROR,
+                harness.vm.container.stateFlow.value.connectionStatus,
+            )
+        } finally {
+            println(
+                "terminal_background_boundary engine_failure=$engineFailure disconnect=$disconnectAtBoundary " +
+                    "calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()} " +
+                    "status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.close()
+            armed.set(false)
+            loggerJob.cancel()
+            while (true) (queuedLogs.poll() ?: break).run()
+            withContext(Dispatchers.Default) { withTimeout(5_000) { loggerJob.join() } }
+        }
+    }
+
+    @Test
+    fun typedDirectRouteUnavailabilityContinuesAutomaticRecovery() = runTest {
+        assertRecoveryAfterTypedRouteFailure(com.lumina.connectivity.resolver.RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE)
+    }
+
+    @Test
+    fun typedTailnetRouteUnavailabilityContinuesAutomaticRecovery() = runTest {
+        assertRecoveryAfterTypedRouteFailure(com.lumina.connectivity.resolver.RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE)
+    }
+
+    private suspend fun TestScope.assertRecoveryAfterTypedRouteFailure(failure: com.lumina.connectivity.resolver.RouteResolutionFailure) {
+        val calls = AtomicInteger()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+                if (calls.incrementAndGet() == 2) {
+                    Result.failure(routeFailure(failure))
+                } else {
+                    StaticVncEndpointResolver.resolve(hostId, profile)
+                }
+        }
+        val replacement = ScriptedProtocolEngine()
+        val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (calls.get() < 2) delay(10) }
+            }
+            harness.awaitFinalState(timeoutMs = 10_000) {
+                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+            }
+            assertEquals(3, calls.get())
+            assertEquals(1, harness.engine.connectCalls.get())
+            assertEquals(1, replacement.connectCalls.get())
+            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+        } finally {
+            println(
+                "typed_resolver_recovery kind=$failure calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.close()
+        }
+    }
+
+    @Test
+    fun terminalPreTransportFailuresRetireTheOldRecoveryReasonBeforeForeground() = runTest {
+        val runtimeMismatch = kotlin.test.assertFailsWith<com.lumina.engine.runtime.RuntimeIdentityGateException> {
+            com.lumina.engine.runtime.RuntimeIdentityGate.initialize(
+                provider = { com.lumina.engine.runtime.RuntimeIdentity("expected", "0.1.0", "uniffi-0.32") },
+                nativeIdentity = {
+                    com.lumina.engine.runtime.RuntimeIdentityContract.encode(
+                        com.lumina.engine.runtime.RuntimeIdentity("stale", "0.1.0", "uniffi-0.32"),
+                    )
+                },
+                initializeNative = { error("Mismatched runtime must never initialize") },
+            )
+        }
+        // Route diagnostics are the exact production Tailscale guidance. Each
+        // error crosses the real UseCase resolver.getOrThrow and VM catch boundary.
+        val cases = listOf(
+            com.lumina.engine.rust.FfiException("connection failed", code = "AuthFailed"),
+            com.lumina.engine.rust.FfiException("No common video codec", code = "NegotiationFailed"),
+            IllegalStateException("Endpoint identity verification failed for $vncHost"),
+            routeFailure(com.lumina.connectivity.resolver.RouteResolutionFailure.DIRECT_ROUTE_DISABLED),
+            routeFailure(com.lumina.connectivity.resolver.RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE, signedOutTailnetGuidance),
+            routeFailure(com.lumina.connectivity.resolver.RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE, wrongTailnetGuidance),
+            runtimeMismatch,
+        )
+        for (failure in cases) {
+            val calls = AtomicInteger()
+            val resolver = object : HostEndpointResolver {
+                override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+                    if (calls.incrementAndGet() == 1) StaticVncEndpointResolver.resolve(hostId, profile) else Result.failure(failure)
+            }
+            val replacement = ScriptedProtocolEngine()
+            val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
+            try {
+                harness.vm.connect(vncHost, vncProfile)
+                harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+                withContext(Dispatchers.Default) {
+                    withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+                }
+                harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+                withContext(Dispatchers.Default) { withTimeout(5_000) { while (calls.get() < 2) delay(10) } }
+                harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+                (failure as? com.lumina.connectivity.resolver.RouteResolutionException)?.detail?.let { guidance ->
+                    assertEquals(guidance, harness.vm.container.stateFlow.value.errorMessage)
+                }
+                harness.vm.onSessionBackground()
+                harness.vm.onSessionForeground()
+                harness.settle(2_500)
+                assertEquals(2, calls.get(), "Terminal failure cannot reuse the prior interrupted-session retry reason")
+                assertEquals(0, replacement.connectCalls.get())
+                assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            } finally {
+                println(
+                    "terminal_resolver_recovery category=${failure.javaClass.simpleName} calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()}",
+                )
+                harness.close()
+            }
+        }
+    }
+
+    @Test
+    fun expiredInvitationDoesNotStartPreTransportAutomaticRecovery() = runTest {
+        assertInitialUseCaseFailureDoesNotRetry(vncProfile.copy(pairingExpiresAtEpochMs = 1), LuminaConfig(), 0)
+    }
+
+    @Test
+    fun unconfirmedBrowserAuthorityDoesNotStartPreTransportAutomaticRecovery() = runTest {
+        val profile = ConnectionProfile(
+            id = "browser_unconfirmed",
+            name = "Unconfirmed screen",
+            hostId = "browser_unconfirmed",
+            directP2P = false,
+            preferredTransportOverride = com.lumina.domain.model.TransportPreference.WEBRTC,
+            relayUrl = "https://relay.example.test",
+            relayDeviceId = "123456789",
+            browserScreen = com.lumina.domain.model.BrowserScreenRoute(
+                "https://screen.example.test",
+                "https://relay.example.test",
+                "123456789",
+                "123456",
+            ),
+        )
+        assertInitialUseCaseFailureDoesNotRetry(profile, LuminaConfig(), 0)
+    }
+
+    @Test
+    fun missingIndependentRelayPairingDoesNotStartPreTransportAutomaticRecovery() = runTest {
+        val profile = ConnectionProfile(
+            id = "unpaired_relay",
+            name = "Unpaired computer",
+            hostId = "123456789",
+            directP2P = false,
+            preferredTransportOverride = com.lumina.domain.model.TransportPreference.WEBRTC,
+            relayUrl = "https://relay.example.test",
+        )
+        assertInitialUseCaseFailureDoesNotRetry(
+            profile,
+            LuminaConfig(),
+            1,
+            ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = "https://relay.example.test",
+                relaySessionId = "test-route",
+                relayToken = "test-routing-token",
+                path = ConnectivityPath.RELAY,
+            ),
+        )
+    }
+
+    @Test
+    fun untrustedHostDoesNotStartPreTransportAutomaticRecovery() = runTest {
+        val defaults = LuminaConfig()
+        assertInitialUseCaseFailureDoesNotRetry(
+            vncProfile,
+            defaults.copy(security = defaults.security.copy(trustedHosts = listOf("another-host"))),
+            0,
+        )
+    }
+
+    @Test
+    fun nativeCertificateMismatchDoesNotStartPreTransportAutomaticRecovery() = runTest {
+        // Read only the tracked public DER. The actual native fingerprint function
+        // is used, but no viewer, callback, media worker or remote socket is opened.
+        val certificate = generateSequence(java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath()) { it.parent }
+            .map { it.resolve("shared/engine/src/androidMain/assets/host-cert.der") }
+            .firstOrNull { Files.isRegularFile(it) } ?: error("Tracked public DER fixture is unavailable")
+        com.lumina.engine.rust.NativeLibraryLoader.ensureLoaded()
+        val actualFingerprint = RustEngineBridge().certFingerprint(certificate.toString())
+        val wrongFingerprint = "0".repeat(64)
+        assertTrue(actualFingerprint != wrongFingerprint, "Native fixture must have a distinct actual fingerprint")
+        val profile = ConnectionProfile(
+            id = "pin_fixture",
+            name = "Pinned fixture",
+            hostId = "cert_pin_fixture",
+            preferredTransportOverride = com.lumina.domain.model.TransportPreference.QUIC,
+        )
+        val defaults = LuminaConfig()
+        val config = defaults.copy(
+            viewer = defaults.viewer.copy(hostCertPath = certificate.toString()),
+            security = defaults.security.copy(trustedCertFingerprints = mapOf(profile.hostId to wrongFingerprint)),
+        )
+        assertInitialUseCaseFailureDoesNotRetry(
+            profile,
+            config,
+            1,
+            ResolvedEndpoint(hostAddress = "127.0.0.1:4435", path = ConnectivityPath.MANUAL),
+            "Host certificate fingerprint mismatch.",
+        )
+    }
+
+    private suspend fun TestScope.assertInitialUseCaseFailureDoesNotRetry(
+        profile: ConnectionProfile,
+        config: LuminaConfig,
+        expectedResolutionCalls: Int,
+        resolved: ResolvedEndpoint = ResolvedEndpoint(hostAddress = "vnc://box.local:5900", path = ConnectivityPath.MANUAL),
+        expectedMessage: String? = null,
+    ) {
+        val calls = AtomicInteger()
+        val resolver = object : HostEndpointResolver {
+            override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                calls.incrementAndGet()
+                return Result.success(resolved)
+            }
+        }
+        val harness = newHarness(endpointResolver = resolver, realTime = true, config = config)
+        try {
+            harness.vm.connect(profile.hostId, profile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            expectedMessage?.let { assertEquals(it, harness.vm.container.stateFlow.value.errorMessage) }
+            harness.vm.onSessionBackground()
+            harness.vm.onSessionForeground()
+            harness.settle(2_500) // Beyond the unchanged first 2s retry slot.
+            assertEquals(expectedResolutionCalls, calls.get())
+            assertEquals(0, harness.engine.connectCalls.get(), "Validation failure cannot open a transport")
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+        } finally {
+            println(
+                "validation_resolver_recovery calls=${calls.get()} engine_connects=${harness.engine.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.close()
+        }
+    }
+
+    private val signedOutTailnetGuidance = "Tailscale is signed out on this device — sign in and connect to this computer's network."
+    private val wrongTailnetGuidance =
+        "This computer isn't in the Tailscale network this device is connected to — " +
+            "switch to the right tailnet and try again."
+
+    private fun routeFailure(failure: com.lumina.connectivity.resolver.RouteResolutionFailure, detail: String? = null) =
+        com.lumina.connectivity.resolver.RouteResolutionException(
+            hostId = vncHost,
+            failure = failure,
+            state = com.lumina.connectivity.registry.HostRouteState(
+                endpointAvailability = com.lumina.connectivity.registry.EndpointAvailability.NONE,
+                presenceSource = com.lumina.connectivity.registry.PresenceSource.NONE,
+                presence = com.lumina.connectivity.registry.PresenceState.UNKNOWN,
+                recovery = com.lumina.connectivity.registry.RecoveryState.RETRY_ROUTE,
+            ),
+            detail = detail,
+        )
 
     @Test
     fun ownedLossWithAutomaticReconnectDisabledOffersManualRetry() = runTest {

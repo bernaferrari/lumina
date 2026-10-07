@@ -39,6 +39,7 @@ data class SessionUiState(
     val clipboardPreview: String? = null,
     val clipboardSyncActive: Boolean = false,
     val fileTransfers: List<FileTransferProgress> = emptyList(),
+    val exportingReceivedFileTokens: Set<String> = emptySet(),
     val viewportPreset: ViewportPreset = ViewportPreset.Full,
     val viewportPresetBarVisible: Boolean = false,
     val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,

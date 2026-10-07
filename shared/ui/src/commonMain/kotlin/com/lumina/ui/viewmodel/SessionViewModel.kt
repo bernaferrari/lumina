@@ -619,6 +619,61 @@ class SessionViewModel(
 
     private data class AutomaticReconnectOwner(val generation: Long, val attempt: Int)
 
+    private class ConnectionAttemptOwner
+
+    private data class TerminalConnectionOutcome(val hostId: String, val engine: ProtocolEngine?, val message: String)
+
+    private data class ConnectionAttemptState(val owner: ConnectionAttemptOwner, val terminalOutcome: TerminalConnectionOutcome? = null)
+
+    // Immutable generation tokens distinguish replacement/manual attempts while
+    // retaining one terminal outcome across background/foreground notifications.
+    private val connectionAttemptState = MutableStateFlow(ConnectionAttemptState(ConnectionAttemptOwner()))
+
+    private fun retireConnectionAttempt(): ConnectionAttemptOwner = ConnectionAttemptOwner().also {
+        connectionAttemptState.value = ConnectionAttemptState(it)
+    }
+
+    private fun retainTerminalConnectionOutcome(
+        owner: ConnectionAttemptOwner,
+        hostId: String,
+        engine: ProtocolEngine?,
+        message: String,
+    ): Boolean {
+        val outcome = TerminalConnectionOutcome(hostId, engine, message)
+        while (true) {
+            val current = connectionAttemptState.value
+            if (current.owner !== owner) return false
+            if (connectionAttemptState.compareAndSet(current, current.copy(terminalOutcome = outcome))) return true
+        }
+    }
+
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.publishTerminalConnectionOutcome(): Boolean {
+        val attempt = connectionAttemptState.value
+        val outcome = attempt.terminalOutcome ?: return false
+        if (closed ||
+            state.hostId != outcome.hostId ||
+            engine !== outcome.engine ||
+            state.connectionStatus == ConnectionStatus.DISCONNECTED
+        ) {
+            return false
+        }
+        reduce {
+            if (closed ||
+                connectionAttemptState.value !== attempt ||
+                state.hostId != outcome.hostId ||
+                engine !== outcome.engine ||
+                state.connectionStatus == ConnectionStatus.DISCONNECTED
+            ) {
+                state
+            } else {
+                state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = outcome.message)
+            }
+        }
+        return connectionAttemptState.value === attempt &&
+            state.connectionStatus == ConnectionStatus.ERROR &&
+            state.errorMessage == outcome.message
+    }
+
     @Volatile
     private var automaticConnectOwner: AutomaticReconnectOwner? = null
 
@@ -876,6 +931,7 @@ class SessionViewModel(
         launchCredential: SessionLaunchCredential? = null,
     ): Job {
         activeConnectJob?.takeIf { it.isActive }?.let { return it }
+        retireConnectionAttempt()
         reconnectGeneration++
         automaticConnectOwner = null
         deferredConnectionEvent = null
@@ -939,6 +995,7 @@ class SessionViewModel(
             )
             return@intent
         }
+        val attemptOwner = retireConnectionAttempt()
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
         // Video defaults on only for a genuinely new session; a reconnect attempt
         // or retry of the same session keeps the person's explicit choice (RVW-D).
@@ -1100,19 +1157,37 @@ class SessionViewModel(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (closed || !automaticConnectAllowed(automaticOwner) || connectionAttemptState.value.owner !== attemptOwner) return@intent
                 val message = classifyConnectionError(error)
+                val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
+                if (retryReason == null) {
+                    if (!retainTerminalConnectionOutcome(attemptOwner, hostId, engine, message)) return@intent
+                    automaticConnectOwner = null
+                    lastAutoReconnectMessage = null
+                    lastAutoReconnectConfig = null
+                }
                 interactionLogger.state(
                     "screen.session",
                     "connection_status",
                     mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
                 )
                 reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.ERROR,
-                        errorMessage = message,
-                    )
+                    if (closed || !automaticConnectAllowed(automaticOwner) || connectionAttemptState.value.owner !== attemptOwner) {
+                        state
+                    } else {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.ERROR,
+                            errorMessage = message,
+                        )
+                    }
                 }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (closed || !automaticConnectAllowed(automaticOwner) || connectionAttemptState.value.owner !== attemptOwner) return@intent
                 postSideEffect(SessionSideEffect.ShowToast(message))
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (closed || !automaticConnectAllowed(automaticOwner) || connectionAttemptState.value.owner !== attemptOwner) return@intent
+                if (retryReason != null) scheduleAutoReconnect(retryReason)
                 return@intent
             }
 
@@ -1192,6 +1267,7 @@ class SessionViewModel(
             streaming = streaming,
             qualityProfile = qualityProfile,
             automaticOwner = automaticOwner,
+            attemptOwner = attemptOwner,
         )
     }
 
@@ -1433,9 +1509,10 @@ class SessionViewModel(
         streaming: StreamingSettings,
         qualityProfile: StreamQualityProfile,
         automaticOwner: AutomaticReconnectOwner? = null,
+        attemptOwner: ConnectionAttemptOwner = connectionAttemptState.value.owner,
     ) = trackConnectJob(
         intent {
-            if (closed || !automaticConnectAllowed(automaticOwner)) return@intent
+            if (closed || !automaticConnectAllowed(automaticOwner) || connectionAttemptState.value.owner !== attemptOwner) return@intent
             stopAdaptiveQuality()
             val relayEndpoint = negotiated.relayEndpoint
             if (relayEndpoint != null) {
@@ -1602,6 +1679,13 @@ class SessionViewModel(
                 }.onFailure { error ->
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (closed ||
+                        !automaticConnectAllowed(automaticOwner) ||
+                        connectionAttemptState.value.owner !== attemptOwner ||
+                        engine !== protocolEngine
+                    ) {
+                        return@intent
+                    }
                     if (vncSession && isVncAuthFailure(error)) {
                         reduce {
                             state.copy(
@@ -1620,20 +1704,50 @@ class SessionViewModel(
                         return@intent
                     }
                     val message = classifyConnectionError(error)
+                    val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
+                    if (retryReason == null) {
+                        if (!retainTerminalConnectionOutcome(attemptOwner, hostId, protocolEngine, message)) return@intent
+                        automaticConnectOwner = null
+                        lastAutoReconnectMessage = null
+                        lastAutoReconnectConfig = null
+                    }
                     interactionLogger.state(
                         "screen.session",
                         "connection_status",
                         mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
                     )
                     reduce {
-                        state.copy(
-                            connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = message,
-                        )
+                        if (closed ||
+                            !automaticConnectAllowed(automaticOwner) ||
+                            connectionAttemptState.value.owner !== attemptOwner ||
+                            engine !== protocolEngine
+                        ) {
+                            state
+                        } else {
+                            state.copy(
+                                connectionStatus = ConnectionStatus.ERROR,
+                                errorMessage = message,
+                            )
+                        }
+                    }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (closed ||
+                        !automaticConnectAllowed(automaticOwner) ||
+                        connectionAttemptState.value.owner !== attemptOwner ||
+                        engine !== protocolEngine
+                    ) {
+                        return@intent
                     }
                     postSideEffect(SessionSideEffect.ShowToast(message))
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    scheduleAutoReconnect(message)
+                    if (closed ||
+                        !automaticConnectAllowed(automaticOwner) ||
+                        connectionAttemptState.value.owner !== attemptOwner ||
+                        engine !== protocolEngine
+                    ) {
+                        return@intent
+                    }
+                    if (retryReason != null) scheduleAutoReconnect(retryReason)
                 }
             pendingNegotiated = null
             pendingVncNegotiated = null
@@ -1812,6 +1926,7 @@ class SessionViewModel(
     }
 
     private fun scheduleAutoReconnect(message: String, resumeImmediately: Boolean = false) {
+        if (connectionAttemptState.value.terminalOutcome != null) return
         // Cancel-and-replace: a second transient failure while a chain waits
         // restarts one backoff instead of racing two chains.
         autoReconnectJob?.cancel()
@@ -1923,7 +2038,7 @@ class SessionViewModel(
      * left RECONNECTING, and aborts instead of resurrecting the session.
      */
     private fun completeAutoReconnect(attempt: Int, generation: Long) = intent {
-        if (closed || sessionBackgrounded) return@intent
+        if (closed || sessionBackgrounded || connectionAttemptState.value.terminalOutcome != null) return@intent
         if (reconnectGeneration != generation) return@intent
         if (autoReconnectAttempts != attempt) return@intent
         val profile = lastProfile ?: return@intent
@@ -1962,6 +2077,7 @@ class SessionViewModel(
     }
 
     fun retryConnect(): Job {
+        retireConnectionAttempt()
         reconnectGeneration++
         automaticConnectOwner = null
         deferredConnectionEvent = null
@@ -2015,6 +2131,7 @@ class SessionViewModel(
         activeConnectJob = null
         // Invalidate any auto-reconnect chain whose completing intent already
         // sits in the serialized queue: cancelling its job cannot recall it.
+        retireConnectionAttempt()
         reconnectGeneration++
         automaticConnectOwner = null
         deferredConnectionEvent = null
@@ -2109,6 +2226,7 @@ class SessionViewModel(
     fun close() {
         if (closed) return
         closed = true
+        retireConnectionAttempt()
         stopAdaptiveQuality()
         framePublication.retire()
         activeConnectJob?.cancel()
@@ -3142,6 +3260,7 @@ class SessionViewModel(
             if (closed || !sessionBackgrounded || engine !== owner) return@intent
             literalInputDispatcher.releaseHeld()
             sessionInput.flushModifiers(owner)
+            if (publishTerminalConnectionOutcome()) return@intent
             if (lastAutoReconnectMessage != null && state.connectionStatus == ConnectionStatus.CONNECTING) {
                 reduce { state.copy(connectionStatus = ConnectionStatus.RECONNECTING) }
             }
@@ -3165,6 +3284,7 @@ class SessionViewModel(
             sunshineOrchestrator.resumeSunshineStream()
             intent {
                 if (closed || sessionBackgrounded || state.hostId != hostId || lastProfile == null) return@intent
+                if (publishTerminalConnectionOutcome()) return@intent
                 val deferred = deferredConnectionEvent
                 deferredConnectionEvent = null
                 if (deferred != null) {
@@ -3509,6 +3629,61 @@ class SessionViewModel(
         }
     }
 
+    fun exportReceivedFile(completionToken: String) = intent {
+        if (closed || completionToken in state.exportingReceivedFileTokens) return@intent
+        val transfer = state.fileTransfers.firstOrNull {
+            it.receivedFileToken == completionToken &&
+                it.state == FileTransferState.Completed &&
+                it.direction == com.lumina.engine.protocol.TransferDirection.DOWNLOAD
+        } ?: return@intent
+        reduce { state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens + completionToken) }
+        scope.launch {
+            try {
+                val source = com.lumina.engine.files.LocalReceivedFiles.open(completionToken).getOrThrow()
+                val result = com.lumina.ui.platform.exportReceivedFileSnapshot(source, isAvailable = {
+                    !closed &&
+                        container.stateFlow.value.fileTransfers.any {
+                            it.receivedFileToken == transfer.receivedFileToken && it.state == FileTransferState.Completed
+                        }
+                })
+                result.fold(
+                    onSuccess = { outcome ->
+                        if (outcome == com.lumina.ui.platform.ReceivedFileExportOutcome.Saved) {
+                            intent {
+                                if (!closed) postSideEffect(SessionSideEffect.ShowToast("File saved."))
+                            }
+                        }
+                    },
+                    onFailure = { failure ->
+                        intent {
+                            if (!closed) {
+                                postSideEffect(
+                                    SessionSideEffect.ShowToast(
+                                        if (failure is com.lumina.ui.platform.ReceivedFileExportFailure) {
+                                            failure.message!!
+                                        } else {
+                                            "Couldn't save this file. Try again."
+                                        },
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                intent {
+                    if (!closed) postSideEffect(SessionSideEffect.ShowToast("Received file is no longer available. Download it again."))
+                }
+            } finally {
+                intent {
+                    if (!closed) reduce { state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens - completionToken) }
+                }
+            }
+        }
+    }
+
     fun showReceivedFiles() {
         if (closed) return
         scope.launch {
@@ -3527,6 +3702,9 @@ class SessionViewModel(
         dismissedFileTransfers.add(id)
         if (dismissedFileTransfers.size > 64) dismissedFileTransfers.remove(dismissedFileTransfers.first())
         reduce { state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id }) }
+        transfer.receivedFileToken?.let { token ->
+            scope.launch { com.lumina.engine.files.LocalReceivedFiles.forget(token) }
+        }
     }
 }
 

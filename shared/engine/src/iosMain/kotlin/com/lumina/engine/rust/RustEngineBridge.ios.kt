@@ -768,4 +768,5 @@ private fun toFileTransferProgress(value: NSDictionary): FileTransferProgress = 
     fileName = value.objectForKey("fileName") as String,
     direction = com.lumina.engine.protocol.TransferDirection.valueOf(value.objectForKey("direction") as String),
     canCancel = (value.objectForKey("canCancel") as platform.Foundation.NSNumber).boolValue,
+    receivedFileToken = value.objectForKey("receivedFileToken") as? String,
 )

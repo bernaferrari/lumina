@@ -33,6 +33,49 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionFileTransfersTest {
     @Test
+    fun mobileExportUsesCompletionTokenAndDisablesDuplicatePreparation() = fixture(
+        active().copy(
+            direction = TransferDirection.DOWNLOAD,
+            state = FileTransferState.Completed,
+            receivedFileToken = "received-0000000000000001",
+        ),
+    ) {
+        tap(button("Save file…"))
+        assertEquals(listOf("received-0000000000000001"), exportedTokens)
+        val preparing = button("Preparing…")
+        assertTrue(preparing.config.contains(SemanticsProperties.Disabled))
+        tap(preparing)
+        assertEquals(1, exportedTokens.size)
+    }
+
+    @Test
+    fun exportRequiresLocalCompletedDownloadTokenPlatformAndWorksOffline() = fixture(active()) {
+        assertTrue(buttons("Save file…").isEmpty())
+        state = state.copy(fileTransfers = listOf(active().copy(state = FileTransferState.Completed)))
+        draw()
+        assertTrue(buttons("Save file…").isEmpty())
+        state =
+            state.copy(
+                fileTransfers = listOf(
+                    active().copy(
+                        direction = TransferDirection.DOWNLOAD,
+                        state = FileTransferState.Completed,
+                        receivedFileToken = "received-0000000000000001",
+                    ),
+                ),
+                connectionStatus = ConnectionStatus.RECONNECTING,
+            )
+        draw()
+        assertFalse(button("Save file…").config.contains(SemanticsProperties.Disabled))
+        tap(button("Save file…"))
+        assertEquals(listOf("received-0000000000000001"), exportedTokens)
+        exportSupported = false
+        draw()
+        assertTrue(buttons("Save file…").isEmpty())
+        assertEquals(1, exportedTokens.size)
+    }
+
+    @Test
     fun completedDownloadRevealsReceivedFolderWithoutOpeningIndividualFilename() = fixture(
         active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed, fileName = "../../foreign.sh"),
     ) {
@@ -219,6 +262,8 @@ class SessionFileTransfersTest {
         val dismissals = mutableListOf<String>()
         var uploadRetries = 0
         var downloadRetries = 0
+        val exportedTokens = mutableListOf<String>()
+        var exportSupported by mutableStateOf(true)
         var receivedFolderReveals = 0
         var receivedFolderSupported by mutableStateOf(true)
         val scene = ImageComposeScene(width, height, Density(1f, fontScale)) {
@@ -239,6 +284,14 @@ class SessionFileTransfersTest {
                         onDismiss = { id ->
                             dismissals += id
                             state = state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id })
+                        },
+                        onExportReceivedFile = if (exportSupported) {
+                            { token ->
+                                exportedTokens += token
+                                state = state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens + token)
+                            }
+                        } else {
+                            null
                         },
                         onShowReceivedFiles = if (receivedFolderSupported) {
                             { receivedFolderReveals++ }

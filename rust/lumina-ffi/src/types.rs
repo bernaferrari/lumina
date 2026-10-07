@@ -211,6 +211,8 @@ pub struct LuminaFileTransfer {
     pub file_name: String,
     pub direction: LuminaFileTransferDirection,
     pub can_cancel: bool,
+    /// An opaque app-owned completion token; never received from the wire or tied to a live session.
+    pub received_file_token: Option<String>,
 }
 
 #[uniffi::export(callback_interface)]

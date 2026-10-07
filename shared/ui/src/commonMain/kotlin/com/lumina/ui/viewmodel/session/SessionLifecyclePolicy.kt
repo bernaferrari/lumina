@@ -1,7 +1,12 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.connectivity.registry.RecoveryState
+import com.lumina.connectivity.resolver.RouteResolutionException
+import com.lumina.connectivity.resolver.RouteResolutionFailure
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.security.UntrustedHostException
+import com.lumina.engine.runtime.RuntimeIdentityGateException
 import com.lumina.engine.rust.RustBridgeErrorMapping
 
 /**
@@ -18,6 +23,26 @@ object SessionLifecyclePolicy {
     /** Auto-reconnect only when the user opted in AND the failure looks transient. */
     fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
         config.app.autoReconnectSessions && RustBridgeErrorMapping.isReconnectableFailure(message)
+
+    /** Preserve original failure semantics when humanized copy omits them. */
+    fun reconnectReason(error: Throwable, message: String): String? {
+        if (error is IllegalArgumentException || error is UntrustedHostException || error is RuntimeIdentityGateException) return null
+        val reconnectable = if (error is RouteResolutionException) {
+            if (error.state.recovery != RecoveryState.RETRY_ROUTE) return null
+            val transientRoute = when (error.failure) {
+                RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
+                RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
+                -> true
+                RouteResolutionFailure.DIRECT_ROUTE_DISABLED -> false
+            }
+            transientRoute && (error.detail == null || RustBridgeErrorMapping.isReconnectableFailure(error.detail))
+        } else {
+            RustBridgeErrorMapping.isReconnectableFailure(error)
+        }
+        if (!reconnectable) return null
+        // The existing scheduler still applies opt-in, budget and message policy.
+        return message.takeIf { RustBridgeErrorMapping.isReconnectableFailure(it) } ?: "Connection interrupted"
+    }
 
     /**
      * Delay before attempt [attemptIndex] (0-based), or null when the budget is exhausted.

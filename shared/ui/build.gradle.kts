@@ -108,6 +108,18 @@ koinCompiler {
     strictSafety = true
 }
 
+// Configure the worker before its first FFI call; lazy JVM class initialization
+// cannot recover if an earlier test tried to load an unavailable library.
+val desktopTestNativeProfile = providers.gradleProperty("lumina.nativeProfile")
+    .orElse(providers.environmentVariable("LUMINA_NATIVE_PROFILE"))
+    .orElse("release")
+tasks.named<Test>("desktopTest") {
+    val profile = desktopTestNativeProfile.get()
+    require(profile in listOf("debug", "release")) { "Invalid native build profile" }
+    environment("LUMINA_NATIVE_PROFILE", profile)
+    systemProperty("jna.library.path", rootProject.file("rust/target/$profile").absolutePath)
+}
+
 // Lightweight interactive dogfooding of the production shared UI, without an emulator or live host.
 val desktopReviewCompilation = kotlin.targets.getByName("desktop").compilations.getByName("test")
 tasks.register<JavaExec>("fineControlReview") {

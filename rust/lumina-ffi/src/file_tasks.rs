@@ -31,6 +31,8 @@ pub(crate) struct FileTask {
     worker_active: AtomicBool,
     total_known: AtomicBool,
     receiver: Mutex<FileTransferReceiver>,
+    received_owner_active: Arc<Mutex<bool>>,
+    received_task_active: Mutex<bool>,
     last_progress: Mutex<Instant>,
     record: Mutex<LuminaFileTransfer>,
     deferred_terminal: Mutex<Option<LuminaFileTransfer>>,
@@ -49,12 +51,25 @@ impl FileTask {
         self.record.lock().error == Some(Failure::TimedOut)
     }
 }
-#[derive(Default)]
 pub(crate) struct FileTasks {
     entries: Mutex<VecDeque<Arc<FileTask>>>,
     callback: Mutex<Option<Arc<dyn FileTransferCallback>>>,
+    received_owner_active: Arc<Mutex<bool>>,
+}
+impl Default for FileTasks {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::new(VecDeque::new()),
+            callback: Mutex::new(None),
+            received_owner_active: Arc::new(Mutex::new(true)),
+        }
+    }
 }
 impl FileTasks {
+    /// Only a short publication gate is taken; no task record, receiver, or filesystem operation.
+    pub(crate) fn retire_received_owner(&self) {
+        *self.received_owner_active.lock() = false;
+    }
     pub(crate) fn set_callback(&self, callback: Arc<dyn FileTransferCallback>) {
         *self.callback.lock() = Some(callback);
         self.notify();
@@ -86,7 +101,9 @@ impl FileTasks {
                 .iter()
                 .position(|task| task.record.lock().state.is_terminal())
                 .ok_or(crate::errors::LuminaFfiError::FileTransfer)?;
-            entries.remove(index);
+            if let Some(retired) = entries.remove(index) {
+                retired.receiver.lock().revoke_committed_files();
+            }
         }
         let task = Arc::new(FileTask {
             transport,
@@ -98,6 +115,8 @@ impl FileTasks {
                 record.direction == crate::types::LuminaFileTransferDirection::Upload,
             ),
             receiver: Mutex::new(FileTransferReceiver::default()),
+            received_owner_active: self.received_owner_active.clone(),
+            received_task_active: Mutex::new(true),
             last_progress: Mutex::new(Instant::now()),
             record: Mutex::new(record),
             deferred_terminal: Mutex::new(None),
@@ -281,6 +300,23 @@ impl FileTasks {
             WireState::Cancelled => State::Cancelled,
         };
         next.error = response.error.map(Failure::from);
+        next.received_file_token = if download && local_receiver && next.state == State::Completed {
+            let receipt = task
+                .receiver
+                .lock()
+                .take_committed_file(&record.transfer_id);
+            receipt.and_then(|receipt| {
+                crate::received_file::publish_local_received_file(
+                    &task.transport,
+                    &task.received_owner_active,
+                    &task.received_task_active,
+                    record.file_name.clone(),
+                    receipt,
+                )
+            })
+        } else {
+            None
+        };
         if !task.cancelled()
             && (next.bytes_transferred > record.bytes_transferred
                 || (response.state == WireState::Accepted
@@ -412,9 +448,18 @@ impl FileTasks {
         }
     }
     pub(crate) fn interrupt_transport(&self, generation: u64) {
-        for task in self.entries.lock().iter() {
+        let tasks: Vec<_> = self.entries.lock().iter().cloned().collect();
+        // Reject a racing EOF before waiting for any receiver/record disk operation,
+        // even when a pump has not explicitly invalidated its transport lease yet.
+        for task in &tasks {
+            if task.transport.generation() == generation {
+                *task.received_task_active.lock() = false;
+            }
+        }
+        for task in &tasks {
             if task.transport.generation() == generation {
                 let mut record = task.record.lock();
+                task.receiver.lock().revoke_committed_files();
                 if !record.state.is_terminal() {
                     task.cancel();
                     let mut terminal = record.clone();
@@ -435,7 +480,7 @@ impl FileTasks {
                 }
             }
         }
-        for task in self.entries.lock().iter() {
+        for task in &tasks {
             task.changed.notify_all();
         }
     }
@@ -528,12 +573,162 @@ mod tests {
                     file_name: "owned.txt".into(),
                     direction: LuminaFileTransferDirection::Upload,
                     can_cancel: true,
+                    received_file_token: None,
                 },
                 transport,
                 worker,
             )
             .unwrap();
         (tasks, task, registry)
+    }
+    #[cfg(unix)]
+    fn committed_app_fixture(
+        task: &FileTask,
+    ) -> (
+        Arc<lumina_core::file_transfer::CommittedReceivedFile>,
+        std::path::PathBuf,
+    ) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let directory = std::env::temp_dir().join(format!(
+            "lumina-receipt-app-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let start = FileStartPayload {
+            transfer_id: task.id(),
+            file_name: "file.txt".into(),
+            total_bytes: 4,
+            direction: "download".into(),
+            remote_path: None,
+        };
+        let mut receiver = task.receiver.lock();
+        assert_eq!(
+            receiver.start(&start, Some(&directory)).state,
+            WireState::Accepted
+        );
+        assert_eq!(
+            receiver.chunk(&start.transfer_id, 0, true, b"data").state,
+            WireState::Completed
+        );
+        (
+            receiver.take_committed_file(&start.transfer_id).unwrap(),
+            directory,
+        )
+    }
+    #[cfg(unix)]
+    struct PublishedToken(String);
+    #[cfg(unix)]
+    impl Drop for PublishedToken {
+        fn drop(&mut self) {
+            let _ = crate::received_file::forget_local_received_file(self.0.clone());
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn actual_owner_close_does_not_wait_for_busy_receiver_or_revoke_completed_app_data() {
+        let _serial = crate::engine::lock_engine_tests();
+        let owner = crate::session_api::NativeViewerSession::open(
+            "busy-local-owner".into(),
+            None,
+            "{}".into(),
+        )
+        .unwrap();
+        let (tasks, transport) = {
+            let mut engine = crate::engine::ENGINE.lock();
+            let session = engine.session_by_generation(owner.generation()).unwrap();
+            engine
+                .with_session_mut(&session, |state| {
+                    let transport = state
+                        .install_transport(&session, NativeTransportKind::Quic)
+                        .unwrap();
+                    (state.file_tasks.clone(), transport)
+                })
+                .unwrap()
+        };
+        let task = tasks
+            .admit(
+                LuminaFileTransfer {
+                    transfer_id: "busy-original-fd".into(),
+                    file_name: "Friendly notes.txt".into(),
+                    bytes_transferred: 0,
+                    total_bytes: 4,
+                    state: State::Pending,
+                    error: None,
+                    direction: Direction::Download,
+                    can_cancel: true,
+                    received_file_token: None,
+                },
+                transport,
+                false,
+            )
+            .unwrap();
+        let (receipt, directory) = committed_app_fixture(&task);
+        let token = PublishedToken(
+            crate::received_file::publish_local_received_file(
+                &task.transport,
+                &task.received_owner_active,
+                &task.received_task_active,
+                "Friendly notes.txt".into(),
+                receipt.clone(),
+            )
+            .unwrap(),
+        );
+        let reader = crate::received_file::open_local_received_file(token.0.clone()).unwrap();
+        assert_eq!(reader.read_chunk(2).unwrap(), b"da");
+        let record = task.record.lock();
+        let receiver = task.receiver.lock();
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            owner.disconnect().unwrap();
+            sent.send(()).unwrap();
+        });
+        let closed = received.recv_timeout(Duration::from_secs(1)).is_ok();
+        // Always release and join, including the regression's failure path.
+        drop(receiver);
+        drop(record);
+        worker.join().unwrap();
+        assert!(
+            closed,
+            "Actual ENGINE close must not acquire receiver or record locks"
+        );
+        assert!(!task.transport.is_active());
+        assert!(receipt.is_active());
+        assert_eq!(reader.read_chunk(2).unwrap(), b"ta");
+        assert_eq!(
+            crate::received_file::open_local_received_file(token.0.clone())
+                .unwrap()
+                .read_chunk(4)
+                .unwrap(),
+            b"data"
+        );
+        drop(token);
+        assert!(reader.validate().is_err());
+        assert_eq!(std::fs::read(directory.join("file.txt")).unwrap(), b"data");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn interrupted_task_cannot_publish_a_late_real_receipt_on_a_still_active_transport() {
+        let (tasks, task, _registry) = task(false);
+        task.record.lock().direction = Direction::Download;
+        tasks.interrupt_transport(task.transport.generation());
+        assert!(
+            task.transport.is_active(),
+            "Fixture isolates task retirement from transport invalidation"
+        );
+        let (receipt, directory) = committed_app_fixture(&task);
+        assert!(crate::received_file::publish_local_received_file(
+            &task.transport,
+            &task.received_owner_active,
+            &task.received_task_active,
+            "file.txt".into(),
+            receipt.clone()
+        )
+        .is_none());
+        assert!(!receipt.is_active());
+        assert!(receipt.read_at(0, 4).is_err());
+        assert_eq!(std::fs::read(directory.join("file.txt")).unwrap(), b"data");
+        std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
     fn accepted_receiver_completion_survives_transport_interruption_before_worker_release() {
@@ -624,6 +819,7 @@ mod tests {
                     file_name: "waiting.txt".into(),
                     direction: LuminaFileTransferDirection::Download,
                     can_cancel: true,
+                    received_file_token: None,
                 },
                 transport.clone(),
                 false,
@@ -671,6 +867,7 @@ mod tests {
                     file_name: "second-owned.txt".into(),
                     direction: LuminaFileTransferDirection::Upload,
                     can_cancel: true,
+                    received_file_token: None,
                 },
                 first.transport.clone(),
                 false,

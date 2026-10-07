@@ -7,6 +7,20 @@ import kotlin.test.assertTrue
 
 class RustBridgeErrorMappingTest {
     @Test
+    fun tailnetSignInAndWrongNetworkGuidanceNeverArmsAutomaticNetworkRetries() {
+        val terminalGuidance = listOf(
+            "Tailscale is signed out on this device — sign in and connect to this computer's network.",
+            "Tailscale isn’t signed in on this device. Open Tailscale and sign in, then connect again.",
+            "Tailscale is not signed in. Sign in, then connect again.",
+            "Tailscale sign-in required. Connect after signing in.",
+            "This computer isn't in the Tailscale network this device is connected to — switch to the right tailnet and try again.",
+        )
+        terminalGuidance.forEach { assertFalse(RustBridgeErrorMapping.isReconnectableFailure(it)) }
+        assertTrue(RustBridgeErrorMapping.isReconnectableFailure("Network is offline"))
+        assertTrue(RustBridgeErrorMapping.isReconnectableFailure("Connection timed out"))
+    }
+
+    @Test
     fun humanizeFfiFailure_maps_common_cases() {
         assertEquals(
             "Host certificate is not trusted",

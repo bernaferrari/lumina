@@ -1910,6 +1910,7 @@ private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDiction
         "direction": transfer.direction == .upload ? "UPLOAD" : "DOWNLOAD",
         "canCancel": transfer.canCancel
     ]
+    if let token = transfer.receivedFileToken { value["receivedFileToken"] = token }
     if let failure = transfer.error {
         switch failure {
         case .permissionDenied: value["error"] = "PermissionDenied"
@@ -1925,4 +1926,33 @@ private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDiction
         }
     }
     return value as NSDictionary
+}
+
+/// Objective-C bridge keeps the opaque received descriptor out of Kotlin file-path APIs.
+@objc public final class LuminaReceivedFileReader: NSObject {
+    private let reader: ReceivedFile
+    fileprivate init(_ reader: ReceivedFile) { self.reader = reader; super.init() }
+    @objc public func name() -> String { reader.name() }
+    @objc public func size() -> NSNumber { NSNumber(value: reader.size()) }
+    @objc public func readChunkWithMaxBytes(_ maxBytes: UInt32, error: NSErrorPointer) -> NSData? {
+        do { return Data(try reader.readChunk(maxBytes: maxBytes)) as NSData }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+    @objc public func validateAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do { try reader.validate(); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
+    @objc public func close() { reader.releaseReader() }
+}
+
+/// Local received data has no viewer or transport dependency.
+@objc public final class LuminaLocalReceivedFiles: NSObject {
+    @objc public static func openWithToken(_ token: String, error: NSErrorPointer) -> LuminaReceivedFileReader? {
+        do { return LuminaReceivedFileReader(try openLocalReceivedFile(completionToken: token)) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+    @objc public static func forgetWithToken(_ token: String, error: NSErrorPointer) -> Bool {
+        do { try forgetLocalReceivedFile(completionToken: token); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
 }

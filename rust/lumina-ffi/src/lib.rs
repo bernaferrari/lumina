@@ -22,6 +22,7 @@ mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
+mod received_file;
 mod reference_chain;
 mod runtime_identity;
 mod secret;
@@ -54,6 +55,7 @@ pub use host::{
     host_take_keyframe_request, revoke_host_invitation, NativeHostInputAdmission,
 };
 pub use pumps::*;
+pub use received_file::{forget_local_received_file, open_local_received_file, ReceivedFile};
 pub use runtime_identity::*;
 pub use secret::*;
 pub use session_api::*;

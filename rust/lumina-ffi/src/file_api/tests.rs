@@ -923,10 +923,16 @@ fn stalled_owned_download_removes_partial_before_timeout_and_rejects_late_eof() 
         .unwrap();
     let late = peer.next_message().parse_file_transfer_response().unwrap();
     let exists_after_late_eof = path.exists();
-    assert!(!existed_at_public_failure,
-        "partial existed at actual first Failed/TimedOut callback; late receiver state={:?}, file exists after EOF={exists_after_late_eof}", late.state);
-    assert!(removed_at_terminal,
-        "actual timeout retained partial; late receiver state={:?}, file exists after EOF={exists_after_late_eof}", late.state);
+    assert!(
+        !existed_at_public_failure,
+        "partial existed at actual first Failed/TimedOut callback; late receiver state={:?}, file exists after EOF={exists_after_late_eof}",
+        late.state
+    );
+    assert!(
+        removed_at_terminal,
+        "actual timeout retained partial; late receiver state={:?}, file exists after EOF={exists_after_late_eof}",
+        late.state
+    );
     assert!(!exists_after_late_eof);
     assert!(late.is_terminal());
     assert_ne!(
@@ -963,9 +969,15 @@ fn valid_owned_download_progress_renews_inactivity_until_real_commit() {
             .into_iter()
             .find(|record| record.transfer_id == id)
             .unwrap();
-        assert_ne!(actual.state, State::Failed,
+        assert_ne!(
+            actual.state,
+            State::Failed,
             "valid owned receiver progress failed at byte {}, elapsed {:?}, error {:?}, actual control kind {}",
-            index + 1, started.elapsed(), actual.error, message.kind);
+            index + 1,
+            started.elapsed(),
+            actual.error,
+            message.kind
+        );
         let response = message.parse_file_transfer_response().unwrap();
         assert_eq!(response.bytes_received, (index + 1) as u64);
         assert_eq!(
@@ -1049,9 +1061,14 @@ fn pending_owned_download_cancel_is_local_and_rejects_late_start_and_eof() {
         .into_iter()
         .find(|record| record.transfer_id == id)
         .unwrap();
-    assert_eq!(before_start.state, State::Cancelled,
+    assert_eq!(
+        before_start.state,
+        State::Cancelled,
         "silent peer must not delay local cancellation; late START={:?}, EOF={:?}, final state={:?}",
-        late_start.state, late_eof.state, after_eof.state);
+        late_start.state,
+        late_eof.state,
+        after_eof.state
+    );
     assert!(!before_start.can_cancel);
     assert!(late_start.is_terminal());
     assert_ne!(late_start.state, WireState::Completed);
@@ -1154,7 +1171,9 @@ fn owned_upload_waits_for_receiver_acceptance_before_file_data() {
     let committed = std::fs::read(destination.join("credit-accepted.bin")).unwrap();
     drop(receiver);
     drop(peer);
-    eprintln!("credit_upload_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+    eprintln!(
+        "credit_upload_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}"
+    );
     assert!(
         control_seen,
         "ordinary owned control must pass while acceptance is withheld"
@@ -1243,7 +1262,9 @@ fn owned_upload_bounds_unacknowledged_data_and_allows_control_then_cancel() {
     let snapshot = status(&peer, &id, crate::types::LuminaFileTransferState::Cancelled);
     drop(receiver);
     drop(peer);
-    eprintln!("credit_upload_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes} cancel_seen={cancel_seen}");
+    eprintln!(
+        "credit_upload_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes} cancel_seen={cancel_seen}"
+    );
     assert!(
         control_seen,
         "ordinary owned control must pass during withheld progress credit"

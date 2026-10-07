@@ -1,0 +1,246 @@
+//! Local receive capabilities retain the original, exclusively created descriptor.
+//! A remote name, a full byte count, or a file found by scanning cannot mint one.
+use parking_lot::Mutex;
+use std::fs::{self, File, Metadata};
+use std::io;
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[derive(Clone, Debug)]
+pub(super) struct AuthenticDestination {
+    path: PathBuf,
+    root: PathBuf,
+    #[cfg(unix)]
+    original_file: Metadata,
+    #[cfg(unix)]
+    original_root: Metadata,
+    #[cfg(not(unix))]
+    original_file: Arc<Mutex<Option<same_file::Handle>>>,
+    #[cfg(not(unix))]
+    original_root: Arc<Mutex<Option<same_file::Handle>>>,
+}
+impl AuthenticDestination {
+    pub(super) fn capture(path: PathBuf, file: &File) -> io::Result<Self> {
+        let root = path.parent().ok_or_else(invalid)?.to_path_buf();
+        #[cfg(unix)]
+        let original_file = file.metadata()?;
+        #[cfg(unix)]
+        let original_root = fs::symlink_metadata(&root)?;
+        // Keep authentic handles alive on Windows so recycled file indices cannot authorize replacement cleanup.
+        #[cfg(not(unix))]
+        let original_file = Arc::new(Mutex::new(Some(same_file::Handle::from_file(
+            file.try_clone()?,
+        )?)));
+        #[cfg(not(unix))]
+        let original_root = Arc::new(Mutex::new(Some(same_file::Handle::from_path(&root)?)));
+        let result = Self {
+            path,
+            root,
+            original_file,
+            original_root,
+        };
+        result.validate()?;
+        Ok(result)
+    }
+    pub(super) fn validate(&self) -> io::Result<()> {
+        let root = fs::symlink_metadata(&self.root)?;
+        let path = fs::symlink_metadata(&self.path)?;
+        #[cfg(unix)]
+        let identity_matches =
+            same_file(&root, &self.original_root) && same_file(&path, &self.original_file);
+        #[cfg(not(unix))]
+        let identity_matches = {
+            let current_root = same_file::Handle::from_path(&self.root)?;
+            let current_file = same_file::Handle::from_path(&self.path)?;
+            // Path handles are opened before these identity-only locks are taken.
+            let root_matches = self
+                .original_root
+                .lock()
+                .as_ref()
+                .is_some_and(|original| original == &current_root);
+            let file_matches = self
+                .original_file
+                .lock()
+                .as_ref()
+                .is_some_and(|original| original == &current_file);
+            root_matches && file_matches
+        };
+        if !root.is_dir()
+            || root.file_type().is_symlink()
+            || !path.is_file()
+            || path.file_type().is_symlink()
+            || !identity_matches
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    fn retire_identities(&self) {
+        let file = self.original_file.lock().take();
+        let root = self.original_root.lock().take();
+        drop((file, root));
+    }
+    /// Replaced files are foreign. Failed cleanup must never unlink them.
+    pub(super) fn remove_owned(&self) -> io::Result<()> {
+        match self.validate() {
+            Ok(()) => fs::remove_file(&self.path),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    || error.kind() == io::ErrorKind::InvalidData =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn same_file(left: &Metadata, right: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Received file is no longer available",
+    )
+}
+
+/// Revocation rejects further reads and retires the original descriptor.
+/// An in-flight bounded read is validated again before its bytes can be returned.
+/// One original FD per retained receipt, with independent read_at offsets.
+#[derive(Debug)]
+pub struct CommittedReceivedFile {
+    destination: AuthenticDestination,
+    committed_metadata: Metadata,
+    file: Mutex<Option<Arc<File>>>,
+    active: AtomicBool,
+}
+impl CommittedReceivedFile {
+    pub(super) fn from_committed(
+        destination: AuthenticDestination,
+        file: File,
+        expected_size: u64,
+    ) -> io::Result<Arc<Self>> {
+        let verified = (|| {
+            destination.validate()?;
+            let committed = file.metadata()?;
+            let path = fs::symlink_metadata(&destination.path)?;
+            #[cfg(unix)]
+            let identity_matches =
+                same_file(&committed, &destination.original_file) && same_file(&path, &committed);
+            #[cfg(not(unix))]
+            let identity_matches = {
+                let descriptor = same_file::Handle::from_file(file.try_clone()?)?;
+                let current_path = same_file::Handle::from_path(&destination.path)?;
+                destination
+                    .original_file
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|original| original == &descriptor && original == &current_path)
+            };
+            if !committed.is_file()
+                || !identity_matches
+                || committed.len() != expected_size
+                || path.len() != expected_size
+            {
+                return Err(invalid());
+            }
+            Ok(committed)
+        })();
+        let committed_metadata = match verified {
+            Ok(value) => value,
+            Err(error) => {
+                // The original descriptor remains alive while cleanup checks ownership.
+                let _ = destination.remove_owned();
+                return Err(error);
+            }
+        };
+        Ok(Arc::new(Self {
+            destination,
+            committed_metadata,
+            file: Mutex::new(Some(Arc::new(file))),
+            active: AtomicBool::new(true),
+        }))
+    }
+    pub fn size(&self) -> u64 {
+        self.committed_metadata.len()
+    }
+    pub(super) fn path(&self) -> PathBuf {
+        self.destination.path.clone()
+    }
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+    pub fn revoke(&self) {
+        self.active.store(false, Ordering::Release);
+        let retired = self.file.lock().take();
+        #[cfg(not(unix))]
+        self.destination.retire_identities();
+        drop(retired);
+    }
+    pub fn validate(&self) -> io::Result<()> {
+        let file = self.file.lock().clone().ok_or_else(invalid)?;
+        self.validate_descriptor(&file)
+    }
+    fn validate_descriptor(&self, file: &File) -> io::Result<()> {
+        if !self.active.load(Ordering::Acquire) {
+            return Err(invalid());
+        }
+        if cfg!(not(unix)) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Received file export is unavailable",
+            ));
+        }
+        self.destination.validate()?;
+        let descriptor = file.metadata()?;
+        let path = fs::symlink_metadata(&self.destination.path)?;
+        if !unchanged(&descriptor, &self.committed_metadata)
+            || !unchanged(&path, &self.committed_metadata)
+            || !self.active.load(Ordering::Acquire)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    /// Reads from the original descriptor, never by reopening a source path.
+    pub fn read_at(&self, offset: u64, max_bytes: u32) -> io::Result<Vec<u8>> {
+        if !(1..=65_536).contains(&max_bytes) || offset > self.size() {
+            return Err(invalid());
+        }
+        let file = self.file.lock().clone().ok_or_else(invalid)?;
+        self.validate_descriptor(&file)?;
+        let length = u64::from(max_bytes).min(self.size() - offset) as usize;
+        let mut bytes = vec![0; length];
+        #[cfg(unix)]
+        let count = {
+            use std::os::unix::fs::FileExt;
+            file.read_at(&mut bytes, offset)?
+        };
+        #[cfg(not(unix))]
+        let count: usize = 0;
+        bytes.truncate(count);
+        self.validate_descriptor(&file)?;
+        Ok(bytes)
+    }
+}
+#[cfg(unix)]
+fn unchanged(actual: &Metadata, committed: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    same_file(actual, committed)
+        && actual.len() == committed.len()
+        && actual.mtime() == committed.mtime()
+        && actual.mtime_nsec() == committed.mtime_nsec()
+        && actual.ctime() == committed.ctime()
+        && actual.ctime_nsec() == committed.ctime_nsec()
+}
+#[cfg(not(unix))]
+fn unchanged(_actual: &Metadata, _committed: &Metadata) -> bool {
+    false
+}

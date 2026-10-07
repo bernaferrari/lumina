@@ -39,4 +39,6 @@ data class FileTransferProgress(
     val fileName: String = "",
     val direction: TransferDirection = TransferDirection.UPLOAD,
     val canCancel: Boolean = false,
+    /** Opaque, unique local completion capability. IDs and remote names never authorize file export. */
+    val receivedFileToken: String? = null,
 )

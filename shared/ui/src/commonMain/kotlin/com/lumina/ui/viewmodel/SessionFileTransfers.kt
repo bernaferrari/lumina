@@ -31,7 +31,17 @@ internal fun mergeFileTransfers(
 }
 
 internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = transfers.map {
-    if (it.state.isTerminal) it else it.copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected)
+    if (it.state == FileTransferState.Completed) {
+        it
+    } else if (it.state.isTerminal) {
+        it.copy(receivedFileToken = null)
+    } else {
+        it.copy(
+            state = FileTransferState.Interrupted,
+            error = FileTransferFailure.Disconnected,
+            receivedFileToken = null,
+        )
+    }
 }
 
 internal fun formatFileTransferProgress(progress: FileTransferProgress): String {

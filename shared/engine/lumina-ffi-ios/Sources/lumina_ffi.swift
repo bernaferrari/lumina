@@ -1974,6 +1974,178 @@ public func FfiConverterTypeNativeViewerSession_lower(_ value: NativeViewerSessi
 
 
 
+public protocol ReceivedFileProtocol: AnyObject, Sendable {
+
+    func name()  -> String
+
+    /**
+     * Sequential bounded reads; each reader has its own offset, not a shared FD cursor.
+     */
+    func readChunk(maxBytes: UInt32) throws  -> Data
+
+    func releaseReader()
+
+    func size()  -> UInt64
+
+    /**
+     * Consumers validate again after copying and before handing off the completed snapshot.
+     */
+    func validate() throws
+
+}
+open class ReceivedFile: ReceivedFileProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_receivedfile(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_receivedfile(handle, $0) }
+    }
+
+
+
+
+open func name() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfile_name(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Sequential bounded reads; each reader has its own offset, not a shared FD cursor.
+     */
+open func readChunk(maxBytes: UInt32)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfile_read_chunk(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(maxBytes),uniffiCallStatus
+    )
+})
+}
+
+open func releaseReader()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfile_release_reader(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func size() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfile_size(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Consumers validate again after copying and before handing off the completed snapshot.
+     */
+open func validate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfile_validate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReceivedFile: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ReceivedFile
+
+    public static func lift(_ handle: UInt64) throws -> ReceivedFile {
+        return ReceivedFile(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ReceivedFile) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReceivedFile {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ReceivedFile, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFile_lift(_ handle: UInt64) throws -> ReceivedFile {
+    return try FfiConverterTypeReceivedFile.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFile_lower(_ value: ReceivedFile) -> UInt64 {
+    return FfiConverterTypeReceivedFile.lower(value)
+}
+
+
+
+
+
+
 public protocol SunshineConnectionProtocol: AnyObject, Sendable {
 
     /**
@@ -2599,10 +2771,17 @@ public struct LuminaFileTransfer: Equatable, Hashable {
     public var fileName: String
     public var direction: LuminaFileTransferDirection
     public var canCancel: Bool
+    /**
+     * An opaque app-owned completion token; never received from the wire or tied to a live session.
+     */
+    public var receivedFileToken: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64, state: LuminaFileTransferState, error: LuminaFileTransferFailure?, fileName: String, direction: LuminaFileTransferDirection, canCancel: Bool) {
+    public init(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64, state: LuminaFileTransferState, error: LuminaFileTransferFailure?, fileName: String, direction: LuminaFileTransferDirection, canCancel: Bool,
+        /**
+         * An opaque app-owned completion token; never received from the wire or tied to a live session.
+         */receivedFileToken: String?) {
         self.transferId = transferId
         self.bytesTransferred = bytesTransferred
         self.totalBytes = totalBytes
@@ -2611,6 +2790,7 @@ public struct LuminaFileTransfer: Equatable, Hashable {
         self.fileName = fileName
         self.direction = direction
         self.canCancel = canCancel
+        self.receivedFileToken = receivedFileToken
     }
 
 
@@ -2636,7 +2816,8 @@ public struct FfiConverterTypeLuminaFileTransfer: FfiConverterRustBuffer {
                 error: FfiConverterOptionTypeLuminaFileTransferFailure.read(from: &buf),
                 fileName: FfiConverterString.read(from: &buf),
                 direction: FfiConverterTypeLuminaFileTransferDirection.read(from: &buf),
-                canCancel: FfiConverterBool.read(from: &buf)
+                canCancel: FfiConverterBool.read(from: &buf),
+                receivedFileToken: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2649,6 +2830,7 @@ public struct FfiConverterTypeLuminaFileTransfer: FfiConverterRustBuffer {
         FfiConverterString.write(value.fileName, into: &buf)
         FfiConverterTypeLuminaFileTransferDirection.write(value.direction, into: &buf)
         FfiConverterBool.write(value.canCancel, into: &buf)
+        FfiConverterOptionString.write(value.receivedFileToken, into: &buf)
     }
 }
 
@@ -7826,6 +8008,27 @@ public func rdpSshExec(command: String)throws  -> LuminaSshExecResult  {
 })
 }
 /**
+ * Dismisses this local capability and invalidates acquired readers, without deleting the file.
+ */
+public func forgetLocalReceivedFile(completionToken: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_forget_local_received_file(
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+}
+}
+/**
+ * Opens app-owned local data even when its original remote computer is disconnected.
+ */
+public func openLocalReceivedFile(completionToken: String)throws  -> ReceivedFile  {
+    return try  FfiConverterTypeReceivedFile_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_open_local_received_file(
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+})
+}
+/**
  * Return the bounded identity of the native library currently loaded by the app.
  *
  * Release builds may inject `LUMINA_SOURCE_REVISION`, `LUMINA_BUILD_ID`, and
@@ -8587,6 +8790,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 18241) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_forget_local_received_file() != 23086) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_open_local_received_file() != 49191) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_runtime_identity() != 41188) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8762,6 +8971,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativehostinputadmission_is_current() != 31344) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfile_name() != 14481) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfile_read_chunk() != 59104) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfile_release_reader() != 20599) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfile_size() != 5040) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfile_validate() != 17930) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_activate() != 14935) {

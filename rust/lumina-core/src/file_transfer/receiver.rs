@@ -2,12 +2,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
-use super::IncomingFileTransfers;
+use super::{CommittedReceivedFile, IncomingFileTransfers};
 use crate::control::{
     FileStartPayload, FileTransferFailure as Failure, FileTransferResponse as Response,
     FileTransferState as State,
 };
 use crate::error::LuminaError;
+use std::sync::Arc;
 
 pub const MAX_ACTIVE_FILE_TRANSFERS: usize = 8;
 const RETAINED_OUTCOMES: usize = 64;
@@ -17,6 +18,7 @@ pub struct FileTransferReceiver {
     incoming: IncomingFileTransfers,
     outcomes: HashMap<String, Response>,
     order: VecDeque<String>,
+    committed: HashMap<String, Arc<CommittedReceivedFile>>,
 }
 
 impl FileTransferReceiver {
@@ -105,8 +107,7 @@ impl FileTransferReceiver {
             };
         }
         // The receiver commits (or removes an incomplete file) BEFORE sending a terminal ACK.
-        let committed = self.incoming.finish(id).is_some();
-        if !committed {
+        let Some(committed) = self.incoming.finish_committed(id) else {
             return self.failed(
                 id,
                 received,
@@ -117,7 +118,8 @@ impl FileTransferReceiver {
                     Failure::Incomplete
                 },
             );
-        }
+        };
+        self.committed.insert(id.into(), committed);
         self.retain(Response {
             transfer_id: id.into(),
             bytes_received: received,
@@ -149,6 +151,22 @@ impl FileTransferReceiver {
             return self.retain(response);
         }
         response
+    }
+
+    pub fn revoke_committed_files(&self) {
+        for receipt in self.committed.values() {
+            receipt.revoke();
+        }
+    }
+
+    pub fn committed_file(&self, id: &str) -> Option<Arc<CommittedReceivedFile>> {
+        self.committed.get(id).cloned()
+    }
+
+    /// Moves an authentic completion into an independent local-data owner.
+    /// Receiver retirement and wire-history eviction no longer revoke the moved receipt.
+    pub fn take_committed_file(&mut self, id: &str) -> Option<Arc<CommittedReceivedFile>> {
+        self.committed.remove(id)
     }
 
     pub fn cancel(&mut self, id: &str) -> Response {
@@ -186,6 +204,9 @@ impl FileTransferReceiver {
             while self.order.len() >= RETAINED_OUTCOMES {
                 if let Some(old) = self.order.pop_front() {
                     self.outcomes.remove(&old);
+                    if let Some(receipt) = self.committed.remove(&old) {
+                        receipt.revoke();
+                    }
                 }
             }
             self.order.push_back(response.transfer_id.clone());
@@ -193,6 +214,14 @@ impl FileTransferReceiver {
         self.outcomes
             .insert(response.transfer_id.clone(), response.clone());
         response
+    }
+}
+
+impl Drop for FileTransferReceiver {
+    fn drop(&mut self) {
+        for receipt in self.committed.values() {
+            receipt.revoke();
+        }
     }
 }
 
@@ -226,6 +255,262 @@ mod tests {
             direction: "upload".into(),
             remote_path: None,
         }
+    }
+
+    #[test]
+    fn externally_truncated_bytes_cannot_be_reported_as_a_committed_download() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        assert_eq!(
+            receiver
+                .chunk(&payload.transfer_id, 0, false, b"data")
+                .state,
+            State::Progress
+        );
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.0.join("original.txt"))
+            .unwrap()
+            .set_len(2)
+            .unwrap();
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 4, true, b"").state,
+            State::Failed
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_replacement_cannot_be_reported_as_a_committed_download() {
+        let dir = Directory::new();
+        let foreign = dir.0.join("foreign.txt");
+        std::fs::write(&foreign, b"foreign").unwrap();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        assert_eq!(
+            receiver.start(&payload, Some(&dir.0)).state,
+            State::Accepted
+        );
+        let destination = dir.0.join("original.txt");
+        std::fs::remove_file(&destination).unwrap();
+        std::os::unix::fs::symlink(&foreign, &destination).unwrap();
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+            State::Failed
+        );
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
+        assert!(std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
+    fn regular_file_replacement_cannot_be_reported_as_a_committed_download() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        let destination = dir.0.join("original.txt");
+        std::fs::remove_file(&destination).unwrap();
+        std::fs::write(&destination, b"foreign").unwrap();
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+            State::Failed
+        );
+        assert_eq!(std::fs::read(destination).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn cancelling_an_owned_transfer_does_not_remove_a_replacement_file() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        let destination = dir.0.join("original.txt");
+        std::fs::remove_file(&destination).unwrap();
+        std::fs::write(&destination, b"foreign").unwrap();
+        assert_eq!(
+            receiver.cancel(&payload.transfer_id).state,
+            State::Cancelled
+        );
+        assert_eq!(std::fs::read(destination).unwrap(), b"foreign");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn authentic_file_and_empty_eof_mint_unique_bounded_read_capabilities() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let first = start();
+        receiver.start(&first, Some(&dir.0));
+        assert_eq!(
+            receiver.chunk(&first.transfer_id, 0, true, b"data").state,
+            State::Completed
+        );
+        let receipt = receiver.committed_file(&first.transfer_id).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.0.join("original.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0,
+            "Only a newly created incoming file is made private"
+        );
+        assert_eq!(receipt.size(), 4);
+        assert_eq!(receipt.read_at(0, 2).unwrap(), b"da");
+        assert_eq!(receipt.read_at(2, 2).unwrap(), b"ta");
+        assert!(receipt.read_at(0, 65_537).is_err());
+        let mut empty = start();
+        empty.transfer_id = "empty-owned".into();
+        empty.file_name = "empty.txt".into();
+        empty.total_bytes = 0;
+        receiver.start(&empty, Some(&dir.0));
+        assert_eq!(
+            receiver.chunk(&empty.transfer_id, 0, true, b"").state,
+            State::Completed
+        );
+        let zero = receiver.committed_file(&empty.transfer_id).unwrap();
+        assert_eq!(zero.size(), 0);
+        assert!(zero.read_at(0, 65_536).unwrap().is_empty());
+        drop(receiver);
+        assert!(receipt.read_at(0, 1).is_err());
+        assert!(zero.validate().is_err());
+        assert_eq!(std::fs::read(dir.0.join("original.txt")).unwrap(), b"data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moved_completed_receipt_remains_readable_after_receiver_drop() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+            State::Completed
+        );
+        let moved = receiver.take_committed_file(&payload.transfer_id).unwrap();
+        assert!(receiver.take_committed_file(&payload.transfer_id).is_none());
+        drop(receiver);
+        assert_eq!(moved.read_at(0, 4).unwrap(), b"data");
+        moved.validate().unwrap();
+        moved.revoke();
+        assert!(moved.read_at(0, 4).is_err());
+        assert_eq!(std::fs::read(dir.0.join("original.txt")).unwrap(), b"data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_committed_path_never_redirects_a_reader_to_a_foreign_file() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        receiver.chunk(&payload.transfer_id, 0, true, b"data");
+        let receipt = receiver.committed_file(&payload.transfer_id).unwrap();
+        let destination = dir.0.join("original.txt");
+        let authentic = dir.0.join("kept-authentic.txt");
+        std::fs::rename(&destination, &authentic).unwrap();
+        std::fs::write(&destination, b"evil").unwrap();
+        assert!(receipt.validate().is_err());
+        assert!(receipt.read_at(0, 4).is_err());
+        assert_eq!(std::fs::read(&authentic).unwrap(), b"data");
+        std::fs::remove_file(&destination).unwrap();
+        let foreign = dir.0.join("foreign.txt");
+        std::fs::write(&foreign, b"foreign").unwrap();
+        std::os::unix::fs::symlink(&foreign, &destination).unwrap();
+        assert!(receipt.read_at(0, 4).is_err());
+        drop(receiver);
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
+        assert_eq!(std::fs::read(&authentic).unwrap(), b"data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incomplete_cancelled_unknown_and_remote_completion_do_not_mint_receipts() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, true, b"ab").state,
+            State::Failed
+        );
+        assert!(receiver.committed_file(&payload.transfer_id).is_none());
+        let mut cancelled = start();
+        cancelled.transfer_id = "cancelled-owned".into();
+        receiver.start(&cancelled, Some(&dir.0));
+        receiver.cancel(&cancelled.transfer_id);
+        assert!(receiver.committed_file(&cancelled.transfer_id).is_none());
+        assert!(receiver.committed_file("unknown").is_none());
+        receiver.remote_terminal(Response {
+            transfer_id: "peer-fake-success".into(),
+            bytes_received: 4,
+            total_bytes: 4,
+            state: State::Completed,
+            error: None,
+        });
+        assert!(receiver.committed_file("peer-fake-success").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn actual_sync_failure_removes_partial_and_never_mints_a_receipt() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let payload = start();
+        receiver.start(&payload, Some(&dir.0));
+        receiver.chunk(&payload.transfer_id, 0, false, b"data");
+        // The ordinary /dev/null descriptor genuinely rejects fsync. No successful commit is fabricated.
+        let null = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/null")
+            .unwrap();
+        assert!(null.sync_all().is_err());
+        receiver
+            .incoming
+            .transfers
+            .get_mut(&payload.transfer_id)
+            .unwrap()
+            .file = null;
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 4, true, b"").state,
+            State::Failed
+        );
+        assert!(receiver.committed_file(&payload.transfer_id).is_none());
+        assert!(!dir.0.join("original.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_terminal_eviction_revokes_retained_readers_without_deleting_completed_files() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let mut oldest = None;
+        for index in 0..=RETAINED_OUTCOMES {
+            let mut payload = start();
+            payload.transfer_id = format!("owned-{index}");
+            payload.file_name = format!("file-{index}.txt");
+            receiver.start(&payload, Some(&dir.0));
+            assert_eq!(
+                receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+                State::Completed
+            );
+            if index == 0 {
+                oldest = receiver.committed_file(&payload.transfer_id);
+            }
+        }
+        let oldest = oldest.unwrap();
+        assert!(oldest.read_at(0, 4).is_err());
+        assert_eq!(receiver.committed.len(), RETAINED_OUTCOMES);
+        assert!(receiver.committed_file("owned-0").is_none());
+        assert_eq!(std::fs::read(dir.0.join("file-0.txt")).unwrap(), b"data");
     }
 
     #[test]

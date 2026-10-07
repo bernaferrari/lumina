@@ -1,4 +1,5 @@
 //! Viewer ownership and mutually exclusive connection phases, independent of native APIs.
+use parking_lot::Mutex;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -8,6 +9,7 @@ use std::sync::{
 pub struct SessionLease {
     generation: u64,
     active: Arc<AtomicBool>,
+    publication: Arc<Mutex<()>>,
 }
 
 impl SessionLease {
@@ -15,6 +17,7 @@ impl SessionLease {
         Self {
             generation,
             active: Arc::new(AtomicBool::new(true)),
+            publication: Arc::new(Mutex::new(())),
         }
     }
     pub fn detached(generation: u64) -> Self {
@@ -28,7 +31,14 @@ impl SessionLease {
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
     }
+    /// Linearizes short in-memory publication with this owner's retirement.
+    /// The closure must not perform I/O, wait on task state, or acquire ENGINE.
+    pub fn publish_if_active<T>(&self, publish: impl FnOnce() -> T) -> Option<T> {
+        let _publication = self.publication.lock();
+        self.is_active().then(publish)
+    }
     pub fn invalidate(&self) {
+        let _publication = self.publication.lock();
         self.active.store(false, Ordering::Release);
     }
     pub fn same_identity(&self, other: &Self) -> bool {

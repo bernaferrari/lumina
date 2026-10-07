@@ -43,6 +43,22 @@
                 android:resource="@xml/lumina_screenshot_file_paths" />
         </provider>
 
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.ReceivedFileProvider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/lumina_received_file_paths" />
+        </provider>
+
+        <activity
+            android:name="com.lumina.ui.platform.ReceivedFileExportActivity"
+            android:theme="@style/Theme.Lumina.ReceivedExport"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
+
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"

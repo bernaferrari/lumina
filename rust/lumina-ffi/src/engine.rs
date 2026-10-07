@@ -261,6 +261,7 @@ impl EngineState {
     }
 
     fn clear_session_resources(&mut self) {
+        self.file_tasks.retire_received_owner();
         self.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
         self.video_stream = None;
         self.control_stream = None;

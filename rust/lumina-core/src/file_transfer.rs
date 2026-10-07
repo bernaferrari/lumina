@@ -1,5 +1,9 @@
+mod committed;
 mod receiver;
+use committed::AuthenticDestination;
+pub use committed::CommittedReceivedFile;
 pub use receiver::FileTransferReceiver;
+use std::sync::Arc;
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -18,6 +22,7 @@ struct ActiveTransfer {
     total_bytes: u64,
     path: PathBuf,
     file: File,
+    destination: AuthenticDestination,
     /// Contiguous bytes accepted by write_all + flush. Repeated or skipped
     /// offsets cannot inflate this count or create holes in a received file.
     written_bytes: u64,
@@ -34,17 +39,17 @@ static ACTIVE_TRANSFERS: LazyLock<Mutex<IncomingFileTransfers>> =
 #[derive(Default, Debug)]
 pub struct IncomingFileTransfers {
     transfers: HashMap<String, ActiveTransfer>,
-    cleanup_paths: Vec<PathBuf>,
+    cleanup_paths: Vec<ActiveTransfer>,
 }
 
 impl Drop for IncomingFileTransfers {
     fn drop(&mut self) {
         for (_, transfer) in self.transfers.drain() {
+            let _ = transfer.destination.remove_owned();
             drop(transfer.file);
-            let _ = fs::remove_file(transfer.path);
         }
-        for path in self.cleanup_paths.drain(..) {
-            let _ = fs::remove_file(path);
+        for transfer in self.cleanup_paths.drain(..) {
+            let _ = transfer.destination.remove_owned();
         }
     }
 }
@@ -78,7 +83,7 @@ impl IncomingFileTransfers {
     ) -> Result<PathBuf> {
         start.validate()?;
         self.cleanup_paths
-            .retain(|path| match fs::remove_file(path) {
+            .retain(|transfer| match transfer.destination.remove_owned() {
                 Ok(()) => false,
                 Err(error) => error.kind() != std::io::ErrorKind::NotFound,
             });
@@ -126,10 +131,15 @@ impl IncomingFileTransfers {
         let path = canonical_dir.join(&unique_name);
         // Exclusive creation refuses existing files and symlinks atomically. Never
         // truncate a chosen destination or follow its symlink before validating it.
-        let file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true).read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
+        let destination = AuthenticDestination::capture(path.clone(), &file)?;
 
         transfers.insert(
             start.transfer_id.clone(),
@@ -138,6 +148,7 @@ impl IncomingFileTransfers {
                 total_bytes: start.total_bytes,
                 path: path.clone(),
                 file,
+                destination,
                 written_bytes: 0,
             },
         );
@@ -211,16 +222,20 @@ impl IncomingFileTransfers {
             return Ok(None);
         };
         let counts = (transfer.written_bytes, transfer.total_bytes);
-        drop(transfer.file);
-        if let Err(error) = fs::remove_file(&transfer.path) {
+        if let Err(error) = transfer.destination.remove_owned() {
             if error.kind() != std::io::ErrorKind::NotFound {
-                self.cleanup_paths.push(transfer.path);
+                self.cleanup_paths.push(transfer);
                 return Err(LuminaError::Io(error));
             }
         }
         Ok(Some(counts))
     }
     pub fn finish(&mut self, transfer_id: &str) -> Option<PathBuf> {
+        self.finish_committed(transfer_id)
+            .map(|receipt| receipt.path())
+    }
+
+    pub fn finish_committed(&mut self, transfer_id: &str) -> Option<Arc<CommittedReceivedFile>> {
         let transfers = &mut self.transfers;
         let transfer = transfers.remove(transfer_id)?;
         if transfer.written_bytes != transfer.total_bytes {
@@ -228,26 +243,33 @@ impl IncomingFileTransfers {
             // partial file so callers cannot mistake a hole-riddled download for
             // a completed one.
             tracing::warn!(
-            "transfer {transfer_id} incomplete: {} of {} bytes written; removing partial file {}",
-            transfer.written_bytes,
-            transfer.total_bytes,
-            transfer.path.display()
-        );
-            drop(transfer.file);
-            if fs::remove_file(&transfer.path).is_err() {
-                self.cleanup_paths.push(transfer.path);
+                "transfer {transfer_id} incomplete: {} of {} bytes written; removing partial file {}",
+                transfer.written_bytes,
+                transfer.total_bytes,
+                transfer.path.display()
+            );
+            if transfer.destination.remove_owned().is_err() {
+                self.cleanup_paths.push(transfer);
             }
             return None;
         }
         if transfer.file.sync_all().is_err() {
-            drop(transfer.file);
-            if fs::remove_file(&transfer.path).is_err() {
-                self.cleanup_paths.push(transfer.path);
+            if transfer.destination.remove_owned().is_err() {
+                self.cleanup_paths.push(transfer);
             }
             return None;
         }
-        drop(transfer.file);
-        Some(transfer.path)
+        // Identity comes from the authentic descriptor, not a pathname sampled after close.
+        if transfer.destination.validate().is_err() {
+            // A replacement belongs to somebody else. Preserve it, close only our descriptor.
+            return None;
+        }
+        CommittedReceivedFile::from_committed(
+            transfer.destination,
+            transfer.file,
+            transfer.total_bytes,
+        )
+        .ok()
     }
 }
 

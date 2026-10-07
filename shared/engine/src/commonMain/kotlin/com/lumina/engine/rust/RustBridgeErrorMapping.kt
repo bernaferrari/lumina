@@ -70,7 +70,12 @@ object RustBridgeErrorMapping {
         return when {
             // Auth first: credential failures read like "couldn't connect" but the
             // fix is the password, not the network.
-            containsAny(m, "auth", "password", "credential", "unauthorized", "forbidden") ->
+            containsAny(
+                m,
+                "auth", "password", "credential", "unauthorized", "forbidden",
+                "signed out", "not signed in", "isn't signed in", "isn’t signed in",
+                "sign-in required", "sign in required", "switch to the right tailnet",
+            ) ->
                 ConnectionFailureKind.Auth
             containsAny(m, "relay", "502", "503", "504") ->
                 ConnectionFailureKind.Relay
@@ -106,7 +111,12 @@ object RustBridgeErrorMapping {
         }
     }
 
-    fun isReconnectableFailure(message: String?): Boolean = when (classify(message)) {
+    fun isReconnectableFailure(message: String?): Boolean = isReconnectable(classify(message))
+
+    /** Preserve typed error semantics before user-facing copy is substituted. */
+    fun isReconnectableFailure(error: Throwable): Boolean = isReconnectable(classify(error))
+
+    private fun isReconnectable(failure: ConnectionFailureKind): Boolean = when (failure) {
         ConnectionFailureKind.Timeout,
         ConnectionFailureKind.Refused,
         ConnectionFailureKind.Unreachable,
