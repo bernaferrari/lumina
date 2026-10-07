@@ -1114,6 +1114,8 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
      */
     func activate() throws
 
+    func cancelFileTransfer(transferId: String) throws
+
     /**
      * Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
      * the platform saver; the returned stride always describes raw pixels.
@@ -1151,6 +1153,8 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
     func fetchDisplays() throws  -> [LuminaDisplay]
 
     func fetchRemoteDirectory(path: String) throws  -> LuminaRemoteDirListing
+
+    func fileTransfers() throws  -> [LuminaFileTransfer]
 
     func generation()  -> UInt64
 
@@ -1353,6 +1357,15 @@ open func activate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiErr
 }
 }
 
+open func cancelFileTransfer(transferId: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_cancel_file_transfer(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(transferId),uniffiCallStatus
+    )
+}
+}
+
     /**
      * Snapshot this viewer's latest decoded RGBA frame. Encoding belongs to
      * the platform saver; the returned stride always describes raw pixels.
@@ -1450,6 +1463,15 @@ open func fetchRemoteDirectory(path: String)throws  -> LuminaRemoteDirListing  {
     uniffi_lumina_ffi_fn_method_nativeviewersession_fetch_remote_directory(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+
+open func fileTransfers()throws  -> [LuminaFileTransfer]  {
+    return try  FfiConverterSequenceTypeLuminaFileTransfer.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_file_transfers(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2565,6 +2587,84 @@ public func FfiConverterTypeLuminaEncodedPacket_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeLuminaEncodedPacket_lower(_ value: LuminaEncodedPacket) -> RustBuffer {
     return FfiConverterTypeLuminaEncodedPacket.lower(value)
+}
+
+
+public struct LuminaFileTransfer: Equatable, Hashable {
+    public var transferId: String
+    public var bytesTransferred: UInt64
+    public var totalBytes: UInt64
+    public var state: LuminaFileTransferState
+    public var error: LuminaFileTransferFailure?
+    public var fileName: String
+    public var direction: LuminaFileTransferDirection
+    public var canCancel: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64, state: LuminaFileTransferState, error: LuminaFileTransferFailure?, fileName: String, direction: LuminaFileTransferDirection, canCancel: Bool) {
+        self.transferId = transferId
+        self.bytesTransferred = bytesTransferred
+        self.totalBytes = totalBytes
+        self.state = state
+        self.error = error
+        self.fileName = fileName
+        self.direction = direction
+        self.canCancel = canCancel
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFileTransfer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFileTransfer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFileTransfer {
+        return
+            try LuminaFileTransfer(
+                transferId: FfiConverterString.read(from: &buf),
+                bytesTransferred: FfiConverterUInt64.read(from: &buf),
+                totalBytes: FfiConverterUInt64.read(from: &buf),
+                state: FfiConverterTypeLuminaFileTransferState.read(from: &buf),
+                error: FfiConverterOptionTypeLuminaFileTransferFailure.read(from: &buf),
+                fileName: FfiConverterString.read(from: &buf),
+                direction: FfiConverterTypeLuminaFileTransferDirection.read(from: &buf),
+                canCancel: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaFileTransfer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.transferId, into: &buf)
+        FfiConverterUInt64.write(value.bytesTransferred, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+        FfiConverterTypeLuminaFileTransferState.write(value.state, into: &buf)
+        FfiConverterOptionTypeLuminaFileTransferFailure.write(value.error, into: &buf)
+        FfiConverterString.write(value.fileName, into: &buf)
+        FfiConverterTypeLuminaFileTransferDirection.write(value.direction, into: &buf)
+        FfiConverterBool.write(value.canCancel, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransfer_lift(_ buf: RustBuffer) throws -> LuminaFileTransfer {
+    return try FfiConverterTypeLuminaFileTransfer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransfer_lower(_ value: LuminaFileTransfer) -> RustBuffer {
+    return FfiConverterTypeLuminaFileTransfer.lower(value)
 }
 
 
@@ -4216,6 +4316,7 @@ enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError
     )
     case Transport
     case FileTransfer
+    case PeerUpdateRequired
     /**
      * E2EE handshake failed: the peer could not be authenticated (wrong
      * credential / unauthorized viewer) or the handshake was malformed.
@@ -4276,12 +4377,13 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
             )
         case 5: return .Transport
         case 6: return .FileTransfer
-        case 7: return .AuthFailed
-        case 8: return .Crypto
-        case 9: return .InvalidInput(
+        case 7: return .PeerUpdateRequired
+        case 8: return .AuthFailed
+        case 9: return .Crypto
+        case 10: return .InvalidInput(
             try FfiConverterString.read(from: &buf)
             )
-        case 10: return .Timeout(
+        case 11: return .Timeout(
             try FfiConverterString.read(from: &buf)
             )
 
@@ -4321,21 +4423,25 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
 
 
-        case .AuthFailed:
+        case .PeerUpdateRequired:
             writeInt(&buf, Int32(7))
 
 
-        case .Crypto:
+        case .AuthFailed:
             writeInt(&buf, Int32(8))
 
 
-        case let .InvalidInput(v1):
+        case .Crypto:
             writeInt(&buf, Int32(9))
+
+
+        case let .InvalidInput(v1):
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(v1, into: &buf)
 
 
         case let .Timeout(v1):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterString.write(v1, into: &buf)
 
         }
@@ -4356,6 +4462,302 @@ public func FfiConverterTypeLuminaFfiError_lift(_ buf: RustBuffer) throws -> Lum
 public func FfiConverterTypeLuminaFfiError_lower(_ value: LuminaFfiError) -> RustBuffer {
     return FfiConverterTypeLuminaFfiError.lower(value)
 }
+
+
+
+public enum LuminaFileTransferDirection: Equatable, Hashable {
+
+    case upload
+    case download
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFileTransferDirection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFileTransferDirection: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFileTransferDirection
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFileTransferDirection {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .upload
+
+        case 2: return .download
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaFileTransferDirection, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .upload:
+            writeInt(&buf, Int32(1))
+
+
+        case .download:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferDirection_lift(_ buf: RustBuffer) throws -> LuminaFileTransferDirection {
+    return try FfiConverterTypeLuminaFileTransferDirection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferDirection_lower(_ value: LuminaFileTransferDirection) -> RustBuffer {
+    return FfiConverterTypeLuminaFileTransferDirection.lower(value)
+}
+
+
+
+
+public enum LuminaFileTransferFailure: Equatable, Hashable {
+
+    case permissionDenied
+    case destinationUnavailable
+    case destinationExists
+    case sourceReadFailed
+    case writeFailed
+    case incomplete
+    case peerUpdateRequired
+    case disconnected
+    case timedOut
+    case invalidResponse
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFileTransferFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFileTransferFailure: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFileTransferFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFileTransferFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .permissionDenied
+
+        case 2: return .destinationUnavailable
+
+        case 3: return .destinationExists
+
+        case 4: return .sourceReadFailed
+
+        case 5: return .writeFailed
+
+        case 6: return .incomplete
+
+        case 7: return .peerUpdateRequired
+
+        case 8: return .disconnected
+
+        case 9: return .timedOut
+
+        case 10: return .invalidResponse
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaFileTransferFailure, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .permissionDenied:
+            writeInt(&buf, Int32(1))
+
+
+        case .destinationUnavailable:
+            writeInt(&buf, Int32(2))
+
+
+        case .destinationExists:
+            writeInt(&buf, Int32(3))
+
+
+        case .sourceReadFailed:
+            writeInt(&buf, Int32(4))
+
+
+        case .writeFailed:
+            writeInt(&buf, Int32(5))
+
+
+        case .incomplete:
+            writeInt(&buf, Int32(6))
+
+
+        case .peerUpdateRequired:
+            writeInt(&buf, Int32(7))
+
+
+        case .disconnected:
+            writeInt(&buf, Int32(8))
+
+
+        case .timedOut:
+            writeInt(&buf, Int32(9))
+
+
+        case .invalidResponse:
+            writeInt(&buf, Int32(10))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferFailure_lift(_ buf: RustBuffer) throws -> LuminaFileTransferFailure {
+    return try FfiConverterTypeLuminaFileTransferFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferFailure_lower(_ value: LuminaFileTransferFailure) -> RustBuffer {
+    return FfiConverterTypeLuminaFileTransferFailure.lower(value)
+}
+
+
+
+
+public enum LuminaFileTransferState: Equatable, Hashable {
+
+    case pending
+    case transferring
+    case waitingForReceiver
+    case cancelling
+    case completed
+    case cancelled
+    case failed
+    case interrupted
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFileTransferState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFileTransferState: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFileTransferState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFileTransferState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .pending
+
+        case 2: return .transferring
+
+        case 3: return .waitingForReceiver
+
+        case 4: return .cancelling
+
+        case 5: return .completed
+
+        case 6: return .cancelled
+
+        case 7: return .failed
+
+        case 8: return .interrupted
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaFileTransferState, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .pending:
+            writeInt(&buf, Int32(1))
+
+
+        case .transferring:
+            writeInt(&buf, Int32(2))
+
+
+        case .waitingForReceiver:
+            writeInt(&buf, Int32(3))
+
+
+        case .cancelling:
+            writeInt(&buf, Int32(4))
+
+
+        case .completed:
+            writeInt(&buf, Int32(5))
+
+
+        case .cancelled:
+            writeInt(&buf, Int32(6))
+
+
+        case .failed:
+            writeInt(&buf, Int32(7))
+
+
+        case .interrupted:
+            writeInt(&buf, Int32(8))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferState_lift(_ buf: RustBuffer) throws -> LuminaFileTransferState {
+    return try FfiConverterTypeLuminaFileTransferState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFileTransferState_lower(_ value: LuminaFileTransferState) -> RustBuffer {
+    return FfiConverterTypeLuminaFileTransferState.lower(value)
+}
+
 
 
 public
@@ -5526,7 +5928,7 @@ public func FfiConverterCallbackInterfaceEncodedPacketCallback_lower(_ v: Encode
 
 public protocol FileTransferCallback: AnyObject, Sendable {
 
-    func onProgress(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64)
+    func onTransfersChanged(transfers: [LuminaFileTransfer])
 
 }
 
@@ -5553,11 +5955,9 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
                 fatalError("Uniffi callback interface FileTransferCallback: handle missing in uniffiClone")
             }
         },
-        onProgress: { (
+        onTransfersChanged: { (
             uniffiHandle: UInt64,
-            transferId: RustBuffer,
-            bytesTransferred: UInt64,
-            totalBytes: UInt64,
+            transfers: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
@@ -5566,10 +5966,8 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.onProgress(
-                     transferId: try FfiConverterString.lift(transferId),
-                     bytesTransferred: try FfiConverterUInt64.lift(bytesTransferred),
-                     totalBytes: try FfiConverterUInt64.lift(totalBytes)
+                return uniffiObj.onTransfersChanged(
+                     transfers: try FfiConverterSequenceTypeLuminaFileTransfer.lift(transfers)
                 )
             }
 
@@ -6473,6 +6871,30 @@ fileprivate struct FfiConverterOptionTypeSunshineVideoFrame: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeLuminaFileTransferFailure: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFileTransferFailure?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLuminaFileTransferFailure.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLuminaFileTransferFailure.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -6565,6 +6987,31 @@ fileprivate struct FfiConverterSequenceTypeLuminaDisplay: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeLuminaDisplay.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeLuminaFileTransfer: FfiConverterRustBuffer {
+    typealias SwiftType = [LuminaFileTransfer]
+
+    public static func write(_ value: [LuminaFileTransfer], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLuminaFileTransfer.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LuminaFileTransfer] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LuminaFileTransfer]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLuminaFileTransfer.read(from: &buf))
         }
         return seq
     }
@@ -6935,124 +7382,10 @@ public func vncDiscoverHosts(timeoutMs: UInt64)throws  -> [LuminaDiscoveredHost]
     )
 })
 }
-public func fetchRemoteDirectory(path: String)throws  -> LuminaRemoteDirListing  {
-    return try  FfiConverterTypeLuminaRemoteDirListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_fetch_remote_directory(
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-})
-}
-public func requestRemoteFileDownload(path: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_request_remote_file_download(
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-})
-}
 public func setIncomingDirectory(path: String)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_set_incoming_directory(
         FfiConverterString.lower(path),uniffiCallStatus
-    )
-}
-}
-public func startFileTransfer(path: String, direction: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_file_transfer(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),uniffiCallStatus
-    )
-})
-}
-public func startFileTransferTo(path: String, direction: String, remotePath: String?)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_file_transfer_to(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),
-        FfiConverterOptionString.lower(remotePath),uniffiCallStatus
-    )
-})
-}
-public func vncFileChannelClose()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_close(uniffiCallStatus
-    )
-}
-}
-public func vncFileChannelIsOpen() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_is_open(uniffiCallStatus
-    )
-})
-}
-public func vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_open(
-        FfiConverterString.lower(hostAddr),
-        FfiConverterString.lower(certPath),
-        FfiConverterOptionString.lower(credential),uniffiCallStatus
-    )
-}
-}
-public func vncFileChannelRequestDownload(path: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_request_download(
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-})
-}
-public func vncFileChannelSetIncomingDirectory(path: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_set_incoming_directory(
-        FfiConverterString.lower(path),uniffiCallStatus
-    )
-}
-}
-public func vncFileChannelStartProgressPump(callback: FileTransferCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_start_progress_pump(
-        FfiConverterCallbackInterfaceFileTransferCallback_lower(callback),uniffiCallStatus
-    )
-}
-}
-public func vncFileChannelStartTransfer(path: String, direction: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),uniffiCallStatus
-    )
-})
-}
-public func vncFileChannelStartTransferTo(path: String, direction: String, remotePath: String?)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer_to(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),
-        FfiConverterOptionString.lower(remotePath),uniffiCallStatus
-    )
-})
-}
-/**
- * Stop the file progress pump for one session.
- *
- * Clears the registered progress callback so no further `on_progress`
- * invocations reach the host app. The VNC file channel is process-global
- * (one relayed VNC session at a time), so the `session_id` identifies the
- * caller for logging only. Idempotent: stopping when no pump is running is
- * not an error, and stopping twice has the same effect as stopping once.
- */
-public func vncStopFileProgressPump(sessionId: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_vnc_stop_file_progress_pump(
-        FfiConverterString.lower(sessionId),uniffiCallStatus
     )
 }
 }
@@ -8089,46 +8422,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_discover_hosts() != 22552) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_fetch_remote_directory() != 20368) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_request_remote_file_download() != 13667) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_func_set_incoming_directory() != 20298) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_file_transfer() != 32906) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_file_transfer_to() != 40565) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_close() != 49929) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_is_open() != 54545) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_open() != 21264) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_request_download() != 52846) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_set_incoming_directory() != 7013) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_progress_pump() != 43942) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer() != 62310) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to() != 44516) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_stop_file_progress_pump() != 2291) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_host_is_viewer_connected() != 65289) {
@@ -8473,6 +8767,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_activate() != 14935) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_cancel_file_transfer() != 39619) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_capture_screenshot() != 38965) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8498,6 +8795,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_fetch_remote_directory() != 33559) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_file_transfers() != 7097) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_generation() != 55677) {
@@ -8725,7 +9025,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_encodedpacketcallback_on_packet() != 55251) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_filetransfercallback_on_progress() != 50934) {
+    if (uniffi_lumina_ffi_checksum_method_filetransfercallback_on_transfers_changed() != 8908) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_framecallback_on_frame() != 18478) {
