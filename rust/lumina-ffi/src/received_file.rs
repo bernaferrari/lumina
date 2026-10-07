@@ -10,43 +10,95 @@ const RETAINED_LOCAL_FILES: usize = 64;
 const TOKEN_PREFIX: &str = "received-";
 const TOKEN_LENGTH: usize = TOKEN_PREFIX.len() + 64;
 
-struct LocalReceivedFile {
+pub(crate) struct LocalReceivedFile {
     // The user-visible wire name is deliberately independent of the storage filename.
     name: String,
     receipt: Arc<CommittedReceivedFile>,
 }
+
+/// Files and folders consume the same bounded local-data ownership capacity.
+#[derive(Clone)]
+pub(crate) enum LocalReceivedEntry {
+    File(Arc<LocalReceivedFile>),
+    #[cfg(unix)]
+    Folder(Arc<crate::received_folder::LocalReceivedFolder>),
+}
+impl LocalReceivedEntry {
+    fn validate(&self) -> Result<(), LuminaFfiError> {
+        match self {
+            Self::File(file) => file.receipt.validate(),
+            #[cfg(unix)]
+            Self::Folder(folder) => folder.receipt.validate(),
+        }
+        .map_err(|_| LuminaFfiError::FileTransfer)
+    }
+    fn revoke(&self) -> Result<(), LuminaFfiError> {
+        match self {
+            Self::File(file) => {
+                file.receipt.revoke();
+                Ok(())
+            }
+            #[cfg(unix)]
+            Self::Folder(folder) => folder.receipt.revoke().map_err(|_| {
+                LuminaFfiError::InvalidInput(
+                    "Folder access was retired, but temporary data cleanup could not be confirmed"
+                        .into(),
+                )
+            }),
+        }
+    }
+    fn kind(&self) -> LocalReceivedKind {
+        match self {
+            Self::File(_) => LocalReceivedKind::File,
+            #[cfg(unix)]
+            Self::Folder(_) => LocalReceivedKind::Folder,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalReceivedKind {
+    File,
+    #[cfg(unix)]
+    Folder,
+}
 #[derive(Default)]
-struct LocalReceivedFiles {
-    files: Mutex<VecDeque<(String, Arc<LocalReceivedFile>)>>,
+pub(crate) struct LocalReceivedFiles {
+    files: Mutex<VecDeque<(String, LocalReceivedEntry)>>,
 }
 impl LocalReceivedFiles {
     /// Memory-only publication. Validation, randomness and FD retirement happen outside this lock.
     fn insert(
         &self,
         token: String,
-        file: Arc<LocalReceivedFile>,
-    ) -> Option<Option<Arc<LocalReceivedFile>>> {
+        entry: LocalReceivedEntry,
+    ) -> Option<Option<LocalReceivedEntry>> {
         let mut files = self.files.lock();
         if files.iter().any(|(existing, _)| existing == &token) {
             return None;
         }
         let evicted = (files.len() >= RETAINED_LOCAL_FILES)
-            .then(|| files.pop_front().map(|(_, file)| file))
+            .then(|| files.pop_front().map(|(_, entry)| entry))
             .flatten();
-        files.push_back((token, file));
+        files.push_back((token, entry));
         Some(evicted)
     }
-    fn open(&self, token: &str) -> Result<Arc<ReceivedFile>, LuminaFfiError> {
+    fn lookup(&self, token: &str) -> Result<LocalReceivedEntry, LuminaFfiError> {
         if !valid_token(token) {
             return Err(LuminaFfiError::FileTransfer);
         }
-        let file = self
-            .files
+        self.files
             .lock()
             .iter()
             .find(|(existing, _)| existing == token)
-            .map(|(_, file)| file.clone())
-            .ok_or(LuminaFfiError::FileTransfer)?;
+            .map(|(_, entry)| entry.clone())
+            .ok_or(LuminaFfiError::FileTransfer)
+    }
+    pub(crate) fn open(&self, token: &str) -> Result<Arc<ReceivedFile>, LuminaFfiError> {
+        let file = match self.lookup(token)? {
+            LocalReceivedEntry::File(file) => file,
+            #[cfg(unix)]
+            LocalReceivedEntry::Folder(_) => return Err(LuminaFfiError::FileTransfer),
+        };
         // Neither the app-data table nor ENGINE is held across filesystem validation.
         file.receipt
             .validate()
@@ -56,7 +108,24 @@ impl LocalReceivedFiles {
             cursor: Mutex::new(Some(0)),
         }))
     }
-    fn forget(&self, token: &str) -> Result<(), LuminaFfiError> {
+    #[cfg(unix)]
+    pub(crate) fn open_folder(
+        &self,
+        token: &str,
+    ) -> Result<Arc<crate::received_folder::LocalReceivedFolder>, LuminaFfiError> {
+        let LocalReceivedEntry::Folder(folder) = self.lookup(token)? else {
+            return Err(LuminaFfiError::FileTransfer);
+        };
+        // An authenticated retained receipt is not absent when its storage
+        // fails validation. Preserve its token for a later authentic retry.
+        folder.receipt.validate().map_err(|_| {
+            LuminaFfiError::InvalidInput(
+                "Received folder is currently unavailable. Try again.".into(),
+            )
+        })?;
+        Ok(folder)
+    }
+    fn forget_kind(&self, token: &str, kind: LocalReceivedKind) -> Result<(), LuminaFfiError> {
         if !valid_token(token) {
             return Err(LuminaFfiError::FileTransfer);
         }
@@ -64,25 +133,38 @@ impl LocalReceivedFiles {
             let mut files = self.files.lock();
             let index = files
                 .iter()
-                .position(|(existing, _)| existing == token)
+                .position(|(existing, entry)| existing == token && entry.kind() == kind)
                 .ok_or(LuminaFfiError::FileTransfer)?;
             files
                 .remove(index)
-                .map(|(_, file)| file)
+                .map(|(_, entry)| entry)
                 .ok_or(LuminaFfiError::FileTransfer)?
         };
-        retired.receipt.revoke();
-        Ok(())
+        // Removal/revocation still takes effect when private spool cleanup cannot be confirmed.
+        retired.revoke()
+    }
+    pub(crate) fn forget(&self, token: &str) -> Result<(), LuminaFfiError> {
+        self.forget_kind(token, LocalReceivedKind::File)
+    }
+    #[cfg(unix)]
+    pub(crate) fn forget_folder(&self, token: &str) -> Result<(), LuminaFfiError> {
+        self.forget_kind(token, LocalReceivedKind::Folder)
+    }
+    #[cfg(test)]
+    pub(crate) fn retained_count(&self) -> usize {
+        self.files.lock().len()
     }
 }
 impl Drop for LocalReceivedFiles {
     fn drop(&mut self) {
-        for (_, file) in self.files.get_mut().drain(..) {
-            file.receipt.revoke();
+        for (_, entry) in self.files.get_mut().drain(..) {
+            if entry.revoke().is_err() {
+                tracing::warn!("Local received-data cleanup could not be confirmed");
+            }
         }
     }
 }
-static LOCAL_RECEIVED_FILES: LazyLock<LocalReceivedFiles> =
+pub(crate) static LOCAL_RECEIVED_FILES: LazyLock<LocalReceivedFiles> =
     LazyLock::new(LocalReceivedFiles::default);
 
 fn valid_token(token: &str) -> bool {
@@ -123,7 +205,7 @@ pub(crate) fn publish_local_received_file(
         receipt,
     )
 }
-fn publish_into(
+pub(crate) fn publish_into(
     store: &LocalReceivedFiles,
     transport: &TransportLease,
     owner_active: &Mutex<bool>,
@@ -131,18 +213,37 @@ fn publish_into(
     name: String,
     receipt: Arc<CommittedReceivedFile>,
 ) -> Option<String> {
+    publish_entry_into(
+        store,
+        transport,
+        transport.generation(),
+        owner_active,
+        task_active,
+        LocalReceivedEntry::File(Arc::new(LocalReceivedFile { name, receipt })),
+    )
+}
+
+/// The exact captured lease generation and retirement gates authorize memory publication.
+/// Validation and receipt retirement perform filesystem work only outside all gates.
+pub(crate) fn publish_entry_into(
+    store: &LocalReceivedFiles,
+    transport: &TransportLease,
+    expected_generation: u64,
+    owner_active: &Mutex<bool>,
+    task_active: &Mutex<bool>,
+    entry: LocalReceivedEntry,
+) -> Option<String> {
     let prepared = (|| {
-        receipt.validate().ok()?;
-        Some((
-            completion_token().ok()?,
-            Arc::new(LocalReceivedFile {
-                name,
-                receipt: receipt.clone(),
-            }),
-        ))
+        if transport.generation() != expected_generation {
+            return None;
+        }
+        entry.validate().ok()?;
+        completion_token().ok()
     })();
-    let Some((token, file)) = prepared else {
-        receipt.revoke();
+    let Some(token) = prepared else {
+        if entry.revoke().is_err() {
+            tracing::warn!("Unpublished local received-data cleanup could not be confirmed");
+        }
         return None;
     };
     let published = {
@@ -152,21 +253,92 @@ fn publish_into(
             None
         } else {
             transport
-                .publish_if_active(|| store.insert(token.clone(), file))
+                .publish_if_active(|| store.insert(token.clone(), entry.clone()))
                 .flatten()
         }
     };
     match published {
         Some(evicted) => {
             if let Some(evicted) = evicted {
-                evicted.receipt.revoke();
+                if evicted.revoke().is_err() {
+                    tracing::warn!("Evicted local received-data cleanup could not be confirmed");
+                }
             }
             Some(token)
         }
         None => {
-            receipt.revoke();
+            if entry.revoke().is_err() {
+                tracing::warn!("Unpublished local received-data cleanup could not be confirmed");
+            }
             None
         }
+    }
+}
+
+/// Prepared outside task/owner/registry locks. Only authentic local receipts
+/// can construct this private type; display paths and wire IDs never can.
+pub(crate) struct PreparedReceivedEntry {
+    token: String,
+    entry: LocalReceivedEntry,
+}
+pub(crate) struct ReceivedEntryPublication {
+    pub(crate) token: Option<String>,
+    retired: Vec<LocalReceivedEntry>,
+}
+impl PreparedReceivedEntry {
+    pub(crate) fn prepare(entry: LocalReceivedEntry) -> Result<Self, LuminaFfiError> {
+        entry.validate()?;
+        Ok(Self {
+            token: completion_token()?,
+            entry,
+        })
+    }
+    pub(crate) fn discard(self) -> Result<(), LuminaFfiError> {
+        self.entry.revoke()
+    }
+    /// Only memory gates are taken here. The returned retirement must run after
+    /// the caller releases its task record; no descriptor operation occurs here.
+    pub(crate) fn publish(
+        self,
+        transport: &TransportLease,
+        owner: &Mutex<bool>,
+        task: &Mutex<bool>,
+    ) -> ReceivedEntryPublication {
+        let published = {
+            let owner = owner.lock();
+            let task = task.lock();
+            if !*owner || !*task {
+                None
+            } else {
+                transport
+                    .publish_if_active(|| {
+                        LOCAL_RECEIVED_FILES.insert(self.token.clone(), self.entry.clone())
+                    })
+                    .flatten()
+            }
+        };
+        match published {
+            Some(retired) => ReceivedEntryPublication {
+                token: Some(self.token),
+                retired: retired.into_iter().collect(),
+            },
+            None => ReceivedEntryPublication {
+                token: None,
+                retired: vec![self.entry],
+            },
+        }
+    }
+}
+impl ReceivedEntryPublication {
+    pub(crate) fn retire(self) -> Result<(), LuminaFfiError> {
+        let mut result = Ok(());
+        for entry in self.retired {
+            let retired = entry.revoke();
+            if result.is_ok() {
+                result = retired;
+            }
+        }
+        result
     }
 }
 
@@ -323,6 +495,9 @@ mod tests {
             tasks
                 .admit(
                     LuminaFileTransfer {
+                        item_kind: crate::types::LuminaTransferItemKind::File,
+                        folder_confirmation: None,
+                        received_folder_token: None,
                         transfer_id: id.into(),
                         bytes_transferred: 0,
                         total_bytes: 0,

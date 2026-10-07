@@ -21,7 +21,17 @@ pub struct DirEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FolderTransferCapability {
+    pub version: u32,
+    pub download: bool,
+    pub upload: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DirListPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_transfer: Option<FolderTransferCapability>,
     pub current_path: String,
     pub parent_path: Option<String>,
     pub entries: Vec<DirEntry>,
@@ -142,6 +152,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
         Some(path) => path,
         None => {
             return DirListPayload {
+                folder_transfer: None,
                 current_path: String::new(),
                 parent_path: None,
                 entries: Vec::new(),
@@ -158,6 +169,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
             Ok(path) => path,
             Err(error) => {
                 return DirListPayload {
+                    folder_transfer: None,
                     current_path: requested_path.to_string(),
                     parent_path: None,
                     entries: Vec::new(),
@@ -199,6 +211,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
             .collect::<Vec<_>>(),
         Err(error) => {
             return DirListPayload {
+                folder_transfer: None,
                 current_path,
                 parent_path,
                 entries: Vec::new(),
@@ -215,6 +228,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
     });
 
     DirListPayload {
+        folder_transfer: None,
         current_path,
         parent_path,
         entries,

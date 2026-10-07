@@ -19,6 +19,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+mod folders;
+
 const RETAINED: usize = 64;
 const ACTIVE: usize = 8;
 const RECEIVER_DEADLINE: Duration = Duration::from_secs(30);
@@ -36,16 +39,23 @@ pub(crate) struct FileTask {
     last_progress: Mutex<Instant>,
     record: Mutex<LuminaFileTransfer>,
     deferred_terminal: Mutex<Option<LuminaFileTransfer>>,
+    #[cfg(unix)]
+    folder_changed: tokio::sync::Notify,
 }
 impl FileTask {
     pub(crate) fn id(&self) -> String {
         self.record.lock().transfer_id.clone()
+    }
+    pub(crate) fn is_folder(&self) -> bool {
+        self.record.lock().item_kind == crate::types::LuminaTransferItemKind::Folder
     }
     pub(crate) fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+        #[cfg(unix)]
+        self.folder_changed.notify_waiters();
     }
     pub(crate) fn timed_out(&self) -> bool {
         self.record.lock().error == Some(Failure::TimedOut)
@@ -55,6 +65,8 @@ pub(crate) struct FileTasks {
     entries: Mutex<VecDeque<Arc<FileTask>>>,
     callback: Mutex<Option<Arc<dyn FileTransferCallback>>>,
     received_owner_active: Arc<Mutex<bool>>,
+    #[cfg(unix)]
+    folders: folders::FolderJobs,
 }
 impl Default for FileTasks {
     fn default() -> Self {
@@ -62,6 +74,8 @@ impl Default for FileTasks {
             entries: Mutex::new(VecDeque::new()),
             callback: Mutex::new(None),
             received_owner_active: Arc::new(Mutex::new(true)),
+            #[cfg(unix)]
+            folders: folders::FolderJobs::default(),
         }
     }
 }
@@ -120,6 +134,8 @@ impl FileTasks {
             last_progress: Mutex::new(Instant::now()),
             record: Mutex::new(record),
             deferred_terminal: Mutex::new(None),
+            #[cfg(unix)]
+            folder_changed: tokio::sync::Notify::new(),
         });
         entries.push_back(task.clone());
         drop(entries);
@@ -143,7 +159,9 @@ impl FileTasks {
         }
         task.cancel();
         record.state = State::Cancelling;
-        if record.direction == Direction::Download {
+        if record.item_kind == crate::types::LuminaTransferItemKind::Folder {
+            *task.received_task_active.lock() = false;
+        } else if record.direction == Direction::Download {
             if task.total_known.load(Ordering::Acquire) {
                 let response = task.receiver.lock().cancel(id);
                 Self::apply_response_locked(&task, &mut record, &response, true);
@@ -237,8 +255,11 @@ impl FileTasks {
     }
     fn download_task(&self, transport: &TransportLease, id: &str) -> Option<Arc<FileTask>> {
         let task = self.find(id)?;
-        let valid = task.transport.generation() == transport.generation()
-            && task.record.lock().direction == Direction::Download;
+        let valid = task.transport.generation() == transport.generation() && {
+            let record = task.record.lock();
+            record.direction == Direction::Download
+                && record.item_kind == crate::types::LuminaTransferItemKind::File
+        };
         valid.then_some(task)
     }
     pub(crate) fn response(&self, transport: &TransportLease, response: FileTransferResponse) {
@@ -249,7 +270,10 @@ impl FileTasks {
             return;
         }
         let mut record = task.record.lock();
-        if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
+        if record.state.is_terminal()
+            || task.deferred_terminal.lock().is_some()
+            || record.item_kind == crate::types::LuminaTransferItemKind::Folder
+        {
             return;
         }
         let response = if record.direction == Direction::Download {
@@ -489,7 +513,9 @@ impl FileTasks {
         let tasks: Vec<_> = self.entries.lock().iter().cloned().collect();
         for task in tasks {
             let mut record = task.record.lock();
-            if record.direction != Direction::Download || task.worker_active.load(Ordering::Acquire)
+            if record.direction != Direction::Download
+                || record.item_kind == crate::types::LuminaTransferItemKind::Folder
+                || task.worker_active.load(Ordering::Acquire)
             {
                 continue;
             }
@@ -565,6 +591,9 @@ mod tests {
         let task = tasks
             .admit(
                 LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
                     transfer_id: "terminal-order".into(),
                     bytes_transferred: 0,
                     total_bytes: 4,
@@ -648,6 +677,9 @@ mod tests {
         let task = tasks
             .admit(
                 LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
                     transfer_id: "busy-original-fd".into(),
                     file_name: "Friendly notes.txt".into(),
                     bytes_transferred: 0,
@@ -811,6 +843,9 @@ mod tests {
         let task = tasks
             .admit(
                 LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
                     transfer_id: "busy-receiver-record".into(),
                     bytes_transferred: 0,
                     total_bytes: 0,
@@ -859,6 +894,9 @@ mod tests {
         let second = tasks
             .admit(
                 LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
                     transfer_id: "concurrent-terminal-order".into(),
                     bytes_transferred: 0,
                     total_bytes: 4,

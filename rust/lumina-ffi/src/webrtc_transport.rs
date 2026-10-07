@@ -1672,6 +1672,11 @@ pub(crate) fn webrtc_start_control_pump_for(
                     )
                 };
 
+                #[cfg(unix)]
+                if let Some(result) = file_tasks.route_folder_message(&transport, &message).await {
+                    if result.is_err() { break; }
+                    continue;
+                }
                 match message.kind {
                     MSG_CLIPBOARD => {
                         if let (Some(callback), Ok(payload)) =
@@ -1771,6 +1776,8 @@ pub(crate) fn webrtc_start_control_pump_for(
                     }
                     MSG_DIR_LIST => {
                         if let Ok(listing) = message.parse_dir_list() {
+                            #[cfg(unix)]
+                            file_tasks.observe_folder_capability(&transport, listing.folder_transfer.clone());
                             if let Some(sender) = WEBRTC
                                 .lock()
                                 .state_for_transport_mut(&transport)
@@ -1784,6 +1791,10 @@ pub(crate) fn webrtc_start_control_pump_for(
                 }
             }
             file_tasks.interrupt_transport(transport.generation());
+            #[cfg(unix)]
+            if file_tasks.retire_folder_transport(transport.generation()).await.is_err() {
+                tracing::warn!("Owned folder cleanup is still finishing after WebRTC retirement");
+            }
             file_tasks.notify();
         });
     });

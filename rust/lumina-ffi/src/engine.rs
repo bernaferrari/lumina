@@ -48,6 +48,12 @@ pub(crate) struct EngineState {
     pub(crate) control_stream: Option<Arc<tokio::sync::Mutex<ControlSendHalf>>>,
     pub(crate) control_transport: Option<TransportLease>,
     pub(crate) control_receiver: Option<ControlRecvHalf>,
+    /// Opt-in fixture captures the actual thread; normal builds keep existing behavior.
+    #[cfg(test)]
+    pub(crate) test_control_pump_join: Option<Arc<Mutex<Option<std::thread::JoinHandle<()>>>>>,
+    /// Opt-in fixture owns the actual existing bounded endpoint drain worker.
+    #[cfg(test)]
+    pub(crate) test_endpoint_drain_join: Option<Arc<Mutex<Option<std::thread::JoinHandle<()>>>>>,
     /// Identifies the published control stream so an old receive pump cannot
     /// clear requests belonging to a replacement session.
     pub(crate) control_generation: u64,
@@ -113,6 +119,10 @@ impl Default for EngineState {
             control_stream: None,
             control_transport: None,
             control_receiver: None,
+            #[cfg(test)]
+            test_control_pump_join: None,
+            #[cfg(test)]
+            test_endpoint_drain_join: None,
             control_generation: 0,
             pending_display_response: None,
             pending_directory_response: None,
@@ -277,7 +287,9 @@ impl EngineState {
                 // here can cancel that packet and strand host control ownership
                 // until the idle timeout. Drain outside ENGINE's mutex, with a
                 // bound so an unreachable peer never retains a reactor forever.
-                std::thread::spawn(move || {
+                #[cfg(test)]
+                let test_drain_join = self.test_endpoint_drain_join.clone();
+                let _endpoint_drain = std::thread::spawn(move || {
                     runtime.block_on(async {
                         let _ = tokio::time::timeout(
                             std::time::Duration::from_millis(500),
@@ -292,6 +304,10 @@ impl EngineState {
                         runtime.shutdown_background();
                     }
                 });
+                #[cfg(test)]
+                if let Some(join) = test_drain_join {
+                    *join.lock() = Some(_endpoint_drain);
+                }
             }
         }
         self.displays.clear();

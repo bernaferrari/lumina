@@ -581,7 +581,12 @@ pub(crate) fn start_control_pump_for(
     let file_sender = crate::file_api::FileControlSender::capture(&session).ok();
     let pump_session = session.clone();
 
-    thread::spawn(move || {
+    #[cfg(test)]
+    let test_join = ENGINE
+        .lock()
+        .with_session(&session, |state| state.test_control_pump_join.clone())
+        .flatten();
+    let _control_pump = thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
             tracing::error!("failed to create control-channel runtime");
             return;
@@ -618,6 +623,11 @@ pub(crate) fn start_control_pump_for(
                     break;
                 }
 
+                #[cfg(unix)]
+                if let Some(result) = file_tasks.route_folder_message(&transport, &message).await {
+                    if result.is_err() { break; }
+                    continue;
+                }
                 match message.kind {
                     MSG_COMPANION_RESPONSE => {
                         if let Ok(response) = message.parse_companion_response() {
@@ -655,6 +665,8 @@ pub(crate) fn start_control_pump_for(
                     }
                     MSG_DIR_LIST => {
                         if let Ok(listing) = message.parse_dir_list() {
+                            #[cfg(unix)]
+                            file_tasks.observe_folder_capability(&transport, listing.folder_transfer.clone());
                             let _ = ENGINE.lock().with_session_mut(&pump_session, |state| {
                                 if let Some(response) = state.pending_directory_response.take() {
                                     let _ = response.send(listing);
@@ -791,8 +803,16 @@ pub(crate) fn start_control_pump_for(
                 }
             }
             crate::engine::retire_closed_control_for(&pump_session, &transport, control_generation);
+            #[cfg(unix)]
+            if file_tasks.retire_folder_transport(transport.generation()).await.is_err() {
+                tracing::warn!("Owned folder cleanup is still finishing after control retirement");
+            }
         });
     });
+    #[cfg(test)]
+    if let Some(join) = test_join {
+        *join.lock() = Some(_control_pump);
+    }
     Ok(())
 }
 

@@ -57,5 +57,6 @@ path = "examples/pipeline_probe.rs"
 required-features = ["software-decode"]
 
 [dev-dependencies]
+lumina-core = { path = "../lumina-core", features = ["folder-test-hooks"] }
 # Real independent bitstreams exercise decoder ownership, not a fake decoder.
 lumina-encode = { path = "../lumina-encode", default-features = false, features = ["vpx"] }

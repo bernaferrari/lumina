@@ -78,7 +78,7 @@ pub(crate) fn file_transfers_for(
     Ok(tasks.snapshot())
 }
 
-fn next_id(session: &SessionLease) -> Result<String, LuminaFfiError> {
+pub(crate) fn next_id(session: &SessionLease) -> Result<String, LuminaFfiError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let sequence = NEXT
@@ -101,6 +101,9 @@ pub(crate) fn request_remote_file_download_for(
     let id = next_id(session)?;
     let task = tasks.admit(
         crate::types::LuminaFileTransfer {
+            item_kind: crate::types::LuminaTransferItemKind::File,
+            folder_confirmation: None,
+            received_folder_token: None,
             transfer_id: id.clone(),
             bytes_transferred: 0,
             total_bytes: 0,
@@ -132,6 +135,124 @@ pub(crate) fn request_remote_file_download_for(
             let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
         }
     });
+    Ok(id)
+}
+
+/// One folder remains one public task, even when it contains thousands of files.
+/// Cache is the platform's pre-existing private application directory, never a
+/// remote path or a user-selected export destination.
+pub(crate) fn request_remote_folder_download_for(
+    session: &SessionLease,
+    path: String,
+    cache_directory: String,
+) -> Result<String, LuminaFfiError> {
+    #[cfg(unix)]
+    {
+        start_folder_for(session, path, Some(cache_directory), None)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (session, path, cache_directory);
+        Err(folder_unsupported())
+    }
+}
+
+pub(crate) fn upload_folder_for(
+    session: &SessionLease,
+    path: String,
+    destination: String,
+) -> Result<String, LuminaFfiError> {
+    #[cfg(unix)]
+    {
+        start_folder_for(session, path, None, Some(destination))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (session, path, destination);
+        Err(folder_unsupported())
+    }
+}
+
+#[cfg(not(unix))]
+fn folder_unsupported() -> LuminaFfiError {
+    LuminaFfiError::InvalidInput("Folder transfer is unavailable on this platform".into())
+}
+
+#[cfg(unix)]
+fn start_folder_for(
+    session: &SessionLease,
+    path: String,
+    cache_directory: Option<String>,
+    destination: Option<String>,
+) -> Result<String, LuminaFfiError> {
+    use crate::types::{
+        LuminaFileTransfer, LuminaFileTransferDirection as Direction,
+        LuminaFileTransferFailure as Failure, LuminaFileTransferState as State,
+        LuminaTransferItemKind,
+    };
+    let sender = Arc::new(FileControlSender::capture(session)?);
+    let tasks = ENGINE
+        .lock()
+        .with_session(session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let upload = destination.is_some();
+    let supported = if upload {
+        tasks.supports_folder_upload(&sender.transport)
+    } else {
+        tasks.supports_folder_download(&sender.transport)
+    };
+    if !supported {
+        return Err(LuminaFfiError::InvalidInput(
+            "This computer does not support folder transfer".into(),
+        ));
+    }
+    let cache = cache_directory.map(PathBuf::from);
+    if !upload && !cache.as_ref().is_some_and(|path| path.is_absolute()) {
+        return Err(LuminaFfiError::InvalidInput(
+            "Private receive cache is unavailable".into(),
+        ));
+    }
+    let id = next_id(session)?;
+    let task = tasks.admit(
+        LuminaFileTransfer {
+            transfer_id: id.clone(),
+            item_kind: LuminaTransferItemKind::Folder,
+            folder_confirmation: None,
+            bytes_transferred: 0,
+            total_bytes: 0,
+            state: State::Pending,
+            error: None,
+            file_name: Path::new(&path)
+                .file_name()
+                .and_then(|leaf| leaf.to_str())
+                .unwrap_or("folder")
+                .into(),
+            direction: if upload {
+                Direction::Upload
+            } else {
+                Direction::Download
+            },
+            can_cancel: true,
+            received_file_token: None,
+            received_folder_token: None,
+        },
+        sender.transport.clone(),
+        true,
+    )?;
+    let started = match destination {
+        Some(destination) => tasks.start_folder_upload(task.clone(), sender, path, destination),
+        None => tasks.start_folder_download(
+            task.clone(),
+            sender,
+            path,
+            cache.expect("checked private cache path"),
+        ),
+    };
+    if let Err(error) = started {
+        tasks.failed(&task, State::Failed, Failure::InvalidResponse);
+        tasks.worker_finished(&task);
+        return Err(error);
+    }
     Ok(id)
 }
 
@@ -178,6 +299,9 @@ pub(crate) fn start_file_transfer_for(
     };
     let task = tasks.admit(
         LuminaFileTransfer {
+            item_kind: crate::types::LuminaTransferItemKind::File,
+            folder_confirmation: None,
+            received_folder_token: None,
             transfer_id: id.clone(),
             bytes_transferred: 0,
             total_bytes: metadata.len(),
@@ -244,6 +368,9 @@ pub(crate) fn cancel_file_transfer_for(
         return Err(LuminaFfiError::NotInitialized);
     }
     tasks.cancel(&id)?;
+    if task.is_folder() {
+        return Ok(());
+    }
     if let Err(error) = sender.send(ControlMessage::file_transfer_cancel(id)) {
         tasks.failed(
             &task,
@@ -264,8 +391,8 @@ enum FileControlWriter {
 /// A transfer's writer and transport are captured before the worker is queued.
 /// A reconnect can retire them, never substitute another stream between chunks.
 pub(crate) struct FileControlSender {
-    runtime: Arc<tokio::runtime::Runtime>,
-    transport: TransportLease,
+    pub(crate) runtime: Arc<tokio::runtime::Runtime>,
+    pub(crate) transport: TransportLease,
     writer: FileControlWriter,
 }
 
@@ -318,7 +445,7 @@ impl FileControlSender {
         })
     }
 
-    fn chunk_size(&self) -> usize {
+    pub(crate) fn chunk_size(&self) -> usize {
         match &self.writer {
             FileControlWriter::Quic(_) => FILE_CHUNK_SIZE,
             #[cfg(feature = "webrtc")]

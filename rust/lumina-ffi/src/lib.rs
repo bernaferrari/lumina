@@ -23,6 +23,7 @@ mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
 mod received_file;
+mod received_folder;
 mod reference_chain;
 mod runtime_identity;
 mod secret;
@@ -56,6 +57,7 @@ pub use host::{
 };
 pub use pumps::*;
 pub use received_file::{forget_local_received_file, open_local_received_file, ReceivedFile};
+pub use received_folder::*;
 pub use runtime_identity::*;
 pub use secret::*;
 pub use session_api::*;

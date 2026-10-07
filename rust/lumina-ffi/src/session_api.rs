@@ -623,6 +623,22 @@ impl NativeViewerSession {
         crate::file_api::request_remote_file_download_for(&self.lease, path)
     }
 
+    pub fn request_remote_folder_download(
+        &self,
+        path: String,
+        cache_directory: String,
+    ) -> Result<String, LuminaFfiError> {
+        crate::file_api::request_remote_folder_download_for(&self.lease, path, cache_directory)
+    }
+
+    pub fn upload_folder(
+        &self,
+        path: String,
+        destination: String,
+    ) -> Result<String, LuminaFfiError> {
+        crate::file_api::upload_folder_for(&self.lease, path, destination)
+    }
+
     pub fn start_file_transfer(
         &self,
         path: String,

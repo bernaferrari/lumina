@@ -91,7 +91,15 @@ pub struct LuminaRemoteDirEntry {
 }
 
 #[derive(uniffi::Record, Clone)]
+pub struct LuminaFolderTransferCapability {
+    pub version: u32,
+    pub download: bool,
+    pub upload: bool,
+}
+
+#[derive(uniffi::Record, Clone)]
 pub struct LuminaRemoteDirListing {
+    pub folder_transfer: Option<LuminaFolderTransferCapability>,
     pub current_path: String,
     pub parent_path: Option<String>,
     pub entries: Vec<LuminaRemoteDirEntry>,
@@ -101,6 +109,13 @@ pub struct LuminaRemoteDirListing {
 
 pub(crate) fn to_remote_listing(payload: DirListPayload) -> LuminaRemoteDirListing {
     LuminaRemoteDirListing {
+        folder_transfer: payload
+            .folder_transfer
+            .map(|capability| LuminaFolderTransferCapability {
+                version: capability.version,
+                download: capability.download,
+                upload: capability.upload,
+            }),
         current_path: payload.current_path,
         parent_path: payload.parent_path,
         entries: payload
@@ -201,8 +216,23 @@ pub enum LuminaFileTransferDirection {
     Upload,
     Download,
 }
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminaFolderConfirmation {
+    Confirmed,
+    PublishedUnconfirmed,
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuminaTransferItemKind {
+    File,
+    Folder,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct LuminaFileTransfer {
+    pub item_kind: LuminaTransferItemKind,
+    pub folder_confirmation: Option<LuminaFolderConfirmation>,
+    pub received_folder_token: Option<String>,
     pub transfer_id: String,
     pub bytes_transferred: u64,
     pub total_bytes: u64,
