@@ -140,6 +140,8 @@ export class WebHost {
     this.signalPollTimer = null;
     this.frameLoopActive = false;
     this.frameReader = null;
+    this.videoNeedsKeyframe = true;
+    this.forceKeyframe = true;
     this.currentSessionId = null;
     this.currentSessionToken = null;
     this.currentSessionRelayBaseUrl = null;
@@ -804,6 +806,8 @@ export class WebHost {
       return;
     }
 
+    this.videoNeedsKeyframe = true;
+    this.forceKeyframe = true;
     const processor = new MediaStreamTrackProcessor({ track });
     const reader = processor.readable.getReader();
     this.frameReader = reader;
@@ -880,6 +884,8 @@ export class WebHost {
    */
   stopEncodingLoop() {
     this.frameLoopActive = false;
+    this.videoNeedsKeyframe = true;
+    this.forceKeyframe = true;
     const reader = this.frameReader;
     this.frameReader = null;
     reader?.cancel().catch(() => {});
@@ -900,27 +906,50 @@ export class WebHost {
    */
   sendEncodedChunk(chunk, metadata) {
     if (!this.invitationIsCurrent()) return;
-    if (!this.videoRecords || !this.controlRecords || this.videoChannel?.readyState !== "open") return;
-    if (chunk.byteLength > MAX_VIDEO_PAYLOAD_BYTES - 28) {
-      this.onStatus("This video frame is too large to send", true);
-      return;
+    const pc = this.pc;
+    const encoder = this.encoder;
+    const channel = this.videoChannel;
+    const videoRecords = this.videoRecords;
+    const controlRecords = this.controlRecords;
+    if (!videoRecords || !controlRecords) return;
+    const current = () => this.pc === pc && this.encoder === encoder && this.videoChannel === channel
+      && this.videoRecords === videoRecords && this.controlRecords === controlRecords;
+    const recover = () => {
+      if (!current()) return;
+      this.videoNeedsKeyframe = true;
+      this.requestKeyframe();
+    };
+    if (channel?.readyState !== "open") { recover(); return; }
+    try {
+      if (chunk.byteLength > MAX_VIDEO_PAYLOAD_BYTES - 28) {
+        recover();
+        this.onStatus("This video frame is too large to send", true);
+        return;
+      }
+      const keyframe = metadata?.type === "key" || chunk.type === "key";
+      if (this.videoNeedsKeyframe && !keyframe) { this.requestKeyframe(); return; }
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+
+      const track = this.displayStream?.getVideoTracks()[0];
+      const settings = this.encodedSize ?? track?.getSettings();
+      const width = settings?.width || 1920;
+      const height = settings?.height || 1080;
+      const timestamp = chunk.timestamp;
+      const header = authenticatedVideoHeader({ width, height, timestampUs: timestamp, keyframe, encrypted: true }, data.byteLength + 28);
+      const payload = videoRecords.seal(data, header);
+      const packet = buildVideoPacket(width, height, timestamp, keyframe, payload, true);
+
+      for (const fragment of fragmentVideoFrame(packet)) {
+        if (!current() || channel.readyState !== "open") { recover(); return; }
+        channel.send(fragment);
+      }
+      // Earlier successful fragments are not proof that a keyframe was sent completely.
+      if (current() && keyframe) this.videoNeedsKeyframe = false;
+    } catch {
+      recover();
+      if (current()) this.onStatus("Video interrupted — requesting a fresh frame", true);
     }
-
-    const data = new Uint8Array(chunk.byteLength);
-    chunk.copyTo(data);
-
-    const track = this.displayStream?.getVideoTracks()[0];
-    const settings = this.encodedSize ?? track?.getSettings();
-    const width = settings?.width || 1920;
-    const height = settings?.height || 1080;
-    const timestamp = chunk.timestamp;
-    const keyframe = metadata?.type === "key" || chunk.type === "key";
-
-    const header = authenticatedVideoHeader({ width, height, timestampUs: timestamp, keyframe, encrypted: true }, data.byteLength + 28);
-    const payload = this.videoRecords.seal(data, header);
-    const packet = buildVideoPacket(width, height, timestamp, keyframe, payload, true);
-
-    for (const fragment of fragmentVideoFrame(packet)) this.videoChannel.send(fragment);
   }
 
   /**

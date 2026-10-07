@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebHost } from "../src/host.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
-import { parseVideoPacket, encodeControlMessage } from "../src/protocol.js";
+import { parseVideoPacket, encodeControlMessage, MAX_VIDEO_PAYLOAD_BYTES } from "../src/protocol.js";
 import { decryptVideoPayload } from "../src/crypto.js";
 import { decryptVideoRecordJs } from "../src/chacha20-poly1305.js";
+import { VideoFrameReassembler } from "../src/video-fragment.js";
 
 test("browser host cannot publish a captured frame before endpoint authentication", () => {
   const wire = [];
@@ -290,4 +291,179 @@ test("a retired generation timer cannot close the authenticated replacement peer
   t.mock.timers.tick(500); await settleOwnerCallbacks();
   assertRetainedPeerClosed(fresh);
   assert.equal(endpoints.host.endpointCredential, null);
+});
+
+// Actual host callback/record/framing code, with controlled WebCodecs output
+// and a synchronous RTCDataChannel.send exception. No physical SCTP/codec claim.
+function installLinkedEncoder(t, endpoints) {
+  const previousEncoder = globalThis.VideoEncoder;
+  const previousProcessor = globalThis.MediaStreamTrackProcessor;
+  globalThis.VideoEncoder = class {
+    constructor(callbacks) { this.callbacks = callbacks; this.state = "unconfigured"; this.encodeQueueSize = 0; this.calls = []; }
+    configure(config) { this.config = config; this.state = "configured"; }
+    encode(frame, options) { this.calls.push({ timestamp: frame.timestamp, keyFrame: options.keyFrame }); }
+    close() { this.state = "closed"; }
+  };
+  globalThis.MediaStreamTrackProcessor = class {
+    constructor() {
+      const reader = {
+        read() { return new Promise(resolve => { this.pending = resolve; }); },
+        supply(value) { assert.ok(this.pending); const pending = this.pending; this.pending = null; pending({ value, done: false }); },
+        cancel() { this.pending?.({ done: true }); this.pending = null; return Promise.resolve(); },
+        releaseLock() { this.released = true; },
+      };
+      this.readable = { getReader: () => reader };
+    }
+  };
+  t.after(async () => {
+    endpoints.host.stopEncodingLoop();
+    await settleOwnerCallbacks();
+    globalThis.VideoEncoder = previousEncoder;
+    globalThis.MediaStreamTrackProcessor = previousProcessor;
+  });
+  return () => { WebHost.prototype.startEncodingLoop.call(endpoints.host); return endpoints.host.encoder; };
+}
+
+async function nextSourceEncode(host, timestamp) {
+  const encoder = host.encoder;
+  const frame = { timestamp, displayWidth: 640, displayHeight: 480, closed: false, close() { this.closed = true; } };
+  host.frameReader.supply(frame);
+  await settleOwnerCallbacks();
+  assert.equal(frame.closed, true, "actual capture loop must release the supplied source frame");
+  assert.equal(encoder.calls.at(-1)?.timestamp, timestamp, "source must reach actual encoder.encode");
+  return encoder.calls.at(-1).keyFrame;
+}
+
+function encodedOutput(type, timestamp, fill, byteLength = 4) {
+  return { type, timestamp, byteLength, copyTo: destination => destination.fill(fill) };
+}
+
+function refuseSecondVideoPart(channel) {
+  const send = channel.send.bind(channel);
+  const refusal = new DOMException("controlled second-fragment refusal", "OperationError");
+  const state = { armed: true, failures: 0, refusal };
+  channel.send = bytes => {
+    const wire = new Uint8Array(bytes);
+    const multipart = wire.length >= 11 && wire[0] === 0x4c && wire[1] === 0x4d && wire[2] === 0x46 && wire[3] === 0x31;
+    if (state.armed && multipart && new DataView(bytes).getUint16(8, true) === 1) {
+      state.armed = false;
+      state.failures++;
+      throw refusal;
+    }
+    send(bytes);
+  };
+  return state;
+}
+
+function callbackOutcome(encoder, chunk) {
+  try { encoder.callbacks.output(chunk, {}); return null; } catch (error) { return error; }
+}
+
+async function authenticatedCompleteTimestamps(peer, known) {
+  const receiver = new VideoFrameReassembler();
+  const timestamps = [];
+  for (const fragment of peer.packets) {
+    const complete = receiver.push(fragment);
+    if (!complete) continue;
+    const packet = parseVideoPacket(complete);
+    assert.equal(packet?.encrypted, true);
+    const source = known[packet.timestampUs];
+    assert.ok(source, "each complete packet must identify an actual supplied encoder output");
+    assert.equal(packet.keyframe, source.key);
+    assert.deepEqual(await decryptVideoPayload(peer.videoKey, packet.payload, packet), new Uint8Array(source.size ?? 4).fill(source.fill));
+    timestamps.push(packet.timestampUs);
+  }
+  return timestamps;
+}
+
+async function authenticatedLinkedEncoding(t) {
+  const endpoints = await linkedEndpoints(t);
+  await endpoints.viewer.runNativeHandshakeIfPossible();
+  assert.equal(await endpoints.ready, "streaming");
+  const restart = installLinkedEncoder(t, endpoints);
+  const encoder = restart();
+  await nextSourceEncode(endpoints.host, 100_000);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 100_000, 17)), null);
+  return { endpoints, encoder, restart };
+}
+
+test("browser partial fragment send keeps later dependent outputs behind a complete fresh keyframe", { timeout: 5_000 }, async t => {
+  const { endpoints, encoder } = await authenticatedLinkedEncoding(t);
+  const refused = refuseSecondVideoPart(endpoints.host.videoChannel);
+  const failure = callbackOutcome(encoder, encodedOutput("delta", 200_000, 34, 130_000));
+  assert.equal(refused.failures, 1);
+  assert.equal(endpoints.packets.length, 2, "initial complete keyframe plus actual first multipart part reached the wire");
+  assert.equal(new DataView(endpoints.packets[1]).getUint16(8, true), 0);
+  assert.ok(failure === null || failure === refused.refusal, "an unrelated setup exception must not be labeled this causal failure");
+  const requestedKey = await nextSourceEncode(endpoints.host, 250_000);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 300_000, 51)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 400_000, 68, 130_000)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 500_000, 85)), null);
+  const timestamps = await authenticatedCompleteTimestamps(endpoints, {
+    100000: { fill: 17, key: true }, 300000: { fill: 51, key: false },
+    400000: { fill: 68, size: 130000, key: true }, 500000: { fill: 85, key: false },
+  });
+  assert.ok(timestamps.includes(100_000) && timestamps.includes(400_000) && timestamps.includes(500_000), "initial/fresh keyframes and post-recovery delta really decrypt");
+  t.diagnostic(JSON.stringify({ secondFragmentRefusals: refused.failures, outputExceptionEscaped: failure !== null, nextEncodeKey: requestedKey === true, completeTimestamps: timestamps }));
+  assert.deepEqual(timestamps, [100_000, 400_000, 500_000], "a dependent output after the abandoned partial must not enter the wire");
+  assert.equal(failure, null, "a controlled channel refusal must not escape the production encoder callback");
+  assert.equal(requestedKey, true, "actual next source encode must request a fresh keyframe");
+});
+
+test("a partially sent recovery keyframe cannot reopen browser dependent output", { timeout: 5_000 }, async t => {
+  const { endpoints, encoder } = await authenticatedLinkedEncoding(t);
+  const refused = refuseSecondVideoPart(endpoints.host.videoChannel);
+  const first = callbackOutcome(encoder, encodedOutput("delta", 200_000, 34, 130_000));
+  refused.armed = true;
+  const second = callbackOutcome(encoder, encodedOutput("key", 300_000, 51, 130_000));
+  assert.equal(refused.failures, 2, "both actual multipart sends reached part0 before part1 refusal");
+  for (const error of [first, second]) assert.ok(error === null || error === refused.refusal);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 400_000, 68)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 500_000, 85, 130_000)), null);
+  const timestamps = await authenticatedCompleteTimestamps(endpoints, {
+    100000: { fill: 17, key: true }, 400000: { fill: 68, key: false }, 500000: { fill: 85, size: 130000, key: true },
+  });
+  t.diagnostic(JSON.stringify({ secondFragmentRefusals: refused.failures, completeTimestamps: timestamps }));
+  assert.ok(timestamps.includes(100_000) && timestamps.includes(500_000));
+  assert.deepEqual(timestamps, [100_000, 500_000], "only a fully sent recovery keyframe may reopen the sender chain");
+});
+
+test("an oversized encoded frame also gates dependents until a sent keyframe", { timeout: 5_000 }, async t => {
+  const { endpoints, encoder } = await authenticatedLinkedEncoding(t);
+  let copiedOversized = false;
+  assert.equal(callbackOutcome(encoder, { type: "delta", timestamp: 200_000, byteLength: MAX_VIDEO_PAYLOAD_BYTES, copyTo() { copiedOversized = true; } }), null);
+  assert.equal(copiedOversized, false, "oversize rejection must remain before allocation/copy");
+  const requestedKey = await nextSourceEncode(endpoints.host, 250_000);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 300_000, 51)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 400_000, 68)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 500_000, 85)), null);
+  const timestamps = await authenticatedCompleteTimestamps(endpoints, {
+    100000: { fill: 17, key: true }, 300000: { fill: 51, key: false }, 400000: { fill: 68, key: true }, 500000: { fill: 85, key: false },
+  });
+  t.diagnostic(JSON.stringify({ copiedOversized, nextEncodeKey: requestedKey === true, completeTimestamps: timestamps }));
+  assert.deepEqual(timestamps, [100_000, 400_000, 500_000]);
+  assert.equal(requestedKey, true);
+});
+
+test("retired encoder output cannot clear a replacement browser owner's broken chain", { timeout: 5_000 }, async t => {
+  const { endpoints, encoder: oldEncoder, restart } = await authenticatedLinkedEncoding(t);
+  const fresh = await nextAuthenticatedPeer(t, endpoints.host, endpoints.host.endpointCredential, "sender-replacement-room");
+  const encoder = restart();
+  await nextSourceEncode(endpoints.host, 600_000);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 600_000, 60)), null);
+  const refused = refuseSecondVideoPart(fresh.video);
+  const error = callbackOutcome(encoder, encodedOutput("delta", 700_000, 70, 130_000));
+  assert.ok(error === null || error === refused.refusal);
+  assert.equal(refused.failures, 1);
+  assert.equal(callbackOutcome(oldEncoder, encodedOutput("key", 900_000, 90)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 800_000, 80)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("key", 1_000_000, 100)), null);
+  assert.equal(callbackOutcome(encoder, encodedOutput("delta", 1_100_000, 110)), null);
+  const timestamps = await authenticatedCompleteTimestamps(fresh, {
+    600000: { fill: 60, key: true }, 800000: { fill: 80, key: false }, 900000: { fill: 90, key: true },
+    1000000: { fill: 100, key: true }, 1100000: { fill: 110, key: false },
+  });
+  assert.ok(timestamps.includes(600_000) && timestamps.includes(1_000_000) && timestamps.includes(1_100_000));
+  t.diagnostic(JSON.stringify({ oldEncoderClosed: oldEncoder.state === "closed", secondFragmentRefusals: refused.failures, completeTimestamps: timestamps }));
+  assert.deepEqual(timestamps, [600_000, 1_000_000, 1_100_000], "old callbacks cannot release a new owner's dependent output");
 });
