@@ -1597,12 +1597,34 @@ class SessionViewModel(
                     protocolEngine.connect(negotiated)
                 }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            connectResult
+            fun ownsConnectionAttempt() = !closed &&
+                automaticConnectAllowed(automaticOwner) &&
+                connectionAttemptState.value.owner === attemptOwner &&
+                engine === protocolEngine
+            if (!ownsConnectionAttempt()) return@intent
+            val readyResult = if (connectResult.isSuccess) {
+                // Retained native closure feedback must be observed before optional
+                // post-connect control operations can fail on a just-closed peer.
+                engineObserver.observeConnectionEvents(protocolEngine)
+                if (state.nativeVideoSession && !state.nativeVideoEnabled) {
+                    try {
+                        protocolEngine.setDesktopVideoEnabled(false)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                } else {
+                    connectResult
+                }
+            } else {
+                connectResult
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!ownsConnectionAttempt()) return@intent
+            readyResult
                 .onSuccess {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    // Retained native closure feedback must be observed before optional
-                    // post-connect control operations can fail on a just-closed peer.
-                    engineObserver.observeConnectionEvents(protocolEngine)
                     // The configuration sender captures the authenticated engine
                     // generation, so bind it only after connect has established it.
                     val adaptiveActive = setupAdaptiveQuality(
@@ -1613,9 +1635,6 @@ class SessionViewModel(
                     )
                     reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
                     val connectedEndpoint = protocolEngine.connectedEndpoint
-                    if (state.nativeVideoSession && !state.nativeVideoEnabled) {
-                        protocolEngine.setDesktopVideoEnabled(false).getOrThrow()
-                    }
                     interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
                     interactionLogger.state(
                         "screen.session",
@@ -1744,6 +1763,15 @@ class SessionViewModel(
                         automaticConnectOwner = null
                         lastAutoReconnectMessage = null
                         lastAutoReconnectConfig = null
+                    }
+                    if (connectResult.isSuccess) {
+                        // A failed restoration has already opened an authenticated
+                        // connection. Retire that captured owner before publishing
+                        // failure or retrying; a replaced attempt cannot stop its observer.
+                        engineObserver.stopObserving()
+                        teardownScope.launch { runCatching { disposeProtocolEngine(protocolEngine) } }.join()
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (!ownsConnectionAttempt()) return@intent
                     }
                     interactionLogger.state(
                         "screen.session",

@@ -29,6 +29,8 @@ import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
@@ -82,6 +84,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.KoinApplication
 import org.koin.core.qualifier.named
 import org.koin.dsl.koinApplication
@@ -215,6 +218,8 @@ class SessionViewModelCharacterizationTest {
         loggerScope: CoroutineScope? = null,
         receivedFilesHistory: ReceivedFilesHistory? = null,
         useProductionKoinFactory: Boolean = false,
+        native: Boolean = false,
+        secondReplacementEngine: ProtocolEngine? = null,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -224,7 +229,9 @@ class SessionViewModelCharacterizationTest {
         } ?: EmptyCoroutineContext
         val vmContext = if (realTime) Dispatchers.Default else coroutineContext.minusKey(Job)
         val vmScope = CoroutineScope(vmContext + SupervisorJob() + exceptionHandler)
-        val engine = ScriptedProtocolEngine().apply { this.connectError = connectError }
+        val engine = ScriptedProtocolEngine(if (native) TransportType.QUIC else TransportType.VNC).apply {
+            this.connectError = connectError
+        }
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
         val database = LuminaDatabase(driver)
@@ -251,7 +258,7 @@ class SessionViewModelCharacterizationTest {
         val input = SessionInputActions()
         val remoteIo = SessionRemoteIo()
         val connectivity = RecordingConnectivityManager()
-        val factory = ScriptedEngineFactory(engine, replacementEngine)
+        val factory = ScriptedEngineFactory(engine, replacementEngine, secondReplacementEngine)
         val plugins = SessionPluginCoordinator(DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)), eventBus)
         val previews = HostPreviewStore()
         val interactionLogger = InteractionLogger(
@@ -299,6 +306,223 @@ class SessionViewModelCharacterizationTest {
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
         return Harness(vm, engine, effects, collectors, vmScope, testScheduler, productionKoin)
+    }
+
+    private val nativeHost = "native-paused-restore-fixture"
+    private val nativeProfile = ConnectionProfile(id = nativeHost, name = "Native", hostId = nativeHost)
+    private val nativeConfig = LuminaConfig().let { it.copy(security = it.security.copy(e2ee = false)) }
+    private object StaticNativeEndpointResolver : HostEndpointResolver {
+        override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+            Result.success(ResolvedEndpoint(hostAddress = "127.0.0.1:4434", path = ConnectivityPath.MANUAL))
+    }
+
+    private suspend fun Harness.connectAndPauseNativeScreen() {
+        vm.connect(nativeHost, nativeProfile)
+        awaitFinalState(5_000) {
+            it.connectionStatus == ConnectionStatus.CONNECTED &&
+                it.nativeVideoSession &&
+                !it.companionLoading &&
+                it.companionSnapshot?.supported == true
+        }
+        vm.setDesktopVideoEnabled(false).join()
+        assertFalse(vm.container.stateFlow.value.nativeVideoEnabled, "Initial pause must receive its successful ACK")
+        assertEquals(listOf(false), engine.mediaChanges.toList())
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+        }
+    }
+
+    private suspend fun Harness.retireNativeOwners(vararg owners: ScriptedProtocolEngine) {
+        // Release every real fixture rendezvous before awaiting production teardown.
+        owners.forEach {
+            it.mediaReply?.complete(Result.success(Unit))
+            it.disconnectGate?.complete(Unit)
+        }
+        vm.disconnect().join()
+        vm.close()
+        close()
+        // An uncaught baseline failure can terminate the container dispatcher.
+        // Retire only these stand-ins after closing it, preserving the original
+        // assertion failure instead of masking it with a cleanup timeout.
+        owners.forEach { it.disconnect() }
+    }
+
+    @Test
+    fun nativePausedRestoreTerminalAckFailureRetiresAuthenticatedReplacement() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val rejected = ScriptedProtocolEngine(TransportType.QUIC).apply {
+            mediaReply = CompletableDeferred()
+            disconnectGate = CompletableDeferred()
+        }
+        val harness = newHarness(
+            endpointResolver = StaticNativeEndpointResolver,
+            native = true,
+            config = nativeConfig,
+            realTime = true,
+            replacementEngine = rejected,
+            onUncaught = { uncaught.add(it) },
+        )
+        try {
+            harness.connectAndPauseNativeScreen()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) { withTimeout(5_000) { rejected.mediaEntered.await() } }
+            assertEquals(1, rejected.connectCalls.get(), "The replacement really connected before restoration")
+            assertTrue(rejected.isConnected)
+            assertEquals(listOf(false), rejected.mediaChanges.toList())
+            rejected.mediaReply!!.complete(Result.failure(FailedProtocolOperation("The computer did not confirm the video change")))
+            withContext(Dispatchers.Default) { withTimeout(5_000) { rejected.mediaReturned.await() } }
+            // Genuine baseline symptom: getOrThrow escapes onSuccess before this exact owner is retired.
+            val disposalEntered = withContext(Dispatchers.Default) {
+                withTimeoutOrNull(5_000) { rejected.disconnectEntered.await() }
+            }
+            assertTrue(disposalEntered != null, "Failed restoration must retire its authenticated replacement")
+            assertFalse(harness.vm.container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED)
+            rejected.disconnectGate!!.complete(Unit)
+            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.ERROR && it.errorMessage != null }
+            assertFalse(rejected.isConnected, "ERROR must not retain an authenticated failed connection")
+            assertTrue(uncaught.isEmpty(), "The ordinary ACK failure must reach Result failure policy")
+            harness.vm.onSessionBackground()
+            harness.vm.onSessionForeground()
+            harness.settle(250)
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(1, rejected.connectCalls.get(), "Terminal protocol failure cannot rearm on foreground")
+        } finally {
+            println(
+                "paused_restore_terminal connects=${rejected.connectCalls.get()} " +
+                    "disconnects=${rejected.disconnectCalls.get()} connected=${rejected.isConnected} " +
+                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.retireNativeOwners(harness.engine, rejected)
+        }
+    }
+
+    @Test
+    fun nativePausedRestoreTransientAckFailureRetriesOneFreshOwner() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val failed = ScriptedProtocolEngine(TransportType.QUIC).apply { mediaReply = CompletableDeferred() }
+        val recovered = ScriptedProtocolEngine(TransportType.QUIC)
+        val harness = newHarness(
+            endpointResolver = StaticNativeEndpointResolver,
+            native = true,
+            config = nativeConfig,
+            realTime = true,
+            replacementEngine = failed,
+            secondReplacementEngine = recovered,
+            onUncaught = { uncaught.add(it) },
+        )
+        try {
+            harness.connectAndPauseNativeScreen()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) { withTimeout(5_000) { failed.mediaEntered.await() } }
+            assertEquals(1, failed.connectCalls.get())
+            assertTrue(failed.isConnected)
+            failed.mediaReply!!.complete(Result.failure(com.lumina.engine.rust.FfiException("Video ACK timed out", code = "Timeout")))
+            harness.awaitFinalState(10_000) {
+                it.connectionStatus == ConnectionStatus.CONNECTED && recovered.connectCalls.get() == 1 && !it.companionLoading
+            }
+            assertFalse(failed.isConnected, "Failed restoration must retire the exact connected owner")
+            assertTrue(recovered.isConnected)
+            assertEquals(1, failed.connectCalls.get())
+            assertEquals(1, recovered.connectCalls.get(), "Existing retry policy creates one fresh owner")
+            assertEquals(listOf(false), recovered.mediaChanges.toList(), "Recovery must preserve the requested pause")
+            assertFalse(harness.vm.container.stateFlow.value.nativeVideoEnabled)
+            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            failed.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.settle(250)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertTrue(uncaught.isEmpty())
+        } finally {
+            println(
+                "paused_restore_transient failed_connects=${failed.connectCalls.get()} " +
+                    "recovered_connects=${recovered.connectCalls.get()} failed_connected=${failed.isConnected} " +
+                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+            )
+            harness.retireNativeOwners(harness.engine, failed, recovered)
+        }
+    }
+
+    @Test
+    fun nativePausedRestoreExplicitDisconnectCancelsHeldAckWithoutFaultOrRetry() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val held = ScriptedProtocolEngine(TransportType.QUIC).apply { mediaReply = CompletableDeferred() }
+        val unused = ScriptedProtocolEngine(TransportType.QUIC)
+        val harness = newHarness(
+            endpointResolver = StaticNativeEndpointResolver,
+            native = true,
+            config = nativeConfig,
+            realTime = true,
+            replacementEngine = held,
+            secondReplacementEngine = unused,
+            onUncaught = { uncaught.add(it) },
+        )
+        try {
+            harness.connectAndPauseNativeScreen()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) { withTimeout(5_000) { held.mediaEntered.await() } }
+            assertTrue(held.isConnected)
+            harness.vm.disconnect().join()
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    held.mediaReturned.await() // The actual parked operation was cancelled.
+                    while (held.isConnected) delay(10)
+                }
+            }
+            held.mediaReply!!.complete(Result.failure(FailedProtocolOperation("The computer did not confirm the video change")))
+            harness.vm.onSessionBackground()
+            harness.vm.onSessionForeground()
+            harness.settle(250)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(0, unused.connectCalls.get())
+            assertFalse(held.isConnected)
+            assertTrue(uncaught.isEmpty(), "Cancellation must propagate rather than become a fault")
+            assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
+            assertFalse(harness.sideEffects().any { it is SessionSideEffect.ShowToast })
+        } finally {
+            harness.retireNativeOwners(harness.engine, held, unused)
+        }
+    }
+
+    @Test
+    fun nativePausedRestoreLateAckCannotStopReplacementConnectionObserver() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val stale = ScriptedProtocolEngine(TransportType.QUIC).apply { mediaReply = CompletableDeferred() }
+        val fresh = ScriptedProtocolEngine(TransportType.QUIC)
+        val harness = newHarness(
+            endpointResolver = StaticNativeEndpointResolver,
+            native = true,
+            config = nativeConfig,
+            realTime = true,
+            replacementEngine = stale,
+            secondReplacementEngine = fresh,
+            onUncaught = { uncaught.add(it) },
+        )
+        try {
+            harness.connectAndPauseNativeScreen()
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            withContext(Dispatchers.Default) { withTimeout(5_000) { stale.mediaEntered.await() } }
+            harness.vm.retryConnect().join()
+            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.CONNECTED && fresh.connectCalls.get() == 1 }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    while (stale.isConnected || fresh.connectionEvents.subscriptionCount.value == 0) delay(10)
+                }
+            }
+            assertTrue(fresh.isConnected)
+            val freshDisposals = fresh.disconnectCalls.get()
+            stale.mediaReply!!.complete(Result.failure(FailedProtocolOperation("The computer did not confirm the video change")))
+            withContext(Dispatchers.Default) { withTimeout(5_000) { stale.mediaReturned.await() } }
+            harness.settle(250)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(freshDisposals, fresh.disconnectCalls.get(), "Stale ACK may retire only its captured owner")
+            assertTrue(fresh.isConnected)
+            assertTrue(uncaught.isEmpty())
+            // A real event from the new engine must still reach its production observer.
+            fresh.connectionEvents.emit(ConnectionEvent.UnrecoverableError(FailedProtocolOperation("Fresh owner terminal witness")))
+            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(1, fresh.connectCalls.get())
+        } finally {
+            harness.retireNativeOwners(harness.engine, stale, fresh)
+        }
     }
 
     @Test
@@ -1665,7 +1889,7 @@ class SessionViewModelCharacterizationTest {
     // ── Stand-ins ─────────────────────────────────────
 
     /** Scripted engine: connect() succeeds or fails per [connectError]; every flow is cold-empty. */
-    private class ScriptedProtocolEngine : ProtocolEngine {
+    private class ScriptedProtocolEngine(override val transport: TransportType = TransportType.VNC) : ProtocolEngine {
         val connectCalls = AtomicInteger()
         val disconnectCalls = AtomicInteger()
 
@@ -1683,9 +1907,9 @@ class SessionViewModelCharacterizationTest {
 
         @Volatile
         var connectGate: CompletableDeferred<Unit>? = null
-        private var connected = false
 
-        override val transport: TransportType = TransportType.VNC
+        @Volatile
+        private var connected = false
         override val isConnected: Boolean get() = connected
         var actualEndpoint: String? = null
         override val connectedEndpoint: String? get() = actualEndpoint.takeIf { connected }
@@ -1712,10 +1936,38 @@ class SessionViewModelCharacterizationTest {
             }
         }
 
+        val disconnectEntered = CompletableDeferred<Unit>()
+
+        @Volatile
+        var disconnectGate: CompletableDeferred<Unit>? = null
         override suspend fun disconnect(): Result<Unit> {
             disconnectCalls.incrementAndGet()
+            disconnectEntered.complete(Unit)
+            disconnectGate?.await()
             connected = false
             return Result.success(Unit)
+        }
+
+        val mediaChanges = ConcurrentLinkedQueue<Boolean>()
+        val mediaEntered = CompletableDeferred<Unit>()
+        val mediaReturned = CompletableDeferred<Unit>()
+
+        @Volatile
+        var mediaReply: CompletableDeferred<Result<Unit>>? = null
+        override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> {
+            mediaChanges.add(enabled)
+            mediaEntered.complete(Unit)
+            try {
+                return mediaReply?.await() ?: Result.success(Unit)
+            } finally {
+                mediaReturned.complete(Unit)
+            }
+        }
+
+        override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> = if (transport == TransportType.QUIC) {
+            Result.success(DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true))
+        } else {
+            super<ProtocolEngine>.fetchDesktopCompanion()
         }
 
         val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 16)
@@ -1773,12 +2025,18 @@ class SessionViewModelCharacterizationTest {
         override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
     }
 
-    private class ScriptedEngineFactory(private val engine: ProtocolEngine, private val replacement: ProtocolEngine? = null) :
-        ProtocolEngineFactory {
+    private class ScriptedEngineFactory(
+        private val engine: ProtocolEngine,
+        private val replacement: ProtocolEngine? = null,
+        private val secondReplacement: ProtocolEngine? = null,
+    ) : ProtocolEngineFactory {
         private val creates = AtomicInteger()
-        override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
-            if (creates.getAndIncrement() > 0 && replacement != null) replacement else engine
-        override fun supportedTransports(): List<TransportType> = listOf(TransportType.VNC)
+        override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine = when (creates.getAndIncrement()) {
+            0 -> engine
+            1 -> replacement ?: engine
+            else -> secondReplacement ?: replacement ?: engine
+        }
+        override fun supportedTransports(): List<TransportType> = listOf(engine.transport)
     }
 
     private class RecordingConnectivityManager : ConnectivityManager {
