@@ -42,6 +42,7 @@ tun = { version = "0.8", default-features = false, features = ["async"], optiona
 reed-solomon-simd = "3.1.0"
 
 [dev-dependencies]
+lumina-core = { path = "../lumina-core", features = ["folder-test-hooks"] }
 tracing-subscriber = { workspace = true }
 ## Paused-clock tests for the outbound writer's bounded audio-stall behavior.
 tokio = { workspace = true, features = ["test-util"] }

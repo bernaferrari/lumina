@@ -2,8 +2,8 @@
 //! opaque entry identities; peer paths never become private staging authority.
 use super::*;
 use lumina_core::control::{
-    FolderFailure as Failure, FolderHeader, FolderOperation, FolderOutcome, FolderRequest,
-    FolderResponse,
+    FolderConfirmation, FolderFailure as Failure, FolderHeader, FolderOperation, FolderOutcome,
+    FolderRequest, FolderResponse,
 };
 use lumina_core::file_transfer::PrivateReceiveDirectory;
 use lumina_core::folder_transfer::{
@@ -14,9 +14,14 @@ use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
+type ParentSyncObserver = dyn Fn(&std::fs::File) -> std::io::Result<()> + Send + Sync;
+
 pub(super) struct FolderSession {
     group: Option<Group>,
     cache: Option<Arc<PrivateReceiveDirectory>>,
+    #[cfg(test)]
+    parent_sync_observer: Option<Arc<ParentSyncObserver>>,
     #[cfg(test)]
     import_gate: Option<Arc<ImportGate>>,
 }
@@ -53,6 +58,7 @@ struct Upload {
     transfer_ids: HashSet<String>,
     child_outcome: Arc<Mutex<Option<Response>>>,
     publication: Arc<Mutex<Option<FolderExportPublication>>>,
+    confirmed: Arc<AtomicBool>,
     started: bool,
     finishing: bool,
     worker: Option<tokio::task::JoinHandle<std::result::Result<WorkerOutcome, Failure>>>,
@@ -81,8 +87,14 @@ impl FolderSession {
             group: None,
             cache: None,
             #[cfg(test)]
+            parent_sync_observer: None,
+            #[cfg(test)]
             import_gate: None,
         }
+    }
+    #[cfg(test)]
+    pub(super) fn set_parent_sync_observer(&mut self, observer: Arc<ParentSyncObserver>) {
+        self.parent_sync_observer = Some(observer);
     }
     pub(super) fn set_private_cache(&mut self, cache: Arc<PrivateReceiveDirectory>) {
         self.cache = Some(cache);
@@ -369,17 +381,12 @@ impl FolderSession {
                     return Err(Failure::WriteFailed);
                 }
                 let builder = group.builder.lock().take();
-                if let Some(builder) = builder {
-                    builder.abort().map_err(|_| Failure::WriteFailed)?;
-                }
-                group.namespace.retire().map_err(|_| Failure::WriteFailed)?;
-                if settled.is_err()
-                    && group
-                        .publication
-                        .lock()
-                        .as_ref()
-                        .is_some_and(FolderExportPublication::was_published)
-                {
+                let builder_cleanup = builder.map_or(Ok(()), |builder| builder.abort());
+                let namespace_cleanup = group.namespace.retire();
+                if builder_cleanup.is_err() || namespace_cleanup.is_err() {
+                    // Keep the exact namespace/group for an explicit retry. Unknown
+                    // objects are preserved; publication truth is checked by caller.
+                    self.group = Some(Group::Upload(group));
                     return Err(Failure::WriteFailed);
                 }
             }
@@ -481,10 +488,12 @@ impl FolderSession {
             }
         }
         if let Some(group) = retired_group {
-            if matches!(
-                &outcome,
-                Ok(FolderOutcome::Completed { .. } | FolderOutcome::Cancelled { .. })
-            ) {
+            if self.group.is_none()
+                && matches!(
+                    &outcome,
+                    Ok(FolderOutcome::Completed { .. } | FolderOutcome::Cancelled { .. })
+                )
+            {
                 files.preparations.lock().retire_group(&group);
             }
         }
@@ -519,10 +528,14 @@ impl FolderSession {
         }
         let id = group.id.clone();
         let result = Self::settle(group).await;
-        if group.worker.is_none() {
-            self.group = None;
+        // The real finish join can have returned an error after publication.
+        // Joining alone does not retire the exact receive namespace. Route
+        // through the same owned cleanup as Cancel, retaining it on ambiguity.
+        let cleanup = self.cancel(files).await;
+        if cleanup.is_ok() {
             files.preparations.lock().retire_group(&id);
         }
+        cleanup?;
         result
     }
     async fn finish_upload(
@@ -555,18 +568,31 @@ impl FolderSession {
         let send_guard = guard.clone();
         let sender = files.sender.clone();
         let publication = group.publication.clone();
+        let confirmed = group.confirmed.clone();
+        let outcome_publication = publication.clone();
+        let outcome_confirmed = confirmed.clone();
+        #[cfg(test)]
+        let parent_sync_observer = self.parent_sync_observer.clone();
         group.finishing = true;
         group.worker = Some(tokio::spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let receipt = builder.finish()?;
                 let materialized = (|| {
                     let mut export = FolderExport::create(&destination, &name)?;
+                    #[cfg(test)]
+                    if let Some(observer) = parent_sync_observer {
+                        export = export.with_parent_sync_observer(observer);
+                    }
                     *publication.lock() = Some(export.publication());
                     export.write_group(receipt.clone(), &guard)?;
                     export.commit(&guard).map(|_| ())
                 })();
                 let cleanup = receipt.revoke();
-                materialized.and(cleanup)
+                let result = materialized.and(cleanup);
+                if result.is_ok() {
+                    confirmed.store(true, Ordering::Release);
+                }
+                result
             })
             .await
             .map_err(|_| Failure::WriteFailed)
@@ -582,12 +608,29 @@ impl FolderSession {
             if !send_guard() {
                 return result.map(|()| WorkerOutcome::Finished);
             }
-            let outcome = match &result {
-                Ok(()) => FolderOutcome::Completed {
+            let published = outcome_publication
+                .lock()
+                .as_ref()
+                .is_some_and(FolderExportPublication::was_published);
+            let outcome = if published {
+                FolderOutcome::Completed {
                     group_id,
                     total_bytes,
-                },
-                Err(error) => FolderOutcome::Failed { error: *error },
+                    confirmation: if outcome_confirmed.load(Ordering::Acquire) {
+                        FolderConfirmation::Confirmed
+                    } else {
+                        FolderConfirmation::PublishedUnconfirmed
+                    },
+                }
+            } else {
+                match &result {
+                    Ok(()) => FolderOutcome::Completed {
+                        group_id,
+                        total_bytes,
+                        confirmation: FolderConfirmation::Confirmed,
+                    },
+                    Err(error) => FolderOutcome::Failed { error: *error },
+                }
             };
             let response = FolderResponse {
                 version: 1,
@@ -768,6 +811,7 @@ impl FolderSession {
                     transfer_ids: HashSet::new(),
                     child_outcome: Arc::new(Mutex::new(None)),
                     publication: Arc::new(Mutex::new(None)),
+                    confirmed: Arc::new(AtomicBool::new(false)),
                     started: false,
                     finishing: false,
                     worker: None,
@@ -894,6 +938,7 @@ impl FolderSession {
                         Ok(FolderOutcome::Completed {
                             group_id,
                             total_bytes,
+                            confirmation: FolderConfirmation::Confirmed,
                         })
                     }
                     Some(Group::Upload(_)) => Err(Failure::Busy), // finish is owned asynchronous work above
@@ -917,8 +962,39 @@ impl FolderSession {
                     if !matches {
                         return Err(Failure::UnknownGroup);
                     }
-                    self.cancel(files).await?;
-                    files.preparations.lock().retire_group(&group);
+                    let committed = match &self.group {
+                        Some(Group::Upload(upload)) => Some((
+                            upload.publication.clone(),
+                            upload.confirmed.clone(),
+                            upload.manifest.total_bytes,
+                        )),
+                        _ => None,
+                    };
+                    let cleanup = self.cancel(files).await;
+                    if cleanup.is_ok() {
+                        files.preparations.lock().retire_group(&group);
+                    }
+                    if let Some((publication, confirmed, total_bytes)) = committed {
+                        if publication
+                            .lock()
+                            .as_ref()
+                            .is_some_and(FolderExportPublication::was_published)
+                        {
+                            return Ok(FolderOutcome::Completed {
+                                group_id: group,
+                                total_bytes,
+                                confirmation: if cleanup.is_ok()
+                                    && confirmed.load(Ordering::Acquire)
+                                {
+                                    FolderConfirmation::Confirmed
+                                } else {
+                                    tracing::warn!("Published folder cleanup or durability remains unconfirmed");
+                                    FolderConfirmation::PublishedUnconfirmed
+                                },
+                            });
+                        }
+                    }
+                    cleanup?;
                 }
                 Ok(FolderOutcome::CancelledPending { request_id })
             }
@@ -934,21 +1010,31 @@ impl FolderSession {
                     return Err(Failure::UnknownGroup);
                 }
                 let committed = match &self.group {
-                    Some(Group::Upload(group)) => {
-                        Some((group.publication.clone(), group.manifest.total_bytes))
-                    }
+                    Some(Group::Upload(group)) => Some((
+                        group.publication.clone(),
+                        group.confirmed.clone(),
+                        group.manifest.total_bytes,
+                    )),
                     _ => None,
                 };
                 let result = self.cancel(files).await;
-                if let Some((publication, total_bytes)) = committed {
+                if let Some((publication, confirmed, total_bytes)) = committed {
                     if publication
                         .lock()
                         .as_ref()
                         .is_some_and(FolderExportPublication::was_published)
                     {
-                        return result.map(|()| FolderOutcome::Completed {
+                        return Ok(FolderOutcome::Completed {
                             group_id,
                             total_bytes,
+                            confirmation: if result.is_ok() && confirmed.load(Ordering::Acquire) {
+                                FolderConfirmation::Confirmed
+                            } else {
+                                tracing::warn!(
+                                    "Published folder cleanup or durability remains unconfirmed"
+                                );
+                                FolderConfirmation::PublishedUnconfirmed
+                            },
                         });
                     }
                 }

@@ -28,11 +28,16 @@ pub struct FolderExport {
     publication: FolderExportPublication,
     cleaned: bool,
     source: Option<Arc<CommittedReceivedFolder>>,
+    #[cfg(any(test, feature = "folder-test-hooks"))]
+    parent_sync_observer: Option<Arc<ParentSyncObserver>>,
     #[cfg(test)]
     directory_sync_observer: Option<Arc<DirectorySyncObserver>>,
     #[cfg(test)]
     creation_boundary_observer: Option<Arc<CreationBoundaryObserver>>,
 }
+#[cfg(any(test, feature = "folder-test-hooks"))]
+type ParentSyncObserver = dyn Fn(&File) -> io::Result<()> + Send + Sync;
+
 #[cfg(test)]
 type DirectorySyncObserver = dyn Fn(&File, &[String]) -> io::Result<()> + Send + Sync;
 
@@ -80,6 +85,8 @@ impl FolderExport {
             publication: FolderExportPublication(Arc::new(AtomicBool::new(false))),
             cleaned: false,
             source: None,
+            #[cfg(any(test, feature = "folder-test-hooks"))]
+            parent_sync_observer: None,
             #[cfg(test)]
             directory_sync_observer: None,
             #[cfg(test)]
@@ -109,6 +116,20 @@ impl FolderExport {
         #[cfg(not(test))]
         let _ = components;
         directory.sync_all()
+    }
+    /// Test-only observation/fault boundary on this export's authentic held parent.
+    #[cfg(any(test, feature = "folder-test-hooks"))]
+    #[doc(hidden)]
+    pub fn with_parent_sync_observer(mut self, observer: Arc<ParentSyncObserver>) -> Self {
+        self.parent_sync_observer = Some(observer);
+        self
+    }
+    fn sync_parent(&self) -> io::Result<()> {
+        #[cfg(any(test, feature = "folder-test-hooks"))]
+        if let Some(observer) = &self.parent_sync_observer {
+            observer(&self.parent)?;
+        }
+        self.parent.sync_all()
     }
     pub fn publication(&self) -> FolderExportPublication {
         self.publication.clone()
@@ -336,7 +357,7 @@ impl FolderExport {
         ));
         self.published = true;
         self.publication.0.store(true, Ordering::Release);
-        self.parent.sync_all()?;
+        self.sync_parent()?;
         Ok(self.parent_path.join(&self.final_name))
     }
     fn validate_tree(&self) -> io::Result<()> {

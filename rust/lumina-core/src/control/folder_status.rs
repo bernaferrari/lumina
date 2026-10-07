@@ -100,6 +100,12 @@ pub enum FolderFailure {
     ReadFailed,
     WriteFailed,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderConfirmation {
+    Confirmed,
+    PublishedUnconfirmed,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FolderOutcome {
@@ -124,6 +130,7 @@ pub enum FolderOutcome {
     Completed {
         group_id: String,
         total_bytes: u64,
+        confirmation: FolderConfirmation,
     },
     Cancelled {
         group_id: String,
@@ -256,6 +263,7 @@ impl FolderResponse {
             FolderOutcome::Completed {
                 group_id,
                 total_bytes,
+                ..
             } => {
                 id(group_id)?;
                 if *total_bytes > i64::MAX as u64 {

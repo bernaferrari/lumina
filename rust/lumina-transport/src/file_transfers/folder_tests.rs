@@ -3,7 +3,7 @@
 #[cfg(unix)]
 mod folder_flows {
     use super::*;
-    use lumina_core::control::{FolderHeader, FolderOperation, FolderOutcome, FolderRequest, MSG_FOLDER_RESPONSE};
+    use lumina_core::control::{FolderConfirmation, FolderHeader, FolderOperation, FolderOutcome, FolderRequest, MSG_FOLDER_RESPONSE};
     use lumina_core::folder_transfer::{Admission, FolderDownloadPlan, FolderEntryKind, FolderManifest, ReceivedFolderBuilder};
     use lumina_core::file_transfer::PrivateReceiveDirectory;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -90,13 +90,13 @@ mod folder_flows {
             assert!(!dir.0.join("destination/source 📁").exists(), "No visible incomplete destination");
         }
         assert_eq!(operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "finish").await,
-            FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: manifest.total_bytes });
+            FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::Confirmed });
         assert_eq!(std::fs::read(dir.0.join("destination/source 📁/日本語/ Résumé 🦀.txt")).unwrap(), b"authentic nested bytes");
         assert!(dir.0.join("destination/source 📁/.empty").is_dir());
         assert_eq!(std::fs::read(dir.0.join("destination/source 📁/zero")).unwrap(), b"");
         // A late cancellation joins actual Finished and reports the real commit.
         assert_eq!(operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "late-cancel").await,
-            FolderOutcome::Completed { group_id, total_bytes: manifest.total_bytes });
+            FolderOutcome::Completed { group_id, total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::Confirmed });
         assert_eq!(std::fs::read_dir(private).unwrap().count(), 0, "Only owned private cache was retired");
     }
 
@@ -147,7 +147,7 @@ mod folder_flows {
         }
         let group = builder.finish().unwrap();
         assert_eq!(operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "finish").await,
-            FolderOutcome::Completed { group_id, total_bytes: manifest.total_bytes });
+            FolderOutcome::Completed { group_id, total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::Confirmed });
         let data = manifest.entries.iter().find(|entry| entry.components.last().is_some_and(|name| name == " Résumé 🦀.txt")).unwrap();
         assert_eq!(group.read_at(data.id, 0, 64).unwrap(), b"authentic nested bytes");
         drop(files); drop(pair); drop(receiver); drop(namespace);
@@ -284,10 +284,265 @@ mod folder_flows {
                 assert_eq!(wire_file(&mut pair, &mut files, ControlMessage::file_chunk(&id, offset, data, eof)).await.state, if eof { State::Completed } else { State::Progress });
             }
         }
-        assert_eq!(operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "finish" ).await, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 70 });
-        assert_eq!(operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "retire" ).await, FolderOutcome::Completed { group_id, total_bytes: 70 });
+        assert_eq!(operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "finish" ).await, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 70, confirmation: FolderConfirmation::Confirmed });
+        assert_eq!(operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "retire" ).await, FolderOutcome::Completed { group_id, total_bytes: 70, confirmation: FolderConfirmation::Confirmed });
         for index in 0..70 { assert_eq!(std::fs::read(dir.0.join(format!("destination/source 📁/file {index} 🦀"))).unwrap(), [index as u8]); }
         assert_eq!(std::fs::read_dir(private).unwrap().count(), 0);
+    }
+
+    #[derive(Default)]
+    struct ParentSyncFault {
+        entered: tokio::sync::Notify,
+        released: std::sync::Mutex<bool>,
+        resume: std::sync::Condvar,
+        exact_parent: std::sync::atomic::AtomicBool,
+        published: std::sync::atomic::AtomicBool,
+    }
+    impl ParentSyncFault {
+        fn release(&self) {
+            *self.released.lock().unwrap() = true;
+            self.resume.notify_all();
+        }
+    }
+    struct ReleaseParentSync(Arc<ParentSyncFault>);
+    impl Drop for ReleaseParentSync { fn drop(&mut self) { self.0.release(); } }
+
+    async fn actual_postrename_sync_failure(cancel_while_held: bool) {
+        use std::os::unix::fs::MetadataExt;
+        let _serial = SERIAL.lock().await;
+        let dir = Directory::new(); let private = cache(&dir); source_tree(&dir);
+        std::fs::write(dir.0.join("unrelated"), b"preserve actual original").unwrap();
+        let manifest = manifest(&dir);
+        let source = FolderDownloadPlan::prepare(&dir.0, Path::new("source 📁"), guard()).unwrap();
+        let mut pair = Pair::new().await;
+        let mut files = pair.files().with_folder_cache(&private);
+        let group_id = prepare_upload(&mut pair, &mut files, &dir, &manifest).await;
+        for entry in manifest.entries.iter().filter(|entry| entry.kind == FolderEntryKind::File) {
+            let id = format!("postrename-child-{}", entry.id);
+            assert!(matches!(operation(&mut pair, &mut files, FolderOperation::UploadEntry { group_id: group_id.clone(), entry_id: entry.id, transfer_id: id.clone() }, "postrename-bind").await, FolderOutcome::Bound { .. }));
+            assert_eq!(wire_file(&mut pair, &mut files, ControlMessage::file_start(&FileStartPayload { transfer_id: id.clone(), file_name: "wire".into(), total_bytes: entry.size, direction: "upload".into(), remote_path: None })).await.state, State::Accepted);
+            let (mut reader, _, _) = source.open_file(entry.id).unwrap();
+            let mut chunks = FileChunker::new(FILE_CHUNK_SIZE / 2);
+            while let Some((offset, eof, bytes)) = chunks.next_chunk(&mut reader).unwrap() {
+                assert_eq!(wire_file(&mut pair, &mut files, ControlMessage::file_chunk(&id, offset, bytes, eof)).await.state, if eof { State::Completed } else { State::Progress });
+            }
+        }
+        let parent = std::fs::metadata(dir.0.join("destination")).unwrap();
+        let (device, inode) = (parent.dev(), parent.ino());
+        let saved = dir.0.join("destination/source 📁");
+        let fault = Arc::new(ParentSyncFault::default());
+        let release = ReleaseParentSync(fault.clone());
+        let observe = fault.clone(); let actual_saved = saved.clone();
+        files.folders.as_mut().unwrap().set_parent_sync_observer(Arc::new(move |actual_parent: &std::fs::File| {
+            let actual = actual_parent.metadata()?;
+            let exact = actual.dev() == device && actual.ino() == inode && actual.is_dir();
+            observe.exact_parent.store(exact, std::sync::atomic::Ordering::Release);
+            observe.published.store(actual_saved.is_dir(), std::sync::atomic::Ordering::Release);
+            observe.entered.notify_one();
+            let mut released = observe.released.lock().unwrap();
+            while !*released { released = observe.resume.wait(released).unwrap(); }
+            // EIO is injected only at the shared actual held-parent sync boundary,
+            // after the real atomic rename and publication witness.
+            Err(std::io::Error::from_raw_os_error(5))
+        }));
+        send_request(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "postrename-finish", true).await;
+        let reached = tokio::time::timeout(DEADLINE, fault.entered.notified()).await;
+        let mut no_early = true;
+        let observed = if reached.is_ok() && cancel_while_held {
+            let message = ControlMessage::folder_request(&FolderRequest { version: 1, request_id: "postrename-cancel".into(), operation: FolderOperation::Cancel { group_id: group_id.clone() } }).unwrap();
+            let admitted = async {
+                pair.viewer.send_message(&message).await.map_err(|_| "actual cancellation write")?;
+                tokio::time::timeout(DEADLINE, pair.host.recv_message()).await.map_err(|_| "actual cancellation read timeout")?.map_err(|_| "actual cancellation read")
+            }.await;
+            match admitted {
+                Ok(admitted) => {
+                    let handling = files.handle(&admitted, true);
+                    tokio::pin!(handling);
+                    let early = tokio::time::timeout(Duration::from_millis(100), &mut handling).await;
+                    no_early = early.is_err();
+                    drop(release);
+                    let handled = match early { Ok(result) => result.map_err(|_| "actual cancellation handler"), Err(_) => tokio::time::timeout(DEADLINE, handling).await.map_err(|_| "joined cancellation timeout").and_then(|result| result.map_err(|_| "joined cancellation handler")) };
+                    match handled {
+                        Ok(_) => tokio::time::timeout(DEADLINE, pair.viewer.recv_message()).await.map_err(|_| "actual cancellation reply timeout").and_then(|result| result.map_err(|_| "actual cancellation reply")).and_then(|message| message.parse_folder_response().map_err(|_| "actual cancellation reply decode")),
+                        Err(error) => Err(error),
+                    }
+                }
+                Err(error) => { drop(release); Err(error) }
+            }
+        } else {
+            drop(release);
+            tokio::time::timeout(DEADLINE, pair.viewer.recv_message()).await.map_err(|_| "actual finish reply timeout").and_then(|result| result.map_err(|_| "actual finish reply")).and_then(|message| message.parse_folder_response().map_err(|_| "actual finish reply decode"))
+        };
+        let late = if !cancel_while_held && observed.is_ok() {
+            Some(operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "postrename-late-cancel").await)
+        } else { None };
+        let joined = tokio::time::timeout(Duration::from_secs(5), files.retire_joined()).await;
+        let content = std::fs::read(saved.join("日本語/ Résumé 🦀.txt"));
+        let original = std::fs::read(dir.0.join("unrelated"));
+        let private_empty = std::fs::read_dir(&private).unwrap().count() == 0;
+        drop(files); drop(pair); drop(source);
+        assert!(reached.is_ok(), "real postrename parent sync boundary must be reached");
+        assert!(joined.is_ok_and(|result| result.is_ok()), "all authentic group workers and private cache must retire");
+        assert!(fault.exact_parent.load(std::sync::atomic::Ordering::Acquire), "observer receives the actual held destination parent");
+        assert!(fault.published.load(std::sync::atomic::Ordering::Acquire), "real final directory exists before injected parent sync failure");
+        assert!(no_early, "held sync must not be reported settled before real join");
+        let response = observed.expect("actual authenticated postrename response");
+        assert_eq!(response.request_id, if cancel_while_held { "postrename-cancel" } else { "postrename-finish" });
+        assert_eq!(response.outcome, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::PublishedUnconfirmed });
+        if let Some(late) = late { assert_eq!(late, FolderOutcome::Completed { group_id, total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::PublishedUnconfirmed }); }
+        assert_eq!(content.unwrap(), b"authentic nested bytes");
+        assert_eq!(original.unwrap(), b"preserve actual original");
+        assert!(private_empty, "joined cleanup retires only the authentic private staging");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_postrename_parent_sync_error_reports_published_unconfirmed_and_preserves_saved_content() {
+        actual_postrename_sync_failure(false).await;
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn actual_cancel_during_postrename_parent_sync_joins_then_preserves_published_truth() {
+        actual_postrename_sync_failure(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn published_folder_cleanup_failure_retains_warning_and_exact_retry_owner() {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::io::Write;
+        let _serial = SERIAL.lock().await;
+        let dir = Directory::new(); let private = cache(&dir);
+        std::fs::create_dir(dir.0.join("destination")).unwrap();
+        std::fs::write(dir.0.join("unrelated"), b"preserved original").unwrap();
+        let manifest = FolderManifest { version: 1, root_name: "published empty".into(), entries: vec![], total_bytes: 0 };
+        let mut pair = Pair::new().await; let mut files = pair.files().with_folder_cache(&private);
+        let group_id = prepare_upload(&mut pair, &mut files, &dir, &manifest).await;
+        let namespace = files.folder_private_path().expect("actual owned receive namespace");
+        let namespace_identity = std::fs::metadata(&namespace).unwrap();
+        let unknown = namespace.join("unknown-preserve-fixture");
+        let create_unknown = unknown.clone();
+        let parent = std::fs::metadata(dir.0.join("destination")).unwrap();
+        let (device, inode) = (parent.dev(), parent.ino());
+        let exact_parent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let witnessed = exact_parent.clone();
+        files.folders.as_mut().unwrap().set_parent_sync_observer(Arc::new(move |actual_parent: &std::fs::File| {
+            let actual = actual_parent.metadata()?;
+            witnessed.store(actual.dev() == device && actual.ino() == inode && actual.is_dir(), std::sync::atomic::Ordering::Release);
+            // Actual exclusive unknown fixture inside the exact private root.
+            // Commit's normal parent sync still executes; subsequent namespace
+            // retirement must fail closed with ENOTEMPTY and preserve it.
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&create_unknown)?;
+            file.write_all(b"unknown original preserved")?;
+            Ok(())
+        }));
+        let finish = operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "cleanup-finish").await;
+        let cancelled = operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "cleanup-cancel").await;
+        let unknown_preserved = std::fs::read(&unknown).unwrap();
+        let published_preserved = dir.0.join("destination/published empty").is_dir();
+        // Remove only the precise newly created fixture; then retry the public
+        // group operation to witness whether production retained its join owner.
+        std::fs::remove_file(&unknown).unwrap();
+        let retried = operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "cleanup-retry").await;
+        let joined = tokio::time::timeout(Duration::from_secs(5), files.retire_joined()).await;
+        let removed_by_production = !namespace.exists();
+        // Original behavior loses the namespace owner. Record that failure, then
+        // retire only this exact empty fixture directory before causal assertions.
+        if !removed_by_production {
+            let current = std::fs::metadata(&namespace).unwrap();
+            assert_eq!((current.dev(), current.ino()), (namespace_identity.dev(), namespace_identity.ino()));
+            assert_eq!(std::fs::read_dir(&namespace).unwrap().count(), 0);
+            std::fs::remove_dir(&namespace).unwrap();
+        }
+        let original = std::fs::read(dir.0.join("unrelated")).unwrap();
+        let cache_empty = std::fs::read_dir(&private).unwrap().count() == 0;
+        drop(files); drop(pair);
+        assert!(joined.is_ok_and(|result| result.is_ok()), "actual worker cleanup attempted before assertions");
+        assert!(exact_parent.load(std::sync::atomic::Ordering::Acquire), "actual held parent boundary");
+        assert_eq!(finish, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 0, confirmation: FolderConfirmation::Confirmed });
+        assert_eq!(cancelled, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 0, confirmation: FolderConfirmation::PublishedUnconfirmed }, "saved truth survives actual private ENOTEMPTY cleanup failure");
+        assert_eq!(retried, FolderOutcome::Completed { group_id, total_bytes: 0, confirmation: FolderConfirmation::Confirmed }, "exact cleanup owner remains retryable");
+        assert!(removed_by_production, "retry retires the actual namespace rather than losing ownership");
+        assert_eq!(unknown_preserved, b"unknown original preserved");
+        assert_eq!(original, b"preserved original");
+        assert!(published_preserved && cache_empty);
+    }
+
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn new_prepare_cannot_discard_published_folder_cleanup_owner() {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::io::Write;
+        let _serial = SERIAL.lock().await;
+        let dir = Directory::new(); let private = cache(&dir);
+        std::fs::create_dir(dir.0.join("destination")).unwrap();
+        std::fs::write(dir.0.join("unrelated"), b"preserved original").unwrap();
+        let manifest = FolderManifest { version: 1, root_name: "published empty".into(), entries: vec![], total_bytes: 0 };
+        let mut pair = Pair::new().await; let mut files = pair.files().with_folder_cache(&private);
+        let group_id = prepare_upload(&mut pair, &mut files, &dir, &manifest).await;
+        let namespace = files.folder_private_path().expect("actual owned receive namespace");
+        let namespace_identity = std::fs::metadata(&namespace).unwrap();
+        let unknown = namespace.join("unknown-preserve-fixture");
+        let create_unknown = unknown.clone();
+        let parent = std::fs::metadata(dir.0.join("destination")).unwrap();
+        let (device, inode) = (parent.dev(), parent.ino());
+        let exact_parent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let witnessed = exact_parent.clone();
+        files.folders.as_mut().unwrap().set_parent_sync_observer(Arc::new(move |actual_parent: &std::fs::File| {
+            let actual = actual_parent.metadata()?;
+            witnessed.store(actual.dev() == device && actual.ino() == inode && actual.is_dir(), std::sync::atomic::Ordering::Release);
+            // Actual exclusive unknown fixture inside the exact private root.
+            // Commit's normal parent sync still executes; subsequent namespace
+            // retirement must fail closed with ENOTEMPTY and preserve it.
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&create_unknown)?;
+            file.write_all(b"unknown original preserved")?;
+            Ok(())
+        }));
+        let finish = operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "cleanup-finish").await;
+        // Genuine next preparation must wait for the actual finish to settle,
+        // then attempt retirement of this exact namespace before admitting a
+        // replacement. Busy only means the real finish worker is still live.
+        let until = tokio::time::Instant::now() + DEADLINE;
+        let mut attempt = 0u32;
+        let next_prepare = loop {
+            attempt += 1;
+            let response = operation(&mut pair, &mut files, FolderOperation::BeginUpload {
+                destination: dir.0.join("destination").to_string_lossy().into_owned(),
+                header: FolderHeader { root_name: "next owned transfer".into(), total_entries: 0, total_bytes: 0 },
+            }, &format!("next-prepare-{attempt}")).await;
+            if response != (FolderOutcome::Failed { error: lumina_core::control::FolderFailure::Busy }) {
+                break Some(response);
+            }
+            if tokio::time::Instant::now() >= until { break None; }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        let cancelled = operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "cleanup-cancel").await;
+        let unknown_preserved = std::fs::read(&unknown).unwrap();
+        let published_preserved = dir.0.join("destination/published empty").is_dir();
+        // Remove only the precise newly created fixture; then retry the public
+        // group operation to witness whether production retained its join owner.
+        std::fs::remove_file(&unknown).unwrap();
+        let retried = operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "cleanup-retry").await;
+        let joined = tokio::time::timeout(Duration::from_secs(5), files.retire_joined()).await;
+        let removed_by_production = !namespace.exists();
+        // Original behavior loses the namespace owner. Record that failure, then
+        // retire only this exact empty fixture directory before causal assertions.
+        if !removed_by_production {
+            let current = std::fs::metadata(&namespace).unwrap();
+            assert_eq!((current.dev(), current.ino()), (namespace_identity.dev(), namespace_identity.ino()));
+            assert_eq!(std::fs::read_dir(&namespace).unwrap().count(), 0);
+            std::fs::remove_dir(&namespace).unwrap();
+        }
+        let original = std::fs::read(dir.0.join("unrelated")).unwrap();
+        let cache_empty = std::fs::read_dir(&private).unwrap().count() == 0;
+        drop(files); drop(pair);
+        assert!(joined.is_ok_and(|result| result.is_ok()), "actual worker cleanup attempted before assertions");
+        assert!(exact_parent.load(std::sync::atomic::Ordering::Acquire), "actual held parent boundary");
+        assert_eq!(finish, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 0, confirmation: FolderConfirmation::Confirmed });
+        assert_eq!(next_prepare, Some(FolderOutcome::Failed { error: lumina_core::control::FolderFailure::WriteFailed }), "new preparation cannot discard a namespace whose exact retirement failed");
+        assert_eq!(cancelled, FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: 0, confirmation: FolderConfirmation::PublishedUnconfirmed }, "saved truth survives actual private ENOTEMPTY cleanup failure");
+        assert_eq!(retried, FolderOutcome::Completed { group_id, total_bytes: 0, confirmation: FolderConfirmation::Confirmed }, "exact cleanup owner remains retryable");
+        assert!(removed_by_production, "retry retires the actual namespace rather than losing ownership");
+        assert_eq!(unknown_preserved, b"unknown original preserved");
+        assert_eq!(original, b"preserved original");
+        assert!(published_preserved && cache_empty);
     }
 
 }
