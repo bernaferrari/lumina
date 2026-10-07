@@ -1,5 +1,9 @@
 mod committed;
 mod receiver;
+#[cfg(unix)]
+mod private;
+#[cfg(unix)]
+pub use private::PrivateReceiveDirectory;
 use committed::AuthenticDestination;
 pub use committed::CommittedReceivedFile;
 pub use receiver::FileTransferReceiver;
@@ -151,6 +155,27 @@ impl IncomingFileTransfers {
                 written_bytes: 0,
             },
         );
+        Ok(path)
+    }
+
+    #[cfg(unix)]
+    pub fn register_private(
+        &mut self,
+        start: &FileStartPayload,
+        directory: Arc<PrivateReceiveDirectory>,
+    ) -> Result<PathBuf> {
+        start.validate()?;
+        if self.transfers.contains_key(&start.transfer_id) {
+            return Err(LuminaError::Transport("transfer already in progress".into()));
+        }
+        let child = directory.create()?;
+        let path = directory.path.join(child.name());
+        let destination = AuthenticDestination::capture_private(directory, child.name().to_owned(), child.file())?;
+        let (file, _) = child.into_parts();
+        self.transfers.insert(start.transfer_id.clone(), ActiveTransfer {
+            file_name: sanitize_file_name(&start.file_name), total_bytes: start.total_bytes,
+            path: path.clone(), file, destination, written_bytes: 0,
+        });
         Ok(path)
     }
 

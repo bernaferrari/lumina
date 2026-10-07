@@ -5,6 +5,8 @@ pub mod encoder_state;
 pub mod error;
 pub mod file_browser;
 pub mod file_transfer;
+#[cfg(unix)]
+pub mod folder_transfer;
 pub mod frame_layout;
 pub mod pipeline_latency;
 pub mod protocol;
