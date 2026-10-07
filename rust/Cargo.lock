@@ -3997,6 +3997,7 @@ dependencies = [
  "dirs",
  "getrandom 0.4.3",
  "parking_lot",
+ "ring",
  "rustix 1.1.5",
  "same-file",
  "serde",

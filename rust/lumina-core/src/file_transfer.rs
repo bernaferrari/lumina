@@ -1,4 +1,8 @@
+#[cfg(unix)]
+mod catalog;
 mod committed;
+#[cfg(unix)]
+pub use catalog::{ReceivedFileCatalog, ReceivedFileCatalogEntry};
 #[cfg(unix)]
 mod private;
 mod receiver;
@@ -30,6 +34,29 @@ struct ActiveTransfer {
     /// Contiguous bytes accepted by write_all + flush. Repeated or skipped
     /// offsets cannot inflate this count or create holes in a received file.
     written_bytes: u64,
+    accepted_digest: AcceptedFileDigest,
+}
+
+/// Digest only successfully accepted contiguous bytes, never declared sizes or paths.
+#[derive(Clone)]
+struct AcceptedFileDigest(ring::digest::Context);
+impl std::fmt::Debug for AcceptedFileDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("AcceptedFileDigest")
+    }
+}
+impl AcceptedFileDigest {
+    fn new() -> Self {
+        Self(ring::digest::Context::new(&ring::digest::SHA256))
+    }
+    fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+    fn finish(self) -> [u8; 32] {
+        let mut digest = [0; 32];
+        digest.copy_from_slice(self.0.finish().as_ref());
+        digest
+    }
 }
 
 static INCOMING_DIR: LazyLock<Mutex<PathBuf>> =
@@ -153,6 +180,7 @@ impl IncomingFileTransfers {
                 file,
                 destination,
                 written_bytes: 0,
+                accepted_digest: AcceptedFileDigest::new(),
             },
         );
         Ok(path)
@@ -187,6 +215,7 @@ impl IncomingFileTransfers {
                 file,
                 destination,
                 written_bytes: 0,
+                accepted_digest: AcceptedFileDigest::new(),
             },
         );
         Ok(path)
@@ -231,6 +260,7 @@ impl IncomingFileTransfers {
         }
 
         // Only a successful write_all+flush counts toward the durable total.
+        transfer.accepted_digest.update(data);
         transfer.written_bytes = end;
         Ok(end)
     }
@@ -325,6 +355,7 @@ impl IncomingFileTransfers {
             transfer.destination,
             transfer.file,
             transfer.total_bytes,
+            transfer.accepted_digest.finish(),
         )
         .ok()
     }

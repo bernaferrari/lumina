@@ -1,5 +1,10 @@
 //! Local receive capabilities retain the original, exclusively created descriptor.
 //! A remote name, a full byte count, or a file found by scanning cannot mint one.
+#[cfg(unix)]
+use super::catalog::{
+    anchor::AnchoredDirectory,
+    witness::{FileFingerprint, FileWitness},
+};
 use parking_lot::Mutex;
 use std::fs::{self, File, Metadata};
 use std::io;
@@ -14,6 +19,8 @@ pub(super) struct AuthenticDestination {
     path: PathBuf,
     #[cfg(unix)]
     private: Option<(Arc<super::PrivateReceiveDirectory>, String)>,
+    #[cfg(unix)]
+    anchored: Option<(Arc<AnchoredDirectory>, String)>,
     root: PathBuf,
     #[cfg(unix)]
     original_file: Metadata,
@@ -42,6 +49,8 @@ impl AuthenticDestination {
             path,
             #[cfg(unix)]
             private: None,
+            #[cfg(unix)]
+            anchored: None,
             root,
             original_file,
             original_root,
@@ -61,6 +70,7 @@ impl AuthenticDestination {
             original_file: file.metadata()?,
             original_root: directory.file.metadata()?,
             private: Some((directory, leaf)),
+            anchored: None,
         };
         result.validate()?;
         Ok(result)
@@ -70,11 +80,25 @@ impl AuthenticDestination {
         if let Some((directory, leaf)) = &self.private {
             return directory.metadata(leaf);
         }
+        #[cfg(unix)]
+        if let Some((directory, leaf)) = &self.anchored {
+            return directory.open_regular(leaf)?.metadata();
+        }
         fs::symlink_metadata(&self.path)
     }
     pub(super) fn validate(&self) -> io::Result<()> {
         #[cfg(unix)]
         if let Some((directory, _)) = &self.private {
+            directory.validate()?;
+            let path = self.current_metadata()?;
+            return if path.is_file() && same_file(&path, &self.original_file) {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        #[cfg(unix)]
+        if let Some((directory, _)) = &self.anchored {
             directory.validate()?;
             let path = self.current_metadata()?;
             return if path.is_file() && same_file(&path, &self.original_file) {
@@ -168,6 +192,8 @@ fn invalid() -> io::Error {
 pub struct CommittedReceivedFile {
     destination: AuthenticDestination,
     committed_metadata: Metadata,
+    #[cfg(unix)]
+    accepted_sha256: [u8; 32],
     file: Mutex<Option<Arc<File>>>,
     active: AtomicBool,
 }
@@ -176,7 +202,10 @@ impl CommittedReceivedFile {
         destination: AuthenticDestination,
         file: File,
         expected_size: u64,
+        accepted_sha256: [u8; 32],
     ) -> io::Result<Arc<Self>> {
+        #[cfg(not(unix))]
+        let _ = accepted_sha256;
         let verified = (|| {
             destination.validate()?;
             let committed = file.metadata()?;
@@ -214,9 +243,88 @@ impl CommittedReceivedFile {
         Ok(Arc::new(Self {
             destination,
             committed_metadata,
+            #[cfg(unix)]
+            accepted_sha256,
             file: Mutex::new(Some(Arc::new(file))),
             active: AtomicBool::new(true),
         }))
+    }
+    /// Only the catalog module can serialize a genuine committed descriptor witness.
+    #[cfg(unix)]
+    pub(super) fn durable_witness(&self, incoming: &AnchoredDirectory) -> io::Result<FileWitness> {
+        incoming.validate()?;
+        self.validate()?;
+        if self.is_private_staging() || self.destination.root != incoming.path {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Receipt is not an ordinary app download",
+            ));
+        }
+        if !incoming.identity.matches(&self.destination.original_root) {
+            return Err(invalid());
+        }
+        let leaf = self
+            .destination
+            .path
+            .file_name()
+            .and_then(|leaf| leaf.to_str())
+            .ok_or_else(invalid)?
+            .to_owned();
+        super::catalog::anchor::safe_leaf(&leaf)?;
+        self.verify_accepted_content()?;
+        Ok(FileWitness {
+            leaf,
+            fingerprint: FileFingerprint::of(&self.committed_metadata)?,
+            sha256: self.accepted_sha256,
+        })
+    }
+    #[cfg(unix)]
+    fn verify_accepted_content(&self) -> io::Result<()> {
+        self.validate()?;
+        let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut offset = 0;
+        while offset < self.size() {
+            let bytes = self.read_at(offset, 65_536)?;
+            if bytes.is_empty() {
+                return Err(invalid());
+            }
+            context.update(&bytes);
+            offset += bytes.len() as u64;
+        }
+        self.validate()?;
+        if context.finish().as_ref() != self.accepted_sha256.as_slice() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    /// Called only after the private catalog authenticates the persisted witness.
+    #[cfg(unix)]
+    pub(super) fn restore_authenticated(
+        witness: &FileWitness,
+        incoming: Arc<AnchoredDirectory>,
+    ) -> io::Result<Arc<Self>> {
+        incoming.validate()?;
+        super::catalog::anchor::safe_leaf(&witness.leaf)?;
+        let file = incoming.open_regular(&witness.leaf)?;
+        let committed_metadata = file.metadata()?;
+        witness.fingerprint.validate(&committed_metadata)?;
+        let destination = AuthenticDestination {
+            path: incoming.path.join(&witness.leaf),
+            private: None,
+            anchored: Some((incoming.clone(), witness.leaf.clone())),
+            root: incoming.path.clone(),
+            original_file: committed_metadata.clone(),
+            original_root: incoming.file.metadata()?,
+        };
+        let restored = Arc::new(Self {
+            destination,
+            committed_metadata,
+            accepted_sha256: witness.sha256,
+            file: Mutex::new(Some(Arc::new(file))),
+            active: AtomicBool::new(true),
+        });
+        restored.verify_accepted_content()?;
+        Ok(restored)
     }
     pub fn size(&self) -> u64 {
         self.committed_metadata.len()
