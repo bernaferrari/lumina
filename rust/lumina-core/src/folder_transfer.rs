@@ -81,7 +81,10 @@ impl FolderManifest {
             if entry.id == 0 || !ids.insert(entry.id) {
                 return Err(invalid("Duplicate folder entry identity"));
             }
-            if paths.insert(entry.components.clone(), entry.kind.clone()).is_some() {
+            if paths
+                .insert(entry.components.clone(), entry.kind.clone())
+                .is_some()
+            {
                 return Err(invalid("Duplicate folder path"));
             }
             match entry.kind {
@@ -89,7 +92,9 @@ impl FolderManifest {
                     return Err(invalid("A directory cannot declare file bytes"));
                 }
                 FolderEntryKind::File => {
-                    bytes = bytes.checked_add(entry.size).ok_or_else(|| invalid("Folder size overflow"))?;
+                    bytes = bytes
+                        .checked_add(entry.size)
+                        .ok_or_else(|| invalid("Folder size overflow"))?;
                 }
                 FolderEntryKind::Directory => {}
             }
@@ -101,8 +106,10 @@ impl FolderManifest {
                 }
             }
         }
-        if bytes != self.total_bytes || bytes > i64::MAX as u64
-            || encoded_size(self)? > MAX_FOLDER_MANIFEST_BYTES {
+        if bytes != self.total_bytes
+            || bytes > i64::MAX as u64
+            || encoded_size(self)? > MAX_FOLDER_MANIFEST_BYTES
+        {
             return Err(invalid("Folder manifest size is invalid"));
         }
         Ok(())
@@ -115,16 +122,23 @@ impl FolderManifest {
             return Err(invalid("Folder page cursor is invalid"));
         }
         let header = FolderManifestPage {
-            version: self.version, root_name: &self.root_name,
-            total_entries: self.entries.len(), total_bytes: self.total_bytes,
-            entries: &[], next_cursor: Some(MAX_FOLDER_ENTRIES),
+            version: self.version,
+            root_name: &self.root_name,
+            total_entries: self.entries.len(),
+            total_bytes: self.total_bytes,
+            entries: &[],
+            next_cursor: Some(MAX_FOLDER_ENTRIES),
         };
         let mut size = encoded_size(&header)?;
         let mut end = cursor;
         while end < self.entries.len() {
             let row = encoded_size(&self.entries[end])? + usize::from(end != cursor);
-            let candidate = size.checked_add(row).ok_or_else(|| invalid("Folder page size overflow"))?;
-            if candidate > PAGE_PAYLOAD_BYTES { break; }
+            let candidate = size
+                .checked_add(row)
+                .ok_or_else(|| invalid("Folder page size overflow"))?;
+            if candidate > PAGE_PAYLOAD_BYTES {
+                break;
+            }
             size = candidate;
             end += 1;
         }
@@ -132,8 +146,10 @@ impl FolderManifest {
             return Err(invalid("Folder entry exceeds the page limit"));
         }
         let page = FolderManifestPage {
-            version: self.version, root_name: &self.root_name,
-            total_entries: self.entries.len(), total_bytes: self.total_bytes,
+            version: self.version,
+            root_name: &self.root_name,
+            total_entries: self.entries.len(),
+            total_bytes: self.total_bytes,
             entries: &self.entries[cursor..end],
             next_cursor: (end < self.entries.len()).then_some(end),
         };
@@ -161,13 +177,25 @@ impl FolderDownloadPlan {
         admitted(&admission)?;
         let _slot = EnumerationSlot::take()?;
         let components = relative_components(selected)?;
-        let root_name = components.last().cloned().ok_or_else(|| invalid("Select a folder"))?;
+        let root_name = components
+            .last()
+            .cloned()
+            .ok_or_else(|| invalid("Select a folder"))?;
         let mut root = open_anchor(anchor)?;
-        for component in &components { root = open_directory(&root, component)?; }
+        for component in &components {
+            root = open_directory(&root, component)?;
+        }
         let mut result = Self {
             root,
-            manifest: FolderManifest { version: 1, root_name, entries: Vec::new(), total_bytes: 0 },
-            identities: HashMap::new(), admission, entry_metadata_bytes: 0,
+            manifest: FolderManifest {
+                version: 1,
+                root_name,
+                entries: Vec::new(),
+                total_bytes: 0,
+            },
+            identities: HashMap::new(),
+            admission,
+            entry_metadata_bytes: 0,
         };
         let root_clone = result.root.try_clone()?;
         result.enumerate(&root_clone, &[])?;
@@ -176,22 +204,46 @@ impl FolderDownloadPlan {
         Ok(result)
     }
 
-    pub fn manifest(&self) -> &FolderManifest { &self.manifest }
+    pub fn manifest(&self) -> &FolderManifest {
+        &self.manifest
+    }
 
     /// The existing controlled file worker can accept this bounded Read source.
     /// Captured permission and original source metadata are checked on each read.
     pub fn open_file(&self, id: u32) -> io::Result<(FolderSourceFile, String, u64)> {
         admitted(&self.admission)?;
-        let entry = self.manifest.entries.iter().find(|entry| entry.id == id)
+        let entry = self
+            .manifest
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
             .filter(|entry| entry.kind == FolderEntryKind::File)
             .ok_or_else(|| invalid("Unknown folder file"))?;
-        let parent = walk_directories(&self.root, &entry.components[..entry.components.len()-1], &self.identities)?;
-        let name = entry.components.last().ok_or_else(|| invalid("Missing filename"))?;
+        let parent = walk_directories(
+            &self.root,
+            &entry.components[..entry.components.len() - 1],
+            &self.identities,
+        )?;
+        let name = entry
+            .components
+            .last()
+            .ok_or_else(|| invalid("Missing filename"))?;
         let file = open_regular(&parent, name)?;
-        let expected = self.identities.get(&entry.components).ok_or_else(|| invalid("Missing source identity"))?;
+        let expected = self
+            .identities
+            .get(&entry.components)
+            .ok_or_else(|| invalid("Missing source identity"))?;
         expected.validate_unchanged(&file.metadata()?)?;
         admitted(&self.admission)?;
-        Ok((FolderSourceFile { file, expected: expected.clone(), admission: self.admission.clone() }, name.clone(), entry.size))
+        Ok((
+            FolderSourceFile {
+                file,
+                expected: expected.clone(),
+                admission: self.admission.clone(),
+            },
+            name.clone(),
+            entry.size,
+        ))
     }
 
     fn enumerate(&mut self, directory: &File, path: &[String]) -> io::Result<()> {
@@ -200,8 +252,13 @@ impl FolderDownloadPlan {
         for entry in Dir::read_from(directory)? {
             admitted(&self.admission)?;
             let entry = entry?;
-            let name = entry.file_name().to_str().map_err(|_| invalid("Folder contains a non-UTF8 name"))?;
-            if name == "." || name == ".." { continue; }
+            let name = entry
+                .file_name()
+                .to_str()
+                .map_err(|_| invalid("Folder contains a non-UTF8 name"))?;
+            if name == "." || name == ".." {
+                continue;
+            }
             valid_component(name)?;
             // Do not allocate an unbounded list for a large directory.
             if names.len() >= MAX_FOLDER_ENTRIES - self.manifest.entries.len() {
@@ -215,7 +272,8 @@ impl FolderDownloadPlan {
             if self.manifest.entries.len() >= MAX_FOLDER_ENTRIES || path.len() >= MAX_FOLDER_DEPTH {
                 return Err(invalid("Folder exceeds its entry or depth limit"));
             }
-            let mut components = path.to_vec(); components.push(name.clone());
+            let mut components = path.to_vec();
+            components.push(name.clone());
             let kind = file_type_at(directory, &name)?;
             let opened = match kind {
                 FileType::Directory => open_directory(directory, &name)?,
@@ -224,20 +282,38 @@ impl FolderDownloadPlan {
             };
             let metadata = opened.metadata()?;
             let directory_entry = metadata.is_dir();
-            let entry_kind = if directory_entry { FolderEntryKind::Directory } else { FolderEntryKind::File };
+            let entry_kind = if directory_entry {
+                FolderEntryKind::Directory
+            } else {
+                FolderEntryKind::File
+            };
             let size = if directory_entry { 0 } else { metadata.len() };
-            self.manifest.total_bytes = self.manifest.total_bytes.checked_add(size)
+            self.manifest.total_bytes = self
+                .manifest
+                .total_bytes
+                .checked_add(size)
                 .ok_or_else(|| invalid("Folder size overflow"))?;
-            let id = u32::try_from(self.manifest.entries.len() + 1).map_err(|_| invalid("Folder identity overflow"))?;
-            self.identities.insert(components.clone(), Fingerprint::of(&metadata));
-            let entry = FolderEntry { id, components: components.clone(), kind: entry_kind, size };
-            self.entry_metadata_bytes = self.entry_metadata_bytes.checked_add(encoded_size(&entry)? + 1)
+            let id = u32::try_from(self.manifest.entries.len() + 1)
+                .map_err(|_| invalid("Folder identity overflow"))?;
+            self.identities
+                .insert(components.clone(), Fingerprint::of(&metadata));
+            let entry = FolderEntry {
+                id,
+                components: components.clone(),
+                kind: entry_kind,
+                size,
+            };
+            self.entry_metadata_bytes = self
+                .entry_metadata_bytes
+                .checked_add(encoded_size(&entry)? + 1)
                 .ok_or_else(|| invalid("Manifest size overflow"))?;
             self.manifest.entries.push(entry);
             if self.entry_metadata_bytes > MAX_FOLDER_MANIFEST_BYTES {
                 return Err(invalid("Folder manifest exceeds 2 MiB"));
             }
-            if directory_entry { self.enumerate(&opened, &components)?; }
+            if directory_entry {
+                self.enumerate(&opened, &components)?;
+            }
         }
         Ok(())
     }
@@ -286,35 +362,66 @@ pub struct ReceivedFolderBuilder {
 }
 
 impl ReceivedFolderBuilder {
-    pub fn create(anchor: &Path, storage_name: &str, manifest: FolderManifest, admission: Admission) -> io::Result<Self> {
+    pub fn create(
+        anchor: &Path,
+        storage_name: &str,
+        manifest: FolderManifest,
+        admission: Admission,
+    ) -> io::Result<Self> {
         let parent = open_anchor(anchor)?;
         Self::from_parent(parent, storage_name, manifest, admission, None)
     }
     /// Retains the exact owned namespace for the lifetime of the authentic group.
     /// The source is its held FD; its display path is not reopened as authority.
-    pub fn create_private(namespace: Arc<crate::file_transfer::PrivateReceiveDirectory>, storage_name: &str,
-        manifest: FolderManifest, admission: Admission) -> io::Result<Self> {
+    pub fn create_private(
+        namespace: Arc<crate::file_transfer::PrivateReceiveDirectory>,
+        storage_name: &str,
+        manifest: FolderManifest,
+        admission: Admission,
+    ) -> io::Result<Self> {
         let parent = namespace.clone_directory()?;
         Self::from_parent(parent, storage_name, manifest, admission, Some(namespace))
     }
-    fn from_parent(parent: File, storage_name: &str, manifest: FolderManifest, admission: Admission,
-        namespace: Option<Arc<crate::file_transfer::PrivateReceiveDirectory>>) -> io::Result<Self> {
+    fn from_parent(
+        parent: File,
+        storage_name: &str,
+        manifest: FolderManifest,
+        admission: Admission,
+        namespace: Option<Arc<crate::file_transfer::PrivateReceiveDirectory>>,
+    ) -> io::Result<Self> {
         admitted(&admission)?;
         manifest.validate()?;
         valid_component(storage_name)?;
         let metadata = parent.metadata()?;
+        reject_private_directory_acl(&parent)?;
         if metadata.mode() & 0o077 != 0 {
             return Err(invalid("Folder receipt storage must be private"));
         }
-        let fd = fs::openat(&parent, storage_name, OFlags::RDWR | OFlags::CREATE
-            | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::from_bits_truncate(0o600))?;
-        let spool = Arc::new(OwnedSpool { parent, file: File::from(fd),
-            name: storage_name.to_owned(), parent_identity: Fingerprint::of(&metadata), _namespace: namespace });
+        let fd = fs::openat(
+            &parent,
+            storage_name,
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(0o600),
+        )?;
+        let spool = Arc::new(OwnedSpool {
+            parent,
+            file: File::from(fd),
+            name: storage_name.to_owned(),
+            parent_identity: Fingerprint::of(&metadata),
+            _namespace: namespace,
+        });
         spool.validate_identity()?;
         admitted(&admission)?;
         let last_identity = Fingerprint::of(&spool.file.metadata()?);
-        Ok(Self { spool: Some(spool), manifest, admission,
-            ranges: HashMap::new(), next_offset: 0, last_identity, failed: false })
+        Ok(Self {
+            spool: Some(spool),
+            manifest,
+            admission,
+            ranges: HashMap::new(),
+            next_offset: 0,
+            last_identity,
+            failed: false,
+        })
     }
 
     /// Consumes only an authentic receiver EOF capability, never a filename,
@@ -328,7 +435,9 @@ impl ReceivedFolderBuilder {
         // than a successful receipt accompanied only by a diagnostic warning.
         let cleanup = receipt.consume();
         let result = result.and(cleanup);
-        if result.is_err() { self.failed = true; }
+        if result.is_err() {
+            self.failed = true;
+        }
         result
     }
 
@@ -337,18 +446,28 @@ impl ReceivedFolderBuilder {
             return Err(invalid("Folder import is retired or duplicated"));
         }
         admitted(&self.admission)?;
-        let entry = self.manifest.entries.iter().find(|entry| entry.id == id)
+        let entry = self
+            .manifest
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
             .filter(|entry| entry.kind == FolderEntryKind::File)
             .ok_or_else(|| invalid("Unknown folder file"))?;
         if entry.size != receipt.size() {
             return Err(invalid("Received file does not match the manifest size"));
         }
-        let end = self.next_offset.checked_add(entry.size)
+        let end = self
+            .next_offset
+            .checked_add(entry.size)
             .filter(|end| *end <= self.manifest.total_bytes)
             .ok_or_else(|| invalid("Folder spool range overflow"))?;
-        let spool = self.spool.as_ref().ok_or_else(|| invalid("Folder receipt retired"))?;
+        let spool = self
+            .spool
+            .as_ref()
+            .ok_or_else(|| invalid("Folder receipt retired"))?;
         spool.validate_identity()?;
-        self.last_identity.validate_unchanged(&spool.file.metadata()?)?;
+        self.last_identity
+            .validate_unchanged(&spool.file.metadata()?)?;
         if spool.file.metadata()?.len() != self.next_offset {
             return Err(invalid("Unpublished folder spool was changed"));
         }
@@ -359,18 +478,30 @@ impl ReceivedFolderBuilder {
             spool.validate_identity()?;
             let count = (entry.size - offset).min(u64::from(READ_BYTES)) as u32;
             let bytes = receipt.read_at(offset, count)?;
-            if bytes.is_empty() { return Err(invalid("Received file ended before the manifest size")); }
+            if bytes.is_empty() {
+                return Err(invalid("Received file ended before the manifest size"));
+            }
             // Independent absolute offsets; no mutable shared cursor or full-file allocation.
             let mut written = 0;
             while written < bytes.len() {
-                match spool.file.write_at(&bytes[written..], self.next_offset + offset + written as u64) {
+                match spool.file.write_at(
+                    &bytes[written..],
+                    self.next_offset + offset + written as u64,
+                ) {
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(error) => return Err(error),
-                    Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "Folder spool write stopped")),
+                    Ok(0) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "Folder spool write stopped",
+                        ))
+                    }
                     Ok(count) => written += count,
                 }
             }
-            offset = offset.checked_add(bytes.len() as u64).ok_or_else(|| invalid("Folder size overflow"))?;
+            offset = offset
+                .checked_add(bytes.len() as u64)
+                .ok_or_else(|| invalid("Folder size overflow"))?;
         }
         // Even an empty file must validate genuine local EOF.
         if !receipt.read_at(entry.size, 1)?.is_empty() {
@@ -378,10 +509,18 @@ impl ReceivedFolderBuilder {
         }
         receipt.validate()?;
         spool.validate_identity()?;
-        if spool.file.metadata()?.len() != end { return Err(invalid("Folder spool size changed")); }
+        if spool.file.metadata()?.len() != end {
+            return Err(invalid("Folder spool size changed"));
+        }
         admitted(&self.admission)?;
         self.last_identity = Fingerprint::of(&spool.file.metadata()?);
-        self.ranges.insert(id, FolderRange { offset: self.next_offset, size: entry.size });
+        self.ranges.insert(
+            id,
+            FolderRange {
+                offset: self.next_offset,
+                size: entry.size,
+            },
+        );
         self.next_offset = end;
         Ok(())
     }
@@ -389,7 +528,9 @@ impl ReceivedFolderBuilder {
     /// Reports unconfirmed cleanup while preserving foreign replacements.
     pub fn abort(mut self) -> io::Result<()> {
         self.failed = true;
-        self.spool.take().map_or(Ok(()), |spool| spool.cleanup_owned())
+        self.spool
+            .take()
+            .map_or(Ok(()), |spool| spool.cleanup_owned())
     }
 
     /// Mint one authentic group only after every real child EOF was copied and
@@ -397,14 +538,21 @@ impl ReceivedFolderBuilder {
     /// a predicate check cannot make that later publication atomic.
     pub fn finish(mut self) -> io::Result<Arc<CommittedReceivedFolder>> {
         admitted(&self.admission)?;
-        if self.failed || self.next_offset != self.manifest.total_bytes
-            || self.manifest.entries.iter().any(|entry|
-                entry.kind == FolderEntryKind::File && !self.ranges.contains_key(&entry.id)) {
+        if self.failed
+            || self.next_offset != self.manifest.total_bytes
+            || self.manifest.entries.iter().any(|entry| {
+                entry.kind == FolderEntryKind::File && !self.ranges.contains_key(&entry.id)
+            })
+        {
             return Err(invalid("Folder download is incomplete"));
         }
-        let spool = self.spool.as_ref().ok_or_else(|| invalid("Folder receipt retired"))?;
+        let spool = self
+            .spool
+            .as_ref()
+            .ok_or_else(|| invalid("Folder receipt retired"))?;
         spool.validate_identity()?;
-        self.last_identity.validate_unchanged(&spool.file.metadata()?)?;
+        self.last_identity
+            .validate_unchanged(&spool.file.metadata()?)?;
         if spool.file.metadata()?.len() != self.manifest.total_bytes {
             return Err(invalid("Folder spool size changed"));
         }
@@ -413,16 +561,25 @@ impl ReceivedFolderBuilder {
         let committed_identity = Fingerprint::of(&spool.file.metadata()?);
         spool.validate_identity()?;
         admitted(&self.admission)?;
-        let spool = self.spool.take().ok_or_else(|| invalid("Folder receipt retired"))?;
+        let spool = self
+            .spool
+            .take()
+            .ok_or_else(|| invalid("Folder receipt retired"))?;
         Ok(Arc::new(CommittedReceivedFolder {
-            spool: parking_lot::Mutex::new(Some(spool)), manifest: self.manifest,
-            ranges: self.ranges, committed_identity, active: AtomicBool::new(true),
+            spool: parking_lot::Mutex::new(Some(spool)),
+            manifest: self.manifest,
+            ranges: self.ranges,
+            committed_identity,
+            active: AtomicBool::new(true),
         }))
     }
 }
 
 #[derive(Clone)]
-struct FolderRange { offset: u64, size: u64 }
+struct FolderRange {
+    offset: u64,
+    size: u64,
+}
 
 /// One authentic local group capability. This contains internal cache data,
 /// not a user-saved folder. Explicit export must materialize its immutable paths
@@ -436,14 +593,25 @@ pub struct CommittedReceivedFolder {
 }
 
 impl CommittedReceivedFolder {
-    pub fn manifest(&self) -> &FolderManifest { &self.manifest }
+    pub fn manifest(&self) -> &FolderManifest {
+        &self.manifest
+    }
     /// Validates genuine committed data even for an empty/all-directory group.
     pub fn validate(&self) -> io::Result<()> {
-        if !self.active.load(Ordering::Acquire) { return Err(invalid("Folder receipt is unavailable")); }
-        let spool = self.spool.lock().clone().ok_or_else(|| invalid("Folder receipt is unavailable"))?;
+        if !self.active.load(Ordering::Acquire) {
+            return Err(invalid("Folder receipt is unavailable"));
+        }
+        let spool = self
+            .spool
+            .lock()
+            .clone()
+            .ok_or_else(|| invalid("Folder receipt is unavailable"))?;
         spool.validate_identity()?;
-        self.committed_identity.validate_unchanged(&spool.file.metadata()?)?;
-        if spool.file.metadata()?.len() != self.manifest.total_bytes || !self.active.load(Ordering::Acquire) {
+        self.committed_identity
+            .validate_unchanged(&spool.file.metadata()?)?;
+        if spool.file.metadata()?.len() != self.manifest.total_bytes
+            || !self.active.load(Ordering::Acquire)
+        {
             return Err(invalid("Folder receipt changed or was retired"));
         }
         Ok(())
@@ -459,14 +627,27 @@ impl CommittedReceivedFolder {
         if !(1..=READ_BYTES).contains(&max_bytes) || !self.active.load(Ordering::Acquire) {
             return Err(invalid("Folder receipt is unavailable"));
         }
-        let range = self.ranges.get(&id).ok_or_else(|| invalid("Unknown folder file"))?;
-        if offset > range.size { return Err(invalid("Folder read offset is invalid")); }
-        let spool = self.spool.lock().clone().ok_or_else(|| invalid("Folder receipt is unavailable"))?;
+        let range = self
+            .ranges
+            .get(&id)
+            .ok_or_else(|| invalid("Unknown folder file"))?;
+        if offset > range.size {
+            return Err(invalid("Folder read offset is invalid"));
+        }
+        let spool = self
+            .spool
+            .lock()
+            .clone()
+            .ok_or_else(|| invalid("Folder receipt is unavailable"))?;
         // The gate copies only an Arc. Disk IO and cleanup never run under it.
         spool.validate_identity()?;
-        self.committed_identity.validate_unchanged(&spool.file.metadata()?)?;
+        self.committed_identity
+            .validate_unchanged(&spool.file.metadata()?)?;
         let count = (range.size - offset).min(u64::from(max_bytes)) as usize;
-        let start = range.offset.checked_add(offset).ok_or_else(|| invalid("Folder read range overflow"))?;
+        let start = range
+            .offset
+            .checked_add(offset)
+            .ok_or_else(|| invalid("Folder read range overflow"))?;
         let mut bytes = vec![0; count];
         let mut read = 0;
         while read < count {
@@ -477,9 +658,12 @@ impl CommittedReceivedFolder {
                 Ok(count) => read += count,
             }
         }
-        self.committed_identity.validate_unchanged(&spool.file.metadata()?)?;
+        self.committed_identity
+            .validate_unchanged(&spool.file.metadata()?)?;
         spool.validate_identity()?;
-        if !self.active.load(Ordering::Acquire) { return Err(invalid("Folder receipt was revoked")); }
+        if !self.active.load(Ordering::Acquire) {
+            return Err(invalid("Folder receipt was revoked"));
+        }
         Ok(bytes)
     }
 }
@@ -488,18 +672,26 @@ struct ConsumedReceipt(Arc<CommittedReceivedFile>, bool);
 impl ConsumedReceipt {
     fn consume(&mut self) -> io::Result<()> {
         self.1 = true;
-        if self.0.is_private_staging() { self.0.consume_private_staging() }
-        else { self.0.revoke(); Ok(()) }
+        if self.0.is_private_staging() {
+            self.0.consume_private_staging()
+        } else {
+            self.0.revoke();
+            Ok(())
+        }
     }
 }
 impl Drop for ConsumedReceipt {
     fn drop(&mut self) {
-        if self.1 { return; }
+        if self.1 {
+            return;
+        }
         if self.0.is_private_staging() {
             if let Err(error) = self.0.consume_private_staging() {
                 tracing::warn!(kind = ?error.kind(), "Owned folder child staging cleanup could not be confirmed");
             }
-        } else { self.0.revoke(); }
+        } else {
+            self.0.revoke();
+        }
     }
 }
 
@@ -518,8 +710,11 @@ impl OwnedSpool {
         let parent = self.parent.metadata()?;
         self.parent_identity.validate_identity(&parent)?;
         let file = self.file.metadata()?;
-        if parent.mode() & 0o077 != 0 || !file.is_file() || file.mode() & 0o077 != 0
-            || !identity_at(&self.parent, &self.name, &Fingerprint::of(&file))? {
+        if parent.mode() & 0o077 != 0
+            || !file.is_file()
+            || file.mode() & 0o077 != 0
+            || !identity_at(&self.parent, &self.name, &Fingerprint::of(&file))?
+        {
             return Err(invalid("Folder receipt storage ownership changed"));
         }
         Ok(())
@@ -549,25 +744,40 @@ impl Drop for OwnedSpool {
 
 #[derive(Clone)]
 struct Fingerprint {
-    dev: u64, ino: u64, directory: bool, size: u64,
-    modified: (i64, i64), changed: (i64, i64),
+    dev: u64,
+    ino: u64,
+    directory: bool,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
 }
 impl Fingerprint {
     fn of(meta: &Metadata) -> Self {
-        Self { dev: meta.dev(), ino: meta.ino(), directory: meta.is_dir(), size: meta.len(),
-            modified: (meta.mtime(), meta.mtime_nsec()), changed: (meta.ctime(), meta.ctime_nsec()) }
+        Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            directory: meta.is_dir(),
+            size: meta.len(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
     }
     fn validate_identity(&self, meta: &Metadata) -> io::Result<()> {
-        if self.dev != meta.dev() || self.ino != meta.ino() || self.directory != meta.is_dir()
-            || (!meta.is_file() && !meta.is_dir()) {
+        if self.dev != meta.dev()
+            || self.ino != meta.ino()
+            || self.directory != meta.is_dir()
+            || (!meta.is_file() && !meta.is_dir())
+        {
             return Err(invalid("Folder entry identity changed"));
         }
         Ok(())
     }
     fn validate_unchanged(&self, meta: &Metadata) -> io::Result<()> {
         self.validate_identity(meta)?;
-        if self.size != meta.len() || self.modified != (meta.mtime(), meta.mtime_nsec())
-            || self.changed != (meta.ctime(), meta.ctime_nsec()) {
+        if self.size != meta.len()
+            || self.modified != (meta.mtime(), meta.mtime_nsec())
+            || self.changed != (meta.ctime(), meta.ctime_nsec())
+        {
             return Err(invalid("Folder file changed"));
         }
         Ok(())
@@ -582,39 +792,69 @@ fn identity_at(parent: &File, leaf: &str, expected: &Fingerprint) -> io::Result<
             let device = stat.st_dev as u64;
             #[cfg(not(target_vendor = "apple"))]
             let device = stat.st_dev;
-            Ok(device == expected.dev && stat.st_ino == expected.ino
-                && kind == if expected.directory { FileType::Directory } else { FileType::RegularFile })
+            Ok(device == expected.dev
+                && stat.st_ino == expected.ino
+                && kind
+                    == if expected.directory {
+                        FileType::Directory
+                    } else {
+                        FileType::RegularFile
+                    })
         }
         Err(error) if error == rustix::io::Errno::NOENT => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
 fn file_type_at(parent: &File, name: &str) -> io::Result<FileType> {
-    Ok(FileType::from_raw_mode(fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode))
+    Ok(FileType::from_raw_mode(
+        fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode,
+    ))
 }
 fn open_directory(parent: &File, name: &str) -> io::Result<File> {
-    let fd = fs::openat(parent, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW
-        | OFlags::CLOEXEC | OFlags::NONBLOCK, Mode::empty())?;
+    let fd = fs::openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?;
     let file = File::from(fd);
-    if !file.metadata()?.is_dir() { return Err(invalid("Folder path is not a directory")); }
+    if !file.metadata()?.is_dir() {
+        return Err(invalid("Folder path is not a directory"));
+    }
     Ok(file)
 }
 fn open_regular(parent: &File, name: &str) -> io::Result<File> {
-    if file_type_at(parent, name)? != FileType::RegularFile { return Err(invalid("Folder entry is not a regular file")); }
-    let fd = fs::openat(parent, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC
-        | OFlags::NONBLOCK, Mode::empty())?;
+    if file_type_at(parent, name)? != FileType::RegularFile {
+        return Err(invalid("Folder entry is not a regular file"));
+    }
+    let fd = fs::openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?;
     let file = File::from(fd);
-    if !file.metadata()?.is_file() { return Err(invalid("Folder entry is not a regular file")); }
+    if !file.metadata()?.is_file() {
+        return Err(invalid("Folder entry is not a regular file"));
+    }
     Ok(file)
 }
 pub(crate) fn open_anchor(path: &Path) -> io::Result<File> {
-    if !path.is_absolute() { return Err(invalid("Folder anchor must be absolute")); }
-    let mut file = File::from(fs::open("/", OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?);
+    if !path.is_absolute() {
+        return Err(invalid("Folder anchor must be absolute"));
+    }
+    let mut file = File::from(fs::open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
     for component in path.components() {
         match component {
             Component::RootDir => {}
             Component::Normal(name) => {
-                let name = name.to_str().ok_or_else(|| invalid("Folder anchor is not UTF8"))?;
+                let name = name
+                    .to_str()
+                    .ok_or_else(|| invalid("Folder anchor is not UTF8"))?;
                 valid_component(name)?;
                 file = open_directory(&file, name)?;
             }
@@ -626,8 +866,12 @@ pub(crate) fn open_anchor(path: &Path) -> io::Result<File> {
 fn relative_components(path: &Path) -> io::Result<Vec<String>> {
     let mut result = Vec::new();
     for component in path.components() {
-        let Component::Normal(name) = component else { return Err(invalid("Folder selection must be relative")); };
-        let name = name.to_str().ok_or_else(|| invalid("Folder name is not UTF8"))?;
+        let Component::Normal(name) = component else {
+            return Err(invalid("Folder selection must be relative"));
+        };
+        let name = name
+            .to_str()
+            .ok_or_else(|| invalid("Folder name is not UTF8"))?;
         valid_component(name)?;
         result.push(name.to_owned());
     }
@@ -635,50 +879,90 @@ fn relative_components(path: &Path) -> io::Result<Vec<String>> {
     Ok(result)
 }
 fn valid_component(name: &str) -> io::Result<()> {
-    if name.is_empty() || name == "." || name == ".." || name.len() > 255
-        || name.contains(['/', '\\']) || name.chars().any(char::is_control) {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.len() > 255
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
         return Err(invalid("Invalid folder name"));
     }
     Ok(())
 }
 fn valid_components(path: &[String]) -> io::Result<()> {
-    if path.is_empty() || path.len() > MAX_FOLDER_DEPTH { return Err(invalid("Folder depth exceeds 64")); }
-    for component in path { valid_component(component)?; }
+    if path.is_empty() || path.len() > MAX_FOLDER_DEPTH {
+        return Err(invalid("Folder depth exceeds 64"));
+    }
+    for component in path {
+        valid_component(component)?;
+    }
     Ok(())
 }
-fn walk_directories(root: &File, path: &[String], identities: &HashMap<Vec<String>, Fingerprint>) -> io::Result<File> {
+fn walk_directories(
+    root: &File,
+    path: &[String],
+    identities: &HashMap<Vec<String>, Fingerprint>,
+) -> io::Result<File> {
     let mut file = root.try_clone()?;
     for depth in 1..=path.len() {
-        file = open_directory(&file, &path[depth-1])?;
-        identities.get(&path[..depth]).ok_or_else(|| invalid("Missing folder parent identity"))?
+        file = open_directory(&file, &path[depth - 1])?;
+        identities
+            .get(&path[..depth])
+            .ok_or_else(|| invalid("Missing folder parent identity"))?
             .validate_unchanged(&file.metadata()?)?;
     }
     Ok(file)
 }
 fn admitted(admission: &Admission) -> io::Result<()> {
-    if !admission() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Folder session retired or permission denied")); }
+    if !admission() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Folder session retired or permission denied",
+        ));
+    }
     Ok(())
 }
-fn invalid(message: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
 struct EnumerationSlot;
 impl EnumerationSlot {
     fn take() -> io::Result<Self> {
-        ENUMERATORS.fetch_update(Ordering::AcqRel, Ordering::Acquire,
-            |count| (count < 2).then_some(count + 1))
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "Two folder enumerations are already active"))?;
+        ENUMERATORS
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 2).then_some(count + 1)
+            })
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Two folder enumerations are already active",
+                )
+            })?;
         Ok(Self)
     }
 }
-impl Drop for EnumerationSlot { fn drop(&mut self) { ENUMERATORS.fetch_sub(1, Ordering::AcqRel); } }
+impl Drop for EnumerationSlot {
+    fn drop(&mut self) {
+        ENUMERATORS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 struct CountBytes(usize);
 impl Write for CountBytes {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.checked_add(bytes.len()).ok_or_else(|| invalid("Manifest size overflow"))?;
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .ok_or_else(|| invalid("Manifest size overflow"))?;
         // Stop serialization immediately after the largest accepted metadata budget.
-        if self.0 > MAX_FOLDER_MANIFEST_BYTES { return Err(invalid("Folder manifest exceeds 2 MiB")); }
+        if self.0 > MAX_FOLDER_MANIFEST_BYTES {
+            return Err(invalid("Folder manifest exceeds 2 MiB"));
+        }
         Ok(bytes.len())
     }
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 fn encoded_size(value: &impl Serialize) -> io::Result<usize> {
     let mut count = CountBytes(0);
@@ -686,11 +970,91 @@ fn encoded_size(value: &impl Serialize) -> io::Result<usize> {
     Ok(count.0)
 }
 
+/// Owns only a newly exclusive empty directory until its full constructor succeeds.
+/// Reserve the held parent FD before mkdir; later open/ACL/clone failures cannot
+/// abandon an identified empty leaf. No recursive removal or user tree deletion.
+pub(crate) struct CreatedEmptyDirectory {
+    parent: File,
+    name: String,
+    identity: Option<(u64, u64)>,
+    armed: bool,
+}
+impl CreatedEmptyDirectory {
+    pub(crate) fn create(parent: &File, name: &str) -> io::Result<Self> {
+        let parent = parent.try_clone()?;
+        fs::mkdirat(&parent, name, Mode::from_bits_truncate(0o700))?;
+        let mut guard = Self {
+            parent,
+            name: name.to_owned(),
+            identity: None,
+            armed: true,
+        };
+        // The rollback owner exists before this first fallible identity lookup.
+        guard.identity = guard.current_identity()?;
+        if guard.identity.is_none() {
+            return Err(invalid("Created folder namespace disappeared"));
+        }
+        Ok(guard)
+    }
+    fn current_identity(&self) -> io::Result<Option<(u64, u64)>> {
+        let metadata = match fs::statat(&self.parent, self.name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+        {
+            Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
+            result => result?,
+        };
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::Directory {
+            return Err(invalid("Foreign created namespace preserved"));
+        }
+        #[cfg(target_vendor = "apple")]
+        let device = metadata.st_dev as u64;
+        #[cfg(not(target_vendor = "apple"))]
+        let device = metadata.st_dev;
+        Ok(Some((device, metadata.st_ino)))
+    }
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+    pub(crate) fn cleanup_owned(&mut self) -> io::Result<()> {
+        let result = self.cleanup();
+        if result.is_ok() {
+            self.armed = false;
+        }
+        result
+    }
+    fn cleanup(&self) -> io::Result<()> {
+        let expected = self.identity.ok_or_else(|| {
+            invalid("Created namespace identity unavailable; cleanup unconfirmed")
+        })?;
+        match self.current_identity()? {
+            None => return Ok(()),
+            Some(current) if current == expected => {}
+            Some(_) => return Err(invalid("Foreign created namespace replacement preserved")),
+        }
+        // Nonempty roots (including unknown/foreign children) are retained.
+        fs::unlinkat(&self.parent, self.name.as_str(), AtFlags::REMOVEDIR).map_err(io::Error::from)
+    }
+}
+impl Drop for CreatedEmptyDirectory {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Err(error) = self.cleanup() {
+                tracing::warn!(kind = ?error.kind(), "New empty folder namespace cleanup could not be confirmed");
+            }
+        }
+    }
+}
+
 /// An opaque connection plan identity; never a filesystem path or permission.
 pub fn new_folder_id() -> io::Result<String> {
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(io::Error::other)?;
-    Ok(format!("folder-{}", random.iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
+    Ok(format!(
+        "folder-{}",
+        random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
 }
 
 pub(crate) fn clear_created_directory_acl(directory: &File) -> io::Result<()> {

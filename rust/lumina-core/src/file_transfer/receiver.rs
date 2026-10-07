@@ -70,20 +70,44 @@ impl FileTransferReceiver {
 
     #[cfg(unix)]
     pub fn start_private(
-        &mut self, start: &FileStartPayload, directory: Arc<super::PrivateReceiveDirectory>,
+        &mut self,
+        start: &FileStartPayload,
+        directory: Arc<super::PrivateReceiveDirectory>,
     ) -> Response {
-        if let Some(previous) = self.outcomes.get(&start.transfer_id) { return previous.clone(); }
+        if let Some(previous) = self.outcomes.get(&start.transfer_id) {
+            return previous.clone();
+        }
         if self.incoming.total_bytes(&start.transfer_id).is_some() {
             let _ = self.incoming.cancel(&start.transfer_id);
-            return self.failed(&start.transfer_id, 0, start.total_bytes, Failure::InvalidTransfer);
+            return self.failed(
+                &start.transfer_id,
+                0,
+                start.total_bytes,
+                Failure::InvalidTransfer,
+            );
         }
         if self.incoming.len() >= MAX_ACTIVE_FILE_TRANSFERS {
-            return self.failed(&start.transfer_id, 0, start.total_bytes, Failure::TooManyTransfers);
+            return self.failed(
+                &start.transfer_id,
+                0,
+                start.total_bytes,
+                Failure::TooManyTransfers,
+            );
         }
         match self.incoming.register_private(start, directory) {
-            Ok(_) => Response { transfer_id: start.transfer_id.clone(), bytes_received: 0,
-                total_bytes: start.total_bytes, state: State::Accepted, error: None },
-            Err(_) => self.failed(&start.transfer_id, 0, start.total_bytes, Failure::DestinationUnavailable),
+            Ok(_) => Response {
+                transfer_id: start.transfer_id.clone(),
+                bytes_received: 0,
+                total_bytes: start.total_bytes,
+                state: State::Accepted,
+                error: None,
+            },
+            Err(_) => self.failed(
+                &start.transfer_id,
+                0,
+                start.total_bytes,
+                Failure::DestinationUnavailable,
+            ),
         }
     }
 
@@ -191,7 +215,9 @@ impl FileTransferReceiver {
     /// Includes real active and retained outcomes, so a folder binding cannot
     /// claim an old authentic ordinary receipt with the same wire identity.
     pub fn contains_transfer(&self, id: &str) -> bool {
-        self.incoming.written_bytes(id).is_some() || self.outcomes.contains_key(id) || self.committed.contains_key(id)
+        self.incoming.written_bytes(id).is_some()
+            || self.outcomes.contains_key(id)
+            || self.committed.contains_key(id)
     }
     pub fn cancel(&mut self, id: &str) -> Response {
         if let Some(previous) = self.outcomes.get(id) {

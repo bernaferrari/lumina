@@ -1,3 +1,7 @@
+#[cfg(unix)]
+mod folder_status;
+#[cfg(unix)]
+pub use folder_status::*;
 mod file_status;
 pub use file_status::*;
 

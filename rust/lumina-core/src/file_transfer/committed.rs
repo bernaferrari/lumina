@@ -51,11 +51,15 @@ impl AuthenticDestination {
     }
     #[cfg(unix)]
     pub(super) fn capture_private(
-        directory: Arc<super::PrivateReceiveDirectory>, leaf: String, file: &File,
+        directory: Arc<super::PrivateReceiveDirectory>,
+        leaf: String,
+        file: &File,
     ) -> io::Result<Self> {
         let result = Self {
-            path: directory.path.join(&leaf), root: directory.path.clone(),
-            original_file: file.metadata()?, original_root: directory.file.metadata()?,
+            path: directory.path.join(&leaf),
+            root: directory.path.clone(),
+            original_file: file.metadata()?,
+            original_root: directory.file.metadata()?,
             private: Some((directory, leaf)),
         };
         result.validate()?;
@@ -63,7 +67,9 @@ impl AuthenticDestination {
     }
     fn current_metadata(&self) -> io::Result<Metadata> {
         #[cfg(unix)]
-        if let Some((directory, leaf)) = &self.private { return directory.metadata(leaf); }
+        if let Some((directory, leaf)) = &self.private {
+            return directory.metadata(leaf);
+        }
         fs::symlink_metadata(&self.path)
     }
     pub(super) fn validate(&self) -> io::Result<()> {
@@ -73,7 +79,9 @@ impl AuthenticDestination {
             let path = self.current_metadata()?;
             return if path.is_file() && same_file(&path, &self.original_file) {
                 Ok(())
-            } else { Err(invalid()) };
+            } else {
+                Err(invalid())
+            };
         }
         let root = fs::symlink_metadata(&self.root)?;
         let path = fs::symlink_metadata(&self.path)?;
@@ -129,7 +137,7 @@ impl AuthenticDestination {
                     return directory.remove(leaf, &self.original_file);
                 }
                 fs::remove_file(&self.path)
-            },
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
                     || error.kind() == io::ErrorKind::InvalidData =>
@@ -220,14 +228,24 @@ impl CommittedReceivedFile {
         self.active.load(Ordering::Acquire)
     }
     #[cfg(unix)]
-    pub fn belongs_to_private_namespace(&self, namespace: &Arc<super::PrivateReceiveDirectory>) -> bool {
-        self.destination.private.as_ref().is_some_and(|(directory, _)| Arc::ptr_eq(directory, namespace))
+    pub fn belongs_to_private_namespace(
+        &self,
+        namespace: &Arc<super::PrivateReceiveDirectory>,
+    ) -> bool {
+        self.destination
+            .private
+            .as_ref()
+            .is_some_and(|(directory, _)| Arc::ptr_eq(directory, namespace))
     }
     pub fn is_private_staging(&self) -> bool {
         #[cfg(unix)]
-        { self.destination.private.is_some() }
+        {
+            self.destination.private.is_some()
+        }
         #[cfg(not(unix))]
-        { false }
+        {
+            false
+        }
     }
     /// Consume only a private cache child, with its authentic FD still alive.
     /// Ordinary completed/user files cannot enter this deletion operation.
@@ -235,7 +253,10 @@ impl CommittedReceivedFile {
         #[cfg(unix)]
         {
             let Some((directory, leaf)) = &self.destination.private else {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Received file is not private staging"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Received file is not private staging",
+                ));
             };
             let file = self.file.lock().clone();
             let result = (|| {
@@ -246,13 +267,20 @@ impl CommittedReceivedFile {
             // Success and refusal both retire the original capability. Keep
             // the authentic FD clone alive until the ownership check ends.
             if result.is_err() {
-                if let Some(file) = &file { directory.retain_failed_child(file.clone(), leaf.clone()); }
+                if let Some(file) = &file {
+                    directory.retain_failed_child(file.clone(), leaf.clone());
+                }
             }
             self.revoke();
             result
         }
         #[cfg(not(unix))]
-        { Err(io::Error::new(io::ErrorKind::Unsupported, "Private staging is unavailable")) }
+        {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Private staging is unavailable",
+            ))
+        }
     }
     pub fn revoke(&self) {
         self.active.store(false, Ordering::Release);

@@ -1,4 +1,6 @@
 //! Authenticated connection-owned file control. Receiver completion is never inferred from sends.
+#[cfg(unix)]
+mod folders;
 use crate::quic::SharedControlSender;
 use lumina_core::control::{
     ControlMessage, FileStartPayload, FileTransferFailure as Failure,
@@ -147,6 +149,8 @@ struct Download {
     credit: Arc<Mutex<FileTransferCredit>>,
     changed: Arc<tokio::sync::Notify>,
     worker: tokio::task::JoinHandle<()>,
+    #[cfg(unix)]
+    folder_entry: Option<(String, u32)>,
 }
 
 pub struct FileTransferSession {
@@ -157,6 +161,8 @@ pub struct FileTransferSession {
     admission: Arc<dyn Fn() -> bool + Send + Sync>,
     completion: Option<FileTransferCompletionCallback>,
     upload_names: HashMap<String, String>,
+    #[cfg(unix)]
+    folders: Option<folders::FolderSession>,
 }
 impl Drop for FileTransferSession {
     fn drop(&mut self) {
@@ -175,11 +181,33 @@ impl FileTransferSession {
             admission: Arc::new(|| true),
             completion: None,
             upload_names: HashMap::new(),
+            #[cfg(unix)]
+            folders: Some(folders::FolderSession::new()),
         }
     }
     pub fn with_admission_guard(mut self, admission: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.admission = admission;
         self
+    }
+    #[cfg(all(test, unix))]
+    fn with_folder_cache(mut self, path: &std::path::Path) -> Self {
+        self.folders
+            .as_mut()
+            .expect("folder session")
+            .set_cache(path);
+        self
+    }
+    #[cfg(all(test, unix))]
+    fn with_folder_import_gate(mut self, gate: Arc<folders::ImportGate>) -> Self {
+        self.folders
+            .as_mut()
+            .expect("folder session")
+            .set_import_gate(gate);
+        self
+    }
+    #[cfg(all(test, unix))]
+    fn folder_private_path(&self) -> Option<std::path::PathBuf> {
+        self.folders.as_ref()?.private_path()
     }
     pub fn with_completion_callback(mut self, completion: FileTransferCompletionCallback) -> Self {
         self.completion = Some(completion);
@@ -203,6 +231,25 @@ impl FileTransferSession {
     }
     /// Returns false for non-file control. All task state belongs to this one connection.
     pub async fn handle(&mut self, message: &ControlMessage, permitted: bool) -> Result<bool> {
+        #[cfg(unix)]
+        if message.kind == lumina_core::control::MSG_FOLDER_REQUEST {
+            if !(self.admission)() {
+                return Err(LuminaError::Auth(
+                    "file connection permission retired".into(),
+                ));
+            }
+            if !self.supported {
+                return Err(LuminaError::NegotiationFailed(
+                    "Authenticated file completion is required".into(),
+                ));
+            }
+            let request = message.parse_folder_request()?;
+            let mut folders = self.folders.take().expect("one synchronous folder handler");
+            let result = folders.handle(self, request, permitted).await;
+            self.folders = Some(folders);
+            result?;
+            return Ok(true);
+        }
         if !matches!(
             message.kind,
             MSG_FILE_START
@@ -232,19 +279,23 @@ impl FileTransferSession {
                         start.total_bytes,
                         Failure::PermissionDenied,
                     )
-                } else if let Some(path) = start.remote_path.as_deref() {
-                    match resolve_upload_directory(Some(path)) {
-                        Ok(destination) => self.incoming.start(&start, Some(&destination)),
-                        Err(_) => self.incoming.reject(
-                            &start.transfer_id,
-                            start.total_bytes,
-                            Failure::DestinationUnavailable,
-                        ),
-                    }
                 } else {
-                    self.incoming.start(&start, None)
+                    self.start_upload(&start)
                 };
-                if response.state == State::Accepted {
+                let ordinary_upload = {
+                    #[cfg(unix)]
+                    {
+                        !self
+                            .folders
+                            .as_ref()
+                            .is_some_and(|folders| folders.is_upload_child(&start.transfer_id))
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        true
+                    }
+                };
+                if response.state == State::Accepted && ordinary_upload {
                     let name = start
                         .file_name
                         .rsplit(['/', '\\'])
@@ -266,6 +317,30 @@ impl FileTransferSession {
                 } else {
                     self.incoming.reject(&id, 0, Failure::PermissionDenied)
                 };
+                #[cfg(unix)]
+                if self.folders.as_mut().is_some_and(|folders| {
+                    folders.import_eof(
+                        &mut self.incoming,
+                        &response,
+                        self.sender.clone(),
+                        self.admission.clone(),
+                    )
+                }) {
+                    return Ok(true);
+                }
+                #[cfg(unix)]
+                if let Some(child) = self
+                    .folders
+                    .as_ref()
+                    .and_then(|folders| folders.child_reply(&response))
+                {
+                    if let Some(reply) = child {
+                        self.sender
+                            .send(ControlMessage::file_transfer_response(&reply))
+                            .await?;
+                    }
+                    return Ok(true);
+                }
                 self.incoming_outcome(&response);
                 self.sender
                     .send(ControlMessage::file_transfer_response(&response))
@@ -273,6 +348,53 @@ impl FileTransferSession {
             }
             MSG_FILE_CANCEL => {
                 let cancel = message.parse_file_transfer_cancel()?;
+                #[cfg(unix)]
+                {
+                    let upload_child = self
+                        .folders
+                        .as_ref()
+                        .is_some_and(|folders| folders.is_upload_child(&cancel.transfer_id));
+                    let download_counts = self
+                        .downloads
+                        .lock()
+                        .get(&cancel.transfer_id)
+                        .filter(|task| task.folder_entry.is_some())
+                        .map(|task| task.credit.lock().counts());
+                    if upload_child || download_counts.is_some() {
+                        let before = if upload_child {
+                            self.incoming.cancel(&cancel.transfer_id)
+                        } else {
+                            let (received, total) = download_counts.expect("owned folder source");
+                            Response {
+                                transfer_id: cancel.transfer_id.clone(),
+                                bytes_received: received,
+                                total_bytes: total,
+                                state: State::Cancelled,
+                                error: None,
+                            }
+                        };
+                        let mut folders = self.folders.take().expect("one folder handler");
+                        let result = folders.cancel(self).await;
+                        self.folders = Some(folders);
+                        let response = match result {
+                            Ok(()) => Response {
+                                state: State::Cancelled,
+                                error: None,
+                                ..before
+                            },
+                            Err(_) => failed(
+                                &before.transfer_id,
+                                before.bytes_received,
+                                before.total_bytes,
+                                Failure::WriteFailed,
+                            ),
+                        };
+                        self.sender
+                            .send(ControlMessage::file_transfer_response(&response))
+                            .await?;
+                        return Ok(true);
+                    }
+                }
                 let task = self.downloads.lock().remove(&cancel.transfer_id);
                 let response = if let Some(task) = task {
                     let (_, (received, total)) = retire_download(task).await?;
@@ -312,7 +434,18 @@ impl FileTransferSession {
                     changed.notify_waiters();
                 }
                 if let Some(task) = terminal {
+                    #[cfg(unix)]
+                    let folder_entry = task.folder_entry.clone();
                     let (file_name, _) = retire_download(task).await?;
+                    #[cfg(unix)]
+                    if response.state == State::Completed {
+                        if let Some((group, entry)) = folder_entry {
+                            self.folders
+                                .as_mut()
+                                .expect("folder session")
+                                .download_completed(&group, entry);
+                        }
+                    }
                     if response.state == State::Completed {
                         self.completed("download", &file_name, response.bytes_received);
                     }
@@ -360,72 +493,117 @@ impl FileTransferSession {
                         return Ok(true);
                     }
                 };
-                let file_name = opened.1.clone();
-                let credit = Arc::new(Mutex::new(FileTransferCredit::new(opened.2)));
-                let changed = Arc::new(tokio::sync::Notify::new());
-                let worker_credit = credit.clone();
-                let worker_changed = changed.clone();
-                let sender = self.sender.clone();
-                let id = request.transfer_id.clone();
-                let tasks = self.downloads.clone();
-                let admission = self.admission.clone();
-                let (published, admission_ready) = tokio::sync::oneshot::channel();
-                let worker = tokio::spawn(async move {
-                    if admission_ready.await.is_err() {
-                        return;
-                    }
-                    let result = send_download(
-                        &sender,
-                        &id,
-                        opened,
-                        admission.as_ref(),
-                        &worker_credit,
-                        &worker_changed,
-                    )
-                    .await;
-                    // send_download owns and drops the real source before waiting
-                    // for remote commit or publishing any terminal failure.
-                    let result = match result {
-                        Ok(()) => {
-                            wait_download_credit(
-                                &worker_credit,
-                                &worker_changed,
-                                None,
-                                admission.as_ref(),
-                                Duration::from_secs(30),
-                            )
-                            .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    if let Err(failure) = result {
-                        let retained = tasks.lock().remove(&id);
-                        if retained.is_none() || !admission() {
-                            return;
-                        }
-                        let (received, total) = worker_credit.lock().counts();
-                        let _ = sender
-                            .send(ControlMessage::file_transfer_response(&failed(
-                                &id, received, total, failure,
-                            )))
-                            .await;
-                    }
-                });
-                self.downloads.lock().insert(
+                self.spawn_download(
                     request.transfer_id,
-                    Download {
-                        file_name,
-                        abort: worker.abort_handle(),
-                        credit,
-                        changed,
-                        worker,
-                    },
+                    (Box::new(opened.0), opened.1, opened.2),
+                    None,
                 );
-                let _ = published.send(());
             }
             _ => unreachable!(),
         }
         Ok(true)
+    }
+    fn start_upload(&mut self, start: &FileStartPayload) -> Response {
+        #[cfg(unix)]
+        if let Some(private) = self
+            .folders
+            .as_mut()
+            .and_then(|folders| folders.private_start(start))
+        {
+            return match private {
+                Ok(namespace) => self.incoming.start_private(start, namespace),
+                Err(_) => self.incoming.reject(
+                    &start.transfer_id,
+                    start.total_bytes,
+                    Failure::InvalidTransfer,
+                ),
+            };
+        }
+        if let Some(path) = start.remote_path.as_deref() {
+            match resolve_upload_directory(Some(path)) {
+                Ok(destination) => self.incoming.start(start, Some(&destination)),
+                Err(_) => self.incoming.reject(
+                    &start.transfer_id,
+                    start.total_bytes,
+                    Failure::DestinationUnavailable,
+                ),
+            }
+        } else {
+            self.incoming.start(start, None)
+        }
+    }
+    fn spawn_download(
+        &mut self,
+        transfer_id: String,
+        opened: (Box<dyn std::io::Read + Send>, String, u64),
+        folder_entry: Option<(String, u32)>,
+    ) {
+        #[cfg(not(unix))]
+        let _ = folder_entry;
+        let file_name = opened.1.clone();
+        let credit = Arc::new(Mutex::new(FileTransferCredit::new(opened.2)));
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let worker_credit = credit.clone();
+        let worker_changed = changed.clone();
+        let sender = self.sender.clone();
+        let id = transfer_id.clone();
+        let tasks = self.downloads.clone();
+        let admission = self.admission.clone();
+        let (published, admission_ready) = tokio::sync::oneshot::channel();
+        let worker = tokio::spawn(async move {
+            if admission_ready.await.is_err() {
+                return;
+            }
+            let result = send_download(
+                &sender,
+                &id,
+                opened,
+                admission.as_ref(),
+                &worker_credit,
+                &worker_changed,
+            )
+            .await;
+            // send_download owns and drops the real source before waiting
+            // for remote commit or publishing any terminal failure.
+            let result = match result {
+                Ok(()) => {
+                    wait_download_credit(
+                        &worker_credit,
+                        &worker_changed,
+                        None,
+                        admission.as_ref(),
+                        Duration::from_secs(30),
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(failure) = result {
+                let retained = tasks.lock().remove(&id);
+                if retained.is_none() || !admission() {
+                    return;
+                }
+                let (received, total) = worker_credit.lock().counts();
+                let _ = sender
+                    .send(ControlMessage::file_transfer_response(&failed(
+                        &id, received, total, failure,
+                    )))
+                    .await;
+            }
+        });
+        self.downloads.lock().insert(
+            transfer_id,
+            Download {
+                file_name,
+                abort: worker.abort_handle(),
+                credit,
+                changed,
+                worker,
+                #[cfg(unix)]
+                folder_entry,
+            },
+        );
+        let _ = published.send(());
     }
 }
 fn failed(id: &str, received: u64, total: u64, error: Failure) -> Response {
@@ -502,7 +680,7 @@ fn send_failure(error: LuminaError) -> Failure {
 async fn send_download(
     sender: &FileTransferSender,
     id: &str,
-    (mut file, name, total): (std::fs::File, String, u64),
+    (mut file, name, total): (Box<dyn std::io::Read + Send>, String, u64),
     admission: &(dyn Fn() -> bool + Send + Sync),
     credit: &Mutex<FileTransferCredit>,
     changed: &tokio::sync::Notify,
@@ -546,6 +724,7 @@ async fn send_download(
 
 #[cfg(test)]
 mod tests {
+    include!("file_transfers/folder_tests.rs");
     use super::*;
     use crate::quic::{ControlStream, QuicClient, QuicConfig, QuicConnection, QuicServer};
     use std::path::PathBuf;
