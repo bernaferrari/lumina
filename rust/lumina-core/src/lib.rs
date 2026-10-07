@@ -8,6 +8,7 @@ pub mod file_transfer;
 pub mod frame_layout;
 pub mod pipeline_latency;
 pub mod protocol;
+pub mod received_download;
 pub mod session;
 pub mod stage_trace;
 pub mod stream_settings;

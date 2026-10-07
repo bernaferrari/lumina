@@ -12,7 +12,7 @@ internal fun ffiErrorMessage(error: LuminaFfiException): String = when (error) {
     is LuminaFfiException.PeerUpdateRequired -> "Update Lumina on the other computer to transfer files."
     is LuminaFfiException.AuthFailed -> "Authentication failed"
     is LuminaFfiException.Crypto -> "Crypto error"
-    is LuminaFfiException.InvalidInput -> "Invalid input"
+    is LuminaFfiException.InvalidInput -> error.v1
     is LuminaFfiException.Timeout -> "Timed out"
 }
 

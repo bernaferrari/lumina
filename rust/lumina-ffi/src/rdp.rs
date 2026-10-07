@@ -348,7 +348,7 @@ pub fn rdp_share_upload_local(
 pub fn rdp_share_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
     with_rdp(|_| {
         download_to_local(&remote_path, Path::new(&local_path))
-            .map_err(|_| LuminaFfiError::Transport)
+            .map_err(crate::errors::received_download_error)
     })
 }
 

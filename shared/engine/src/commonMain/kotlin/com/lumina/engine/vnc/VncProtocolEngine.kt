@@ -404,7 +404,7 @@ class VncProtocolEngine(
         ) {
             return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
         }
-        val fileName = remotePath.substringAfterLast('/')
+        val fileName = runCatching { vncDownloadFileName(remotePath) }.getOrElse { return Result.failure(it) }
         return fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) {
             requireConnected("Remote file download")
             ensureSftpOpen()
@@ -691,3 +691,9 @@ private fun SshTunnelConfig.toRust() = com.lumina.engine.platform.VncSshConfig(
     remoteHost = remoteHost,
     remotePort = remotePort,
 )
+
+internal fun vncDownloadFileName(remotePath: String): String {
+    val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
+    require(fileName.isNotBlank() && fileName != "." && fileName != "..") { "Choose a file with a valid name to download." }
+    return fileName
+}

@@ -68,7 +68,7 @@ pub fn rdp_sftp_download(remote_path: String, local_path: String) -> Result<u64,
     let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
     client
         .download(&remote_path, Path::new(&local_path))
-        .map_err(|_| LuminaFfiError::Transport)
+        .map_err(crate::errors::received_download_error)
 }
 
 #[uniffi::export]

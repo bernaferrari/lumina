@@ -18,4 +18,17 @@ class FfiJvmErrorMappingTest {
         assertSame(nativeError, wrapped.cause)
         assertEquals(ConnectionFailureKind.Transient, RustBridgeErrorMapping.classify(wrapped))
     }
+
+    @Test
+    fun generatedInvalidInputRetainsTheActionableNativeMessage() {
+        val message = "A file with this name is already in received files. Rename it or move it, then try again."
+        val nativeError = LuminaFfiException.InvalidInput(message)
+        val wrapped = assertFailsWith<FfiException> {
+            ffiJvmCall<Unit> { throw nativeError }
+        }
+
+        assertEquals("InvalidInput", wrapped.code)
+        assertSame(nativeError, wrapped.cause)
+        assertEquals(message, wrapped.message)
+    }
 }

@@ -55,3 +55,40 @@ impl From<lumina_core::error::LuminaError> for LuminaFfiError {
         }
     }
 }
+
+/// A completed local destination is never implicitly replaced by a download.
+pub(crate) fn received_download_error(error: lumina_core::error::LuminaError) -> LuminaFfiError {
+    match error {
+        lumina_core::error::LuminaError::Io(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            LuminaFfiError::InvalidInput(
+                "A file with this name is already in received files. Rename it or move it, then try again.".into(),
+            )
+        }
+        _ => LuminaFfiError::Transport,
+    }
+}
+
+#[cfg(test)]
+mod received_download_tests {
+    use super::*;
+
+    #[test]
+    fn collision_uses_the_existing_actionable_message_variant() {
+        let result =
+            received_download_error(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
+        let LuminaFfiError::InvalidInput(message) = result else {
+            panic!("collision must retain its actionable cause");
+        };
+        assert_eq!(message, "A file with this name is already in received files. Rename it or move it, then try again.");
+    }
+
+    #[test]
+    fn remote_failure_is_not_mislabeled_as_a_collision() {
+        let result = received_download_error(
+            std::io::Error::from(std::io::ErrorKind::ConnectionReset).into(),
+        );
+        assert!(matches!(result, LuminaFfiError::Transport));
+    }
+}
