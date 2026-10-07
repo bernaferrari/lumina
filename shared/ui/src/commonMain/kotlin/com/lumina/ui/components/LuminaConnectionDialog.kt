@@ -2,6 +2,7 @@ package com.lumina.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,8 +84,12 @@ internal fun LuminaDialogFrame(
             onDismissRequest = { if (!currentBusy) currentDismiss() },
             properties = remember { DialogProperties(usePlatformDefaultWidth = false) },
         ) {
+            val frameFocus = remember { FocusRequester() }
+            // Own initial keyboard focus even when the body has no editable content.
+            // Child form autofocus effects run afterward and retain their existing priority.
+            LaunchedEffect(Unit) { frameFocus.requestFocus() }
             Surface(
-                modifier.imePadding().width(panelWidth).heightIn(
+                modifier.focusRequester(frameFocus).imePadding().width(panelWidth).heightIn(
                     min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp,
                     max =
                     fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight,
@@ -95,7 +100,7 @@ internal fun LuminaDialogFrame(
                     } else {
                         false
                     }
-                },
+                }.focusable(),
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurface,

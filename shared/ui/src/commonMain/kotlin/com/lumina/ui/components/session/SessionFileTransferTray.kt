@@ -1,0 +1,83 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.lumina.ui.components.LuminaDialogFrame
+import com.lumina.ui.components.OmarchyOutlinedButton
+import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.formatFileTransferProgress
+
+/** A compact history entry; the modal owns transfer actions without resizing the remote picture. */
+@Composable
+internal fun SessionFileTransferTray(
+    state: SessionUiState,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onCancel: (String) -> Unit,
+    onRetryUpload: () -> Unit,
+    onRetryDownload: () -> Unit,
+    onDismissTransfer: (String) -> Unit,
+    onShowReceivedFiles: (() -> Unit)? = null,
+    onExportReceivedFile: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    if (state.fileTransfers.isEmpty()) {
+        LaunchedEffect(expanded) { if (expanded) onExpandedChange(false) }
+        return
+    }
+    val latest = state.fileTransfers.lastOrNull { !it.state.isTerminal } ?: state.fileTransfers.last()
+    val status = formatFileTransferProgress(latest)
+    OmarchyOutlinedButton(
+        onClick = { onExpandedChange(true) },
+        modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 56.dp)
+            .semantics { contentDescription = "File transfers" },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(OmarchyHomeIcons.Upload, null, Modifier.size(18.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(
+                    "File transfers · ${state.fileTransfers.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (expanded) {
+        LuminaDialogFrame(
+            title = { Text("File transfers", style = MaterialTheme.typography.titleMedium) },
+            onDismiss = { onExpandedChange(false) },
+            maxPanelWidth = 680.dp,
+            scrollContent = false,
+        ) {
+            SessionFileTransfers(
+                state = state,
+                onCancel = onCancel,
+                onRetryUpload = onRetryUpload,
+                onRetryDownload = onRetryDownload,
+                onDismiss = onDismissTransfer,
+                onShowReceivedFiles = onShowReceivedFiles,
+                onExportReceivedFile = onExportReceivedFile,
+            )
+        }
+    }
+}

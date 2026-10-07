@@ -95,14 +95,10 @@ class ReceivedFileExportActivity : ComponentActivity() {
                     }
                     pending.complete(Result.success(ReceivedFileExportOutcome.Saved))
                 } catch (cancelled: CancellationException) {
-                    removeNewDocument(destination)
-                    pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
+                    completeInterruptedReceivedSave(cancelled, { removeNewDocument(destination) }, pending::complete)
                     throw cancelled
                 } catch (failure: Exception) {
-                    removeNewDocument(destination)
-                    pending.complete(
-                        Result.failure(ReceivedFileExportFailure("Couldn't save this file. Check free space and try again.", failure)),
-                    )
+                    completeInterruptedReceivedSave(failure, { removeNewDocument(destination) }, pending::complete)
                 }
             }
         }
@@ -233,8 +229,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
             }
             onProgress(file.size)
         }
-    private suspend fun removeNewDocument(uri: Uri) = withContext(NonCancellable + Dispatchers.IO) {
-        runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
-        Unit
+    private suspend fun removeNewDocument(uri: Uri): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+        DocumentsContract.deleteDocument(contentResolver, uri)
     }
 }

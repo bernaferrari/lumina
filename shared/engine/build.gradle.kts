@@ -185,6 +185,7 @@ tasks.named<Test>("desktopTest") {
 
 // CocoaPods otherwise misses newly added Swift files until a manual pod install.
 tasks.named("podInstallSyntheticIos") {
+    inputs.file("lumina-ffi-ios/LuminaFfi.podspec")
     inputs.property(
         "nativeSourceNames",
         provider {
@@ -201,6 +202,7 @@ listOf("cinteropLuminaFfiIosSimulatorArm64", "cinteropLuminaFfiIosArm64").forEac
 }
 listOf("podBuildLuminaFfiIosSimulator", "podBuildLuminaFfiIos").forEach { taskName ->
     tasks.named(taskName) {
+        inputs.file("lumina-ffi-ios/LuminaFfi.podspec")
         inputs.files(
             fileTree("lumina-ffi-ios") {
                 include("Sources/*.swift", "Sources/*.h", "Sources/*.modulemap", "LuminaRustFFI.xcframework/**/*.a")

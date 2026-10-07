@@ -50,6 +50,7 @@ import com.lumina.ui.components.session.SessionConnectionPresentation
 import com.lumina.ui.components.session.SessionConnectionStage
 import com.lumina.ui.components.session.SessionControlDeck
 import com.lumina.ui.components.session.SessionErrorOverlay
+import com.lumina.ui.components.session.SessionFileTransferTray
 import com.lumina.ui.components.session.SessionFloatingToolbar
 import com.lumina.ui.components.session.SessionPermissionDialog
 import com.lumina.ui.components.session.SessionQueueIndicator
@@ -335,6 +336,7 @@ fun SessionScreen(
     }.collectAsState(initial = null)
     var settingsOpen by remember(hostId) { mutableStateOf(false) }
     var comparisonOpen by remember(hostId) { mutableStateOf(false) }
+    var transfersOpen by remember(hostId) { mutableStateOf(false) }
     var windowsPinned by remember(hostId) { mutableStateOf(false) }
     var windowsDocking by remember(hostId) { mutableStateOf(false) }
     LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned, windowsDocking) {
@@ -394,6 +396,30 @@ fun SessionScreen(
         onReady = onConnected,
     )
     if (overHome) return
+
+    // Local completed files and interruption history outlive the remote connection.
+    val fileTransferTray: @Composable (Modifier) -> Unit = { modifier ->
+        SessionFileTransferTray(
+            state = state,
+            expanded = transfersOpen,
+            onExpandedChange = { transfersOpen = it },
+            onCancel = { viewModel.cancelFileTransfer(it) },
+            onRetryUpload = pickFile,
+            onRetryDownload = { viewModel.openRemoteFinder() },
+            onDismissTransfer = { viewModel.dismissFileTransfer(it) },
+            onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() }) {
+                { viewModel.exportReceivedFile(it) }
+            } else {
+                null
+            },
+            onShowReceivedFiles = if (remember { com.lumina.ui.platform.canRevealReceivedFiles() }) {
+                { viewModel.showReceivedFiles() }
+            } else {
+                null
+            },
+            modifier = modifier,
+        )
+    }
 
     HostThemed(resolvedHostTheme) {
         LuminaAmbientBackground {
@@ -504,7 +530,16 @@ fun SessionScreen(
                                 if (state.nativeVideoSession) viewModel.takeScreenshot(copy) else viewModel.takeSunshineScreenshot(copy)
                             },
                             screenshotBusy = state.screenshotBusy,
+                            sessionStatusOverlay = if (sharedDeck) {
+                                { fileTransferTray(Modifier) }
+                            } else {
+                                null
+                            },
                             onSendImage = pickImage,
+                            onSendFile = pickFile,
+                            onBrowseRemoteFiles = { viewModel.openRemoteFinder() },
+                            onShowFileTransfers = { transfersOpen = true },
+                            fileTransferCount = state.fileTransfers.size,
                             fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
                                 SessionPermissionPolicy.checkFileTransfer(
                                     state.permissions,
@@ -643,6 +678,15 @@ fun SessionScreen(
                                 message = state.errorMessage ?: stringResource(Res.string.session_something_wrong),
                                 onRetry = { viewModel.retryConnect() },
                                 onLeave = { viewModel.disconnect() },
+                            )
+                        }
+
+                        if (!sharedDeck) {
+                            fileTransferTray(
+                                Modifier.align(Alignment.TopEnd).luminaSafeDrawingPadding().padding(
+                                    top = headerHeight + 8.dp,
+                                    end = 12.dp,
+                                ),
                             )
                         }
                     }

@@ -2,7 +2,6 @@
 
 package com.lumina.ui.platform
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,74 +26,77 @@ internal actual fun receivedExportDirectory(): String = "${NSHomeDirectory()}/Li
 private class ExportPresentation(val picker: UIDocumentPickerViewController, val delegate: UIDocumentPickerDelegateProtocol)
 private var activePresentation: ExportPresentation? = null
 
-internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> = try {
-    validateReceivedExport(file)
-    withContext(Dispatchers.Main) {
-        check(activePresentation == null) { "Close the current Save dialog and try again." }
-        val presenter = currentPresenter() ?: error("Return to Lumina and try Save again.")
-        val picker = UIDocumentPickerViewController(forExportingURLs = listOf(NSURL.fileURLWithPath(file.path.toString())), asCopy = true)
-        beginReceivedExportReading(file)
-        // Recheck after the suspending lease acquisition before reserving the strong delegate holder.
-        if (activePresentation != null) {
-            finishReceivedExportReading(file)
-            error("Close the current Save dialog and try again.")
-        }
-        suspendCancellableCoroutine { continuation ->
-            lateinit var presentation: ExportPresentation
-            var finished = false
-            fun finish(outcome: ReceivedFileExportOutcome) {
-                if (finished) return
-                finished = true
-                if (activePresentation === presentation) activePresentation = null
-                CoroutineScope(Dispatchers.Main).launch {
-                    finishReceivedExportReading(file)
-                    if (continuation.isActive) continuation.resume(Result.success(outcome))
-                }
+internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
+    receivedFileExportPresentation("Couldn't open Save. Return to Lumina and try again.") {
+        validateReceivedExport(file)
+        withContext(Dispatchers.Main) {
+            requireReceivedExportPresentationAvailable(activePresentation == null)
+            val presenter = currentPresenter() ?: throw ReceivedFileExportFailure("Return to Lumina and try Save again.")
+            val picker =
+                UIDocumentPickerViewController(
+                    forExportingURLs = listOf(NSURL.fileURLWithPath(file.path.toString())),
+                    asCopy = true,
+                )
+            beginReceivedExportReading(file)
+            // Recheck after the suspending lease acquisition before reserving the strong delegate holder.
+            if (activePresentation != null) {
+                finishReceivedExportReading(file)
+                requireReceivedExportPresentationAvailable(false)
             }
-            val delegate = object : NSObject(), UIDocumentPickerDelegateProtocol {
-                override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
-                    finish(if (didPickDocumentsAtURLs.isEmpty()) ReceivedFileExportOutcome.Cancelled else ReceivedFileExportOutcome.Saved)
-                }
-                override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
-                    finish(ReceivedFileExportOutcome.Cancelled)
-                }
-            }
-            presentation = ExportPresentation(picker, delegate)
-            activePresentation = presentation
-            picker.delegate = delegate
-            continuation.invokeOnCancellation {
-                // This dismisses only our exact picker, never a replacement presentation.
-                CoroutineScope(Dispatchers.Main).launch {
-                    if (activePresentation === presentation) {
-                        activePresentation = null
-                        finished = true
-                        picker.dismissViewControllerAnimated(true, completion = {
-                            CoroutineScope(Dispatchers.Main).launch { finishReceivedExportReading(file) }
-                        })
+            suspendCancellableCoroutine { continuation ->
+                lateinit var presentation: ExportPresentation
+                var finished = false
+                fun finish(outcome: ReceivedFileExportOutcome) {
+                    if (finished) return
+                    finished = true
+                    if (activePresentation === presentation) activePresentation = null
+                    CoroutineScope(Dispatchers.Main).launch {
+                        finishReceivedExportReading(file)
+                        if (continuation.isActive) continuation.resume(Result.success(outcome))
                     }
                 }
-            }
-            try {
-                if (continuation.isActive) presenter.presentViewController(picker, animated = true, completion = null)
-            } catch (failure: Exception) {
-                finished = true
-                if (activePresentation === presentation) activePresentation = null
-                CoroutineScope(Dispatchers.Main).launch {
-                    finishReceivedExportReading(file)
-                    if (continuation.isActive) {
-                        continuation.resume(
-                            Result.failure(ReceivedFileExportFailure("Couldn't open Save. Return to Lumina and try again.", failure)),
+                val delegate = object : NSObject(), UIDocumentPickerDelegateProtocol {
+                    override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
+                        finish(
+                            if (didPickDocumentsAtURLs.isEmpty()) ReceivedFileExportOutcome.Cancelled else ReceivedFileExportOutcome.Saved,
                         )
+                    }
+                    override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
+                        finish(ReceivedFileExportOutcome.Cancelled)
+                    }
+                }
+                presentation = ExportPresentation(picker, delegate)
+                activePresentation = presentation
+                picker.delegate = delegate
+                continuation.invokeOnCancellation {
+                    // This dismisses only our exact picker, never a replacement presentation.
+                    CoroutineScope(Dispatchers.Main).launch {
+                        if (activePresentation === presentation) {
+                            activePresentation = null
+                            finished = true
+                            picker.dismissViewControllerAnimated(true, completion = {
+                                CoroutineScope(Dispatchers.Main).launch { finishReceivedExportReading(file) }
+                            })
+                        }
+                    }
+                }
+                try {
+                    if (continuation.isActive) presenter.presentViewController(picker, animated = true, completion = null)
+                } catch (failure: Exception) {
+                    finished = true
+                    if (activePresentation === presentation) activePresentation = null
+                    CoroutineScope(Dispatchers.Main).launch {
+                        finishReceivedExportReading(file)
+                        if (continuation.isActive) {
+                            continuation.resume(
+                                Result.failure(ReceivedFileExportFailure("Couldn't open Save. Return to Lumina and try again.", failure)),
+                            )
+                        }
                     }
                 }
             }
         }
     }
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (failure: Exception) {
-    Result.failure(ReceivedFileExportFailure("Couldn't open Save. Return to Lumina and try again.", failure))
-}
 
 private fun currentPresenter(): UIViewController? {
     val scene = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>()

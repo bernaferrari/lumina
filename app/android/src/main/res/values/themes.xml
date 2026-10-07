@@ -8,6 +8,6 @@
     <style name="Theme.Lumina.ReceivedExport" parent="Theme.Lumina">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowDimEnabled">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>

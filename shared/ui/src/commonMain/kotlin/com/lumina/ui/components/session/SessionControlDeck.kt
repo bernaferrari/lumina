@@ -100,6 +100,10 @@ internal fun SessionControlDeck(
     onScreenshot: (Boolean) -> Unit = {},
     screenshotBusy: Boolean = false,
     onSendImage: () -> Unit = {},
+    onSendFile: (() -> Unit)? = null,
+    onBrowseRemoteFiles: (() -> Unit)? = null,
+    onShowFileTransfers: (() -> Unit)? = null,
+    fileTransferCount: Int = 0,
     fileTransferEnabled: Boolean = true,
     fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
@@ -129,6 +133,8 @@ internal fun SessionControlDeck(
     /** Experimental config-file flags (RVW-H/RVW-I): virtual-output actions and the lock-screen password box. */
     virtualDisplayLab: Boolean = false,
     unlockLab: Boolean = false,
+    /** Shared status surfaces stack beneath notifications without covering their input targets. */
+    sessionStatusOverlay: (@Composable () -> Unit)? = null,
     /** Consent for host-notification banner popups; the quiet indicator and inbox show either way (RVW-W). */
     notificationBanners: Boolean = false,
     onNotificationBannersChange: (Boolean) -> Unit = {},
@@ -352,25 +358,26 @@ internal fun SessionControlDeck(
                                 }
                             },
                         ) {
-                            // Quiet by default (RVW-W): indicator + inbox only for a real companion
-                            // host — never the Sunshine-only placeholder (N08) — and only while the
-                            // host's notification daemon is readable; banners additionally need consent.
-                            if (snapshot?.supported == true && snapshot.notificationsAvailable) {
-                                CompanionNotifications(
-                                    notifications = snapshot.notifications,
-                                    available = snapshot.notificationsAvailable,
-                                    bannersEnabled = notificationBanners,
-                                    onBannersEnabledChange = onNotificationBannersChange,
-                                    contentEnabled = notificationContent,
-                                    onContentEnabledChange = onNotificationContentChange,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
-                                )
-                            }
-                            if (notificationBanners && snapshot?.supported == true) {
-                                CompanionNotificationToasts(
-                                    snapshot.notifications,
-                                    Modifier.align(Alignment.TopEnd).padding(top = 118.dp, end = 12.dp).zIndex(3f),
-                                )
+                            Column(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                // Quiet by default: indicator and inbox only for a readable companion daemon.
+                                if (snapshot?.supported == true && snapshot.notificationsAvailable) {
+                                    CompanionNotifications(
+                                        notifications = snapshot.notifications,
+                                        available = snapshot.notificationsAvailable,
+                                        bannersEnabled = notificationBanners,
+                                        onBannersEnabledChange = onNotificationBannersChange,
+                                        contentEnabled = notificationContent,
+                                        onContentEnabledChange = onNotificationContentChange,
+                                    )
+                                }
+                                sessionStatusOverlay?.invoke()
+                                if (notificationBanners && snapshot?.supported == true) {
+                                    CompanionNotificationToasts(snapshot.notifications)
+                                }
                             }
                             if (snapshot?.locked == true) {
                                 // Unlocking rides whichever literal route is live, video or not.
@@ -591,7 +598,6 @@ internal fun SessionControlDeck(
                                                 }
                                                 val sendImageReason = when {
                                                     !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
-                                                    !enabled -> controlsUnavailableReason
                                                     else -> null
                                                 }
                                                 val captureActions = listOf(
@@ -613,7 +619,38 @@ internal fun SessionControlDeck(
                                                         sendImageReason,
                                                         onClick = onSendImage,
                                                     ),
-                                                )
+                                                ) + buildList {
+                                                    val remoteFileReason = if (fileTransferEnabled) {
+                                                        null
+                                                    } else {
+                                                        fileTransferUnavailableReason ?: "File transfer is disabled."
+                                                    }
+                                                    onSendFile?.let { send ->
+                                                        add(
+                                                            SessionMenuAction(
+                                                                "Send file…",
+                                                                remoteFileReason == null,
+                                                                remoteFileReason,
+                                                                onClick = send,
+                                                            ),
+                                                        )
+                                                    }
+                                                    onBrowseRemoteFiles?.let { browse ->
+                                                        add(
+                                                            SessionMenuAction(
+                                                                "Browse remote files",
+                                                                remoteFileReason == null,
+                                                                remoteFileReason,
+                                                                onClick = browse,
+                                                            ),
+                                                        )
+                                                    }
+                                                    if (fileTransferCount > 0) {
+                                                        onShowFileTransfers?.let { show ->
+                                                            add(SessionMenuAction("File transfers", onClick = show))
+                                                        }
+                                                    }
+                                                }
                                                 SessionMoreMenu(
                                                     groups = buildList {
                                                         add(

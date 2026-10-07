@@ -452,26 +452,6 @@ internal fun SessionBottomBar(
             onCycle = viewModel::cycleViewportPreset,
         )
 
-        if (state.fileTransfers.isNotEmpty()) {
-            SessionFileTransfers(
-                state,
-                onCancel = { viewModel.cancelFileTransfer(it) },
-                onRetryUpload = pickFile,
-                onRetryDownload = { viewModel.openRemoteFinder() },
-                onDismiss = { viewModel.dismissFileTransfer(it) },
-                onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() }) {
-                    { viewModel.exportReceivedFile(it) }
-                } else {
-                    null
-                },
-                onShowReceivedFiles = if (remember { com.lumina.ui.platform.canRevealReceivedFiles() }) {
-                    { viewModel.showReceivedFiles() }
-                } else {
-                    null
-                },
-            )
-        }
-
         if (showDock) {
             SessionFloatingToolbar(
                 state = state,
@@ -494,82 +474,76 @@ internal fun SessionFileTransfers(
     onShowReceivedFiles: (() -> Unit)? = null,
     onExportReceivedFile: ((String) -> Unit)? = null,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 640.dp),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        LazyColumn(Modifier.heightIn(max = 240.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            if (onShowReceivedFiles != null &&
-                state.fileTransfers.any {
-                    it.direction == TransferDirection.DOWNLOAD && it.state == FileTransferState.Completed
-                }
-            ) {
-                item(key = -1) {
-                    OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Show received files")
-                    }
+    LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = 240.dp)) {
+        if (onShowReceivedFiles != null &&
+            state.fileTransfers.any {
+                it.direction == TransferDirection.DOWNLOAD && it.state == FileTransferState.Completed
+            }
+        ) {
+            item(key = -1) {
+                OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Show received files")
                 }
             }
-            items(state.fileTransfers, key = { it.transferId }) { transfer ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            formatFileTransferProgress(transfer),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                        if (!transfer.state.isTerminal && transfer.canCancel) {
-                            OmarchyTextButton(
-                                onClick = { onCancel(transfer.transferId) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                enabled = transfer.state != FileTransferState.Cancelling,
-                            ) { Text("Cancel") }
-                        }
-                        if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
-                            state.connectionStatus == ConnectionStatus.CONNECTED
-                        ) {
-                            OmarchyTextButton(
-                                onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text("Try again") }
-                        }
-                        val token = transfer.receivedFileToken
-                        if (onExportReceivedFile != null &&
-                            token != null &&
-                            transfer.state == FileTransferState.Completed &&
-                            transfer.direction == TransferDirection.DOWNLOAD
-                        ) {
-                            val preparing = token in state.exportingReceivedFileTokens
-                            OmarchyTextButton(
-                                onClick = { onExportReceivedFile(token) },
-                                enabled = !preparing,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(if (preparing) "Preparing…" else "Save file…") }
-                        }
-                        if (transfer.state.isTerminal) {
-                            IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {
-                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Dismiss transfer")
-                            }
+        }
+        items(state.fileTransfers, key = { it.transferId }) { transfer ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        formatFileTransferProgress(transfer),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    if (!transfer.state.isTerminal && transfer.canCancel) {
+                        OmarchyTextButton(
+                            onClick = { onCancel(transfer.transferId) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            enabled = transfer.state != FileTransferState.Cancelling,
+                        ) { Text("Cancel") }
+                    }
+                    if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
+                        state.connectionStatus == ConnectionStatus.CONNECTED
+                    ) {
+                        OmarchyTextButton(
+                            onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            enabled = SessionPermissionPolicy.checkFileTransfer(state.permissions) is PermissionDecision.Allow,
+                        ) { Text("Try again") }
+                    }
+                    val token = transfer.receivedFileToken
+                    if (onExportReceivedFile != null &&
+                        token != null &&
+                        transfer.state == FileTransferState.Completed &&
+                        transfer.direction == TransferDirection.DOWNLOAD
+                    ) {
+                        val preparing = token in state.exportingReceivedFileTokens
+                        OmarchyTextButton(
+                            onClick = { onExportReceivedFile(token) },
+                            enabled = !preparing,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(if (preparing) "Preparing…" else "Save file…") }
+                    }
+                    if (transfer.state.isTerminal) {
+                        IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Dismiss transfer")
                         }
                     }
-                    if (!transfer.state.isTerminal) {
-                        if (transfer.totalBytes > 0 && transfer.state == FileTransferState.Transferring) {
-                            LinearProgressIndicator(
-                                progress = { (transfer.bytesTransferred.toDouble() / transfer.totalBytes).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
+                }
+                if (!transfer.state.isTerminal) {
+                    if (transfer.totalBytes > 0 && transfer.state == FileTransferState.Transferring) {
+                        LinearProgressIndicator(
+                            progress = { (transfer.bytesTransferred.toDouble() / transfer.totalBytes).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             }

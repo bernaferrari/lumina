@@ -6,7 +6,13 @@ import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.viewmodel.interruptFileTransfers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import okio.Path.Companion.toPath
 import java.io.IOException
 import java.nio.file.Files
@@ -17,6 +23,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Genuine disk copying/lifecycle checks. Native receipt authority is tested in Rust, not faked here. */
@@ -295,6 +302,160 @@ class ReceivedFileExportTest {
         assertTrue(presented)
         assertContentEquals(bytes, Files.readAllBytes(original))
         assertEquals(1, source.closeCalls)
+    }
+
+    @Test
+    fun secondSaveKeepsActionableBusyMessageWithoutReplacingTheFirstPresentation() = fixture { root ->
+        val original = root.resolve("original.txt")
+        Files.writeString(original, "authentic completed bytes")
+        val directory = root.resolve("exports").toString().toPath()
+        runBlocking {
+            val firstPresented = CompletableDeferred<ReceivedFileExportLease>()
+            val finishFirst = CompletableDeferred<Unit>()
+            var presenting = false
+            val first = async {
+                exportReceivedFileSnapshot(FileSource(original), { true }, present = { lease ->
+                    receivedFileExportPresentation("Generic picker failure") {
+                        requireReceivedExportPresentationAvailable(!presenting)
+                        presenting = true
+                        try {
+                            firstPresented.complete(lease)
+                            finishFirst.await()
+                            Result.success(ReceivedFileExportOutcome.Saved)
+                        } finally {
+                            presenting = false
+                        }
+                    }
+                }, directory = directory)
+            }
+            val firstLease = firstPresented.await()
+            try {
+                val second = exportReceivedFileSnapshot(FileSource(original), { true }, present = {
+                    receivedFileExportPresentation("Generic picker failure") {
+                        requireReceivedExportPresentationAvailable(!presenting)
+                        error("A busy presenter must not receive a second picker")
+                    }
+                }, directory = directory)
+                assertTrue(second.exceptionOrNull() is ReceivedFileExportFailure)
+                assertEquals("Close the current Save dialog and try again.", second.exceptionOrNull()?.message)
+                assertTrue(presenting)
+                assertEquals("authentic completed bytes", Files.readString(Path.of(firstLease.path.toString())))
+                assertEquals(1L, Files.list(root.resolve("exports")).use { it.count() }, "Second preparation is retired alone")
+            } finally {
+                finishFirst.complete(Unit)
+            }
+            assertEquals(ReceivedFileExportOutcome.Saved, first.await().getOrThrow())
+            assertFalse(presenting)
+        }
+        assertEquals(0L, Files.list(root.resolve("exports")).use { it.count() })
+        assertEquals("authentic completed bytes", Files.readString(original))
+    }
+
+    @Test
+    fun onlyTypedPresentationFailuresKeepTheirMessageAndCancellationStillPropagates() {
+        val known = ReceivedFileExportFailure("Return to Lumina and try Save again.")
+        val preserved = runBlocking { receivedFileExportPresentation("Generic picker failure") { throw known } }
+        assertSame(known, preserved.exceptionOrNull())
+        val generic = IllegalStateException("Close the current Save dialog and try again.")
+        val wrapped = runBlocking { receivedFileExportPresentation("Generic picker failure") { throw generic } }
+        assertEquals("Generic picker failure", wrapped.exceptionOrNull()?.message)
+        assertSame(generic, wrapped.exceptionOrNull()?.cause)
+        assertFailsWith<CancellationException> {
+            runBlocking {
+                receivedFileExportPresentation("Generic picker failure") { throw CancellationException("caller left") }
+            }
+        }
+    }
+
+    @Test
+    fun rejectedAndThrowingDestinationCleanupWarnInsteadOfReportingSilentCancellation() = fixture { root ->
+        val original = root.resolve("original.txt")
+        Files.writeString(original, "authentic completed bytes")
+        for (cancelled in listOf(false, true)) {
+            for (throws in listOf(false, true)) {
+                val partial = root.resolve("partial-$cancelled-$throws.txt")
+                Files.writeString(partial, "partial")
+                val cause = if (cancelled) CancellationException("copy stopped") else IOException("provider write failed")
+                var result: Result<ReceivedFileExportOutcome>? = null
+                runBlocking {
+                    completeInterruptedReceivedSave(cause, {
+                        assertTrue(Files.exists(partial))
+                        if (throws) throw UnsupportedOperationException("provider cannot delete")
+                        false
+                    }) { result = it }
+                }
+                val failure = result!!.exceptionOrNull()
+                assertTrue(failure is ReceivedFileExportFailure)
+                assertEquals(
+                    "A partial file may remain in the chosen location. Remove it there before trying again.",
+                    failure.message,
+                )
+                assertSame(cause, failure.cause)
+                assertEquals("partial", Files.readString(partial))
+                assertEquals("authentic completed bytes", Files.readString(original))
+            }
+        }
+    }
+
+    @Test
+    fun confirmedDestinationCleanupPreservesCancelledOrWriteFailureOutcome() = fixture { root ->
+        val original = root.resolve("original.txt")
+        Files.writeString(original, "authentic completed bytes")
+        for (cancelled in listOf(false, true)) {
+            val partial = root.resolve("partial-$cancelled.txt")
+            Files.writeString(partial, "partial")
+            val cause = if (cancelled) CancellationException("copy stopped") else IOException("provider write failed")
+            var result: Result<ReceivedFileExportOutcome>? = null
+            runBlocking {
+                completeInterruptedReceivedSave(cause, { Files.deleteIfExists(partial) }) { result = it }
+            }
+            if (cancelled) {
+                assertEquals(ReceivedFileExportOutcome.Cancelled, result!!.getOrThrow())
+            } else {
+                assertTrue(result!!.exceptionOrNull() is ReceivedFileExportFailure)
+                assertEquals("Couldn't save this file. Check free space and try again.", result!!.exceptionOrNull()?.message)
+                assertSame(cause, result!!.exceptionOrNull()?.cause)
+            }
+            assertFalse(Files.exists(partial))
+            assertEquals("authentic completed bytes", Files.readString(original))
+        }
+    }
+
+    @Test
+    fun cancelledCopyJobStillDeliversCleanupFailureToItsActiveResultConsumer() = fixture { root ->
+        val partial = root.resolve("partial.txt")
+        runBlocking {
+            val written = CompletableDeferred<Unit>()
+            val outcome = CompletableDeferred<Result<ReceivedFileExportOutcome>>()
+            var cleanupFinished = false
+            val copy = launch(Dispatchers.Default) {
+                try {
+                    Files.writeString(partial, "partial")
+                    written.complete(Unit)
+                    awaitCancellation()
+                } catch (cancelled: CancellationException) {
+                    completeInterruptedReceivedSave(cancelled, {
+                        // A cancellable cleanup boundary must still run after copy.cancel().
+                        yield()
+                        cleanupFinished = true
+                        false
+                    }) { outcome.complete(it) }
+                    throw cancelled
+                }
+            }
+            written.await()
+            copy.cancel()
+            copy.join()
+            assertTrue(copy.isCancelled)
+            assertTrue(cleanupFinished)
+            assertTrue(outcome.isCompleted, "Cancellation must not strand the public cleanup notice callback")
+            assertTrue(outcome.await().exceptionOrNull() is ReceivedFileExportFailure)
+            assertEquals(
+                "A partial file may remain in the chosen location. Remove it there before trying again.",
+                outcome.await().exceptionOrNull()?.message,
+            )
+        }
+        assertEquals("partial", Files.readString(partial))
     }
 
     private class FileSource(

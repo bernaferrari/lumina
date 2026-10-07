@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.security.SessionPermissions
 import com.lumina.engine.protocol.FileTransferFailure
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
@@ -64,6 +65,7 @@ class SessionFileTransfersTest {
                     ),
                 ),
                 connectionStatus = ConnectionStatus.RECONNECTING,
+                permissions = SessionPermissions(canFileTransfer = false),
             )
         draw()
         assertFalse(button("Save file…").config.contains(SemanticsProperties.Disabled))
