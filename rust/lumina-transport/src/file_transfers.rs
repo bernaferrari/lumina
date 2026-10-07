@@ -10,10 +10,7 @@ use lumina_core::file_browser::{open_download_file, resolve_upload_directory};
 use lumina_core::file_transfer::{FileChunker, FileTransferReceiver};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -27,7 +24,17 @@ impl FileTransferSender {
         match self {
             Self::Quic(writer) => writer.send_message(&message).await,
             #[cfg(feature = "webrtc")]
-            Self::WebRtc(connection) => connection.send_control(&message.encode()).await,
+            Self::WebRtc(connection) => tokio::time::timeout(
+                Duration::from_secs(3),
+                connection.send_control(&message.encode()),
+            )
+            .await
+            .map_err(|_| {
+                LuminaError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "file control send timed out",
+                ))
+            })?,
         }
     }
     fn chunk_size(&self) -> usize {
@@ -41,11 +48,105 @@ impl FileTransferSender {
 /// Reports a receiver-confirmed completion; filenames contain no directory path.
 pub type FileTransferCompletionCallback = Arc<dyn Fn(&str, &str, u64) + Send + Sync>;
 
+/// Receiver credit for one file sender. Callers bind identity and serialize this
+/// state with their own task lock; no registry/writer lock is held while waiting.
+/// One data chunk may be admitted only after acceptance and ACK of its predecessor.
+pub struct FileTransferCredit {
+    total: u64,
+    accepted: bool,
+    admitted_end: u64,
+    received: u64,
+    eof_admitted: bool,
+    terminal: bool,
+    last_progress: std::time::Instant,
+}
+impl FileTransferCredit {
+    pub fn new(total: u64) -> Self {
+        Self {
+            total,
+            accepted: false,
+            admitted_end: 0,
+            received: 0,
+            eof_admitted: false,
+            terminal: false,
+            last_progress: std::time::Instant::now(),
+        }
+    }
+    pub fn counts(&self) -> (u64, u64) {
+        (self.received, self.total)
+    }
+    pub fn last_progress(&self) -> std::time::Instant {
+        self.last_progress
+    }
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+    /// Reserve one current chunk before its actual send, so an immediately
+    /// arriving real ACK cannot race publication. Future offsets cannot grant credit.
+    pub fn reserve(&mut self, offset: u64, length: usize, eof: bool) -> Result<bool> {
+        let length = u64::try_from(length)
+            .map_err(|_| LuminaError::Transport("file chunk length overflow".into()))?;
+        let end = offset
+            .checked_add(length)
+            .ok_or_else(|| LuminaError::Transport("file chunk offset overflow".into()))?;
+        if self.terminal || self.eof_admitted || offset != self.admitted_end || end > self.total {
+            return Err(LuminaError::Transport("invalid file sender offset".into()));
+        }
+        if !self.accepted || self.received < offset {
+            return Ok(false);
+        }
+        self.admitted_end = end;
+        self.eof_admitted = eof;
+        Ok(true)
+    }
+    /// Only authenticated, task-matching callers feed this method. A replay,
+    /// backwards count, foreign total or ACK for unsent bytes cannot renew activity.
+    pub fn acknowledge(&mut self, response: &Response) -> bool {
+        if response.validate().is_err()
+            || self.terminal
+            || response.total_bytes != self.total
+            || response.bytes_received < self.received
+            || response.bytes_received > self.admitted_end
+        {
+            return false;
+        }
+        match response.state {
+            State::Accepted => {
+                if self.accepted {
+                    return false;
+                }
+                self.accepted = true;
+                self.last_progress = std::time::Instant::now();
+            }
+            State::Progress => {
+                if !self.accepted || response.bytes_received == self.received {
+                    return false;
+                }
+                self.received = response.bytes_received;
+                self.last_progress = std::time::Instant::now();
+            }
+            State::Completed => {
+                if !self.accepted || !self.eof_admitted || self.admitted_end != self.total {
+                    return false;
+                }
+                self.received = response.bytes_received;
+                self.terminal = true;
+            }
+            State::Failed | State::Cancelled => {
+                self.received = response.bytes_received;
+                self.terminal = true;
+            }
+        }
+        true
+    }
+}
+
 struct Download {
     file_name: String,
     abort: tokio::task::AbortHandle,
-    total: Arc<AtomicU64>,
-    received: u64,
+    credit: Arc<Mutex<FileTransferCredit>>,
+    changed: Arc<tokio::sync::Notify>,
+    worker: tokio::task::JoinHandle<()>,
 }
 
 pub struct FileTransferSession {
@@ -174,11 +275,11 @@ impl FileTransferSession {
                 let cancel = message.parse_file_transfer_cancel()?;
                 let task = self.downloads.lock().remove(&cancel.transfer_id);
                 let response = if let Some(task) = task {
-                    task.abort.abort();
+                    let (_, (received, total)) = retire_download(task).await?;
                     Response {
                         transfer_id: cancel.transfer_id,
-                        bytes_received: task.received,
-                        total_bytes: task.total.load(Ordering::Acquire),
+                        bytes_received: received,
+                        total_bytes: total,
                         state: State::Cancelled,
                         error: None,
                     }
@@ -192,27 +293,28 @@ impl FileTransferSession {
             }
             MSG_FILE_ACK => {
                 let response = message.parse_file_transfer_response()?;
-                let terminal = {
+                let (terminal, changed) = {
                     let mut tasks = self.downloads.lock();
                     if let Some(task) = tasks.get_mut(&response.transfer_id) {
-                        if response.total_bytes == task.total.load(Ordering::Acquire) {
-                            task.received = response.bytes_received;
-                            if response.is_terminal() {
-                                tasks.remove(&response.transfer_id)
-                            } else {
-                                None
-                            }
+                        let valid = task.credit.lock().acknowledge(&response);
+                        let changed = valid.then(|| task.changed.clone());
+                        let terminal = if valid && response.is_terminal() {
+                            tasks.remove(&response.transfer_id)
                         } else {
                             None
-                        }
+                        };
+                        (terminal, changed)
                     } else {
-                        None
+                        (None, None)
                     }
                 };
+                if let Some(changed) = changed {
+                    changed.notify_waiters();
+                }
                 if let Some(task) = terminal {
-                    task.abort.abort();
+                    let (file_name, _) = retire_download(task).await?;
                     if response.state == State::Completed {
-                        self.completed("download", &task.file_name, response.bytes_received);
+                        self.completed("download", &file_name, response.bytes_received);
                     }
                 }
             }
@@ -221,7 +323,7 @@ impl FileTransferSession {
                 let previous = self.downloads.lock().remove(&request.transfer_id);
                 let duplicate = previous.is_some();
                 if let Some(previous) = previous {
-                    previous.abort.abort();
+                    retire_download(previous).await?;
                 }
                 let failure = if !permitted {
                     Some(Failure::PermissionDenied)
@@ -259,7 +361,10 @@ impl FileTransferSession {
                     }
                 };
                 let file_name = opened.1.clone();
-                let total = Arc::new(AtomicU64::new(opened.2));
+                let credit = Arc::new(Mutex::new(FileTransferCredit::new(opened.2)));
+                let changed = Arc::new(tokio::sync::Notify::new());
+                let worker_credit = credit.clone();
+                let worker_changed = changed.clone();
                 let sender = self.sender.clone();
                 let id = request.transfer_id.clone();
                 let tasks = self.downloads.clone();
@@ -269,41 +374,39 @@ impl FileTransferSession {
                     if admission_ready.await.is_err() {
                         return;
                     }
-                    let result = send_download(&sender, &id, opened, admission.as_ref()).await;
-                    if result.is_err() {
-                        if !admission() {
-                            tasks.lock().remove(&id);
+                    let result = send_download(
+                        &sender,
+                        &id,
+                        opened,
+                        admission.as_ref(),
+                        &worker_credit,
+                        &worker_changed,
+                    )
+                    .await;
+                    // send_download owns and drops the real source before waiting
+                    // for remote commit or publishing any terminal failure.
+                    let result = match result {
+                        Ok(()) => {
+                            wait_download_credit(
+                                &worker_credit,
+                                &worker_changed,
+                                None,
+                                admission.as_ref(),
+                                Duration::from_secs(30),
+                            )
+                            .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    if let Err(failure) = result {
+                        let retained = tasks.lock().remove(&id);
+                        if retained.is_none() || !admission() {
                             return;
                         }
-                        let (received, total) = tasks
-                            .lock()
-                            .get(&id)
-                            .map(|task| (task.received, task.total.load(Ordering::Acquire)))
-                            .unwrap_or((0, 0));
+                        let (received, total) = worker_credit.lock().counts();
                         let _ = sender
                             .send(ControlMessage::file_transfer_response(&failed(
-                                &id,
-                                received,
-                                total,
-                                Failure::ReadFailed,
-                            )))
-                            .await;
-                        tasks.lock().remove(&id);
-                        return;
-                    }
-                    // All bytes sent is only WaitingForReceiver. An ACK must finish the task.
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                    let counts = tasks
-                        .lock()
-                        .remove(&id)
-                        .map(|task| (task.received, task.total.load(Ordering::Acquire)));
-                    if let Some((received, total)) = counts {
-                        let _ = sender
-                            .send(ControlMessage::file_transfer_response(&failed(
-                                &id,
-                                received,
-                                total,
-                                Failure::TimedOut,
+                                &id, received, total, failure,
                             )))
                             .await;
                     }
@@ -313,8 +416,9 @@ impl FileTransferSession {
                     Download {
                         file_name,
                         abort: worker.abort_handle(),
-                        total,
-                        received: 0,
+                        credit,
+                        changed,
+                        worker,
                     },
                 );
                 let _ = published.send(());
@@ -333,14 +437,78 @@ fn failed(id: &str, received: u64, total: u64, error: Failure) -> Response {
         error: Some(error),
     }
 }
+async fn retire_download(task: Download) -> Result<(String, (u64, u64))> {
+    let counts = task.credit.lock().counts();
+    task.abort.abort();
+    task.changed.notify_waiters();
+    // Await source-future destruction outside the task table and before a
+    // terminal ACK/audit. A pathological blocked OS read fails closed.
+    let _ = tokio::time::timeout(Duration::from_secs(3), task.worker)
+        .await
+        .map_err(|_| LuminaError::Transport("file source worker did not retire".into()))?;
+    Ok((task.file_name, counts))
+}
+async fn wait_download_credit(
+    credit: &Mutex<FileTransferCredit>,
+    changed: &tokio::sync::Notify,
+    chunk: Option<(u64, usize, bool)>,
+    admission: &(dyn Fn() -> bool + Send + Sync),
+    inactivity: Duration,
+) -> std::result::Result<(), Failure> {
+    loop {
+        // Register before inspecting state so a matching ACK cannot be lost.
+        let notified = changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !admission() {
+            return Err(Failure::PermissionDenied);
+        }
+        let end = {
+            let mut credit = credit.lock();
+            if let Some((offset, length, eof)) = chunk {
+                if credit
+                    .reserve(offset, length, eof)
+                    .map_err(|_| Failure::ReadFailed)?
+                {
+                    return Ok(());
+                }
+            } else if credit.is_terminal() {
+                return Ok(());
+            }
+            let end = credit.last_progress() + inactivity;
+            if std::time::Instant::now() >= end {
+                credit.terminal = true;
+                return Err(Failure::TimedOut);
+            }
+            end
+        };
+        // Accepted/increasing Progress wakes immediately. The existing bounded
+        // permission recheck also retires a guard without a transport notification.
+        let next = tokio::time::Instant::from_std(end)
+            .min(tokio::time::Instant::now() + Duration::from_millis(100));
+        tokio::select! {
+            _ = notified => {},
+            _ = tokio::time::sleep_until(next) => {},
+        }
+    }
+}
+fn send_failure(error: LuminaError) -> Failure {
+    if matches!(error, LuminaError::Io(ref io) if io.kind() == std::io::ErrorKind::TimedOut) {
+        Failure::TimedOut
+    } else {
+        Failure::ReadFailed
+    }
+}
 async fn send_download(
     sender: &FileTransferSender,
     id: &str,
     (mut file, name, total): (std::fs::File, String, u64),
     admission: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<()> {
+    credit: &Mutex<FileTransferCredit>,
+    changed: &tokio::sync::Notify,
+) -> std::result::Result<(), Failure> {
     if !admission() {
-        return Err(LuminaError::Auth("file permission retired".into()));
+        return Err(Failure::PermissionDenied);
     }
     sender
         .send(ControlMessage::file_start(&FileStartPayload {
@@ -350,15 +518,28 @@ async fn send_download(
             direction: "DOWNLOAD".into(),
             remote_path: None,
         }))
-        .await?;
+        .await
+        .map_err(send_failure)?;
     let mut chunks = FileChunker::new(sender.chunk_size());
-    while let Some((offset, eof, bytes)) = chunks.next_chunk(&mut file).map_err(LuminaError::Io)? {
+    while let Some((offset, eof, bytes)) = chunks
+        .next_chunk(&mut file)
+        .map_err(|_| Failure::ReadFailed)?
+    {
+        wait_download_credit(
+            credit,
+            changed,
+            Some((offset, bytes.len(), eof)),
+            admission,
+            Duration::from_secs(30),
+        )
+        .await?;
         if !admission() {
-            return Err(LuminaError::Auth("file permission retired".into()));
+            return Err(Failure::PermissionDenied);
         }
         sender
             .send(ControlMessage::file_chunk(id, offset, bytes, eof))
-            .await?;
+            .await
+            .map_err(send_failure)?;
     }
     Ok(())
 }
@@ -368,7 +549,7 @@ mod tests {
     use super::*;
     use crate::quic::{ControlStream, QuicClient, QuicConfig, QuicConnection, QuicServer};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     const DEADLINE: Duration = Duration::from_secs(3);
     struct Directory(PathBuf);
@@ -581,7 +762,8 @@ mod tests {
             .parse_file_start()
             .unwrap();
         let mut receiver = FileTransferReceiver::default();
-        receiver.start(&start, Some(&destination.0));
+        let accepted = receiver.start(&start, Some(&destination.0));
+        send_actual_download_response(&mut pair, &mut files, &accepted).await;
         let terminal = loop {
             let message = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
                 .await
@@ -592,6 +774,7 @@ mod tests {
             if response.is_terminal() {
                 break response;
             }
+            send_actual_download_response(&mut pair, &mut files, &response).await;
         };
         assert_eq!(terminal.state, State::Completed);
         assert_eq!(
@@ -702,10 +885,13 @@ mod tests {
         let seen = Arc::new(AtomicBool::new(false));
         let (calls_in, seen_in) = (calls.clone(), seen.clone());
         files = files.with_admission_guard(Arc::new(move || {
-            if calls_in.fetch_add(1, Ordering::AcqRel) == 0 {
+            let call = calls_in.fetch_add(1, Ordering::AcqRel);
+            if call == 0 {
                 return true;
             }
-            seen_in.store(tasks.lock().contains_key("published"), Ordering::Release);
+            if call == 1 {
+                seen_in.store(tasks.lock().contains_key("published"), Ordering::Release);
+            }
             false
         }));
         pair.viewer
@@ -728,5 +914,664 @@ mod tests {
             seen.load(Ordering::Acquire),
             "actual worker must observe its published owning task before permission recheck"
         );
+    }
+
+    // Actual encrypted peer observations; the 200 ms absence window is not
+    // a physical input-latency or bandwidth acceptance criterion.
+    async fn observe_download_credit_wait(
+        pair: &mut Pair,
+        id: &str,
+        marker: &str,
+    ) -> (bool, Vec<ControlMessage>) {
+        let mut chunks = Vec::new();
+        let mut control_seen = false;
+        let end = tokio::time::Instant::now() + DEADLINE;
+        loop {
+            let Ok(Ok(message)) = tokio::time::timeout_at(end, pair.viewer.recv_message()).await
+            else {
+                break;
+            };
+            if message.kind == MSG_FILE_CHUNK {
+                if message.parse_file_chunk().unwrap().0 == id {
+                    chunks.push(message);
+                }
+            } else if message.parse_chat().is_ok_and(|chat| chat.text == marker) {
+                control_seen = true;
+                break;
+            }
+        }
+        if control_seen {
+            let end = tokio::time::Instant::now() + Duration::from_millis(200);
+            loop {
+                let Ok(Ok(message)) =
+                    tokio::time::timeout_at(end, pair.viewer.recv_message()).await
+                else {
+                    break;
+                };
+                if message.kind == MSG_FILE_CHUNK && message.parse_file_chunk().unwrap().0 == id {
+                    chunks.push(message);
+                }
+            }
+        }
+        (control_seen, chunks)
+    }
+    async fn send_actual_download_response(
+        pair: &mut Pair,
+        files: &mut FileTransferSession,
+        response: &Response,
+    ) {
+        pair.viewer
+            .send_message(&ControlMessage::file_transfer_response(response))
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.parse_file_transfer_response().unwrap(), *response);
+        assert!(files.handle(&message, true).await.unwrap());
+    }
+    async fn finish_credit_download(
+        pair: &mut Pair,
+        files: &mut FileTransferSession,
+        receiver: &mut FileTransferReceiver,
+        pending: Vec<ControlMessage>,
+    ) -> Response {
+        let mut pending = std::collections::VecDeque::from(pending);
+        loop {
+            let message = match pending.pop_front() {
+                Some(message) => message,
+                None => tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            };
+            let (id, offset, eof, bytes) = message.parse_file_chunk().unwrap();
+            let response = receiver.chunk(&id, offset, eof, &bytes);
+            send_actual_download_response(pair, files, &response).await;
+            if response.is_terminal() {
+                return response;
+            }
+        }
+    }
+    async fn retired_download_worker(worker: tokio::task::AbortHandle) {
+        tokio::time::timeout(DEADLINE, async {
+            while !worker.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("owned file worker must release its source before the causal assertion");
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_download_waits_for_receiver_acceptance_before_file_data() {
+        let mut pair = Pair::new().await;
+        let (mut files, completed) = audited(pair.files());
+        let source = Directory::new();
+        let destination = Directory::new();
+        let bytes: Vec<u8> = (0..FILE_CHUNK_SIZE * 8 + 13)
+            .map(|n| (n % 251) as u8)
+            .collect();
+        let source_path = source.0.join("credit-accepted.bin");
+        std::fs::write(&source_path, &bytes).unwrap();
+        let id = "download-credit-accepted";
+        pair.viewer
+            .send_message(&ControlMessage::file_download_request(
+                source_path.to_string_lossy().into_owned(),
+                id,
+            ))
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(files.handle(&message, true).await.unwrap());
+        let start = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+            .await
+            .unwrap()
+            .unwrap()
+            .parse_file_start()
+            .unwrap();
+        assert_eq!(start.transfer_id, id);
+        assert_eq!(start.total_bytes, bytes.len() as u64);
+        let worker = files.downloads.lock().get(id).unwrap().abort.clone();
+        let mut receiver = FileTransferReceiver::default();
+        let accepted = receiver.start(&start, Some(&destination.0));
+        assert_eq!(accepted.state, State::Accepted);
+        // This regular control record uses the exact same authenticated writer.
+        let marker = "host-download-acceptance-control";
+        tokio::time::timeout(
+            DEADLINE,
+            pair.host.send_message(&ControlMessage::chat(marker, true)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (control_seen, premature) = observe_download_credit_wait(&mut pair, id, marker).await;
+        let premature_bytes: usize = premature
+            .iter()
+            .map(|message| message.parse_file_chunk().unwrap().3.len())
+            .sum();
+        let premature_chunks = premature.len();
+        // A real receiver acceptance releases the worker. Finish the receiver,
+        // audit and source-worker retirement before asserting the original bug.
+        send_actual_download_response(&mut pair, &mut files, &accepted).await;
+        let terminal =
+            finish_credit_download(&mut pair, &mut files, &mut receiver, premature).await;
+        retired_download_worker(worker).await;
+        let committed = std::fs::read(destination.0.join("credit-accepted.bin")).unwrap();
+        let records = completed.lock().clone();
+        let retired = files.downloads.lock().is_empty();
+        drop(receiver);
+        drop(files);
+        drop(pair);
+        drop(source);
+        drop(destination);
+        eprintln!("credit_download_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+        assert!(
+            control_seen,
+            "ordinary control must pass while receiver acceptance is withheld"
+        );
+        assert_eq!(
+            premature_chunks, 0,
+            "FILE_START is not receiver acceptance: file bytes must wait"
+        );
+        assert_eq!(terminal.state, State::Completed);
+        assert_eq!(committed, bytes);
+        assert!(retired);
+        assert_eq!(
+            records,
+            vec![(
+                "download".into(),
+                "credit-accepted.bin".into(),
+                bytes.len() as u64
+            )]
+        );
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_download_bounds_unacknowledged_data_and_allows_control_then_cancel() {
+        let mut pair = Pair::new().await;
+        let (mut files, completed) = audited(pair.files());
+        let source = Directory::new();
+        let destination = Directory::new();
+        let bytes = vec![0x63; FILE_CHUNK_SIZE * 8 + 13];
+        let source_path = source.0.join("credit-progress.bin");
+        std::fs::write(&source_path, &bytes).unwrap();
+        let id = "download-credit-progress";
+        pair.viewer
+            .send_message(&ControlMessage::file_download_request(
+                source_path.to_string_lossy().into_owned(),
+                id,
+            ))
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(files.handle(&message, true).await.unwrap());
+        let start = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+            .await
+            .unwrap()
+            .unwrap()
+            .parse_file_start()
+            .unwrap();
+        let worker = files.downloads.lock().get(id).unwrap().abort.clone();
+        let mut receiver = FileTransferReceiver::default();
+        let accepted = receiver.start(&start, Some(&destination.0));
+        assert_eq!(accepted.state, State::Accepted);
+        send_actual_download_response(&mut pair, &mut files, &accepted).await;
+        let first = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+            .await
+            .unwrap()
+            .unwrap()
+            .parse_file_chunk()
+            .unwrap();
+        assert_eq!(
+            (&first.0[..], first.1, first.2, first.3.len()),
+            (id, 0, false, FILE_CHUNK_SIZE)
+        );
+        let first_progress = receiver.chunk(id, first.1, first.2, &first.3);
+        let partial_after_first = std::fs::read_dir(&destination.0).unwrap().count();
+        assert_eq!(first_progress.state, State::Progress);
+        let marker = "host-download-progress-control";
+        tokio::time::timeout(
+            DEADLINE,
+            pair.host.send_message(&ControlMessage::chat(marker, true)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (control_seen, mut premature) =
+            observe_download_credit_wait(&mut pair, id, marker).await;
+        let premature_bytes: usize = premature
+            .iter()
+            .map(|message| message.parse_file_chunk().unwrap().3.len())
+            .sum();
+        let premature_chunks = premature.len();
+        send_actual_download_response(&mut pair, &mut files, &first_progress).await;
+        let second = match premature.is_empty() {
+            false => premature.remove(0),
+            true => tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+                .await
+                .unwrap()
+                .unwrap(),
+        };
+        let second = second.parse_file_chunk().unwrap();
+        let second_progress = receiver.chunk(id, second.1, second.2, &second.3);
+        let partial_before_cancel: Vec<_> = std::fs::read_dir(&destination.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap())
+            .collect();
+        let partial_bytes_before_cancel: u64 =
+            partial_before_cancel.iter().map(|entry| entry.len()).sum();
+        let local_cancel = receiver.cancel(id);
+        let partial_removed = std::fs::read_dir(&destination.0).unwrap().next().is_none();
+        pair.viewer
+            .send_message(&ControlMessage::file_transfer_cancel(id.into()))
+            .await
+            .unwrap();
+        let message = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(files.handle(&message, true).await.unwrap());
+        let end = tokio::time::Instant::now() + DEADLINE;
+        let terminal = loop {
+            let message = tokio::time::timeout_at(end, pair.viewer.recv_message())
+                .await
+                .unwrap()
+                .unwrap();
+            if let Ok(response) = message.parse_file_transfer_response() {
+                if response.transfer_id == id {
+                    break response;
+                }
+            }
+        };
+        retired_download_worker(worker).await;
+        let retired = files.downloads.lock().is_empty();
+        let audited_completion = !completed.lock().is_empty();
+        drop(receiver);
+        drop(files);
+        drop(pair);
+        drop(source);
+        drop(destination);
+        eprintln!("credit_download_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+        assert!(
+            control_seen,
+            "ordinary control must pass during withheld progress credit"
+        );
+        assert_eq!(
+            premature_chunks, 0,
+            "only the acknowledged chunk may precede other control"
+        );
+        assert_eq!(
+            (&second.0[..], second.1, second.2, second.3.len()),
+            (id, FILE_CHUNK_SIZE as u64, false, FILE_CHUNK_SIZE)
+        );
+        assert_eq!(second_progress.state, State::Progress);
+        assert_eq!(local_cancel.state, State::Cancelled);
+        assert_eq!(terminal.state, State::Cancelled);
+        assert_eq!(
+            partial_after_first, 1,
+            "a real partial must exist before withholding progress"
+        );
+        assert_eq!(partial_before_cancel.len(), 1);
+        assert!(partial_before_cancel.iter().all(|entry| entry.is_file()));
+        assert_eq!(partial_bytes_before_cancel, (FILE_CHUNK_SIZE * 2) as u64);
+        assert!(
+            partial_removed,
+            "cancel must empty the exact newly owned destination"
+        );
+        assert!(retired);
+        assert!(
+            !audited_completion,
+            "receiver cancellation cannot certify committed download"
+        );
+    }
+
+    async fn reject_download_ack_batch(
+        pair: &mut Pair,
+        files: &mut FileTransferSession,
+        completed: &Mutex<Vec<(String, String, u64)>>,
+        id: &str,
+        responses: &[Response],
+        expected_bytes: u64,
+        marker: &str,
+    ) -> std::result::Result<(), String> {
+        for response in responses {
+            response.validate().unwrap();
+            send_actual_download_response(pair, files, response).await;
+        }
+        tokio::time::timeout(
+            DEADLINE,
+            pair.host.send_message(&ControlMessage::chat(marker, true)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (control_seen, premature) = observe_download_credit_wait(pair, id, marker).await;
+        // This is the actual host task's acknowledged count, alongside its wire
+        // observations and completion audit; no synthetic transfer callback.
+        let counts = files
+            .downloads
+            .lock()
+            .get(id)
+            .map(|task| task.credit.lock().counts());
+        if !control_seen
+            || !premature.is_empty()
+            || counts.map(|count| count.0) != Some(expected_bytes)
+            || !completed.lock().is_empty()
+        {
+            return Err(format!(
+                "invalid ACK changed download: control={control_seen}, chunks={}, counts={counts:?}, completed={}",
+                premature.len(),
+                completed.lock().len()
+            ));
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_download_rejects_invalid_and_replayed_receiver_credit_then_commits() {
+        let mut pair = Pair::new().await;
+        let (mut files, completed) = audited(pair.files());
+        let source = Directory::new();
+        let destination = Directory::new();
+        let bytes: Vec<u8> = (0..FILE_CHUNK_SIZE * 8 + 13)
+            .map(|n| (n % 239) as u8)
+            .collect();
+        let source_path = source.0.join("invalid-acks.bin");
+        std::fs::write(&source_path, &bytes).unwrap();
+        let id = "download-invalid-acks";
+        pair.viewer
+            .send_message(&ControlMessage::file_download_request(
+                source_path.to_string_lossy().into_owned(),
+                id,
+            ))
+            .await
+            .unwrap();
+        let request = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(files.handle(&request, true).await.unwrap());
+        let start = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+            .await
+            .unwrap()
+            .unwrap()
+            .parse_file_start()
+            .unwrap();
+        let worker = files.downloads.lock().get(id).unwrap().abort.clone();
+        let mut receiver = FileTransferReceiver::default();
+        let accepted = receiver.start(&start, Some(&destination.0));
+        assert_eq!(accepted.state, State::Accepted);
+        let total = bytes.len() as u64;
+        let response = |state, count, declared_total| Response {
+            transfer_id: id.into(),
+            bytes_received: count,
+            total_bytes: declared_total,
+            state,
+            error: None,
+        };
+        let result: std::result::Result<_, String> = async {
+            reject_download_ack_batch(
+                &mut pair,
+                &mut files,
+                &completed,
+                id,
+                &[
+                    response(State::Accepted, 0, total + 1),
+                    response(State::Progress, 1, total),
+                    response(State::Completed, total, total),
+                ],
+                0,
+                "invalid-download-before-accepted",
+            )
+            .await?;
+            send_actual_download_response(&mut pair, &mut files, &accepted).await;
+            let first = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .parse_file_chunk()
+                .unwrap();
+            if first.0 != id || first.1 != 0 || first.2 || first.3.len() != FILE_CHUNK_SIZE {
+                return Err("first real download chunk did not match acceptance".into());
+            }
+            let first_progress = receiver.chunk(id, first.1, first.2, &first.3);
+            if first_progress.state != State::Progress {
+                return Err("first receiver write failed".into());
+            }
+            reject_download_ack_batch(
+                &mut pair,
+                &mut files,
+                &completed,
+                id,
+                &[
+                    accepted.clone(),
+                    response(State::Progress, FILE_CHUNK_SIZE as u64 + 1, total),
+                    response(State::Completed, total, total),
+                ],
+                0,
+                "invalid-download-oversent",
+            )
+            .await?;
+            send_actual_download_response(&mut pair, &mut files, &first_progress).await;
+            let second = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .parse_file_chunk()
+                .unwrap();
+            if second.0 != id
+                || second.1 != FILE_CHUNK_SIZE as u64
+                || second.2
+                || second.3.len() != FILE_CHUNK_SIZE
+            {
+                return Err("second real download chunk did not match progress".into());
+            }
+            let second_progress = receiver.chunk(id, second.1, second.2, &second.3);
+            if second_progress.state != State::Progress {
+                return Err("second receiver write failed".into());
+            }
+            reject_download_ack_batch(
+                &mut pair,
+                &mut files,
+                &completed,
+                id,
+                &[
+                    first_progress.clone(),
+                    response(State::Progress, 1, total),
+                    response(State::Progress, (FILE_CHUNK_SIZE * 2) as u64, total + 1),
+                ],
+                FILE_CHUNK_SIZE as u64,
+                "invalid-download-replay-backwards",
+            )
+            .await?;
+            send_actual_download_response(&mut pair, &mut files, &second_progress).await;
+            let terminal =
+                finish_credit_download(&mut pair, &mut files, &mut receiver, Vec::new()).await;
+            retired_download_worker(worker.clone()).await;
+            let committed = std::fs::read(destination.0.join("invalid-acks.bin")).unwrap();
+            Ok((terminal, committed))
+        }
+        .await;
+        let _ = receiver.cancel(id);
+        // Drop aborts the exact source worker even if a semantic observation
+        // failed before valid ACK release; wait for its retirement before asserting.
+        drop(files);
+        retired_download_worker(worker).await;
+        let records = completed.lock().clone();
+        drop(receiver);
+        drop(pair);
+        drop(source);
+        drop(destination);
+        let (terminal, committed) =
+            result.expect("authenticated invalid ACKs must not grant credit or completion");
+        assert_eq!(terminal.state, State::Completed);
+        assert_eq!(committed, bytes);
+        assert_eq!(
+            records,
+            vec![("download".into(), "invalid-acks.bin".into(), total)]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn exact_source_fd_count(path: &std::path::Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| target == path)
+            .count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_download_credit_inactivity_times_out_and_releases_two_sources() {
+        let mut pair = Pair::new().await;
+        let (mut files, completed) = audited(pair.files());
+        let source = Directory::new();
+        let destination = Directory::new();
+        let bytes = vec![0x37; FILE_CHUNK_SIZE * 2 + 1];
+        let sources = [
+            source.0.join("acceptance-timeout.bin"),
+            source.0.join("progress-timeout.bin"),
+        ];
+        for path in &sources {
+            std::fs::write(path, &bytes).unwrap();
+        }
+        let ids = ["download-acceptance-timeout", "download-progress-timeout"];
+        let started = std::time::Instant::now();
+        let mut receiver = FileTransferReceiver::default();
+        let mut accepted = std::collections::HashMap::new();
+        let mut workers = Vec::new();
+        for (id, path) in ids.iter().zip(&sources) {
+            pair.viewer
+                .send_message(&ControlMessage::file_download_request(
+                    path.to_string_lossy().into_owned(),
+                    *id,
+                ))
+                .await
+                .unwrap();
+            let request = tokio::time::timeout(DEADLINE, pair.host.recv_message())
+                .await
+                .unwrap()
+                .unwrap();
+            files.handle(&request, true).await.unwrap();
+            let start = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+                .await
+                .unwrap()
+                .unwrap()
+                .parse_file_start()
+                .unwrap();
+            assert_eq!(start.transfer_id, *id);
+            let response = receiver.start(&start, Some(&destination.0));
+            assert_eq!(response.state, State::Accepted);
+            accepted.insert(*id, response);
+            workers.push(files.downloads.lock().get(*id).unwrap().abort.clone());
+        }
+        let open_before = sources.each_ref().map(|path| exact_source_fd_count(path));
+        send_actual_download_response(&mut pair, &mut files, accepted.get(ids[1]).unwrap()).await;
+        let first = tokio::time::timeout(DEADLINE, pair.viewer.recv_message())
+            .await
+            .unwrap()
+            .unwrap()
+            .parse_file_chunk()
+            .unwrap();
+        assert_eq!(
+            (&first.0[..], first.1, first.2, first.3.len()),
+            (ids[1], 0, false, FILE_CHUNK_SIZE)
+        );
+        let progress = receiver.chunk(ids[1], first.1, first.2, &first.3);
+        assert_eq!(progress.state, State::Progress);
+        let partial_bytes_before: u64 = std::fs::read_dir(&destination.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum();
+        let before_marker = "download-credit-timeout-control-before";
+        pair.host
+            .send_message(&ControlMessage::chat(before_marker, true))
+            .await
+            .unwrap();
+        let (control_before, mut extra_chunks) =
+            observe_download_credit_wait(&mut pair, ids[1], before_marker).await;
+        let end = tokio::time::Instant::now() + Duration::from_secs(35);
+        let mut failures = std::collections::HashMap::new();
+        while failures.len() < 2 {
+            let Ok(Ok(message)) = tokio::time::timeout_at(end, pair.viewer.recv_message()).await
+            else {
+                break;
+            };
+            if let Ok(response) = message.parse_file_transfer_response() {
+                if ids.contains(&response.transfer_id.as_str()) {
+                    let local = receiver.remote_terminal(response.clone());
+                    failures.insert(response.transfer_id.clone(), (response, local));
+                }
+            } else if message.kind == MSG_FILE_CHUNK {
+                extra_chunks.push(message);
+            }
+        }
+        let elapsed = started.elapsed();
+        // The actual worker failure comes after send_download dropped the file;
+        // finish the retained source JoinHandles before checking terminal proof.
+        drop(files);
+        for worker in workers {
+            retired_download_worker(worker).await;
+        }
+        let open_after = sources.each_ref().map(|path| exact_source_fd_count(path));
+        let removed_at_terminal = std::fs::read_dir(&destination.0).unwrap().next().is_none();
+        let records = completed.lock().clone();
+        let after_marker = "download-credit-timeout-control-after";
+        pair.host
+            .send_message(&ControlMessage::chat(after_marker, true))
+            .await
+            .unwrap();
+        let (control_after, after_chunks) =
+            observe_download_credit_wait(&mut pair, ids[1], after_marker).await;
+        extra_chunks.extend(after_chunks);
+        for id in ids {
+            let _ = receiver.cancel(id);
+        }
+        drop(receiver);
+        drop(pair);
+        drop(source);
+        drop(destination);
+        eprintln!(
+            "download_credit_expiry elapsed_ms={} failures={} fd_before={open_before:?} fd_after={open_after:?} extra_chunks={} control_before={control_before} control_after={control_after}",
+            elapsed.as_millis(),
+            failures.len(),
+            extra_chunks.len()
+        );
+        assert_eq!(open_before, [1, 1]);
+        assert_eq!(partial_bytes_before, FILE_CHUNK_SIZE as u64);
+        assert_eq!(
+            failures.len(),
+            2,
+            "both production credit waits must expire without receiver ACK"
+        );
+        assert!(
+            elapsed >= Duration::from_secs(29),
+            "must exercise the real 30s deadline"
+        );
+        for (remote, local) in failures.into_values() {
+            assert_eq!(remote.state, State::Failed);
+            assert_eq!(remote.error, Some(Failure::TimedOut));
+            assert_eq!(remote.bytes_received, 0);
+            assert_eq!(local.state, State::Failed);
+            assert_eq!(local.error, Some(Failure::TimedOut));
+        }
+        assert_eq!(open_after, [0, 0]);
+        assert!(
+            removed_at_terminal,
+            "actual Failed/TimedOut must remove both receiver files"
+        );
+        assert!(
+            records.is_empty(),
+            "timeouts cannot certify a committed download"
+        );
+        assert!(extra_chunks.is_empty());
+        assert!(control_before && control_after);
     }
 }

@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 /** Watches native transport close state; retains terminal feedback until observation or explicit retirement. */
 internal class NativeConnectionLossMonitor(
     private val generations: ConnectionGenerationGuard,
-    private val readEndpoint: suspend () -> String?,
+    private val readIsConnected: suspend () -> Boolean,
     private val onRetired: () -> Unit,
 ) {
     private val foreground = MutableStateFlow(true)
@@ -37,8 +37,8 @@ internal class NativeConnectionLossMonitor(
                 foreground.first { it }
                 delay(POLL_INTERVAL_MS)
                 if (!foreground.value || !generations.isCurrent(generation)) continue
-                val endpoint = try {
-                    readEndpoint()
+                val connected = try {
+                    readIsConnected()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -49,7 +49,7 @@ internal class NativeConnectionLossMonitor(
                 }
                 currentCoroutineContext().ensureActive()
                 if (!foreground.value) continue
-                if (endpoint == null) {
+                if (!connected) {
                     publishTerminal(generation, ConnectionEvent.ConnectionLost)
                     return@launch
                 }

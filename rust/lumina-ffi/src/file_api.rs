@@ -194,6 +194,12 @@ pub(crate) fn start_file_transfer_for(
             if task.cancelled() {
                 return Err(LuminaFfiError::FileTransfer);
             }
+            if message.kind == lumina_core::control::MSG_FILE_CHUNK {
+                let (_, offset, eof, bytes) = message
+                    .parse_file_chunk()
+                    .map_err(|_| LuminaFfiError::FileTransfer)?;
+                tasks.wait_upload_credit(&task, offset, bytes.len(), eof)?;
+            }
             sender.send(message)
         });
         // Release source handles before any terminal callback permits staging deletion.

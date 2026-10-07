@@ -10,6 +10,7 @@ use lumina_core::control::{
     FileTransferState as WireState,
 };
 use lumina_core::file_transfer::FileTransferReceiver;
+use lumina_transport::file_transfers::FileTransferCredit;
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
 use std::sync::{
@@ -25,6 +26,8 @@ const RECEIVER_DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) struct FileTask {
     pub(crate) transport: TransportLease,
     cancelled: AtomicBool,
+    changed: Condvar,
+    sender_credit: Mutex<FileTransferCredit>,
     worker_active: AtomicBool,
     total_known: AtomicBool,
     receiver: Mutex<FileTransferReceiver>,
@@ -50,7 +53,6 @@ impl FileTask {
 pub(crate) struct FileTasks {
     entries: Mutex<VecDeque<Arc<FileTask>>>,
     callback: Mutex<Option<Arc<dyn FileTransferCallback>>>,
-    changed: Condvar,
 }
 impl FileTasks {
     pub(crate) fn set_callback(&self, callback: Arc<dyn FileTransferCallback>) {
@@ -89,6 +91,8 @@ impl FileTasks {
         let task = Arc::new(FileTask {
             transport,
             cancelled: AtomicBool::new(false),
+            changed: Condvar::new(),
+            sender_credit: Mutex::new(FileTransferCredit::new(record.total_bytes)),
             worker_active: AtomicBool::new(worker),
             total_known: AtomicBool::new(
                 record.direction == crate::types::LuminaFileTransferDirection::Upload,
@@ -236,6 +240,9 @@ impl FileTasks {
             }
             task.receiver.lock().remote_terminal(response)
         } else {
+            if !task.sender_credit.lock().acknowledge(&response) {
+                return;
+            }
             response
         };
         Self::apply_response_locked(&task, &mut record, &response, false);
@@ -334,6 +341,51 @@ impl FileTasks {
         drop(record);
         self.notify();
     }
+    pub(crate) fn wait_upload_credit(
+        &self,
+        task: &FileTask,
+        offset: u64,
+        length: usize,
+        eof: bool,
+    ) -> Result<(), crate::errors::LuminaFfiError> {
+        let mut record = task.record.lock();
+        loop {
+            if !task.transport.is_active() {
+                Self::fail_locked(task, &mut record, State::Interrupted, Failure::Disconnected);
+                drop(record);
+                self.notify();
+                return Err(crate::errors::LuminaFfiError::NotInitialized);
+            }
+            if task.cancelled()
+                || record.state.is_terminal()
+                || task.deferred_terminal.lock().is_some()
+            {
+                return Err(crate::errors::LuminaFfiError::FileTransfer);
+            }
+            if task
+                .sender_credit
+                .lock()
+                .reserve(offset, length, eof)
+                .map_err(|_| crate::errors::LuminaFfiError::FileTransfer)?
+            {
+                return Ok(());
+            }
+            let end = *task.last_progress.lock() + RECEIVER_DEADLINE;
+            let now = Instant::now();
+            if now >= end {
+                Self::fail_locked(task, &mut record, State::Failed, Failure::TimedOut);
+                drop(record);
+                self.notify();
+                return Err(crate::errors::LuminaFfiError::Timeout(
+                    "File receiver stopped acknowledging progress.".into(),
+                ));
+            }
+            // Transport retirement is also observed within the existing 100 ms
+            // bound. Valid ACK/cancel callbacks wake this exact task immediately.
+            task.changed
+                .wait_for(&mut record, (end - now).min(Duration::from_millis(100)));
+        }
+    }
     pub(crate) fn wait_terminal(&self, task: &FileTask) {
         self.wait_terminal_for(task, RECEIVER_DEADLINE);
     }
@@ -355,7 +407,7 @@ impl FileTasks {
                 self.notify();
                 return;
             }
-            self.changed
+            task.changed
                 .wait_for(&mut record, (end - now).min(Duration::from_millis(100)));
         }
     }
@@ -383,7 +435,9 @@ impl FileTasks {
                 }
             }
         }
-        self.changed.notify_all();
+        for task in self.entries.lock().iter() {
+            task.changed.notify_all();
+        }
     }
     fn finalize_downloads(&self) {
         // Called outside ENGINE; release the task table before filesystem work or foreign callbacks.
@@ -431,7 +485,9 @@ impl FileTasks {
     }
     pub(crate) fn notify(&self) {
         self.finalize_downloads();
-        self.changed.notify_all();
+        for task in self.entries.lock().iter() {
+            task.changed.notify_all();
+        }
         let callback = self.callback.lock().clone();
         if let Some(callback) = callback {
             callback.on_transfers_changed(self.snapshot());
@@ -482,6 +538,17 @@ mod tests {
     #[test]
     fn accepted_receiver_completion_survives_transport_interruption_before_worker_release() {
         let (tasks, task, _registry) = task(true);
+        tasks.response(
+            &task.transport,
+            FileTransferResponse {
+                transfer_id: task.id(),
+                bytes_received: 0,
+                total_bytes: 4,
+                state: WireState::Accepted,
+                error: None,
+            },
+        );
+        tasks.wait_upload_credit(&task, 0, 4, true).unwrap();
         tasks.response(
             &task.transport,
             FileTransferResponse {
@@ -587,6 +654,84 @@ mod tests {
         assert!(
             other_owner_reachable,
             "file cleanup must not park the global ENGINE lock"
+        );
+    }
+
+    #[test]
+    fn concurrent_owned_terminal_waits_do_not_share_an_incompatible_condition_variable() {
+        let (tasks, first, registry) = task(false);
+        let second = tasks
+            .admit(
+                LuminaFileTransfer {
+                    transfer_id: "concurrent-terminal-order".into(),
+                    bytes_transferred: 0,
+                    total_bytes: 4,
+                    state: State::Pending,
+                    error: None,
+                    file_name: "second-owned.txt".into(),
+                    direction: LuminaFileTransferDirection::Upload,
+                    can_cancel: true,
+                },
+                first.transport.clone(),
+                false,
+            )
+            .unwrap();
+        let tasks = Arc::new(tasks);
+        let gate = Arc::new(std::sync::Barrier::new(3));
+        let waits: Vec<_> = [first.clone(), second.clone()]
+            .into_iter()
+            .map(|record| {
+                let tasks = tasks.clone();
+                let gate = gate.clone();
+                std::thread::spawn(move || {
+                    gate.wait();
+                    // Unchanged production algorithm, two distinct actual record locks.
+                    tasks.wait_terminal_for(&record, Duration::from_secs(1));
+                })
+            })
+            .collect();
+        gate.wait();
+        let results: Vec<_> = waits.into_iter().map(|wait| wait.join()).collect();
+        let failures: Vec<_> = results
+            .iter()
+            .filter_map(|result| {
+                result.as_ref().err().map(|panic| {
+                    panic
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| {
+                            panic
+                                .downcast_ref::<&str>()
+                                .map(|reason| (*reason).to_owned())
+                        })
+                        .unwrap_or_else(|| "non-string panic payload".into())
+                })
+            })
+            .collect();
+        // A panicked original waiter can still own a Pending record. Retire the
+        // actual transport tasks after joining every thread, before asserting.
+        tasks.interrupt_transport(first.transport.generation());
+        tasks.notify();
+        let all_terminal = tasks
+            .snapshot()
+            .iter()
+            .all(|record| record.state.is_terminal());
+        drop(results);
+        drop(tasks);
+        drop(first);
+        drop(second);
+        drop(registry);
+        eprintln!(
+            "concurrent_file_waits callers=2 panics={} reasons={failures:?}",
+            failures.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "two actual owned terminal waits must not panic: {failures:?}"
+        );
+        assert!(
+            all_terminal,
+            "every admitted record must retire after its caller exits"
         );
     }
 }

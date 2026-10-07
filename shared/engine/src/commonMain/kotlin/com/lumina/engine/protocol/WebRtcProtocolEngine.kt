@@ -18,11 +18,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /** WebRTC data-channel fallback — Rust [lumina-transport::webrtc] + relay signaling. */
-class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngine {
+class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBridge, private val nativeSession: WebRtcSessionBackend) :
+    ProtocolEngine {
+    constructor(bridge: RustEngineBridge) : this(bridge, BridgeWebRtcSessionBackend(bridge))
+
     override val transport: TransportType = TransportType.WEBRTC
     override var isConnected: Boolean = false
         private set
@@ -35,6 +36,18 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
+    private val connectionLossMonitor = NativeConnectionLossMonitor(
+        generations = connectionGeneration,
+        readIsConnected = nativeSession::isConnected,
+        onRetired = {
+            // Retirement invalidates callbacks; normal teardown still owns the open native session.
+            fileTransfers.interruptActive()
+            isConnected = false
+            streams.clearVideoFrames()
+            _displays.value = emptyList()
+            streams.metrics.value = StreamMetrics()
+        },
+    )
 
     /**
      * True between a successful [bridge.webrtcConnect] and the matching teardown in [disconnect].
@@ -43,6 +56,10 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
      */
     private var nativeSessionOpen = false
     private var pairingAuthority = PairingAuthorityKind.NATIVE_CERTIFICATE
+
+    override fun setAppForeground(foreground: Boolean) = connectionLossMonitor.setAppForeground(foreground)
+
+    override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionLossMonitor.events
 
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
 
@@ -91,10 +108,9 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         }
         pairingAuthority = session.pairingAuthority
         val generation = connectionGeneration.begin()
+        connectionLossMonitor.stop()
         isConnected = false
-        val signalingUrl =
-            session.relayEndpoint
-                ?: error("WebRTC requires a relay signaling endpoint")
+        session.relayEndpoint ?: error("WebRTC requires a relay signaling endpoint")
         val certPath = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
             ""
         } else {
@@ -104,25 +120,11 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         }
         // Own and validate the runtime before installing credentials or
         // negotiating. Each factory viewer has a private bridge/handle.
-        bridge.initialize(
-            sessionId = session.sessionId,
-            relayEndpoint = session.relayEndpoint,
-            capabilitiesJson = bridge.serializeCapabilities(session.agreed, session.hostAddress, certPath),
-        )
+        nativeSession.initialize(session, certPath)
         nativeSessionOpen = true
         try {
-            bridge.setSessionCredential(session.e2eeCredential)
-            bridge.webrtcConnect(
-                signalingUrl = signalingUrl,
-                sessionId = session.sessionId,
-                sessionToken = session.relayToken,
-                certPath = certPath,
-                stunUrl =
-                session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
-                    Json.encodeToString(servers)
-                },
-            )
-            bridge.startWebrtcFramePump(
+            nativeSession.connect(session, certPath)
+            nativeSession.startFramePump(
                 frameCallback = { frame ->
                     connectionGeneration.publishIfCurrent(generation) { streams.emitFrame(frame) }
                 },
@@ -130,7 +132,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
                     connectionGeneration.publishIfCurrent(generation) { streams.emitMetrics(metrics, generation) }
                 },
             )
-            bridge.startWebrtcControlPump(
+            nativeSession.startControlPump(
                 clipboardTextCallback = { text ->
                     connectionGeneration.publishIfCurrent(generation) { streams.emitClipboardText(text) }
                 },
@@ -196,12 +198,13 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
             val displays = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
                 emptyList()
             } else {
-                runCatching { bridge.fetchDisplays() }.getOrElse { bridge.getDisplays() }
+                runCatching { nativeSession.fetchDisplays() }.getOrElse { nativeSession.getDisplays() }
             }
             connectionGeneration.publishIfCurrent(generation) {
                 _displays.value = displays
                 // Connected only once every pump has registered.
                 isConnected = true
+                connectionLossMonitor.start(generation)
             }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
@@ -218,22 +221,22 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        // Retire even a disconnected/half-open owner before cancelling its monitor.
+        connectionGeneration.retire()
+        connectionLossMonitor.stop()
         fileTransfers.interruptActive()
         if (!isConnected && !nativeSessionOpen) return@runCatching
-        // Retire the token before touching the native bridge. Native callbacks
-        // may race with teardown, and must not publish into the next session.
-        connectionGeneration.retire()
         // Observable state is cleared FIRST so racing callbacks observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
         _displays.value = emptyList()
-        runCatching { bridge.stopAudio() }
+        runCatching { nativeSession.stopAudio() }
             .onFailure { println("WARN [WebRtcProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
         try {
-            bridge.webrtcDisconnect()
+            nativeSession.disconnectWebRtc()
         } finally {
             try {
-                bridge.disconnect()
+                nativeSession.close()
             } finally {
                 nativeSessionOpen = false
             }

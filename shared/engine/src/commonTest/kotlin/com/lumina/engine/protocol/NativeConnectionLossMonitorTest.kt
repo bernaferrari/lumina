@@ -20,7 +20,7 @@ class NativeConnectionLossMonitorTest {
     fun explicitNativeCloseEmitsOnceAndRetiresCurrentCallbacks() = fixture {
         val generation = generations.begin()
         monitor.start(generation)
-        nextProbe().complete(null)
+        nextProbe().complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         assertFalse(generations.isCurrent(generation))
         assertFalse(generations.publishIfCurrent(generation) { error("Retired callback published") })
@@ -32,7 +32,7 @@ class NativeConnectionLossMonitorTest {
     fun liveEndpointWithoutAnyFramesDoesNotEmitLoss() = fixture {
         val generation = generations.begin()
         monitor.start(generation)
-        repeat(3) { nextProbe().complete("authenticated-peer") }
+        repeat(3) { nextProbe().complete(true) }
         assertTrue(generations.isCurrent(generation))
         assertNull(withTimeoutOrNull(100) { monitor.events.first() })
     }
@@ -47,7 +47,7 @@ class NativeConnectionLossMonitorTest {
         monitor.setAppForeground(true)
         val admitted = nextProbe()
         assertNull(withTimeoutOrNull(600) { probes.receive() }, "A held getter must not acquire a duplicate worker")
-        admitted.complete(null)
+        admitted.complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         assertEquals(1, retirements.value)
     }
@@ -58,12 +58,12 @@ class NativeConnectionLossMonitorTest {
         monitor.start(generation)
         val admitted = nextProbe()
         monitor.setAppForeground(false)
-        admitted.complete(null)
+        admitted.complete(false)
         assertNull(withTimeoutOrNull(600) { monitor.events.first() })
         assertNull(withTimeoutOrNull(100) { probes.receive() })
         assertTrue(generations.isCurrent(generation))
         monitor.setAppForeground(true)
-        nextProbe().complete(null)
+        nextProbe().complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
     }
 
@@ -74,7 +74,7 @@ class NativeConnectionLossMonitorTest {
         val admitted = nextProbe()
         generations.retire()
         monitor.stop()
-        admitted.complete(null)
+        admitted.complete(false)
         monitor.setAppForeground(false)
         monitor.setAppForeground(true)
         assertNull(withTimeoutOrNull(600) { probes.receive() })
@@ -88,11 +88,11 @@ class NativeConnectionLossMonitorTest {
         val oldProbe = nextProbe()
         val currentGeneration = generations.begin()
         monitor.start(currentGeneration)
-        oldProbe.complete(null)
+        oldProbe.complete(false)
         val currentProbe = nextProbe()
         assertTrue(generations.isCurrent(currentGeneration))
         assertNull(withTimeoutOrNull(100) { monitor.events.first() })
-        currentProbe.complete(null)
+        currentProbe.complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         assertFalse(generations.isCurrent(currentGeneration))
         assertEquals(1, retirements.value)
@@ -101,7 +101,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun closureBeforeObserverAttachesRemainsObservable() = fixture {
         val started = monitor.start(generations.begin())
-        nextProbe().complete(null)
+        nextProbe().complete(false)
         withTimeout(2_000) { started.join() }
         // Attach only after the actual monitor has retired the session and published feedback.
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
@@ -110,13 +110,13 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun newConnectionAndExplicitExitClearRetainedTerminalFeedback() = fixture {
         monitor.start(generations.begin())
-        nextProbe().complete(null)
+        nextProbe().complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         val replacement = generations.begin()
         monitor.start(replacement)
         val currentProbe = nextProbe()
         assertNull(withTimeoutOrNull(100) { monitor.events.first() })
-        currentProbe.complete(null)
+        currentProbe.complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         generations.retire()
         monitor.stop()
@@ -198,19 +198,19 @@ class NativeConnectionLossMonitorTest {
 
     private class Fixture {
         val generations = ConnectionGenerationGuard()
-        val probes = Channel<CompletableDeferred<String?>>(Channel.UNLIMITED)
+        val probes = Channel<CompletableDeferred<Boolean>>(Channel.UNLIMITED)
         val retirements = MutableStateFlow(0)
         val monitor = NativeConnectionLossMonitor(
             generations = generations,
-            readEndpoint = {
-                val response = CompletableDeferred<String?>()
+            readIsConnected = {
+                val response = CompletableDeferred<Boolean>()
                 probes.send(response)
                 response.await()
             },
             onRetired = { retirements.value++ },
         )
 
-        suspend fun nextProbe(): CompletableDeferred<String?> = withTimeout(2_000) { probes.receive() }
+        suspend fun nextProbe(): CompletableDeferred<Boolean> = withTimeout(2_000) { probes.receive() }
 
         suspend fun nextEvent(): ConnectionEvent = withTimeout(2_000) { monitor.events.first() }
     }

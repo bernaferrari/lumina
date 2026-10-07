@@ -26,6 +26,10 @@ type SharedChannel = Arc<Mutex<Option<Arc<dyn DataChannel>>>>;
 /// default); control messages — including file chunks — must stay under it.
 pub const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
 
+// Per-channel budget, shared by native video/control construction. File credit
+// separately limits each task to one outstanding chunk; this bounds other sends.
+const DATA_CHANNEL_SEND_BUFFER_BYTES: usize = 1024 * 1024;
+
 fn signal_token(config: &WebRtcConfig) -> Option<String> {
     config.session_token.clone()
 }
@@ -645,6 +649,7 @@ async fn build_peer_connection(
         .build();
     let peer: Arc<dyn PeerConnection> = Arc::new(
         PeerConnectionBuilder::new()
+            .with_data_channel_send_buffer_limit(DATA_CHANNEL_SEND_BUFFER_BYTES)
             .with_configuration(config)
             .with_media_engine(media_engine)
             .with_interceptor_registry(registry)

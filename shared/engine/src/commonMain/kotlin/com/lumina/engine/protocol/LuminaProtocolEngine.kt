@@ -48,7 +48,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private var companionAssets: CompanionAssetResolver? = null
     private val connectionLossMonitor = NativeConnectionLossMonitor(
         generations = connectionGeneration,
-        readEndpoint = { withContext(Dispatchers.IO) { bridge.connectedEndpoint() } },
+        readIsConnected = { withContext(Dispatchers.IO) { bridge.connectedEndpoint() != null } },
         onRetired = {
             // The guard has already retired native callbacks atomically. Keep nativeSessionOpen
             // until normal disconnect completes native teardown; this callback performs no I/O.

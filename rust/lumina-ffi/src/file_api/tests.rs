@@ -88,12 +88,20 @@ impl ChatCallback for Noop {
     fn on_chat(&self, _text: String, _from_host: bool, _timestamp_us: u64) {}
 }
 
+struct ChatReceipt(mpsc::Sender<String>);
+impl ChatCallback for ChatReceipt {
+    fn on_chat(&self, text: String, _from_host: bool, _timestamp_us: u64) {
+        let _ = self.0.send(text);
+    }
+}
+
 struct UploadPeer {
     owner: Arc<NativeViewerSession>,
     _runtime: Arc<tokio::runtime::Runtime>,
     received: mpsc::Receiver<ControlMessage>,
     replies: tokio::sync::mpsc::UnboundedSender<ControlMessage>,
     progress: mpsc::Receiver<(String, u64, u64)>,
+    received_chats: mpsc::Receiver<String>,
     terminal_watch: TerminalWatch,
     peer: tokio::task::JoinHandle<()>,
     close_control: tokio::sync::mpsc::UnboundedSender<()>,
@@ -210,6 +218,7 @@ impl UploadPeer {
                 .unwrap();
         }
         let (progress_tx, progress) = mpsc::channel();
+        let (chat_tx, received_chats) = mpsc::channel();
         let terminal_watch: TerminalWatch = Arc::new(parking_lot::Mutex::new(None));
         owner
             .start_control_pump(
@@ -220,7 +229,7 @@ impl UploadPeer {
                 }),
                 Box::new(Noop),
                 Box::new(Noop),
-                Box::new(Noop),
+                Box::new(ChatReceipt(chat_tx)),
             )
             .unwrap();
         Self {
@@ -229,6 +238,7 @@ impl UploadPeer {
             received,
             replies,
             progress,
+            received_chats,
             terminal_watch,
             peer,
             close_control,
@@ -276,7 +286,22 @@ fn owned_empty_upload_delivers_eof_and_finishes_an_empty_receiver_file() {
     assert_eq!(start.transfer_id, id);
     assert_eq!(start.total_bytes, 0);
     let destination = peer.scratch.join("received");
-    let path = register_incoming_transfer_to(&start, Some(&destination)).unwrap();
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let accepted = receiver.start(&start, Some(&destination));
+    assert_eq!(
+        accepted.state,
+        lumina_core::control::FileTransferState::Accepted
+    );
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
+    // Actual receiver acceptance acknowledges zero bytes; drain that legitimate
+    // callback so the original final-byte callback observation remains exact.
+    assert_eq!(
+        peer.progress.recv_timeout(DEADLINE).unwrap(),
+        (id.clone(), 0, 0)
+    );
+    let path = destination.join("empty.txt");
 
     let chunk = peer.next_message();
     assert_eq!(chunk.kind, MSG_FILE_CHUNK);
@@ -285,19 +310,15 @@ fn owned_empty_upload_delivers_eof_and_finishes_an_empty_receiver_file() {
     assert_eq!(offset, 0);
     assert!(eof, "Even an empty upload needs a terminal EOF record");
     assert!(data.is_empty());
-    assert_eq!(write_incoming_chunk(&id, offset, &data).unwrap(), 0);
-    assert_eq!(finish_transfer(&id), Some(path.clone()));
+    let completed = receiver.chunk(&id, offset, eof, &data);
+    assert_eq!(completed.bytes_received, 0);
+    assert_eq!(
+        completed.state,
+        lumina_core::control::FileTransferState::Completed
+    );
     assert_eq!(std::fs::read(path).unwrap(), Vec::<u8>::new());
     peer.replies
-        .send(ControlMessage::file_transfer_response(
-            &lumina_core::control::FileTransferResponse {
-                transfer_id: id.clone(),
-                bytes_received: 0,
-                total_bytes: 0,
-                state: lumina_core::control::FileTransferState::Completed,
-                error: None,
-            },
-        ))
+        .send(ControlMessage::file_transfer_response(&completed))
         .unwrap();
     assert_eq!(peer.progress.recv_timeout(DEADLINE).unwrap(), (id, 0, 0));
 }
@@ -313,7 +334,22 @@ fn owned_upload_progress_waits_for_receiver_ack_and_stays_on_its_owner() {
     let id = peer.upload(peer.source("notes.txt", bytes));
     let start = peer.next_message();
     assert_eq!(start.kind, MSG_FILE_START);
-    assert_eq!(start.parse_file_start().unwrap().transfer_id, id);
+    let start = start.parse_file_start().unwrap();
+    assert_eq!(start.transfer_id, id);
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let destination = peer.scratch.join("notes-destination");
+    let accepted = receiver.start(&start, Some(&destination));
+    assert_eq!(
+        accepted.state,
+        lumina_core::control::FileTransferState::Accepted
+    );
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
+    assert_eq!(
+        peer.progress.recv_timeout(DEADLINE).unwrap(),
+        (id.clone(), 0, bytes.len() as u64)
+    );
     let chunk = peer.next_message();
     let (chunk_id, offset, eof, contents) = chunk.parse_file_chunk().unwrap();
     assert_eq!(chunk.kind, MSG_FILE_CHUNK);
@@ -327,16 +363,15 @@ fn owned_upload_progress_waits_for_receiver_ack_and_stays_on_its_owner() {
             .is_err(),
         "Local writer admission must not be presented as receiver-acknowledged progress",
     );
+    // Persist the actual chunk without EOF to observe byte progress independently
+    // from commit; this preserves the original pre-ACK/local-progress assertion.
+    let progress = receiver.chunk(&id, 0, false, bytes);
+    assert_eq!(
+        progress.state,
+        lumina_core::control::FileTransferState::Progress
+    );
     peer.replies
-        .send(ControlMessage::file_transfer_response(
-            &lumina_core::control::FileTransferResponse {
-                transfer_id: id.clone(),
-                bytes_received: bytes.len() as u64,
-                total_bytes: bytes.len() as u64,
-                state: lumina_core::control::FileTransferState::Progress,
-                error: None,
-            },
-        ))
+        .send(ControlMessage::file_transfer_response(&progress))
         .unwrap();
     assert_eq!(
         peer.progress.recv_timeout(DEADLINE).unwrap(),
@@ -565,10 +600,14 @@ fn owned_cancel_is_terminal_only_after_receiver_removes_actual_partial() {
     let start = peer.next_message().parse_file_start().unwrap();
     let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
     let destination = peer.scratch.join("cancel-destination");
+    let accepted = receiver.start(&start, Some(&destination));
     assert_eq!(
-        receiver.start(&start, Some(&destination)).state,
+        accepted.state,
         lumina_core::control::FileTransferState::Accepted
     );
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
     let chunk = peer.next_message();
     let (_, offset, _eof, data) = chunk.parse_file_chunk().unwrap();
     // A real saved prefix without EOF is not committed, even if the source fit in one chunk.
@@ -618,7 +657,12 @@ fn mandatory_control_eof_retires_current_owner_and_pending_transfer_only() {
     let peer = UploadPeer::new();
     let other = UploadPeer::new();
     let id = peer.upload(peer.source("interrupted.txt", b"unacknowledged contents"));
-    peer.next_message();
+    let start = peer.next_message().parse_file_start().unwrap();
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let accepted = receiver.start(&start, Some(&peer.scratch.join("interrupted-destination")));
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
     peer.next_message();
     assert!(peer.owner.is_connected());
     peer.close_control.send(()).unwrap();
@@ -1015,4 +1059,528 @@ fn pending_owned_download_cancel_is_local_and_rejects_late_start_and_eof() {
     assert_ne!(late_eof.state, WireState::Completed);
     assert_eq!(after_eof.state, State::Cancelled);
     assert!(!destination.path.join(format!("{id}_late.txt")).exists());
+}
+
+// Real receiver-credit observations on the public owned upload caller.
+// A 200 ms absence window is a fixture bound, not an interactive latency claim.
+fn observe_upload_credit_wait(
+    peer: &UploadPeer,
+    id: &str,
+    marker: &str,
+) -> (bool, Vec<ControlMessage>) {
+    let mut chunks = Vec::new();
+    let mut control_seen = false;
+    let end = std::time::Instant::now() + DEADLINE;
+    while let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) {
+        let Ok(message) = peer.received.recv_timeout(remaining) else {
+            break;
+        };
+        if message.kind == MSG_FILE_CHUNK {
+            if message.parse_file_chunk().unwrap().0 == id {
+                chunks.push(message);
+            }
+        } else if message.parse_chat().is_ok_and(|chat| chat.text == marker) {
+            control_seen = true;
+            break;
+        }
+    }
+    // Catch a sender that resumes immediately after the ordinary control record.
+    // Keep every actual premature chunk for the positive release/cleanup phase.
+    if control_seen {
+        let end = std::time::Instant::now() + Duration::from_millis(200);
+        while let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) {
+            let Ok(message) = peer.received.recv_timeout(remaining) else {
+                break;
+            };
+            if message.kind == MSG_FILE_CHUNK && message.parse_file_chunk().unwrap().0 == id {
+                chunks.push(message);
+            }
+        }
+    }
+    (control_seen, chunks)
+}
+
+fn finish_credit_upload(
+    peer: &UploadPeer,
+    receiver: &mut lumina_core::file_transfer::FileTransferReceiver,
+    pending: Vec<ControlMessage>,
+) -> lumina_core::control::FileTransferResponse {
+    let mut pending = std::collections::VecDeque::from(pending);
+    loop {
+        let message = pending.pop_front().unwrap_or_else(|| peer.next_message());
+        let (id, offset, eof, bytes) = message.parse_file_chunk().unwrap();
+        let response = receiver.chunk(&id, offset, eof, &bytes);
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&response))
+            .unwrap();
+        if response.is_terminal() {
+            return response;
+        }
+    }
+}
+
+#[test]
+fn owned_upload_waits_for_receiver_acceptance_before_file_data() {
+    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let bytes: Vec<u8> = (0..FILE_CHUNK_SIZE * 8 + 13)
+        .map(|n| (n % 251) as u8)
+        .collect();
+    let id = peer.upload(peer.source("credit-accepted.bin", &bytes));
+    let start = peer.next_message().parse_file_start().unwrap();
+    assert_eq!(start.transfer_id, id);
+    assert_eq!(start.total_bytes, bytes.len() as u64);
+    let destination = peer.scratch.join("credit-accepted-destination");
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let accepted = receiver.start(&start, Some(&destination));
+    assert_eq!(accepted.state, State::Accepted);
+    // Withhold the real receiver's acceptance, not a fabricated failure/status.
+    let marker = "owned-upload-acceptance-control";
+    peer.owner.send_chat(marker.into()).unwrap();
+    let (control_seen, premature) = observe_upload_credit_wait(&peer, &id, marker);
+    let premature_bytes: usize = premature
+        .iter()
+        .map(|message| message.parse_file_chunk().unwrap().3.len())
+        .sum();
+    let premature_chunks = premature.len();
+
+    // Release/commit and retire the actual owner BEFORE the causal assertions.
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
+    let terminal = finish_credit_upload(&peer, &mut receiver, premature);
+    let snapshot = status(&peer, &id, crate::types::LuminaFileTransferState::Completed);
+    let committed = std::fs::read(destination.join("credit-accepted.bin")).unwrap();
+    drop(receiver);
+    drop(peer);
+    eprintln!("credit_upload_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+    assert!(
+        control_seen,
+        "ordinary owned control must pass while acceptance is withheld"
+    );
+    assert_eq!(
+        premature_chunks, 0,
+        "FILE_START is not receiver acceptance: file bytes must wait"
+    );
+    assert_eq!(terminal.state, State::Completed);
+    assert_eq!(committed, bytes);
+    assert_eq!(snapshot.bytes_transferred, bytes.len() as u64);
+    assert!(!snapshot.can_cancel);
+}
+
+#[test]
+fn owned_upload_bounds_unacknowledged_data_and_allows_control_then_cancel() {
+    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let bytes = vec![0x63; FILE_CHUNK_SIZE * 8 + 13];
+    let id = peer.upload(peer.source("credit-progress.bin", &bytes));
+    let start = peer.next_message().parse_file_start().unwrap();
+    let destination = peer.scratch.join("credit-progress-destination");
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let accepted = receiver.start(&start, Some(&destination));
+    assert_eq!(accepted.state, State::Accepted);
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&accepted))
+        .unwrap();
+    let first = peer.next_message().parse_file_chunk().unwrap();
+    assert_eq!(
+        (&first.0, first.1, first.2, first.3.len()),
+        (&id, 0, false, FILE_CHUNK_SIZE)
+    );
+    let first_progress = receiver.chunk(&id, first.1, first.2, &first.3);
+    let partial_after_first = std::fs::read_dir(&destination).unwrap().count();
+    assert_eq!(first_progress.state, State::Progress);
+    let marker = "owned-upload-progress-control";
+    peer.owner.send_chat(marker.into()).unwrap();
+    let (control_seen, mut premature) = observe_upload_credit_wait(&peer, &id, marker);
+    let premature_bytes: usize = premature
+        .iter()
+        .map(|message| message.parse_file_chunk().unwrap().3.len())
+        .sum();
+    let premature_chunks = premature.len();
+
+    // A real progress ACK releases the next chunk; then cancellation retires a
+    // worker with another real outstanding chunk and removes the owned partial.
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&first_progress))
+        .unwrap();
+    let second = if premature.is_empty() {
+        peer.next_message()
+    } else {
+        premature.remove(0)
+    };
+    let second = second.parse_file_chunk().unwrap();
+    let second_progress = receiver.chunk(&id, second.1, second.2, &second.3);
+    let partial_before_cancel: Vec<_> = std::fs::read_dir(&destination)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap())
+        .collect();
+    let partial_bytes_before_cancel: u64 =
+        partial_before_cancel.iter().map(|entry| entry.len()).sum();
+    peer.owner.cancel_file_transfer(id.clone()).unwrap();
+    let end = std::time::Instant::now() + DEADLINE;
+    let cancel_seen = loop {
+        let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) else {
+            break false;
+        };
+        let Ok(message) = peer.received.recv_timeout(remaining) else {
+            break false;
+        };
+        if message
+            .parse_file_transfer_cancel()
+            .is_ok_and(|cancel| cancel.transfer_id == id)
+        {
+            break true;
+        }
+    };
+    let terminal = receiver.cancel(&id);
+    let partial_removed = std::fs::read_dir(&destination).unwrap().next().is_none();
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&terminal))
+        .unwrap();
+    let snapshot = status(&peer, &id, crate::types::LuminaFileTransferState::Cancelled);
+    drop(receiver);
+    drop(peer);
+    eprintln!("credit_upload_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes} cancel_seen={cancel_seen}");
+    assert!(
+        control_seen,
+        "ordinary owned control must pass during withheld progress credit"
+    );
+    assert_eq!(
+        premature_chunks, 0,
+        "only the acknowledged chunk may precede other control"
+    );
+    assert_eq!(
+        (&second.0, second.1, second.2, second.3.len()),
+        (&id, FILE_CHUNK_SIZE as u64, false, FILE_CHUNK_SIZE)
+    );
+    assert_eq!(second_progress.state, State::Progress);
+    assert!(cancel_seen);
+    assert_eq!(terminal.state, State::Cancelled);
+    assert_eq!(
+        partial_after_first, 1,
+        "a real partial must exist before withholding progress"
+    );
+    assert_eq!(partial_before_cancel.len(), 1);
+    assert!(partial_before_cancel.iter().all(|entry| entry.is_file()));
+    assert_eq!(partial_bytes_before_cancel, (FILE_CHUNK_SIZE * 2) as u64);
+    assert!(
+        partial_removed,
+        "cancel must empty the exact newly owned destination"
+    );
+    assert_eq!(snapshot.bytes_transferred, (FILE_CHUNK_SIZE * 2) as u64);
+    assert!(!snapshot.can_cancel);
+}
+
+// The incoming chat is processed by the real native control pump after every
+// preceding ACK. The outgoing chat then proves the same writer remains usable.
+fn reject_upload_ack_batch(
+    peer: &UploadPeer,
+    id: &str,
+    responses: &[lumina_core::control::FileTransferResponse],
+    expected_bytes: u64,
+    marker: &str,
+) -> Result<(), String> {
+    let before = peer
+        .owner
+        .file_transfers()
+        .unwrap()
+        .into_iter()
+        .find(|record| record.transfer_id == id)
+        .unwrap();
+    for response in responses {
+        response.validate().unwrap();
+        peer.replies
+            .send(ControlMessage::file_transfer_response(response))
+            .unwrap();
+    }
+    peer.replies
+        .send(ControlMessage::chat(marker, true))
+        .unwrap();
+    let received = peer
+        .received_chats
+        .recv_timeout(DEADLINE)
+        .map_err(|error| format!("incoming ACK-processing barrier failed: {error}"))?;
+    if received != marker {
+        return Err("unexpected incoming chat barrier".into());
+    }
+    peer.owner.send_chat(marker.into()).unwrap();
+    let (control_seen, premature) = observe_upload_credit_wait(peer, id, marker);
+    let after = peer
+        .owner
+        .file_transfers()
+        .unwrap()
+        .into_iter()
+        .find(|record| record.transfer_id == id)
+        .unwrap();
+    if !control_seen
+        || !premature.is_empty()
+        || after.bytes_transferred != expected_bytes
+        || after.bytes_transferred != before.bytes_transferred
+        || after.state != before.state
+        || after.state.is_terminal()
+    {
+        return Err(format!(
+            "invalid ACK changed transfer: control={control_seen}, chunks={}, bytes={}→{}, state={:?}→{:?}",
+            premature.len(),
+            before.bytes_transferred,
+            after.bytes_transferred,
+            before.state,
+            after.state
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn owned_upload_rejects_invalid_and_replayed_receiver_credit_then_commits() {
+    use lumina_core::control::{
+        FileTransferResponse as Response, FileTransferState as State, FILE_CHUNK_SIZE,
+    };
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let bytes: Vec<u8> = (0..FILE_CHUNK_SIZE * 8 + 13)
+        .map(|n| (n % 239) as u8)
+        .collect();
+    let id = peer.upload(peer.source("invalid-acks.bin", &bytes));
+    let start = peer.next_message().parse_file_start().unwrap();
+    let destination = peer.scratch.join("invalid-acks-destination");
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let accepted = receiver.start(&start, Some(&destination));
+    assert_eq!(accepted.state, State::Accepted);
+    let total = bytes.len() as u64;
+    let response = |state, count, declared_total| Response {
+        transfer_id: id.clone(),
+        bytes_received: count,
+        total_bytes: declared_total,
+        state,
+        error: None,
+    };
+    let result: Result<_, String> = (|| {
+        reject_upload_ack_batch(
+            &peer,
+            &id,
+            &[
+                response(State::Accepted, 0, total + 1),
+                response(State::Progress, 1, total),
+                response(State::Completed, total, total),
+            ],
+            0,
+            "invalid-upload-before-accepted",
+        )?;
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&accepted))
+            .unwrap();
+        let first = peer.next_message().parse_file_chunk().unwrap();
+        if first.0 != id || first.1 != 0 || first.2 || first.3.len() != FILE_CHUNK_SIZE {
+            return Err("first real upload chunk did not match acceptance".into());
+        }
+        let first_progress = receiver.chunk(&id, first.1, first.2, &first.3);
+        if first_progress.state != State::Progress {
+            return Err("first receiver write failed".into());
+        }
+        reject_upload_ack_batch(
+            &peer,
+            &id,
+            &[
+                accepted.clone(),
+                response(State::Progress, FILE_CHUNK_SIZE as u64 + 1, total),
+                response(State::Completed, total, total),
+            ],
+            0,
+            "invalid-upload-oversent",
+        )?;
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&first_progress))
+            .unwrap();
+        let second = peer.next_message().parse_file_chunk().unwrap();
+        if second.0 != id
+            || second.1 != FILE_CHUNK_SIZE as u64
+            || second.2
+            || second.3.len() != FILE_CHUNK_SIZE
+        {
+            return Err("second real upload chunk did not match progress".into());
+        }
+        let second_progress = receiver.chunk(&id, second.1, second.2, &second.3);
+        if second_progress.state != State::Progress {
+            return Err("second receiver write failed".into());
+        }
+        reject_upload_ack_batch(
+            &peer,
+            &id,
+            &[
+                first_progress.clone(),
+                response(State::Progress, 1, total),
+                response(State::Progress, (FILE_CHUNK_SIZE * 2) as u64, total + 1),
+            ],
+            FILE_CHUNK_SIZE as u64,
+            "invalid-upload-replay-backwards",
+        )?;
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&second_progress))
+            .unwrap();
+        let terminal = finish_credit_upload(&peer, &mut receiver, Vec::new());
+        let snapshot = status(&peer, &id, crate::types::LuminaFileTransferState::Completed);
+        let committed = std::fs::read(destination.join("invalid-acks.bin")).unwrap();
+        Ok((terminal, snapshot, committed))
+    })();
+    // A failing semantic observation cannot leave a credit-blocked source or
+    // receiver open; retire the exact owner and owned destination before asserting.
+    let _ = receiver.cancel(&id);
+    drop(receiver);
+    drop(peer);
+    let (terminal, snapshot, committed) =
+        result.expect("authenticated invalid ACKs must not grant credit or completion");
+    assert_eq!(terminal.state, State::Completed);
+    assert_eq!(snapshot.bytes_transferred, total);
+    assert!(!snapshot.can_cancel);
+    assert_eq!(committed, bytes);
+}
+
+#[cfg(target_os = "linux")]
+fn exact_source_fd_count(path: &std::path::Path) -> usize {
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+        .filter(|target| target == path)
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn owned_upload_credit_inactivity_times_out_and_releases_two_sources() {
+    use crate::types::{
+        LuminaFileTransferFailure as Failure, LuminaFileTransferState as NativeState,
+    };
+    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let bytes = vec![0x37; FILE_CHUNK_SIZE * 2 + 1];
+    let sources = [
+        peer.source("acceptance-timeout.bin", &bytes),
+        peer.source("progress-timeout.bin", &bytes),
+    ];
+    let started = std::time::Instant::now();
+    let ids = [
+        peer.upload(sources[0].clone()),
+        peer.upload(sources[1].clone()),
+    ];
+    let destination = peer.scratch.join("expiry-destination");
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let mut accepted = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let start = peer.next_message().parse_file_start().unwrap();
+        assert!(ids.contains(&start.transfer_id));
+        let response = receiver.start(&start, Some(&destination));
+        assert_eq!(response.state, State::Accepted);
+        accepted.insert(start.transfer_id, response);
+    }
+    assert_eq!(accepted.len(), 2);
+    let open_before = sources.each_ref().map(|path| exact_source_fd_count(path));
+    peer.replies
+        .send(ControlMessage::file_transfer_response(
+            accepted.get(&ids[1]).unwrap(),
+        ))
+        .unwrap();
+    let first = peer.next_message().parse_file_chunk().unwrap();
+    assert_eq!(
+        (&first.0, first.1, first.2, first.3.len()),
+        (&ids[1], 0, false, FILE_CHUNK_SIZE)
+    );
+    let progress = receiver.chunk(&ids[1], first.1, first.2, &first.3);
+    assert_eq!(progress.state, State::Progress);
+    let partial_bytes_before: u64 = std::fs::read_dir(&destination)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum();
+    // The normal production deadline is unchanged: neither pending acceptance
+    // nor this real increasing progress response is sent to the sender.
+    let before_marker = "upload-credit-timeout-control-before";
+    peer.owner.send_chat(before_marker.into()).unwrap();
+    let (control_before, mut extra_chunks) =
+        observe_upload_credit_wait(&peer, &ids[1], before_marker);
+    let end = started + Duration::from_secs(35);
+    let mut cancelled = std::collections::HashSet::new();
+    while cancelled.len() < 2 {
+        let Some(remaining) = end.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        let Ok(message) = peer.received.recv_timeout(remaining) else {
+            break;
+        };
+        if let Ok(cancel) = message.parse_file_transfer_cancel() {
+            if ids.contains(&cancel.transfer_id) && cancelled.insert(cancel.transfer_id.clone()) {
+                let response = receiver.cancel(&cancel.transfer_id);
+                peer.replies
+                    .send(ControlMessage::file_transfer_response(&response))
+                    .unwrap();
+            }
+        } else if message.kind == MSG_FILE_CHUNK {
+            extra_chunks.push(message);
+        }
+    }
+    let elapsed = started.elapsed();
+    let snapshots = peer.owner.file_transfers().unwrap();
+    let terminal: Vec<_> = snapshots
+        .into_iter()
+        .filter(|record| ids.contains(&record.transfer_id))
+        .collect();
+    let open_after = sources.each_ref().map(|path| exact_source_fd_count(path));
+    let removed_at_terminal = std::fs::read_dir(&destination).unwrap().next().is_none();
+    let complete_callback = peer
+        .progress
+        .try_iter()
+        .any(|(id, count, total)| ids.contains(&id) && count == total);
+    let after_marker = "upload-credit-timeout-control-after";
+    peer.owner.send_chat(after_marker.into()).unwrap();
+    let (control_after, after_chunks) = observe_upload_credit_wait(&peer, &ids[1], after_marker);
+    extra_chunks.extend(after_chunks);
+    // Retire exact tasks/receiver/owner even if a timeout observation failed.
+    for id in &ids {
+        let _ = receiver.cancel(id);
+    }
+    drop(receiver);
+    drop(peer);
+    eprintln!(
+        "upload_credit_expiry elapsed_ms={} cancelled={} fd_before={open_before:?} fd_after={open_after:?} extra_chunks={} control_before={control_before} control_after={control_after}",
+        elapsed.as_millis(),
+        cancelled.len(),
+        extra_chunks.len()
+    );
+    assert_eq!(
+        open_before,
+        [1, 1],
+        "each actual source worker must hold its source during credit wait"
+    );
+    assert_eq!(partial_bytes_before, FILE_CHUNK_SIZE as u64);
+    assert_eq!(
+        cancelled.len(),
+        2,
+        "both production credit waits must expire without receiver ACK"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(29),
+        "must exercise the real 30s deadline rather than a shortened test wait"
+    );
+    assert_eq!(terminal.len(), 2);
+    for record in terminal {
+        assert_eq!(record.state, NativeState::Failed);
+        assert_eq!(record.error, Some(Failure::TimedOut));
+        assert_eq!(record.bytes_transferred, 0);
+        assert!(!record.can_cancel);
+    }
+    assert_eq!(
+        open_after,
+        [0, 0],
+        "source FD must close before terminal observation allows staging retirement"
+    );
+    assert!(
+        removed_at_terminal,
+        "actual FILE_CANCEL must remove both receiver files"
+    );
+    assert!(!complete_callback);
+    assert!(extra_chunks.is_empty());
+    assert!(control_before && control_after);
 }
