@@ -257,6 +257,206 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn valid_unicode_and_spaced_basenames_commit_without_renaming() {
+        for name in [
+            "résumé 2026.pdf",
+            "my doc (1).pdf",
+            "报告 (副本).txt",
+            "📷 holiday 2026.png",
+            "family's notes + budget.csv",
+            "plain-file_1.txt",
+        ] {
+            let dir = Directory::new();
+            let mut receiver = FileTransferReceiver::default();
+            let mut payload = start();
+            payload.file_name = name.into();
+            assert_eq!(
+                receiver.start(&payload, Some(&dir.0)).state,
+                State::Accepted,
+                "a valid basename must be accepted: {name}"
+            );
+            assert_eq!(
+                receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+                State::Completed
+            );
+            assert_eq!(
+                std::fs::read(dir.0.join(name)).expect("the original basename is preserved"),
+                b"data"
+            );
+            assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+            let receipt = receiver.committed_file(&payload.transfer_id).unwrap();
+            assert_eq!(receipt.read_at(0, 4).unwrap(), b"data");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn distinct_unicode_basenames_do_not_collapse_to_the_same_destination() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let mut first = start();
+        first.file_name = "résumé.pdf".into();
+        assert_eq!(receiver.start(&first, Some(&dir.0)).state, State::Accepted);
+        assert_eq!(
+            receiver.chunk(&first.transfer_id, 0, true, b"one!").state,
+            State::Completed
+        );
+        let mut second = start();
+        second.transfer_id = "independent-file".into();
+        second.file_name = "résumè.pdf".into();
+        assert_eq!(
+            receiver.start(&second, Some(&dir.0)).state,
+            State::Accepted,
+            "distinct valid basenames cannot alias through ASCII replacement"
+        );
+        assert_eq!(
+            receiver.chunk(&second.transfer_id, 0, true, b"two!").state,
+            State::Completed
+        );
+        assert_eq!(
+            std::fs::read(dir.0.join(&first.file_name)).unwrap(),
+            b"one!"
+        );
+        assert_eq!(
+            std::fs::read(dir.0.join(&second.file_name)).unwrap(),
+            b"two!"
+        );
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn existing_unicode_destination_is_refused_without_renaming_or_a_receipt() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let mut payload = start();
+        payload.file_name = "📄 budget 2026.txt".into();
+        let destination = dir.0.join(&payload.file_name);
+        std::fs::write(&destination, b"keep original").unwrap();
+        let refused = receiver.start(&payload, Some(&dir.0));
+        assert_eq!(refused.state, State::Failed);
+        assert_eq!(refused.error, Some(Failure::DestinationExists));
+        assert_eq!(refused.bytes_received, 0);
+        assert!(receiver.committed_file(&payload.transfer_id).is_none());
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, true, b"data"),
+            refused
+        );
+        assert_eq!(std::fs::read(&destination).unwrap(), b"keep original");
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unicode_destination_symlink_is_refused_without_following_or_renaming() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let mut payload = start();
+        payload.file_name = "文档 résumé.txt".into();
+        let foreign = dir.0.join("foreign.txt");
+        std::fs::write(&foreign, b"foreign bytes").unwrap();
+        let destination = dir.0.join(&payload.file_name);
+        std::os::unix::fs::symlink(&foreign, &destination).unwrap();
+        let refused = receiver.start(&payload, Some(&dir.0));
+        assert_eq!(refused.state, State::Failed);
+        assert_eq!(refused.error, Some(Failure::DestinationExists));
+        assert!(receiver.committed_file(&payload.transfer_id).is_none());
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
+        assert!(std::fs::symlink_metadata(&destination)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn unicode_partial_cancellation_removes_only_its_owned_destination() {
+        let dir = Directory::new();
+        let mut receiver = FileTransferReceiver::default();
+        let mut payload = start();
+        payload.file_name = "📷 unfinished report.txt".into();
+        let foreign = dir.0.join("keep.txt");
+        std::fs::write(&foreign, b"keep").unwrap();
+        assert_eq!(
+            receiver.start(&payload, Some(&dir.0)).state,
+            State::Accepted
+        );
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 0, false, b"ab").state,
+            State::Progress
+        );
+        let destination = dir.0.join(&payload.file_name);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"ab");
+        let cancelled = receiver.cancel(&payload.transfer_id);
+        assert_eq!(cancelled.state, State::Cancelled);
+        assert_eq!((cancelled.bytes_received, cancelled.total_bytes), (2, 4));
+        assert!(!destination.exists());
+        assert!(receiver.committed_file(&payload.transfer_id).is_none());
+        assert_eq!(
+            receiver.chunk(&payload.transfer_id, 2, true, b"cd"),
+            cancelled
+        );
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn invalid_or_oversized_wire_names_fail_before_creating_a_destination() {
+        for name in [
+            String::new(),
+            "bad\0name.txt".to_owned(),
+            "line\nfeed.txt".to_owned(),
+            "control\u{0085}.txt".to_owned(),
+            "é".repeat(crate::control::MAX_FILE_NAME_BYTES / 2 + 1),
+        ] {
+            let dir = Directory::new();
+            let mut receiver = FileTransferReceiver::default();
+            let mut payload = start();
+            payload.file_name = name;
+            let refused = receiver.start(&payload, Some(&dir.0));
+            assert_eq!(refused.state, State::Failed);
+            assert_eq!(refused.error, Some(Failure::DestinationUnavailable));
+            assert_eq!(refused.bytes_received, 0);
+            assert!(receiver.committed_file(&payload.transfer_id).is_none());
+            assert_eq!(
+                receiver.chunk(&payload.transfer_id, 0, true, b"data"),
+                refused
+            );
+            assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn separators_and_reserved_ascii_remain_contained_in_one_leaf() {
+        for (wire_name, leaf) in [
+            ("../../outside.txt", "outside.txt"),
+            ("..\\outside.txt", ".._outside.txt"),
+            ("bad<name>?:*.txt", "bad_name____.txt"),
+        ] {
+            let dir = Directory::new();
+            let mut receiver = FileTransferReceiver::default();
+            let mut payload = start();
+            payload.file_name = wire_name.into();
+            assert_eq!(
+                receiver.start(&payload, Some(&dir.0)).state,
+                State::Accepted
+            );
+            assert_eq!(
+                receiver.chunk(&payload.transfer_id, 0, true, b"data").state,
+                State::Completed
+            );
+            let destination = dir.0.canonicalize().unwrap().join(leaf);
+            assert_eq!(std::fs::read(&destination).unwrap(), b"data");
+            assert_eq!(
+                destination.parent(),
+                Some(dir.0.canonicalize().unwrap().as_path())
+            );
+            assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+        }
+    }
+
     #[test]
     fn externally_truncated_bytes_cannot_be_reported_as_a_committed_download() {
         let dir = Directory::new();

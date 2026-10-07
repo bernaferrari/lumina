@@ -97,16 +97,15 @@ impl IncomingFileTransfers {
         };
 
         // Wire-controlled fields are never trusted to build the on-disk path.
-        // Both `file_name` and `transfer_id` are reduced to a leaf-only segment
-        // (no '/', no '..', no separators) through the same sanitizer; `transfer_id`
-        // only disambiguates concurrent transfers of the same file name. This
-        // closes the path-traversal vector where `transfer_id = "../../.ssh/..."`
-        // escaped the incoming dir because `PathBuf::join` does not neutralize "..".
+        // The filename keeps its valid UTF-8 basename. Transfer IDs keep their
+        // ASCII-only leaf reduction and only disambiguate default destinations.
+        // Neither wire-controlled field can supply a path separator or parent
+        // component; PathBuf::join alone would not neutralize traversal.
         let safe_name = sanitize_file_name(&start.file_name);
         let unique_name = if custom_dir {
             safe_name
         } else {
-            format!("{}_{}", sanitize_file_name(&start.transfer_id), safe_name)
+            format!("{}_{}", sanitize_transfer_id(&start.transfer_id), safe_name)
         };
 
         // Defense in depth: a leaf name must never carry a root or parent component.
@@ -370,6 +369,30 @@ impl FileChunker {
 }
 
 fn sanitize_file_name(name: &str) -> String {
+    let leaf = Path::new(name)
+        .file_name()
+        .and_then(|leaf| leaf.to_str())
+        .unwrap_or("received.bin");
+    // Keep ordinary Unicode and punctuation. Actual separators, controls, and
+    // reserved ASCII remain reduced, without normalizing or truncating the name.
+    // Trailing ASCII spaces retain the existing reduction rather than introduce
+    // an implicitly trimmed Windows destination.
+    let trailing_spaces = leaf.trim_end_matches(' ').len();
+    leaf.char_indices()
+        .map(|(index, ch)| {
+            if ch.is_control()
+                || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || (ch == ' ' && index >= trailing_spaces)
+            {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+fn sanitize_transfer_id(name: &str) -> String {
     Path::new(name)
         .file_name()
         .and_then(|leaf| leaf.to_str())
@@ -416,13 +439,37 @@ mod tests {
     #[test]
     fn sanitizes_file_names() {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_file_name("my doc (1).pdf"), "my_doc__1_.pdf");
+        assert_eq!(sanitize_file_name("my doc (1).pdf"), "my doc (1).pdf");
         // Path-traversal payloads reduce to a harmless leaf, never None.
         assert_eq!(
             sanitize_file_name("../../.ssh/authorized_keys_x"),
             "authorized_keys_x"
         );
         assert_eq!(sanitize_file_name(".."), "received.bin");
+    }
+
+    #[test]
+    fn safe_unicode_names_preserve_bytes_without_expanding_the_wire_name() {
+        for name in [
+            "résumé.pdf",
+            "报告 (副本).txt",
+            "📷 photo.png",
+            "e\u{301}.txt",
+        ] {
+            assert_eq!(sanitize_file_name(name), name);
+        }
+        assert_eq!(sanitize_file_name("trailing space "), "trailing space_");
+        assert_eq!(sanitize_file_name("bad<name>?:*.txt"), "bad_name____.txt");
+        assert_eq!(sanitize_file_name("control\0.txt"), "control_.txt");
+        assert_eq!(sanitize_file_name(""), "received.bin");
+    }
+
+    #[test]
+    fn transfer_id_ascii_reduction_is_unchanged_by_filename_preservation() {
+        assert_eq!(sanitize_transfer_id("résumé name"), "r_sum__name");
+        assert_eq!(sanitize_transfer_id("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_transfer_id(".."), "received.bin");
+        assert_eq!(sanitize_transfer_id("my doc (1).pdf"), "my_doc__1_.pdf");
     }
 
     #[test]

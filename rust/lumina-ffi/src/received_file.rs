@@ -480,11 +480,11 @@ mod tests {
             .open(&format!("{TOKEN_PREFIX}{}", "0".repeat(64)))
             .is_err());
         assert_eq!(
-            std::fs::read(directory.0.join("file_0.txt")).unwrap(),
+            std::fs::read(directory.0.join("file 0.txt")).unwrap(),
             b"data"
         );
         assert_eq!(
-            std::fs::read(directory.0.join(format!("file_{RETAINED_LOCAL_FILES}.txt"))).unwrap(),
+            std::fs::read(directory.0.join(format!("file {RETAINED_LOCAL_FILES}.txt"))).unwrap(),
             b"data"
         );
     }
