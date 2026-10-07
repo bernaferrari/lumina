@@ -144,7 +144,7 @@ fn create_private_directory(parent: &Path) -> io::Result<PathBuf> {
     }
     for _ in 0..32 {
         let sequence = NEXT_STAGE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| io::Error::other("Temporary download identity exhausted"))?;

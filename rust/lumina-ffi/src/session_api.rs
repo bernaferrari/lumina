@@ -1543,7 +1543,7 @@ mod tests {
             state.negotiated_caps.transport = TransportKind::Quic;
             state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
             assert_eq!(super::authenticated_quic_endpoint(&state), None);
-            assert!(accept.await.unwrap().is_ok());
+            let accepted_peer = accept.await.unwrap().unwrap();
             reject.abort();
             let first =
                 NativeViewerSession::open("connected-route".into(), None, "{}".into()).unwrap();
@@ -1570,6 +1570,7 @@ mod tests {
             first.disconnect().unwrap();
             assert_eq!(first.connected_endpoint(), None);
             other.disconnect().unwrap();
+            drop(accepted_peer);
         });
     }
 
