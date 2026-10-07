@@ -84,12 +84,15 @@ class SessionFinderController(
             loadRemoteFinderPath(entry.path)
             return@intent
         }
-        sessionRemoteIo
-            .downloadFile(engineProvider(), entry, state.permissions)
+        val engine = engineProvider()
+        val hostId = state.hostId
+        val result = sessionRemoteIo.downloadFile(engine, entry, state.permissions)
+        (result?.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (engine !== engineProvider() || hostId != state.hostId) return@intent
+        result
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
             }?.onFailure { error ->
-                if (error is CancellationException) throw error
                 recordFailure("download", error::class.simpleName ?: "Unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn't download this file. Try again.")),
@@ -108,12 +111,15 @@ class SessionFinderController(
         }
         val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
         val fileName = sessionRemoteIo.fileNameOf(localPath)
-        sessionRemoteIo
-            .uploadToFinder(engineProvider(), localPath, remoteDir, state.permissions)
+        val engine = engineProvider()
+        val hostId = state.hostId
+        val result = sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir, state.permissions)
+        (result?.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (engine !== engineProvider() || hostId != state.hostId) return@intent
+        result
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
             }?.onFailure { error ->
-                if (error is CancellationException) throw error
                 recordFailure("upload", error::class.simpleName ?: "Unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(

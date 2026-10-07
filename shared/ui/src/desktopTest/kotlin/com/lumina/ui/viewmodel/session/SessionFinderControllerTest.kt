@@ -8,7 +8,9 @@ import com.lumina.domain.model.TransportType
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirShortcut
@@ -18,6 +20,7 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.platform.stageTransfer
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -29,12 +32,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
 import org.orbitmvi.orbit.syntax.Syntax
 import uniffi.lumina_ffi.LuminaFfiException
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -262,6 +269,108 @@ class SessionFinderControllerTest {
             assertTrue(execution.job.isCancelled)
             assertSame(cancellation, execution.completionCause)
             assertTrue(effects.isEmpty(), "Cancellation must not become a recoverable file error")
+        }
+    }
+
+    @Test fun successfulDownloadCannotPostFeedbackAfterEngineReplacement() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = false, succeeds = true, replaceEngine = true)
+    }
+
+    @Test fun failedDownloadCannotPostFeedbackAfterEngineReplacement() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = false, succeeds = false, replaceEngine = true)
+    }
+
+    @Test fun successfulDownloadCannotPostFeedbackAfterHostIdentityChanges() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = false, succeeds = true, replaceEngine = false)
+    }
+
+    @Test fun failedDownloadCannotPostFeedbackAfterHostIdentityChanges() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = false, succeeds = false, replaceEngine = false)
+    }
+
+    @Test fun successfulUploadCannotPostFeedbackAfterEngineReplacement() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = true, succeeds = true, replaceEngine = true)
+    }
+
+    @Test fun failedUploadCannotPostFeedbackAfterEngineReplacement() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = true, succeeds = false, replaceEngine = true)
+    }
+
+    @Test fun successfulUploadCannotPostFeedbackAfterHostIdentityChanges() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = true, succeeds = true, replaceEngine = false)
+    }
+
+    @Test fun failedUploadCannotPostFeedbackAfterHostIdentityChanges() = runTest {
+        assertStaleAdmissionDoesNotPublishFeedback(upload = true, succeeds = false, replaceEngine = false)
+    }
+
+    private suspend fun TestScope.assertStaleAdmissionDoesNotPublishFeedback(upload: Boolean, succeeds: Boolean, replaceEngine: Boolean) {
+        val host = Host(backgroundScope)
+        val original = Engine()
+        val replacement = Engine()
+        var current: ProtocolEngine = original
+        val io = SessionRemoteIo()
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+        val controller = SessionFinderController(host, backgroundScope, io, logger) { current }
+        host.intent { reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTED) } }.join()
+        original.reads["/current"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/current")))
+        controller.openRemoteFinderPath("/current").join()
+        val effects = mutableListOf<SessionSideEffect>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { host.container.sideEffectFlow.collect { effects += it } }
+        val fs = FileSystem.SYSTEM
+        val scratch = Files.createTempDirectory("lumina-finder-retired-admission-").toString().toPath()
+        try {
+            val localPath = if (upload) {
+                stageTransfer("upload", "photo.png", scratch) { fs.write(it) { writeUtf8("owned stage") } }.getOrThrow()
+            } else {
+                (scratch / "unused-source").toString()
+            }
+            val reply = CompletableDeferred<Result<FileTransferHandle>>()
+            val pending = if (upload) {
+                original.uploadReply = reply
+                controller.uploadToRemoteFinderDirectory(localPath)
+            } else {
+                original.downloadReply = reply
+                controller.downloadRemoteFinderFile(RemoteFileEntry("notes.txt", "/current/notes.txt", false, 4096))
+            }
+            (if (upload) original.uploadEntered else original.downloadEntered).await()
+            if (replaceEngine) {
+                current = replacement
+            } else {
+                // Exercise the real Orbit reducer while the captured owner's admission waits.
+                host.intent { reduce { state.copy(hostId = "replacement-computer") } }.join()
+            }
+            val replacementState = host.container.stateFlow.value
+            reply.complete(
+                if (succeeds) {
+                    Result.success(
+                        FileTransferHandle("old-admission", 0),
+                    )
+                } else {
+                    Result.failure(IllegalStateException("old admission failed"))
+                },
+            )
+            pending.join()
+            runCurrent()
+            if (upload) {
+                if (succeeds) {
+                    assertTrue(fs.exists(localPath.toPath()), "An accepted owned stage stays alive until its original receiver finishes")
+                    io.onFileTransfers(original, listOf(FileTransferProgress("old-admission", 0, 0, state = FileTransferState.Completed)))
+                }
+                assertFalse(fs.exists(localPath.toPath()), "Stale feedback suppression cannot bypass actual owned staging cleanup")
+            }
+            assertTrue(effects.isEmpty(), "An old admission cannot announce progress or failure in the replacement session: $effects")
+            assertEquals(replacementState, host.container.stateFlow.value)
+            assertEquals(if (upload) listOf("/current") else emptyList(), original.uploads)
+            assertEquals(if (upload) emptyList() else listOf("/current/notes.txt"), original.downloads)
+            assertTrue(replacement.uploads.isEmpty())
+            assertTrue(replacement.downloads.isEmpty(), "A late reply cannot start a replacement-owner transfer")
+            assertTrue(replacement.directoryCalls.isEmpty(), "A late reply cannot navigate the replacement owner's files")
+        } finally {
+            io.retireEngine(original)
+            io.retireEngine(replacement)
+            fs.deleteRecursively(scratch)
         }
     }
 
