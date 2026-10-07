@@ -417,6 +417,7 @@ test("a partially sent recovery keyframe cannot reopen browser dependent output"
   refused.armed = true;
   const second = callbackOutcome(encoder, encodedOutput("key", 300_000, 51, 130_000));
   assert.equal(refused.failures, 2, "both actual multipart sends reached part0 before part1 refusal");
+  assert.equal(endpoints.statuses.at(-1)?.[1], true, "a partial recovery keyframe cannot clear the interruption warning");
   for (const error of [first, second]) assert.ok(error === null || error === refused.refusal);
   assert.equal(callbackOutcome(encoder, encodedOutput("delta", 400_000, 68)), null);
   assert.equal(callbackOutcome(encoder, encodedOutput("key", 500_000, 85, 130_000)), null);
@@ -426,6 +427,7 @@ test("a partially sent recovery keyframe cannot reopen browser dependent output"
   t.diagnostic(JSON.stringify({ secondFragmentRefusals: refused.failures, completeTimestamps: timestamps }));
   assert.ok(timestamps.includes(100_000) && timestamps.includes(500_000));
   assert.deepEqual(timestamps, [100_000, 500_000], "only a fully sent recovery keyframe may reopen the sender chain");
+  assert.equal(endpoints.statuses.at(-1)?.[1], false, "the actual recovered stream must clear its interruption warning");
 });
 
 test("an oversized encoded frame also gates dependents until a sent keyframe", { timeout: 5_000 }, async t => {

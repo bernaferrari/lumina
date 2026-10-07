@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okio.Path.Companion.toPath
+import org.junit.Assume.assumeTrue
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -201,6 +202,42 @@ class DesktopReceivedFileSaveTest {
         assertFalse(Files.exists(moved.resolve("saved.txt")))
         assertEquals(1L, Files.list(moved).use { it.count() })
         assertContentEquals(bytes, Files.readAllBytes(original))
+    }
+
+    @Test
+    fun unreadableSaveParentAfterRealWritesReportsTheRetainedPartial() = fixture { root ->
+        val original = root.resolve("original.bin")
+        val bytes = ByteArray(150_031) { 12 }
+        Files.write(original, bytes)
+        val parent = Files.createDirectory(root.resolve("restricted"))
+        assumeTrue("Requires POSIX directory permissions", Files.getFileStore(parent).supportsFileAttributeView("posix"))
+        val permissions = Files.getPosixFilePermissions(parent)
+        var restricted = false
+        val result = try {
+            save(root, original, { parent.resolve("saved.txt") }, { error("No overwrite") }) { copied ->
+                if (!restricted) {
+                    assertTrue(copied > 0)
+                    assertEquals(1L, Files.list(parent).use { it.count() }, "A real owned stage must exist before access is denied")
+                    Files.setPosixFilePermissions(parent, emptySet())
+                    restricted = true
+                }
+            }
+        } finally {
+            Files.setPosixFilePermissions(parent, permissions)
+        }
+        assertTrue(restricted && result.isFailure)
+        assertFalse(Files.exists(parent.resolve("saved.txt")))
+        assertEquals(
+            1L,
+            Files.list(parent).use { it.count() },
+            "The actual inaccessible stage must remain observable after restoring access",
+        )
+        assertEquals(
+            "A temporary file may remain in the chosen location. Remove it there before trying again.",
+            result.exceptionOrNull()?.message,
+        )
+        assertContentEquals(bytes, Files.readAllBytes(original))
+        assertEmpty(root.resolve("exports"))
     }
 
     @Test

@@ -223,10 +223,12 @@ private suspend fun copyReceivedFileToDesktop(
     } finally {
         withContext(NonCancellable) {
             val removed = runCatching {
-                if (!Files.exists(stage, NOFOLLOW_LINKS)) {
+                check(directoryKey(destination.parent) == destination.parentKey)
+                val remaining = savedFileIdentity(stage)
+                if (remaining == null) {
                     true
                 } else {
-                    check(directoryKey(destination.parent) == destination.parentKey && savedFileIdentity(stage)?.key == stageKey)
+                    check(remaining.key == stageKey)
                     Files.delete(stage)
                     true
                 }

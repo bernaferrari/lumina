@@ -945,7 +945,11 @@ export class WebHost {
         channel.send(fragment);
       }
       // Earlier successful fragments are not proof that a keyframe was sent completely.
-      if (current() && keyframe) this.videoNeedsKeyframe = false;
+      if (current() && keyframe) {
+        const recovered = this.videoNeedsKeyframe;
+        this.videoNeedsKeyframe = false;
+        if (recovered) this.onStatus("Streaming", false);
+      }
     } catch {
       recover();
       if (current()) this.onStatus("Video interrupted — requesting a fresh frame", true);
