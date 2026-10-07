@@ -850,7 +850,7 @@ class SessionViewModel(
                         val attempted = receivedFilesHistory.recordCompleted(
                             current.hostId,
                             current.hostDisplayName,
-                            transfers.filter { it.receivedFileToken !in observedLocalReceiptTokens },
+                            transfers.filter { (it.receivedFileToken ?: it.receivedFolderToken) !in observedLocalReceiptTokens },
                             isCurrentOwner = { !closed && engine === owner },
                         )
                         if (!closed && engine === owner) {
@@ -3610,6 +3610,18 @@ class SessionViewModel(
 
     fun downloadRemoteFinderFile(entry: RemoteFileEntry) = finderController.downloadRemoteFinderFile(entry)
 
+    fun downloadRemoteFinderFolder(entry: RemoteFileEntry) = finderController.downloadRemoteFinderFolder(entry)
+
+    fun beginFolderUploadSelection(): com.lumina.ui.viewmodel.session.SessionFinderController.FolderUploadSelection? =
+        if (closed) null else finderController.beginFolderUploadSelection()
+
+    fun uploadSelectedFolder(selection: com.lumina.ui.viewmodel.session.SessionFinderController.FolderUploadSelection, path: String): Job =
+        if (closed) {
+            teardownScope.launch { /* A selected user folder is never app-owned staging. */ }
+        } else {
+            finderController.uploadSelectedFolder(selection, path)
+        }
+
     fun uploadToRemoteFinderDirectory(localPath: String): Job = if (closed) {
         teardownScope.launch { sessionRemoteIo.discardStagedUpload(localPath) }
     } else {
@@ -3694,7 +3706,7 @@ class SessionViewModel(
     fun exportReceivedFile(completionToken: String) = intent {
         if (closed) return@intent
         val available = state.fileTransfers.any {
-            it.receivedFileToken == completionToken &&
+            (it.receivedFileToken ?: it.receivedFolderToken) == completionToken &&
                 it.state == FileTransferState.Completed &&
                 it.direction == com.lumina.engine.protocol.TransferDirection.DOWNLOAD
         }
@@ -3719,7 +3731,7 @@ class SessionViewModel(
         dismissedFileTransfers.add(id)
         if (dismissedFileTransfers.size > 64) dismissedFileTransfers.remove(dismissedFileTransfers.first())
         reduce { state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id }) }
-        transfer.receivedFileToken?.let { token ->
+        (transfer.receivedFileToken ?: transfer.receivedFolderToken)?.let { token ->
             receivedFilesHistory.dismiss(token)
         }
     }

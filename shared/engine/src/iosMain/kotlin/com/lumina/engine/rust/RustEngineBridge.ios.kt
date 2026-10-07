@@ -398,6 +398,15 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
     }
 
+    actual fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String =
+        IosFfiInterop.runResult("requestRemoteFolderDownload") { errorPtr ->
+            bridge.requestRemoteFolderDownloadWithPath(path, cacheDirectory, errorPtr)
+        }
+
+    actual fun uploadFolder(path: String, destination: String): String = IosFfiInterop.runResult("uploadFolder") { errorPtr ->
+        bridge.uploadFolderWithPath(path, destination, errorPtr)
+    }
+
     actual fun fileTransfers(): List<FileTransferProgress> = IosFfiInterop
         .runResult("fileTransfers") { errorPtr -> bridge.fileTransfersAndReturnError(errorPtr) }.orEmpty()
         .filterIsInstance<NSDictionary>().map(::toFileTransferProgress)
@@ -678,6 +687,13 @@ private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing
     val shortcuts = (dict.objectForKey("shortcuts") as? List<NSDictionary>).orEmpty()
     return RemoteDirectoryListing(
         currentPath = dict.objectForKey("currentPath") as? String ?: "",
+        folderTransfer = (dict.objectForKey("folderTransfer") as? NSDictionary)?.let { capability ->
+            com.lumina.engine.protocol.FolderTransferCapability(
+                (capability.objectForKey("version") as? Number)?.toInt() ?: 0,
+                (capability.objectForKey("download") as? platform.Foundation.NSNumber)?.boolValue == true,
+                (capability.objectForKey("upload") as? platform.Foundation.NSNumber)?.boolValue == true,
+            )
+        },
         parentPath = dict.objectForKey("parentPath") as? String,
         entries =
         entries.map { entry ->
@@ -769,4 +785,7 @@ private fun toFileTransferProgress(value: NSDictionary): FileTransferProgress = 
     direction = com.lumina.engine.protocol.TransferDirection.valueOf(value.objectForKey("direction") as String),
     canCancel = (value.objectForKey("canCancel") as platform.Foundation.NSNumber).boolValue,
     receivedFileToken = value.objectForKey("receivedFileToken") as? String,
+    itemKind = com.lumina.engine.protocol.TransferItemKind.valueOf(value.objectForKey("itemKind") as String),
+    receivedFolderToken = value.objectForKey("receivedFolderToken") as? String,
+    folderConfirmation = (value.objectForKey("folderConfirmation") as? String)?.let(com.lumina.engine.protocol.FolderConfirmation::valueOf),
 )

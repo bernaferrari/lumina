@@ -70,6 +70,24 @@ class SessionFinderControllerTest {
         private val started = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
         fun entered(path: String) = started.computeIfAbsent(path) { CompletableDeferred() }
         val uploads = mutableListOf<String>()
+        val folderUploads = mutableListOf<Pair<String, String>>()
+        val folderDownloads = mutableListOf<String>()
+        val folderDownloadEntered = CompletableDeferred<Unit>()
+        val folderUploadEntered = CompletableDeferred<Unit>()
+        var folderDownloadReply: CompletableDeferred<Result<FileTransferHandle>>? = null
+        var folderUploadReply: CompletableDeferred<Result<FileTransferHandle>>? = null
+        var generation = 1L
+        override val sessionGeneration get() = generation
+        override suspend fun downloadRemoteFolder(remotePath: String): Result<FileTransferHandle> {
+            folderDownloads += remotePath
+            folderDownloadEntered.complete(Unit)
+            return folderDownloadReply?.await() ?: Result.success(FileTransferHandle("folder-download", 0))
+        }
+        override suspend fun uploadFolderToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
+            folderUploads += localPath to remoteDirectory
+            folderUploadEntered.complete(Unit)
+            return folderUploadReply?.await() ?: Result.success(FileTransferHandle("folder-upload", 0))
+        }
         val downloads = mutableListOf<String>()
         val directoryCalls = mutableListOf<String>()
         val downloadEntered = CompletableDeferred<Unit>()
@@ -371,6 +389,238 @@ class SessionFinderControllerTest {
             io.retireEngine(original)
             io.retireEngine(replacement)
             fs.deleteRecursively(scratch)
+        }
+    }
+
+    @Test fun downloadingFolderDoesNotNavigateAndNeedsActualOptionalCapability() = runTest {
+        val host = Host(backgroundScope)
+        val engine = Engine()
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { engine }
+        val entry = com.lumina.engine.protocol.RemoteFileEntry("目录", "/dest/目录", true, 0)
+        engine.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest", entries = listOf(entry))))
+        controller.openRemoteFinderPath("/dest").join()
+        controller.downloadRemoteFinderFolder(entry).join()
+        assertEquals(emptyList(), engine.folderDownloads)
+        assertEquals(null, controller.beginFolderUploadSelection())
+        engine.reads["/dest"] = CompletableDeferred(
+            Result.success(
+                RemoteDirectoryListing(
+                    currentPath = "/dest",
+                    entries = listOf(entry),
+                    folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                ),
+            ),
+        )
+        controller.openRemoteFinderPath("/dest").join()
+        controller.downloadRemoteFinderFolder(entry).join()
+        assertEquals(listOf(entry.path), engine.folderDownloads)
+        assertEquals("/dest", host.container.stateFlow.value.finderListing?.currentPath)
+        assertEquals(listOf("/dest"), engine.reads.keys.toList(), "Folder download cannot navigate into its source")
+    }
+
+    @Test fun folderPickerCannotRedirectSelectionAcrossConnectionGenerationOrComputer() = runTest {
+        val host = Host(backgroundScope)
+        val original = Engine()
+        var current: ProtocolEngine = original
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+        original.reads["/dest"] = CompletableDeferred(
+            Result.success(
+                RemoteDirectoryListing(
+                    currentPath = "/dest",
+                    folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                ),
+            ),
+        )
+        controller.openRemoteFinderPath("/dest").join()
+        val retiredGeneration = kotlin.test.assertNotNull(controller.beginFolderUploadSelection())
+        original.generation++
+        controller.uploadSelectedFolder(retiredGeneration, "/chosen/never-delete").join()
+        assertTrue(original.folderUploads.isEmpty())
+        val retiredComputer = kotlin.test.assertNotNull(controller.beginFolderUploadSelection())
+        current = Engine()
+        controller.uploadSelectedFolder(retiredComputer, "/chosen/never-delete").join()
+        assertTrue(original.folderUploads.isEmpty())
+        assertTrue((current as Engine).folderUploads.isEmpty())
+    }
+
+    @Test fun acceptedFolderSelectionUsesCapturedDestinationAndOnlyFolderOwnedEngineCall() = runTest {
+        val host = Host(backgroundScope)
+        val engine = Engine()
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { engine }
+        engine.reads["/dest"] = CompletableDeferred(
+            Result.success(
+                RemoteDirectoryListing(
+                    currentPath = "/dest",
+                    folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                ),
+            ),
+        )
+        controller.openRemoteFinderPath("/dest").join()
+        val selected = kotlin.test.assertNotNull(controller.beginFolderUploadSelection())
+        controller.uploadSelectedFolder(selected, "/chosen/旅行 📁").join()
+        assertEquals(listOf("/chosen/旅行 📁" to "/dest"), engine.folderUploads)
+        assertTrue(engine.uploads.isEmpty())
+        val prior = kotlin.test.assertNotNull(controller.beginFolderUploadSelection())
+        controller.closeRemoteFinder().join()
+        controller.uploadSelectedFolder(prior, "/chosen/second").join()
+        assertEquals(1, engine.folderUploads.size)
+    }
+
+    @Test fun folderResultCancellationEscapesUploadAndDownloadWithoutAFailureToast() = runTest {
+        for (upload in listOf(true, false)) {
+            val host = Host(backgroundScope)
+            val engine = Engine()
+            val controller = controller(host, engine, backgroundScope)
+            val entry = RemoteFileEntry("docs", "/dest/docs", true, 0)
+            engine.reads["/dest"] = CompletableDeferred(
+                Result.success(
+                    RemoteDirectoryListing(
+                        currentPath = "/dest",
+                        entries = listOf(entry),
+                        folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                    ),
+                ),
+            )
+            controller.openRemoteFinderPath("/dest").join()
+            val effects = mutableListOf<SessionSideEffect>()
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { host.container.sideEffectFlow.collect { effects += it } }
+            val cancellation = CancellationException("folder owner retired")
+            val pending = if (upload) {
+                engine.folderUploadReply = CompletableDeferred(Result.failure(cancellation))
+                controller.uploadSelectedFolder(kotlin.test.assertNotNull(controller.beginFolderUploadSelection()), "/chosen/source")
+            } else {
+                engine.folderDownloadReply = CompletableDeferred(Result.failure(cancellation))
+                controller.downloadRemoteFinderFolder(entry)
+            }
+            pending.join()
+            runCurrent()
+            val execution = host.executions.last()
+            assertTrue(execution.job.isCancelled)
+            assertSame(cancellation, execution.completionCause)
+            assertTrue(effects.isEmpty(), "Cancellation must not become a recoverable folder error")
+        }
+    }
+
+    @Test fun folderAdmissionFailuresHaveNonblankSafeRecoveryCopy() = runTest {
+        for (upload in listOf(true, false)) {
+            for (failure in listOf(
+                IllegalStateException(""),
+                LuminaFfiException.Transport(),
+                IllegalStateException("private remote path"),
+            )) {
+                val host = Host(backgroundScope)
+                val engine = Engine()
+                val controller = controller(host, engine, backgroundScope)
+                val entry = RemoteFileEntry("docs", "/dest/docs", true, 0)
+                engine.reads["/dest"] = CompletableDeferred(
+                    Result.success(
+                        RemoteDirectoryListing(
+                            currentPath = "/dest",
+                            entries = listOf(entry),
+                            folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                        ),
+                    ),
+                )
+                controller.openRemoteFinderPath("/dest").join()
+                val effects = mutableListOf<SessionSideEffect>()
+                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { host.container.sideEffectFlow.collect { effects += it } }
+                if (upload) {
+                    engine.folderUploadReply = CompletableDeferred(Result.failure(failure))
+                    controller.uploadSelectedFolder(
+                        kotlin.test.assertNotNull(controller.beginFolderUploadSelection()),
+                        "/chosen/source",
+                    ).join()
+                } else {
+                    engine.folderDownloadReply = CompletableDeferred(Result.failure(failure))
+                    controller.downloadRemoteFinderFolder(entry).join()
+                }
+                runCurrent()
+                assertEquals(
+                    listOf<SessionSideEffect>(
+                        SessionSideEffect.ShowToast(
+                            if (upload) {
+                                "Couldn't upload this folder. Select it again and try again."
+                            } else {
+                                "Couldn't download this folder. Try again."
+                            },
+                        ),
+                    ),
+                    effects,
+                )
+                assertEquals("/dest", host.container.stateFlow.value.finderListing?.currentPath)
+            }
+        }
+    }
+
+    @Test fun folderAdmissionsCannotAnnounceFeedbackInAReplacementOwnerHostOrGeneration() = runTest {
+        for (upload in listOf(true, false)) {
+            for (succeeds in listOf(true, false)) {
+                for (replacementKind in listOf("owner", "host", "generation")) {
+                    val host = Host(backgroundScope)
+                    val original = Engine()
+                    val replacement = Engine()
+                    var current: ProtocolEngine = original
+                    val config = FakeConfigRepository(LuminaConfig())
+                    val logger =
+                        InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+                    val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+                    val entry = RemoteFileEntry("docs", "/dest/docs", true, 0)
+                    original.reads["/dest"] = CompletableDeferred(
+                        Result.success(
+                            RemoteDirectoryListing(
+                                currentPath = "/dest",
+                                entries = listOf(entry),
+                                folderTransfer = com.lumina.engine.protocol.FolderTransferCapability(1, true, true),
+                            ),
+                        ),
+                    )
+                    controller.openRemoteFinderPath("/dest").join()
+                    val effects = mutableListOf<SessionSideEffect>()
+                    backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { host.container.sideEffectFlow.collect { effects += it } }
+                    val reply = CompletableDeferred<Result<FileTransferHandle>>()
+                    val pending = if (upload) {
+                        original.folderUploadReply = reply
+                        controller.uploadSelectedFolder(
+                            kotlin.test.assertNotNull(controller.beginFolderUploadSelection()),
+                            "/chosen/source",
+                        )
+                    } else {
+                        original.folderDownloadReply = reply
+                        controller.downloadRemoteFinderFolder(entry)
+                    }
+                    (if (upload) original.folderUploadEntered else original.folderDownloadEntered).await()
+                    when (replacementKind) {
+                        "owner" -> current = replacement
+                        "host" -> host.intent { reduce { state.copy(hostId = "replacement-computer") } }.join()
+                        "generation" -> original.generation++
+                    }
+                    val replacementState = host.container.stateFlow.value
+                    reply.complete(
+                        if (succeeds) {
+                            Result.success(
+                                FileTransferHandle("old-folder-admission", 0),
+                            )
+                        } else {
+                            Result.failure(IllegalStateException("old private remote path"))
+                        },
+                    )
+                    pending.join()
+                    runCurrent()
+                    assertTrue(effects.isEmpty(), "A retired folder admission cannot announce progress or failure")
+                    assertEquals(replacementState, host.container.stateFlow.value)
+                    assertEquals(if (upload) listOf("/chosen/source" to "/dest") else emptyList(), original.folderUploads)
+                    assertEquals(if (upload) emptyList() else listOf(entry.path), original.folderDownloads)
+                    assertTrue(replacement.folderUploads.isEmpty())
+                    assertTrue(replacement.folderDownloads.isEmpty())
+                    assertTrue(replacement.directoryCalls.isEmpty(), "A late reply cannot navigate the replacement owner")
+                }
+            }
         }
     }
 

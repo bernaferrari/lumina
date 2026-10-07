@@ -41,3 +41,5 @@ actual fun resolveUploadStagingDirectory(): String {
     val context = appContext ?: return ensureDirectory(".lumina/upload-staging")
     return ensureDirectory(File(context.cacheDir, "lumina_upload_staging").absolutePath)
 }
+
+actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(requirePlatformContext().cacheDir.toPath())

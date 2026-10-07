@@ -44,3 +44,5 @@ actual fun resolveUploadStagingDirectory(): String {
     val home = System.getProperty("user.home") ?: "."
     return ensureDirectory(File(home, ".lumina/upload-staging").absolutePath)
 }
+
+actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(Paths.get(resolveUploadStagingDirectory()))

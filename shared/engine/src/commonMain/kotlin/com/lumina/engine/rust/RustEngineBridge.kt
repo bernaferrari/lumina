@@ -102,6 +102,10 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun requestRemoteFileDownload(path: String): String
 
+    fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String
+
+    fun uploadFolder(path: String, destination: String): String
+
     fun fileTransfers(): List<FileTransferProgress>
 
     fun cancelFileTransfer(transferId: String)

@@ -1,10 +1,14 @@
 package com.lumina.ui.platform
 
 import com.lumina.engine.files.LocalReceivedFiles
+import com.lumina.engine.files.LocalReceivedFolders
 import com.lumina.engine.files.ReceivedFileSource
+import com.lumina.engine.files.ReceivedFolderSource
+import com.lumina.engine.files.ReceivedLocalSource
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
+import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.engine.rust.FfiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +33,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Display metadata only; [token] authorizes the native original descriptor, never a reconstructed path. */
-data class ReceivedFileHistoryEntry(val token: String, val hostId: String, val hostName: String, val fileName: String, val size: Long)
+data class ReceivedFileHistoryEntry(
+    val token: String,
+    val hostId: String,
+    val hostName: String,
+    val fileName: String,
+    val size: Long,
+    val itemKind: TransferItemKind = TransferItemKind.File,
+)
 
 /** Same-process local downloads and Save jobs, independent of a network/session model. */
 class ReceivedFilesHistory internal constructor(
@@ -39,6 +50,17 @@ class ReceivedFilesHistory internal constructor(
     // Ownership transfers on invocation: the exporter closes this reader on every outcome/cancellation.
     private val export: suspend (ReceivedFileSource, () -> Boolean) -> Result<ReceivedFileExportOutcome>,
     val saveSupported: Boolean = true,
+    private val openFolder: suspend (
+        String,
+    ) -> Result<ReceivedFolderSource> = { Result.failure(UnsupportedOperationException("Folder receipts are unavailable")) },
+    private val forgetFolder: suspend (
+        String,
+    ) -> Result<Unit> = { Result.failure(UnsupportedOperationException("Folder receipts are unavailable")) },
+    private val exportFolder: suspend (ReceivedFolderSource, () -> Boolean) -> Result<ReceivedFolderExportOutcome> = { source, _ ->
+        source.close()
+        Result.failure(UnsupportedOperationException("Folder Save is unavailable"))
+    },
+    val folderSaveSupported: Boolean = false,
 ) {
     private val owner = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + owner)
@@ -49,9 +71,10 @@ class ReceivedFilesHistory internal constructor(
     private val closeTask = MutableStateFlow<Job?>(null)
     private val lock = Mutex()
     private val admissionLock = Mutex()
-    private class Admission(val token: String, var validated: Boolean = false, var retired: Boolean = false)
+    private class Admission(val token: String, val itemKind: TransferItemKind, var validated: Boolean = false, var retired: Boolean = false)
     private var admission: Admission? = null
     private val retiring = mutableSetOf<String>()
+    private val tokenKinds = mutableMapOf<String, TransferItemKind>()
     private val shutdownTokens = mutableSetOf<String>()
     private val saves = mutableMapOf<String, Job>()
     private val _entries = MutableStateFlow<List<ReceivedFileHistoryEntry>>(emptyList())
@@ -75,7 +98,10 @@ class ReceivedFilesHistory internal constructor(
         val attempted = mutableSetOf<String>()
         for (transfer in transfers) {
             if (!owner.isActive || !isCurrentOwner()) break
-            val token = transfer.receivedFileToken?.takeIf(String::isNotBlank) ?: continue
+            val token = when (transfer.itemKind) {
+                TransferItemKind.File -> transfer.receivedFileToken?.takeIf { it.isNotBlank() && transfer.receivedFolderToken == null }
+                TransferItemKind.Folder -> transfer.receivedFolderToken?.takeIf { it.isNotBlank() && transfer.receivedFileToken == null }
+            } ?: continue
             if (transfer.state != FileTransferState.Completed || transfer.direction != TransferDirection.DOWNLOAD) continue
             val candidate = lock.withLock {
                 if (!owner.isActive || !isCurrentOwner()) return@withLock null
@@ -83,22 +109,42 @@ class ReceivedFilesHistory internal constructor(
                     attempted.add(token)
                     return@withLock null
                 }
-                Admission(token).also { admission = it }
+                Admission(token, transfer.itemKind).also { admission = it }
             } ?: continue
-            var source: ReceivedFileSource? = null
+            var source: ReceivedLocalSource? = null
             try {
-                val opened = open(token).getOrNull()
+                val opened = openReceipt(token, candidate.itemKind).getOrNull()
                 if (opened == null) {
                     attempted.add(token)
                     continue
                 }
                 source = opened
                 // LocalReceivedFiles.open validates the original FD; only this admitted token may be retired.
-                withContext(NonCancellable) { lock.withLock { candidate.validated = true } }
+                withContext(NonCancellable) {
+                    lock.withLock {
+                        candidate.validated = true
+                        tokenKinds[token] = candidate.itemKind
+                    }
+                }
                 val metadata = withContext(Dispatchers.IO) {
                     opened.validate()
                     check(opened.size >= 0)
-                    ReceivedFileHistoryEntry(token, hostId, hostName.ifBlank { hostId }, opened.name.ifBlank { "File" }, opened.size)
+                    ReceivedFileHistoryEntry(
+                        token,
+                        hostId,
+                        hostName.ifBlank { hostId },
+                        opened.name.ifBlank {
+                            if (candidate.itemKind ==
+                                TransferItemKind.Folder
+                            ) {
+                                "Folder"
+                            } else {
+                                "File"
+                            }
+                        },
+                        opened.size,
+                        candidate.itemKind,
+                    )
                 }
                 val oldest = lock.withLock {
                     if (!owner.isActive || !isCurrentOwner() || candidate.retired || token in retiring) return@withLock null
@@ -123,7 +169,11 @@ class ReceivedFilesHistory internal constructor(
                 withContext(NonCancellable) {
                     source?.let { withContext(Dispatchers.IO) { runCatching { it.close() } } }
                     lock.withLock {
-                        if (!owner.isActive && candidate.validated) shutdownTokens.add(token)
+                        if (!owner.isActive && candidate.validated) {
+                            shutdownTokens.add(token)
+                        } else if (_entries.value.none { it.token == token } && token !in retiring) {
+                            tokenKinds.remove(token)
+                        }
                         if (admission === candidate) admission = null
                     }
                 }
@@ -132,12 +182,22 @@ class ReceivedFilesHistory internal constructor(
         attempted
     }
 
+    fun canSave(entry: ReceivedFileHistoryEntry): Boolean = when (entry.itemKind) {
+        TransferItemKind.File -> saveSupported
+        TransferItemKind.Folder -> folderSaveSupported
+    }
+
+    private suspend fun openReceipt(token: String, kind: TransferItemKind): Result<ReceivedLocalSource> = when (kind) {
+        TransferItemKind.File -> open(token)
+        TransferItemKind.Folder -> openFolder(token)
+    }
+
     /** Save's reader transfers exactly once to the existing snapshot exporter. */
     fun save(token: String): Job = scope.launch {
         val job = currentCoroutineContext()[Job]!!
         val admitted = lock.withLock {
             when {
-                !owner.isActive || !saveSupported -> false
+                !owner.isActive || _entries.value.firstOrNull { it.token == token }?.let(::canSave) == false -> false
                 _entries.value.none { it.token == token } -> {
                     _messages.tryEmit("Received file is no longer available. Download it again.")
                     false
@@ -159,13 +219,14 @@ class ReceivedFilesHistory internal constructor(
             }
         }
         if (!admitted) return@launch
-        var untransferred: ReceivedFileSource? = null
+        var untransferred: ReceivedLocalSource? = null
         try {
-            val result = open(token)
+            val kind = lock.withLock { tokenKinds[token] } ?: return@launch
+            val result = openReceipt(token, kind)
             val opened = result.getOrNull()
             if (opened == null) {
                 if (owner.isActive && job.isActive) {
-                    val absent = receiptAbsent(result.exceptionOrNull())
+                    val absent = receiptAbsent(result.exceptionOrNull(), kind)
                     if (absent) remove(token)
                     if (owner.isActive && job.isActive) {
                         _messages.tryEmit(
@@ -182,12 +243,37 @@ class ReceivedFilesHistory internal constructor(
             untransferred = opened
             if (!owner.isActive || !job.isActive || _entries.value.none { it.token == token }) return@launch
             untransferred = null
-            val outcome = export(opened) { owner.isActive && job.isActive && _entries.value.any { it.token == token } }
-            if (!owner.isActive || !job.isActive || _entries.value.none { it.token == token }) return@launch
-            outcome.fold(
-                onSuccess = { if (it == ReceivedFileExportOutcome.Saved) _messages.tryEmit("File saved.") },
-                onFailure = { _messages.tryEmit((it as? ReceivedFileExportFailure)?.message ?: "Couldn't save this file. Try again.") },
-            )
+            val available = { owner.isActive && job.isActive && _entries.value.any { it.token == token } }
+            when (opened) {
+                is ReceivedFolderSource -> {
+                    val outcome = exportFolder(opened, available)
+                    // An actual atomic publication remains saved if Cancel arrived immediately afterward.
+                    if (owner.isActive && _entries.value.any { it.token == token }) {
+                        outcome.fold(
+                            onSuccess = {
+                                when (it) {
+                                    ReceivedFolderExportOutcome.Saved -> _messages.tryEmit("Folder saved.")
+                                    ReceivedFolderExportOutcome.PublishedUnconfirmed -> _messages.tryEmit(
+                                        "Folder saved, but confirmation failed. Check the destination.",
+                                    )
+                                    ReceivedFolderExportOutcome.Cancelled -> Unit
+                                }
+                            },
+                            onFailure = { if (job.isActive) _messages.tryEmit(it.message ?: "Couldn't save this folder. Try again.") },
+                        )
+                    }
+                }
+                is ReceivedFileSource -> {
+                    val outcome = export(opened, available)
+                    if (!owner.isActive || !job.isActive || _entries.value.none { it.token == token }) return@launch
+                    outcome.fold(
+                        onSuccess = { if (it == ReceivedFileExportOutcome.Saved) _messages.tryEmit("File saved.") },
+                        onFailure = {
+                            _messages.tryEmit((it as? ReceivedFileExportFailure)?.message ?: "Couldn't save this file. Try again.")
+                        },
+                    )
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -224,14 +310,25 @@ class ReceivedFilesHistory internal constructor(
         try {
             repeat(3) { attempt ->
                 val result = try {
-                    forget(token)
+                    when (lock.withLock { tokenKinds[token] } ?: TransferItemKind.File) {
+                        TransferItemKind.File -> forget(token)
+                        TransferItemKind.Folder -> forgetFolder(token)
+                    }
                 } catch (failure: Exception) {
                     Result.failure(failure)
                 }
-                if (result.isSuccess || receiptAbsent(result.exceptionOrNull())) {
+                val kind = lock.withLock { tokenKinds[token] } ?: TransferItemKind.File
+                val cleanupUnconfirmed = kind == TransferItemKind.Folder && folderCleanupUnconfirmed(result.exceptionOrNull())
+                if (result.isSuccess || receiptAbsent(result.exceptionOrNull(), kind) || cleanupUnconfirmed) {
                     lock.withLock {
                         _entries.value = _entries.value.filterNot { it.token == token }
                         shutdownTokens.remove(token)
+                        tokenKinds.remove(token)
+                    }
+                    if (cleanupUnconfirmed &&
+                        owner.isActive
+                    ) {
+                        _messages.tryEmit("Folder access removed, but temporary data cleanup could not be confirmed.")
                     }
                     return@withContext true
                 }
@@ -271,12 +368,15 @@ class ReceivedFilesHistory internal constructor(
         return closeTask.value!!
     }
 
-    private fun receiptAbsent(failure: Throwable?): Boolean {
+    private fun receiptAbsent(failure: Throwable?, kind: TransferItemKind): Boolean {
         val code = (failure as? FfiException)?.code ?: return false
-        // This native function returns only FileTransfer for unknown/already-forgotten tokens.
-        // Swift bridges that generated error enum as NSError's type domain rather than its case.
-        return code == "FileTransfer" || code.substringAfterLast('.') == "LuminaFfiError"
+        // Local open/forget expose absence as an exact native case/domain.
+        // A generated Swift error type domain does not identify its enum case.
+        return code == "FileTransfer" || (kind == TransferItemKind.Folder && code == "LuminaReceivedFolderAbsent")
     }
+
+    private fun folderCleanupUnconfirmed(failure: Throwable?): Boolean =
+        (failure as? FfiException)?.code.let { it == "InvalidInput" || it == "LuminaReceivedFolderCleanup" }
 
     private companion object {
         const val MAX_RECEIVED_FILES = 64
@@ -290,4 +390,8 @@ internal fun createReceivedFilesHistory(scope: CoroutineScope): ReceivedFilesHis
     LocalReceivedFiles::forget,
     { source, available -> exportReceivedFileSnapshot(source, available) },
     saveSupported = canExportReceivedFile(),
+    openFolder = LocalReceivedFolders::open,
+    forgetFolder = LocalReceivedFolders::forget,
+    exportFolder = { source, available -> exportReceivedFolder(source, available) },
+    folderSaveSupported = canExportReceivedFolder(),
 )

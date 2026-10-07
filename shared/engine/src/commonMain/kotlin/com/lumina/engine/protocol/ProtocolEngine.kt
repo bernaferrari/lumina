@@ -173,6 +173,12 @@ interface ProtocolEngine {
     suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
         unsupportedProtocolOperation("Remote finder unavailable")
 
+    suspend fun downloadRemoteFolder(remotePath: String): Result<FileTransferHandle> =
+        unsupportedProtocolOperation("Folder download is unavailable for this transport")
+
+    suspend fun uploadFolderToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        unsupportedProtocolOperation("Folder upload is unavailable for this transport")
+
     suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
         unsupportedProtocolOperation("Upload to a remote directory is unavailable for this transport")
 

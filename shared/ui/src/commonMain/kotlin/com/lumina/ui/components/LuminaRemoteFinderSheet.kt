@@ -42,6 +42,9 @@ fun LuminaRemoteFinderSheet(
     onOpenPath: (String) -> Unit,
     onDownloadFile: (RemoteFileEntry) -> Unit,
     onUploadHere: () -> Unit,
+    folderTransferSupported: Boolean = false,
+    onDownloadFolder: (RemoteFileEntry) -> Unit = {},
+    onUploadFolder: () -> Unit = {},
 ) {
     if (!visible) return
 
@@ -65,6 +68,15 @@ fun LuminaRemoteFinderSheet(
             }
             IconButton(onClick = onUploadHere, enabled = !loading && listing != null && listing.error == null) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Upload, contentDescription = "Upload here", Modifier.size(18.dp))
+            }
+            if (folderTransferSupported && listing?.folderTransfer?.let { it.version == 1 && it.upload } == true) {
+                IconButton(
+                    onClick = onUploadFolder,
+                    enabled = !loading && listing.error == null && listing.currentPath.isNotBlank(),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, "Upload folder here", Modifier.size(18.dp))
+                }
             }
         }
         if (!listing?.shortcuts.isNullOrEmpty()) {
@@ -140,6 +152,22 @@ fun LuminaRemoteFinderSheet(
                                     },
                                     onClick = { if (entry.isDirectory) onOpenPath(entry.path) else onDownloadFile(entry) },
                                     trailing = {
+                                        if (entry.isDirectory &&
+                                            folderTransferSupported &&
+                                            listing.folderTransfer?.let { it.version == 1 && it.download } == true
+                                        ) {
+                                            IconButton(
+                                                onClick = { onDownloadFolder(entry) },
+                                                enabled = !loading,
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Download,
+                                                    "Download folder ${entry.name}",
+                                                    Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
                                         Icon(
                                             if (entry.isDirectory) {
                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Forward

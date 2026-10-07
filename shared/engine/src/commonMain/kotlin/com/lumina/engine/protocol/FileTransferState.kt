@@ -29,6 +29,9 @@ enum class FileTransferFailure {
     InvalidResponse,
 }
 
+enum class TransferItemKind { File, Folder }
+enum class FolderConfirmation { Confirmed, PublishedUnconfirmed }
+
 /** Bytes are acknowledged by the receiver. Only [FileTransferState.Completed] is success. */
 data class FileTransferProgress(
     val transferId: String,
@@ -41,4 +44,7 @@ data class FileTransferProgress(
     val canCancel: Boolean = false,
     /** Opaque, unique local completion capability. IDs and remote names never authorize file export. */
     val receivedFileToken: String? = null,
+    val itemKind: TransferItemKind = TransferItemKind.File,
+    val receivedFolderToken: String? = null,
+    val folderConfirmation: FolderConfirmation? = null,
 )

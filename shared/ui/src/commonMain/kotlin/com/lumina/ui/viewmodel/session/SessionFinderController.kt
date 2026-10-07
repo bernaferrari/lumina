@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
@@ -32,6 +33,91 @@ class SessionFinderController(
 ) {
     /** The remote-finder slice of [SessionUiState]. */
     data class Slice(val finderVisible: Boolean, val finderLoading: Boolean, val finderListing: RemoteDirectoryListing?)
+
+    /** The picker cannot redirect its source into a replacement computer/connection/directory. */
+    class FolderUploadSelection internal constructor(
+        internal val engine: ProtocolEngine,
+        internal val hostId: String,
+        internal val sessionGeneration: Long,
+        internal val finderGeneration: Long,
+        internal val destination: String,
+    )
+
+    fun beginFolderUploadSelection(): FolderUploadSelection? {
+        val current = uiState.value
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return null
+        val listing = current.finderListing ?: return null
+        if (!current.finderVisible ||
+            current.finderLoading ||
+            !current.permissions.allowsFileTransfer() ||
+            listing.error != null ||
+            listing.folderTransfer?.let { it.version == 1 && it.upload } != true ||
+            listing.currentPath.isBlank()
+        ) {
+            return null
+        }
+        return FolderUploadSelection(engine, current.hostId, engine.sessionGeneration, requestGeneration, listing.currentPath)
+    }
+
+    fun uploadSelectedFolder(selection: FolderUploadSelection, path: String) = host.intent {
+        if (!state.finderVisible ||
+            state.finderLoading ||
+            selection.hostId != state.hostId ||
+            selection.engine !== engineProvider() ||
+            !selection.engine.isConnected ||
+            selection.sessionGeneration != selection.engine.sessionGeneration ||
+            selection.finderGeneration != requestGeneration ||
+            selection.destination != state.finderListing?.currentPath ||
+            state.finderListing?.error != null ||
+            state.finderListing?.folderTransfer?.let { it.version == 1 && it.upload } != true
+        ) {
+            postSideEffect(SessionSideEffect.ShowToast("The computer or destination changed. Select the folder again."))
+            return@intent
+        }
+        val result = sessionRemoteIo.uploadFolder(selection.engine, path, selection.destination, state.permissions)
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (selection.engine !== engineProvider() ||
+            selection.hostId != state.hostId ||
+            selection.sessionGeneration != selection.engine.sessionGeneration
+        ) {
+            return@intent
+        }
+        result
+            .onSuccess { postSideEffect(SessionSideEffect.ShowToast("Uploading folder…")) }
+            .onFailure { error ->
+                recordFailure("upload_folder", error::class.simpleName ?: "Unknown")
+                postSideEffect(
+                    SessionSideEffect.ShowToast(
+                        folderTransferErrorMessage(error, "Couldn't upload this folder. Select it again and try again."),
+                    ),
+                )
+            }
+    }
+
+    fun downloadRemoteFinderFolder(entry: RemoteFileEntry) = host.intent {
+        if (!state.finderVisible ||
+            state.finderLoading ||
+            state.finderListing?.error != null ||
+            state.finderListing?.folderTransfer?.let { it.version == 1 && it.download } != true ||
+            state.finderListing?.entries?.none { it.path == entry.path && it.isDirectory } != false
+        ) {
+            return@intent
+        }
+        val engine = engineProvider()
+        val hostId = state.hostId
+        val sessionGeneration = engine?.sessionGeneration
+        val result = sessionRemoteIo.downloadFolder(engine, entry, state.permissions)
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (engine !== engineProvider() || hostId != state.hostId || sessionGeneration != engine?.sessionGeneration) return@intent
+        result
+            .onSuccess { postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…")) }
+            .onFailure { error ->
+                recordFailure("download_folder", error::class.simpleName ?: "Unknown")
+                postSideEffect(
+                    SessionSideEffect.ShowToast(folderTransferErrorMessage(error, "Couldn't download this folder. Try again.")),
+                )
+            }
+    }
 
     private var requestGeneration = 0L
 
@@ -185,6 +271,11 @@ class SessionFinderController(
         // Remote messages may contain filesystem paths or other private details.
         // Record the failure kind without copying those messages into the audit log.
         interactionLogger.state("sheet.remote_finder", "finder.$operation.failed", mapOf("failure" to failure))
+    }
+
+    private fun folderTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {
+        "Select a folder", "Select a folder and destination" -> message.orEmpty()
+        else -> fileTransferErrorMessage(error, fallback)
     }
 
     private fun fileTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {

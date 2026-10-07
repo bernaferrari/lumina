@@ -325,6 +325,19 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         cancel = bridge::cancelFileTransfer,
     )
 
+    override suspend fun downloadRemoteFolder(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireRemoteControl("Folder download") },
+        admit = { bridge.requestRemoteFolderDownload(remotePath, com.lumina.engine.platform.resolveFolderReceiveCache()) },
+        cancel = bridge::cancelFileTransfer,
+    )
+
+    override suspend fun uploadFolderToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        nativeFileTransferAdmission(
+            checkAdmission = { requireRemoteControl("Folder upload") },
+            admit = { bridge.uploadFolder(localPath, remoteDirectory) },
+            cancel = bridge::cancelFileTransfer,
+        )
+
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
         nativeFileTransferAdmission(
             checkAdmission = { requireRemoteControl("File upload") },

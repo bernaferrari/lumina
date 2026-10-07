@@ -473,6 +473,7 @@ internal fun SessionFileTransfers(
     onDismiss: (String) -> Unit,
     onShowReceivedFiles: (() -> Unit)? = null,
     onExportReceivedFile: ((String) -> Unit)? = null,
+    folderSaveSupported: Boolean = false,
 ) {
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = 240.dp)) {
         if (onShowReceivedFiles != null &&
@@ -512,13 +513,35 @@ internal fun SessionFileTransfers(
                         state.connectionStatus == ConnectionStatus.CONNECTED
                     ) {
                         OmarchyTextButton(
-                            onClick = if (transfer.direction == TransferDirection.UPLOAD) onRetryUpload else onRetryDownload,
+                            onClick = if (transfer.itemKind ==
+                                com.lumina.engine.protocol.TransferItemKind.Folder
+                            ) {
+                                onRetryDownload
+                            } else if (transfer.direction ==
+                                TransferDirection.UPLOAD
+                            ) {
+                                onRetryUpload
+                            } else {
+                                onRetryDownload
+                            },
                             modifier = Modifier.heightIn(min = 48.dp),
                             enabled = SessionPermissionPolicy.checkFileTransfer(state.permissions) is PermissionDecision.Allow,
-                        ) { Text("Try again") }
+                        ) {
+                            Text(
+                                if (transfer.itemKind ==
+                                    com.lumina.engine.protocol.TransferItemKind.Folder
+                                ) {
+                                    "Open remote files"
+                                } else {
+                                    "Try again"
+                                },
+                            )
+                        }
                     }
-                    val token = transfer.receivedFileToken
+                    val folder = transfer.itemKind == com.lumina.engine.protocol.TransferItemKind.Folder
+                    val token = if (folder) transfer.receivedFolderToken else transfer.receivedFileToken
                     if (onExportReceivedFile != null &&
+                        (!folder || folderSaveSupported) &&
                         token != null &&
                         transfer.state == FileTransferState.Completed &&
                         transfer.direction == TransferDirection.DOWNLOAD
@@ -528,7 +551,17 @@ internal fun SessionFileTransfers(
                             onClick = { onExportReceivedFile(token) },
                             enabled = !preparing,
                             modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(if (preparing) "Preparing…" else "Save file…") }
+                        ) {
+                            Text(
+                                if (preparing) {
+                                    "Preparing…"
+                                } else if (folder) {
+                                    "Save folder…"
+                                } else {
+                                    "Save file…"
+                                },
+                            )
+                        }
                     }
                     if (transfer.state.isTerminal) {
                         IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {

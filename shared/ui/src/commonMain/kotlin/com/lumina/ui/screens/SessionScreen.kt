@@ -66,10 +66,12 @@ import com.lumina.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.lumina.ui.platform.FILE_STAGING_FAILED
 import com.lumina.ui.platform.ObserveSessionPictureInPicture
 import com.lumina.ui.platform.TrackInteractionSurface
+import com.lumina.ui.platform.canExportReceivedFolder
 import com.lumina.ui.platform.luminaSafeDrawingPadding
 import com.lumina.ui.platform.nativeVideoRequiresPresentationSurface
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.rememberFilePickerLauncher
+import com.lumina.ui.platform.rememberFolderPickerLauncher
 import com.lumina.ui.platform.rememberImagePickerLauncher
 import com.lumina.ui.platform.rememberSessionFileDropModifier
 import com.lumina.ui.platform.rememberSessionWindowHost
@@ -182,6 +184,20 @@ fun SessionScreen(
                 path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
             }
         }
+    var folderSelection by remember(viewModel) {
+        mutableStateOf<com.lumina.ui.viewmodel.session.SessionFinderController.FolderUploadSelection?>(null)
+    }
+    val pickFolderForFinder = rememberFolderPickerLauncher { path ->
+        val selected = folderSelection
+        folderSelection = null
+        if (path != null && selected != null) viewModel.uploadSelectedFolder(selected, path)
+    }
+    val chooseFolderForFinder: () -> Unit = {
+        viewModel.beginFolderUploadSelection()?.let { selected ->
+            folderSelection = selected
+            pickFolderForFinder()
+        }
+    }
     val pickImage =
         rememberImagePickerLauncher { path ->
             when {
@@ -256,6 +272,9 @@ fun SessionScreen(
         onOpenPath = { viewModel.openRemoteFinderPath(it) },
         onDownloadFile = { viewModel.downloadRemoteFinderFile(it) },
         onUploadHere = pickFileForFinder,
+        folderTransferSupported = remember { canExportReceivedFolder() },
+        onDownloadFolder = { viewModel.downloadRemoteFinderFolder(it) },
+        onUploadFolder = chooseFolderForFinder,
     )
 
     LuminaDisplayPickerSheet(
@@ -407,7 +426,8 @@ fun SessionScreen(
             onRetryUpload = pickFile,
             onRetryDownload = { viewModel.openRemoteFinder() },
             onDismissTransfer = { viewModel.dismissFileTransfer(it) },
-            onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() }) {
+            folderSaveSupported = remember { canExportReceivedFolder() },
+            onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() || canExportReceivedFolder() }) {
                 { viewModel.exportReceivedFile(it) }
             } else {
                 null

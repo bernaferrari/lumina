@@ -34,26 +34,36 @@ internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = tra
     if (it.state == FileTransferState.Completed) {
         it
     } else if (it.state.isTerminal) {
-        it.copy(receivedFileToken = null)
+        it.copy(receivedFileToken = null, receivedFolderToken = null, folderConfirmation = null)
     } else {
         it.copy(
             state = FileTransferState.Interrupted,
             error = FileTransferFailure.Disconnected,
             receivedFileToken = null,
+            receivedFolderToken = null,
+            folderConfirmation = null,
         )
     }
 }
 
 internal fun formatFileTransferProgress(progress: FileTransferProgress): String {
-    val name = progress.fileName.ifBlank { "File" }
+    val folder = progress.itemKind == com.lumina.engine.protocol.TransferItemKind.Folder
+    val item = if (folder) "folder" else "file"
+    val name = progress.fileName.ifBlank { if (folder) "Folder" else "File" }
     return when (progress.state) {
         FileTransferState.Pending -> "Preparing $name…"
         FileTransferState.WaitingForReceiver -> "Finishing $name…"
         FileTransferState.Cancelling -> "Stopping $name…"
-        FileTransferState.Completed -> "$name · Complete"
+        FileTransferState.Completed -> if (progress.folderConfirmation ==
+            com.lumina.engine.protocol.FolderConfirmation.PublishedUnconfirmed
+        ) {
+            "$name · Saved. Check the destination; confirmation failed."
+        } else {
+            "$name · Complete"
+        }
         FileTransferState.Cancelled -> "$name · Cancelled"
-        FileTransferState.Interrupted -> "$name · Interrupted. Select the file to try again."
-        FileTransferState.Failed -> "$name · ${fileTransferFailureMessage(progress.error)}"
+        FileTransferState.Interrupted -> "$name · Interrupted. Select the $item to try again."
+        FileTransferState.Failed -> "$name · ${fileTransferFailureMessage(progress.error, item)}"
         FileTransferState.Transferring -> {
             val action = if (progress.direction == TransferDirection.DOWNLOAD) "Receiving" else "Sending"
             val total = progress.totalBytes
@@ -70,17 +80,19 @@ internal fun formatFileTransferProgress(progress: FileTransferProgress): String 
     }
 }
 
-private fun fileTransferFailureMessage(error: FileTransferFailure?): String = when (error) {
+private fun fileTransferFailureMessage(error: FileTransferFailure?, item: String): String = when (error) {
     FileTransferFailure.PermissionDenied -> "File access denied. Check the computer's permissions."
     FileTransferFailure.DestinationUnavailable -> "Folder unavailable. Choose another folder."
-    FileTransferFailure.DestinationExists -> "File already exists. Rename it or choose another folder."
-    FileTransferFailure.SourceReadFailed -> "Couldn't read this file. Select it again."
-    FileTransferFailure.WriteFailed -> "Couldn't save the file. Check free space and folder access."
-    FileTransferFailure.Incomplete -> "Transfer interrupted. Select the file to try again."
+    FileTransferFailure.DestinationExists -> "${item.replaceFirstChar {
+        it.uppercase()
+    }} already exists. Rename it or choose another folder."
+    FileTransferFailure.SourceReadFailed -> "Couldn't read this $item. Select it again."
+    FileTransferFailure.WriteFailed -> "Couldn't save the $item. Check free space and folder access."
+    FileTransferFailure.Incomplete -> "Transfer interrupted. Select the $item to try again."
     FileTransferFailure.PeerUpdateRequired -> "Update Lumina on the other computer to transfer files."
-    FileTransferFailure.Disconnected -> "Connection interrupted. Reconnect and select the file again."
-    FileTransferFailure.TimedOut -> "Transfer timed out. Select the file to try again."
-    FileTransferFailure.InvalidResponse, null -> "Couldn't transfer this file. Try again."
+    FileTransferFailure.Disconnected -> "Connection interrupted. Reconnect and select the $item again."
+    FileTransferFailure.TimedOut -> "Transfer timed out. Select the $item to try again."
+    FileTransferFailure.InvalidResponse, null -> "Couldn't transfer this $item. Try again."
 }
 
 private fun formatBytes(bytes: Long): String = when {

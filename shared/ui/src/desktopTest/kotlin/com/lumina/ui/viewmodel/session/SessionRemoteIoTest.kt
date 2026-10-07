@@ -76,4 +76,27 @@ class SessionRemoteIoTest {
         val error = assertIs<IllegalStateException>(assertNotNull(outcome).exceptionOrNull())
         assertEquals("Session is not connected", error.message)
     }
+
+    @Test fun deniedFolderUploadNeverRetiresChosenSourceAsDisposableStaging() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("lumina-chosen-folder-")
+        val original = root.resolve("keep ü 🦀.txt")
+        java.nio.file.Files.writeString(original, "user original")
+        try {
+            val result = SessionRemoteIo().uploadFolder(null, root.toString(), "/remote", fileTransferDenied)
+            assertEquals("File transfer is disabled", result.exceptionOrNull()?.message)
+            assertEquals("user original", java.nio.file.Files.readString(original))
+            kotlin.test.assertTrue(java.nio.file.Files.isDirectory(root))
+        } finally {
+            java.nio.file.Files.deleteIfExists(original)
+            java.nio.file.Files.deleteIfExists(root)
+        }
+    }
+
+    @Test fun deniedAndNonDirectoryDownloadsCannotStartFolderOperation() = runBlocking {
+        val io = SessionRemoteIo()
+        val folder = fileEntry.copy(isDirectory = true)
+        assertEquals("File transfer is disabled", io.downloadFolder(null, folder, fileTransferDenied).exceptionOrNull()?.message)
+        assertIs<IllegalArgumentException>(io.downloadFolder(null, fileEntry, SessionPermissions()).exceptionOrNull())
+        assertEquals("Session is not connected", io.downloadFolder(null, folder, SessionPermissions()).exceptionOrNull()?.message)
+    }
 }

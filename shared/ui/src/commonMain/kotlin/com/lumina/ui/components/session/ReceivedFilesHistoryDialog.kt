@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -31,6 +32,7 @@ internal fun ReceivedFilesHistoryDialog(
     onCancelSave: (String) -> Unit,
     onDismissFile: (String) -> Unit,
     onShowReceivedFiles: (() -> Unit)? = null,
+    canSaveEntry: (ReceivedFileHistoryEntry) -> Boolean = { true },
     onClose: () -> Unit,
 ) {
     LuminaDialogFrame(
@@ -46,7 +48,7 @@ internal fun ReceivedFilesHistoryDialog(
         }
         if (entries.isEmpty()) {
             Text("No received files", style = MaterialTheme.typography.titleSmall)
-            Text("Files you download will appear here.", style = MaterialTheme.typography.bodySmall)
+            Text("Files and folders you download will appear here.", style = MaterialTheme.typography.bodySmall)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
@@ -73,12 +75,24 @@ internal fun ReceivedFilesHistoryDialog(
                                     Text("Cancel save")
                                 }
                             }
-                            if (onSave != null) {
+                            if (onSave != null && canSaveEntry(entry)) {
                                 OmarchyTextButton(
                                     onClick = { onSave(entry.token) },
                                     enabled = !saving,
                                     modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text(if (saving) "Saving…" else "Save file…") }
+                                ) {
+                                    Text(
+                                        if (saving) {
+                                            "Saving…"
+                                        } else if (entry.itemKind ==
+                                            TransferItemKind.Folder
+                                        ) {
+                                            "Save folder…"
+                                        } else {
+                                            "Save file…"
+                                        },
+                                    )
+                                }
                             }
                             IconButton(onClick = { onDismissFile(entry.token) }, modifier = Modifier.size(48.dp)) {
                                 Icon(OmarchyHomeIcons.Close, "Remove from history", Modifier.size(18.dp))

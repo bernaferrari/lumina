@@ -228,6 +228,11 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun requestRemoteFileDownload(path: String): String = requireViewerSession().requestRemoteFileDownload(path)
 
+    actual fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String =
+        requireViewerSession().requestRemoteFolderDownload(path, cacheDirectory)
+
+    actual fun uploadFolder(path: String, destination: String): String = requireViewerSession().uploadFolder(path, destination)
+
     actual fun fileTransfers(): List<FileTransferProgress> = requireViewerSession().fileTransfers()
 
     actual fun cancelFileTransfer(transferId: String) = requireViewerSession().cancelFileTransfer(transferId)

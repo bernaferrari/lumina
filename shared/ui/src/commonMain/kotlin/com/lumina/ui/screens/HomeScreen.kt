@@ -116,7 +116,14 @@ fun HomeScreen(
         ReceivedFilesHistoryDialog(
             entries = receivedFiles,
             exportingTokens = exportingReceivedFiles,
-            onSave = if (receivedFilesHistory.saveSupported) ({ receivedFilesHistory.save(it) }) else null,
+            onSave = if (receivedFilesHistory.saveSupported ||
+                receivedFilesHistory.folderSaveSupported
+            ) {
+                ({ receivedFilesHistory.save(it) })
+            } else {
+                null
+            },
+            canSaveEntry = receivedFilesHistory::canSave,
             onCancelSave = { receivedFilesHistory.cancelSave(it) },
             onDismissFile = { receivedFilesHistory.dismiss(it) },
             onShowReceivedFiles = if (remember { canRevealReceivedFiles() }) {

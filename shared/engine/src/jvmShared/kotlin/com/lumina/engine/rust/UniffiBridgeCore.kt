@@ -364,6 +364,9 @@ internal object UniffiBridgeCore {
     internal fun toRemoteDirectoryListing(listing: uniffi.lumina_ffi.LuminaRemoteDirListing): RemoteDirectoryListing =
         RemoteDirectoryListing(
             currentPath = listing.currentPath,
+            folderTransfer = listing.folderTransfer?.let {
+                com.lumina.engine.protocol.FolderTransferCapability(it.version.toInt(), it.download, it.upload)
+            },
             parentPath = listing.parentPath,
             entries =
             listing.entries.map { entry ->

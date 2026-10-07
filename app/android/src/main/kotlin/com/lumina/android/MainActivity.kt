@@ -15,6 +15,7 @@ import com.lumina.engine.platform.initPlatformContext
 import com.lumina.eventlog.initEventLogContext
 import com.lumina.ui.LuminaApp
 import com.lumina.ui.di.startLuminaKoin
+import com.lumina.ui.platform.InterruptedReceivedSavesRecovery
 import com.lumina.ui.platform.bindSessionPictureInPictureHandler
 import com.lumina.ui.platform.initClipboardContext
 import com.lumina.ui.platform.initHostPreviewContext
@@ -57,6 +58,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             LuminaApp(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
+            InterruptedReceivedSavesRecovery()
         }
     }
 

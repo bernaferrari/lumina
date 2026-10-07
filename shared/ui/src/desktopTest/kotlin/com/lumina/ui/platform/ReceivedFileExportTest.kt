@@ -7,12 +7,8 @@ import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.viewmodel.interruptFileTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import okio.Path.Companion.toPath
 import java.io.IOException
 import java.nio.file.Files
@@ -365,97 +361,6 @@ class ReceivedFileExportTest {
                 receivedFileExportPresentation("Generic picker failure") { throw CancellationException("caller left") }
             }
         }
-    }
-
-    @Test
-    fun rejectedAndThrowingDestinationCleanupWarnInsteadOfReportingSilentCancellation() = fixture { root ->
-        val original = root.resolve("original.txt")
-        Files.writeString(original, "authentic completed bytes")
-        for (cancelled in listOf(false, true)) {
-            for (throws in listOf(false, true)) {
-                val partial = root.resolve("partial-$cancelled-$throws.txt")
-                Files.writeString(partial, "partial")
-                val cause = if (cancelled) CancellationException("copy stopped") else IOException("provider write failed")
-                var result: Result<ReceivedFileExportOutcome>? = null
-                runBlocking {
-                    completeInterruptedReceivedSave(cause, {
-                        assertTrue(Files.exists(partial))
-                        if (throws) throw UnsupportedOperationException("provider cannot delete")
-                        false
-                    }) { result = it }
-                }
-                val failure = result!!.exceptionOrNull()
-                assertTrue(failure is ReceivedFileExportFailure)
-                assertEquals(
-                    "A partial file may remain in the chosen location. Remove it there before trying again.",
-                    failure.message,
-                )
-                assertSame(cause, failure.cause)
-                assertEquals("partial", Files.readString(partial))
-                assertEquals("authentic completed bytes", Files.readString(original))
-            }
-        }
-    }
-
-    @Test
-    fun confirmedDestinationCleanupPreservesCancelledOrWriteFailureOutcome() = fixture { root ->
-        val original = root.resolve("original.txt")
-        Files.writeString(original, "authentic completed bytes")
-        for (cancelled in listOf(false, true)) {
-            val partial = root.resolve("partial-$cancelled.txt")
-            Files.writeString(partial, "partial")
-            val cause = if (cancelled) CancellationException("copy stopped") else IOException("provider write failed")
-            var result: Result<ReceivedFileExportOutcome>? = null
-            runBlocking {
-                completeInterruptedReceivedSave(cause, { Files.deleteIfExists(partial) }) { result = it }
-            }
-            if (cancelled) {
-                assertEquals(ReceivedFileExportOutcome.Cancelled, result!!.getOrThrow())
-            } else {
-                assertTrue(result!!.exceptionOrNull() is ReceivedFileExportFailure)
-                assertEquals("Couldn't save this file. Check free space and try again.", result!!.exceptionOrNull()?.message)
-                assertSame(cause, result!!.exceptionOrNull()?.cause)
-            }
-            assertFalse(Files.exists(partial))
-            assertEquals("authentic completed bytes", Files.readString(original))
-        }
-    }
-
-    @Test
-    fun cancelledCopyJobStillDeliversCleanupFailureToItsActiveResultConsumer() = fixture { root ->
-        val partial = root.resolve("partial.txt")
-        runBlocking {
-            val written = CompletableDeferred<Unit>()
-            val outcome = CompletableDeferred<Result<ReceivedFileExportOutcome>>()
-            var cleanupFinished = false
-            val copy = launch(Dispatchers.Default) {
-                try {
-                    Files.writeString(partial, "partial")
-                    written.complete(Unit)
-                    awaitCancellation()
-                } catch (cancelled: CancellationException) {
-                    completeInterruptedReceivedSave(cancelled, {
-                        // A cancellable cleanup boundary must still run after copy.cancel().
-                        yield()
-                        cleanupFinished = true
-                        false
-                    }) { outcome.complete(it) }
-                    throw cancelled
-                }
-            }
-            written.await()
-            copy.cancel()
-            copy.join()
-            assertTrue(copy.isCancelled)
-            assertTrue(cleanupFinished)
-            assertTrue(outcome.isCompleted, "Cancellation must not strand the public cleanup notice callback")
-            assertTrue(outcome.await().exceptionOrNull() is ReceivedFileExportFailure)
-            assertEquals(
-                "A partial file may remain in the chosen location. Remove it there before trying again.",
-                outcome.await().exceptionOrNull()?.message,
-            )
-        }
-        assertEquals("partial", Files.readString(partial))
     }
 
     private class FileSource(

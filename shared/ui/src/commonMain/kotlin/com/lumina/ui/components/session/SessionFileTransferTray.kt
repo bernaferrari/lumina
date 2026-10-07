@@ -39,6 +39,7 @@ internal fun SessionFileTransferTray(
     onDismissTransfer: (String) -> Unit,
     onShowReceivedFiles: (() -> Unit)? = null,
     onExportReceivedFile: ((String) -> Unit)? = null,
+    folderSaveSupported: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (state.fileTransfers.isEmpty()) {
@@ -91,6 +92,7 @@ internal fun SessionFileTransferTray(
                 onDismiss = onDismissTransfer,
                 onShowReceivedFiles = onShowReceivedFiles,
                 onExportReceivedFile = onExportReceivedFile,
+                folderSaveSupported = folderSaveSupported,
             )
         }
     }

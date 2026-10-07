@@ -87,6 +87,30 @@ class SessionRemoteIo {
         return protocolEngine.downloadRemoteFile(entry.path)
     }
 
+    suspend fun downloadFolder(
+        engine: ProtocolEngine?,
+        entry: RemoteFileEntry,
+        permissions: SessionPermissions,
+    ): Result<FileTransferHandle> {
+        if (!entry.isDirectory) return Result.failure(IllegalArgumentException("Select a folder"))
+        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
+        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(IllegalStateException("Session is not connected"))
+        return owner.downloadRemoteFolder(entry.path)
+    }
+
+    /** User-selected folders are held source roots, never staged disposable file snapshots. */
+    suspend fun uploadFolder(
+        engine: ProtocolEngine?,
+        path: String,
+        destination: String,
+        permissions: SessionPermissions,
+    ): Result<FileTransferHandle> {
+        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
+        if (path.isBlank() || destination.isBlank()) return Result.failure(IllegalArgumentException("Select a folder and destination"))
+        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(IllegalStateException("Session is not connected"))
+        return owner.uploadFolderToRemote(path, destination)
+    }
+
     suspend fun uploadToFinder(
         engine: ProtocolEngine?,
         localPath: String,

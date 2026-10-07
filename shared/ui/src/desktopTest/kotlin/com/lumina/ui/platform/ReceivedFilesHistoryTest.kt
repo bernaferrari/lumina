@@ -352,6 +352,138 @@ class ReceivedFilesHistoryTest {
         assertContentEquals(byteArrayOf(1), receipts.original("a"))
     }
 
+    @Test fun unavailableReopenKeepsExactReceiptAndRetriesActualSnapshotBytes() = runTest {
+        // Generic Swift type domains cannot identify which generated enum case
+        // failed. Persistence also remains retryable after an unconfirmed write.
+        for (code in listOf("InvalidInput", "LuminaFfiError", "lumina_ffi.LuminaFfiError", "Timeout", "Persistence")) {
+            val bytes = ByteArray(131_077) { (it % 251).toByte() }
+            val receipts = Receipts().apply { add("a", "retry.txt", bytes) }
+            val directory = Files.createTempDirectory("lumina-history-reopen-retry").toString().toPath()
+            var reopenFailure: FfiException? = null
+            val exports = AtomicInteger()
+            var copied: ByteArray? = null
+            val history = ReceivedFilesHistory(backgroundScope, open = { token ->
+                reopenFailure?.let { Result.failure(it) } ?: receipts.open(token)
+            }, forget = receipts::forget, export = { source, available ->
+                val lease = stageReceivedFileForExport(source, available, directory).getOrThrow()
+                try {
+                    copied = FileSystem.SYSTEM.read(lease.path) { readByteArray() }
+                    exports.incrementAndGet()
+                    Result.success(ReceivedFileExportOutcome.Saved)
+                } finally {
+                    retireReceivedExport(lease)
+                }
+            })
+            val messages = mutableListOf<String>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
+            try {
+                history.recordCompleted("host", "Computer", listOf(completed("a")), { true })
+                val admitted = history.entries.value.single()
+                reopenFailure = FfiException("Retained receipt temporarily unavailable", code = code)
+                history.save("a").join()
+                assertEquals(listOf(admitted), history.entries.value, "Unavailable $code must preserve the exact admitted receipt")
+                assertTrue(receipts.forgotten.isEmpty(), "Unavailable $code cannot trigger Forget")
+                assertEquals(0, exports.get(), "A failed reopen cannot authorize an export")
+                assertTrue(history.exportingTokens.value.isEmpty())
+                assertEquals(listOf("Couldn't save this file. Try again."), messages)
+                reopenFailure = null
+                // Restore access to this same receipt; no second add/completion
+                // token and no replacement transfer can make the retry pass.
+                history.save("a").join()
+                assertEquals(1, exports.get())
+                assertContentEquals(bytes, copied ?: error("Retry did not stage actual bytes"))
+                assertEquals(listOf("Couldn't save this file. Try again.", "File saved."), messages)
+                assertEquals(listOf(admitted), history.entries.value)
+                assertEquals(listOf("a", "a"), receipts.opened.toList(), "Admission and retry open the same capability")
+                assertTrue(receipts.forgotten.isEmpty())
+                assertEquals(2, receipts.closed.get(), "Admission and actual snapshot staging each close their reader once")
+                assertTrue(FileSystem.SYSTEM.list(directory).isEmpty(), "Completed retry snapshot is actually retired")
+                assertContentEquals(bytes, receipts.original("a"))
+            } finally {
+                reopenFailure = null
+                history.close().join()
+                collector.cancel()
+                FileSystem.SYSTEM.delete(directory)
+            }
+        }
+    }
+
+    @Test fun ambiguousOrPersistenceForgetFailureKeepsRowForExactRetry() = runTest {
+        for (code in listOf("LuminaFfiError", "lumina_ffi.LuminaFfiError", "InvalidInput", "Timeout", "Persistence")) {
+            val receipts = Receipts().apply { add("a", "retry.txt", byteArrayOf(1, 2, 3)) }
+            var failure: FfiException? = null
+            val calls = AtomicInteger()
+            val history = ReceivedFilesHistory(backgroundScope, receipts::open, forget = { token ->
+                calls.incrementAndGet()
+                failure?.let { Result.failure(it) } ?: receipts.forget(token)
+            }, export = { _, _ -> error("Not used") })
+            val messages = mutableListOf<String>()
+            val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
+            var held: ReceivedFileSource? = null
+            try {
+                history.recordCompleted("host", "Computer", listOf(completed("a")), { true })
+                val admitted = history.entries.value.single()
+                val heldReader = receipts.open("a").getOrThrow()
+                held = heldReader
+                failure = FfiException("Retirement could not be confirmed", code = code)
+                history.dismiss("a").join()
+                assertEquals(3, calls.get(), "Failed retirement retains its normal bounded retry budget")
+                assertEquals(listOf(admitted), history.entries.value, "$code is not proof of absence")
+                assertTrue(receipts.forgotten.isEmpty())
+                heldReader.validate()
+                assertEquals(listOf("Couldn't remove this received file. Try again."), messages)
+                failure = null
+                history.dismiss("a").join()
+                assertEquals(4, calls.get())
+                assertTrue(history.entries.value.isEmpty())
+                assertEquals(listOf("a"), receipts.forgotten.toList())
+                assertFailsWith<IllegalStateException> { heldReader.validate() }
+                assertContentEquals(byteArrayOf(1, 2, 3), receipts.original("a"))
+            } finally {
+                failure = null
+                history.close().join()
+                held?.close()
+                collector.cancel()
+            }
+        }
+    }
+
+    @Test fun exactAbsentForgetRetiresOnlyItsGoneRowWithoutRetry() = runTest {
+        val receipts = Receipts().apply {
+            add("a", "gone.txt", byteArrayOf(1))
+            add("b", "still-here.txt", byteArrayOf(2))
+        }
+        val calls = AtomicInteger()
+        var alreadyGone = false
+        val history = ReceivedFilesHistory(backgroundScope, receipts::open, forget = { token ->
+            calls.incrementAndGet()
+            if (token == "a" && alreadyGone) {
+                Result.failure(FfiException("Authentic receipt already forgotten", code = "FileTransfer"))
+            } else {
+                receipts.forget(token)
+            }
+        }, export = { _, _ -> error("Not used") })
+        try {
+            history.recordCompleted("host", "Computer", listOf(completed("a"), completed("b")), { true })
+            receipts.forget("a")
+            alreadyGone = true
+            history.dismiss("a").join()
+            assertEquals(1, calls.get(), "Exact native absence needs no retry")
+            assertEquals(listOf("b"), history.entries.value.map { it.token })
+            val live = receipts.open("b").getOrThrow()
+            try {
+                live.validate()
+                assertContentEquals(byteArrayOf(2), live.readChunk(65_536))
+            } finally {
+                live.close()
+            }
+            assertEquals(listOf("a"), receipts.forgotten.toList())
+            assertContentEquals(byteArrayOf(1), receipts.original("a"))
+        } finally {
+            history.close().join()
+        }
+    }
+
     private fun history(
         scope: CoroutineScope,
         receipts: Receipts,

@@ -365,6 +365,16 @@ import Security
         }
     }
 
+    @objc public func requestRemoteFolderDownloadWithPath(_ path: String, cacheDirectory: String, error: NSErrorPointer) -> String? {
+        do { return try requireViewer().requestRemoteFolderDownload(path: path, cacheDirectory: cacheDirectory) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+
+    @objc public func uploadFolderWithPath(_ path: String, destination: String, error: NSErrorPointer) -> String? {
+        do { return try requireViewer().uploadFolder(path: path, destination: destination) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+
     @objc public func getDisplayList() throws -> [NSDictionary] {
         try requireViewer().displays().map(displayDictionary)
     }
@@ -1710,7 +1720,7 @@ import Security
     }
 
     private func remoteDirectoryDictionary(_ listing: LuminaRemoteDirListing) -> NSDictionary {
-        [
+        var value: [String: Any] = [
             "currentPath": listing.currentPath,
             "parentPath": listing.parentPath as Any,
             "entries": listing.entries.map { entry in
@@ -1729,7 +1739,11 @@ import Security
                 ] as NSDictionary
             },
             "error": listing.error as Any,
-        ] as NSDictionary
+        ]
+        if let capability = listing.folderTransfer {
+            value["folderTransfer"] = ["version": NSNumber(value: capability.version), "download": capability.download, "upload": capability.upload] as NSDictionary
+        }
+        return value as NSDictionary
     }
 }
 
@@ -1910,7 +1924,12 @@ private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDiction
         "direction": transfer.direction == .upload ? "UPLOAD" : "DOWNLOAD",
         "canCancel": transfer.canCancel
     ]
+    value["itemKind"] = transfer.itemKind == .folder ? "Folder" : "File"
     if let token = transfer.receivedFileToken { value["receivedFileToken"] = token }
+    if let token = transfer.receivedFolderToken { value["receivedFolderToken"] = token }
+    if let confirmation = transfer.folderConfirmation {
+        value["folderConfirmation"] = confirmation == .confirmed ? "Confirmed" : "PublishedUnconfirmed"
+    }
     if let failure = transfer.error {
         switch failure {
         case .permissionDenied: value["error"] = "PermissionDenied"
@@ -1949,10 +1968,53 @@ private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDiction
 @objc public final class LuminaLocalReceivedFiles: NSObject {
     @objc public static func openWithToken(_ token: String, error: NSErrorPointer) -> LuminaReceivedFileReader? {
         do { return LuminaReceivedFileReader(try openLocalReceivedFile(completionToken: token)) }
-        catch let failure { error?.pointee = failure as NSError; return nil }
+        catch let failure { error?.pointee = luminaLocalReceivedFileNSError(failure); return nil }
     }
     @objc public static func forgetWithToken(_ token: String, error: NSErrorPointer) -> Bool {
         do { try forgetLocalReceivedFile(completionToken: token); return true }
+        catch let failure { error?.pointee = luminaLocalReceivedFileNSError(failure); return false }
+    }
+}
+
+@objc public final class LuminaLocalReceivedFolders: NSObject {
+    @objc public static func openWithToken(_ token: String, error: NSErrorPointer) -> LuminaReceivedFolderReader? {
+        do { return LuminaReceivedFolderReader(try openLocalReceivedFolder(completionToken: token)) }
+        catch let failure { error?.pointee = folderReceiptError(failure); return nil }
+    }
+    @objc public static func forgetWithToken(_ token: String, error: NSErrorPointer) -> Bool {
+        do { try forgetLocalReceivedFolder(completionToken: token); return true }
+        catch let failure { error?.pointee = folderReceiptError(failure, accessRevoked: true); return false }
+    }
+}
+
+private func folderReceiptError(_ failure: Error, accessRevoked: Bool = false) -> NSError {
+    if let native = failure as? LuminaFfiError, case .FileTransfer = native {
+        return NSError(domain: "LuminaReceivedFolderAbsent", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Received folder is no longer available."])
+    }
+    // Only forget's non-absence failure follows actual table removal/revocation.
+    // Open validation failures remain failures without claiming absent access or cleanup.
+    if accessRevoked {
+        return NSError(domain: "LuminaReceivedFolderCleanup", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Folder cleanup could not be confirmed."])
+    }
+    return failure as NSError
+}
+
+@objc public final class LuminaReceivedFolderReader: NSObject {
+    private let reader: ReceivedFolder
+    fileprivate init(_ reader: ReceivedFolder) { self.reader = reader }
+    @objc public func name() -> String { reader.name() }
+    @objc public func size() -> NSNumber { NSNumber(value: reader.totalBytes()) }
+    @objc public func validateAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do { try reader.validate(); return true }
         catch let failure { error?.pointee = failure as NSError; return false }
     }
+    @objc public func saveToWithParentPath(_ parentPath: String, folderName: String, error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let saved = try reader.saveTo(parentPath: parentPath, folderName: folderName)
+            return ["savedPath": saved.savedPath, "confirmation": saved.confirmation == .confirmed ? "Confirmed" : "PublishedUnconfirmed"] as NSDictionary
+        } catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+    @objc public func close() { reader.releaseReader() }
 }

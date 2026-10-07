@@ -2,22 +2,26 @@ package com.lumina.ui.platform
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.DocumentsContract
 import android.system.Os
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import com.lumina.ui.components.OmarchyAlertDialog
+import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
@@ -32,6 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -49,7 +55,7 @@ internal class AndroidReceivedExportRequest(
     var activity: ReceivedFileExportActivity? = null
     var copyJob: Job? = null
     var phase by mutableStateOf(AndroidReceivedExportPhase.Choices)
-    var savingProgress by mutableStateOf(0f)
+    val copyOwner = ReceivedDocumentSaveOwner()
     var cancelling by mutableStateOf(false)
     var done = false
         private set
@@ -57,6 +63,9 @@ internal class AndroidReceivedExportRequest(
         if (done) return
         done = true
         CoroutineScope(Dispatchers.Main).launch {
+            // This finisher is outside the owned writer; no result retires its source early.
+            copyOwner.joinAndRetire()
+            copyJob?.join()
             finishReceivedExportReading(file)
             if (ReceivedFileExportActivity.requests[token] === this@AndroidReceivedExportRequest) {
                 ReceivedFileExportActivity.requests.remove(token)
@@ -67,6 +76,7 @@ internal class AndroidReceivedExportRequest(
     }
     fun cancel() {
         CoroutineScope(Dispatchers.Main).launch {
+            copyOwner.cancelAndJoin()
             copyJob?.cancelAndJoin()
             complete(Result.success(ReceivedFileExportOutcome.Cancelled))
         }
@@ -78,27 +88,62 @@ class ReceivedFileExportActivity : ComponentActivity() {
         val requests = mutableMapOf<String, AndroidReceivedExportRequest>()
     }
     private var request: AndroidReceivedExportRequest? = null
+    private var requestToken: String? = null
+    private var recovering = false
+    private var recoveredNotice by mutableStateOf<ReceivedSaveIntentNotice?>(null)
+    private var recoveryBusy by mutableStateOf(false)
+    private var recoveryLoaded by mutableStateOf(false)
+    private var recoveryFailed by mutableStateOf(false)
+    private val journal by lazy { AndroidReceivedSaveJournal.get(applicationContext) }
     private val save = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val destination = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
-        val pending = request?.takeUnless { it.done } ?: return@registerForActivityResult
+        val pending = request
+        if (pending == null) {
+            // A new process has no original reader/writer authority. Only record its
+            // actual restored OS result as a notice; never revive the old copy.
+            recordRestoredSaveResult(destination != null)
+            return@registerForActivityResult
+        }
+        if (pending.done) return@registerForActivityResult
+        // Duplicate/restored results cannot start a second owned writer.
+        if (pending.phase != AndroidReceivedExportPhase.DestinationPicker) return@registerForActivityResult
         if (destination == null) {
-            pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
-        } else {
             pending.phase = AndroidReceivedExportPhase.Copying
-            pending.savingProgress = 0f
             pending.copyJob = lifecycleScope.launch {
                 try {
-                    copySnapshot(pending.file, destination) { copied ->
-                        withContext(Dispatchers.Main) {
-                            pending.savingProgress = if (pending.file.size == 0L) 1f else (copied.toDouble() / pending.file.size).toFloat()
-                        }
+                    journal.cancelUnselected(pending.token)
+                    pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
+                } catch (cancelled: CancellationException) {
+                    pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
+                    throw cancelled
+                } catch (failure: Exception) {
+                    pending.complete(
+                        Result.failure(
+                            ReceivedFileExportFailure("Couldn't finish Save. Check the chosen location before trying again.", failure),
+                        ),
+                    )
+                }
+            }
+        } else {
+            pending.phase = AndroidReceivedExportPhase.Copying
+            val saveJournal = journal
+            val copy = ReceivedDocumentSaveCopy {
+                // Only the actual exact-copy/successful-close path retires this notice.
+                withContext(NonCancellable) { saveJournal.acknowledge(pending.token) }
+            }
+            val resolver = applicationContext.contentResolver
+            pending.copyOwner.launch {
+                try {
+                    check(saveJournal.markDestinationChosen(pending.token)) { "Save request is unavailable." }
+                    copyAndroidReceivedDocument(resolver, copy, pending.file, destination) { copied ->
+                        withContext(Dispatchers.Main) { pending.copyOwner.recordProgress(copied, pending.file.size) }
                     }
                     pending.complete(Result.success(ReceivedFileExportOutcome.Saved))
                 } catch (cancelled: CancellationException) {
-                    completeInterruptedReceivedSave(cancelled, { removeNewDocument(destination) }, pending::complete)
+                    withContext(NonCancellable) { pending.complete(copy.interruptionOutcome(cancelled)) }
                     throw cancelled
                 } catch (failure: Exception) {
-                    completeInterruptedReceivedSave(failure, { removeNewDocument(destination) }, pending::complete)
+                    withContext(NonCancellable) { pending.complete(copy.interruptionOutcome(failure)) }
                 }
             }
         }
@@ -106,8 +151,13 @@ class ReceivedFileExportActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val token = intent.getStringExtra(RECEIVED_EXPORT_REQUEST)
+        requestToken = token
         val pending = requests[token]
-        if (pending == null || pending.done) {
+        if (pending == null) {
+            showRestoredSaveNotice()
+            return
+        }
+        if (pending.done) {
             finish()
             return
         }
@@ -124,7 +174,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                     )
                     AndroidReceivedExportPhase.Copying -> ReceivedFileSaveDialog(
                         pending.file.path.name,
-                        pending.savingProgress,
+                        pending.copyOwner.progress.collectAsState().value,
                         pending.cancelling,
                     ) {
                         if (!pending.cancelling) {
@@ -141,20 +191,150 @@ class ReceivedFileExportActivity : ComponentActivity() {
     private fun launchSave(pending: AndroidReceivedExportRequest) {
         if (pending.done || pending.phase != AndroidReceivedExportPhase.Choices) return
         pending.phase = AndroidReceivedExportPhase.DestinationPicker
+        pending.copyJob = lifecycleScope.launch {
+            try {
+                // Durable intent precedes the picker and does not include source authority.
+                journal.begin(pending.token, pending.file.path.name)
+                currentCoroutineContext().ensureActive()
+                if (pending.done) return@launch
+                save.launch(
+                    Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = mimeType(pending.file.path.name)
+                        putExtra(Intent.EXTRA_TITLE, pending.file.path.name)
+                    },
+                )
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { runCatching { journal.cancelUnselected(pending.token) } }
+                pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
+                throw cancelled
+            } catch (failure: Exception) {
+                withContext(NonCancellable) { runCatching { journal.cancelUnselected(pending.token) } }
+                pending.complete(
+                    Result.failure(
+                        if (failure is ReceivedFileExportFailure) {
+                            failure
+                        } else {
+                            ReceivedFileExportFailure("Couldn't prepare Save. Check device storage and try again.", failure)
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun showRestoredSaveNotice() {
+        if (requestToken == null) {
+            finish()
+            return
+        }
+        recovering = true
+        AndroidReceivedSaveRecoverySession.restoredActivityVisible = true
+        setContent {
+            LuminaTheme {
+                val notice = recoveredNotice
+                if (notice != null) {
+                    InterruptedReceivedSaveNoticeDialog(
+                        notice.name,
+                        notice.destinationChosen,
+                        recoveryBusy,
+                        onLater = {
+                            AndroidReceivedSaveRecoverySession.deferred += notice.id
+                            finish()
+                        },
+                        onDismissNotice = {
+                            if (!recoveryBusy) {
+                                lifecycleScope.launch {
+                                    recoveryBusy = true
+                                    try {
+                                        journal.acknowledge(notice.id)
+                                        finish()
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        recoveryFailed = true
+                                    } finally {
+                                        recoveryBusy = false
+                                    }
+                                }
+                            }
+                        },
+                        failureMessage = if (recoveryFailed) "Couldn't dismiss this notice. Try again." else null,
+                    )
+                } else if (recoveryFailed) {
+                    OmarchyAlertDialog(
+                        onDismissRequest = { finish() },
+                        title = { Text("Check this Save") },
+                        text = { Text("Couldn't check this Save. If you chose a location, check for the file there.") },
+                        dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text("Later") } },
+                        confirmButton = {
+                            OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) { Text("Retry") }
+                        },
+                    )
+                } else {
+                    // Do not finish on an absent notice before Android delivers its
+                    // registered restored result. The user may close this inspection.
+                    OmarchyAlertDialog(
+                        onDismissRequest = { finish() },
+                        title = { Text("Check this Save") },
+                        text = {
+                            Text(
+                                if (recoveryLoaded) {
+                                    "If you chose a location, check for the file there before trying again."
+                                } else {
+                                    "Checking this Save…"
+                                },
+                            )
+                        },
+                        confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text("Done") } },
+                    )
+                }
+                // Registered restored picker results load through the same journal owner.
+                // A new Activity never launches another picker or a document writer.
+            }
+        }
+        lifecycleScope.launch { reloadRestoredNotice() }
+    }
+
+    private suspend fun reloadRestoredNotice() {
         try {
-            save.launch(
-                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = mimeType(pending.file.path.name)
-                    putExtra(Intent.EXTRA_TITLE, pending.file.path.name)
-                },
-            )
-        } catch (failure: Exception) {
-            pending.complete(Result.failure(ReceivedFileExportFailure("Couldn't open Save. Try another device folder.", failure)))
+            recoveredNotice = journal.notices().firstOrNull { it.id == requestToken }
+            recoveryFailed = false
+            recoveryLoaded = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            recoveryFailed = true
+        }
+    }
+
+    private fun recordRestoredSaveResult(destinationReturned: Boolean) {
+        val token = requestToken ?: return
+        lifecycleScope.launch {
+            try {
+                if (destinationReturned) {
+                    // A dismissed/missing notice may precede a late genuine OS result.
+                    // The non-exported restored Activity's opaque ID only creates a
+                    // generic notice; it cannot mint any source/token/write authority.
+                    if (journal.notices().none { it.id == token }) journal.begin(token, "Received file")
+                    journal.markDestinationChosen(token)
+                } else {
+                    journal.cancelUnselected(token)
+                }
+                reloadRestoredNotice()
+                if (!destinationReturned && recoveredNotice == null) finish()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                recoveryFailed = true
+            }
         }
     }
     override fun onDestroy() {
-        if (isFinishing) request?.cancel()
+        if (recovering) AndroidReceivedSaveRecoverySession.restoredActivityVisible = false
+        val pending = request
+        if (pending?.activity === this) pending.activity = null
+        if (isFinishing) pending?.cancel()
         super.onDestroy()
     }
     private fun share(pending: AndroidReceivedExportRequest) {
@@ -194,42 +374,53 @@ class ReceivedFileExportActivity : ComponentActivity() {
     }
     private fun mimeType(name: String): String = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT)) ?: "application/octet-stream"
+}
 
-    private suspend fun copySnapshot(file: ReceivedFileExportLease, destination: Uri, onProgress: suspend (Long) -> Unit) =
-        withContext(Dispatchers.IO) {
-            validateReceivedExport(file)
-            // An OS-selected new document is the only destination; no broad storage permission is requested.
-            val descriptor = Os.open(file.path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
-            FileInputStream(descriptor).use { input ->
-                val opened = Os.fstat(descriptor)
-                check(OsConstants.S_ISREG(opened.st_mode) && opened.st_size == file.size) { "Received file changed." }
-                contentResolver.openOutputStream(destination, "w").use { output ->
-                    checkNotNull(output) { "The selected folder is unavailable." }
-                    val buffer = ByteArray(65_536)
-                    var copied = 0L
-                    var lastProgress = SystemClock.elapsedRealtime()
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        check(count.toLong() <= file.size - copied) { "Received file changed." }
-                        output.write(buffer, 0, count)
-                        copied += count
-                        // Progress must not add a main-thread round trip for every 64 KiB write.
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastProgress >= 100 && copied < file.size) {
-                            onProgress(copied)
-                            lastProgress = now
-                        }
-                    }
-                    check(copied == file.size) { "Received file is incomplete." }
-                    output.flush()
-                    validateReceivedExport(file)
-                }
-            }
-            onProgress(file.size)
+/** Direct adapters preserve the original Java stream calls, without added buffering. */
+private class AndroidReceivedDocumentInput(private val stream: InputStream) : ReceivedDocumentInput {
+    override fun read(buffer: ByteArray): Int = stream.read(buffer)
+    override fun close() = stream.close()
+}
+
+private class AndroidReceivedDocumentOutput(private val stream: OutputStream) : ReceivedDocumentOutput {
+    override fun write(buffer: ByteArray, offset: Int, count: Int) = stream.write(buffer, offset, count)
+    override fun flush() = stream.flush()
+    override fun close() = stream.close()
+}
+
+private suspend fun copyAndroidReceivedDocument(
+    resolver: ContentResolver,
+    copy: ReceivedDocumentSaveCopy,
+    file: ReceivedFileExportLease,
+    destination: Uri,
+    onProgress: suspend (Long) -> Unit,
+) = withContext(Dispatchers.IO) {
+    validateReceivedExport(file)
+    // An OS-selected document is the only destination; no broad storage grant.
+    val descriptor = Os.open(file.path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+    val input = FileInputStream(descriptor)
+    val output = try {
+        val opened = Os.fstat(descriptor)
+        check(OsConstants.S_ISREG(opened.st_mode) && opened.st_size == file.size) { "Received file changed." }
+        checkNotNull(resolver.openOutputStream(destination, "w")) { "The selected folder is unavailable." }
+    } catch (failure: Throwable) {
+        // Setup owns the source until both adapters are handed to the copy.
+        try {
+            input.close()
+        } catch (closeFailure: Throwable) {
+            if (closeFailure !== failure) failure.addSuppressed(closeFailure)
         }
-    private suspend fun removeNewDocument(uri: Uri): Boolean = withContext(NonCancellable + Dispatchers.IO) {
-        DocumentsContract.deleteDocument(contentResolver, uri)
+        throw failure
+    }
+    var lastProgress = SystemClock.elapsedRealtime()
+    copy.copy(AndroidReceivedDocumentInput(input), AndroidReceivedDocumentOutput(output), file.size, {
+        validateReceivedExport(file)
+    }) { copied ->
+        // Preserve the original100ms Main progress throttle and64 KiB writes.
+        val now = SystemClock.elapsedRealtime()
+        if (copied == file.size || now - lastProgress >= 100) {
+            onProgress(copied)
+            lastProgress = now
+        }
     }
 }

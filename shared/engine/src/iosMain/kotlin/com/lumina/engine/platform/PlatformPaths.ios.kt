@@ -104,3 +104,17 @@ private fun migrateLegacyUploadStaging() {
         fileManager.removeItemAtPath(legacyPath, error = null)
     }
 }
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun resolveFolderReceiveCache(): String {
+    val path = "${NSHomeDirectory()}/Library/Caches/Lumina/folder-receipts"
+    check(
+        NSFileManager.defaultManager.createDirectoryAtPath(
+            path,
+            withIntermediateDirectories = true,
+            attributes = mapOf(platform.Foundation.NSFilePosixPermissions to NSNumber(int = 448)),
+            error = null,
+        ),
+    ) { "Private receive cache is unavailable" }
+    return path
+}

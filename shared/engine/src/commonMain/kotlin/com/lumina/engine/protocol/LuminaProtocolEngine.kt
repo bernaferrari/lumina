@@ -527,6 +527,19 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         cancel = bridge::cancelFileTransfer,
     )
 
+    override suspend fun downloadRemoteFolder(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireConnected("Folder download") },
+        admit = { bridge.requestRemoteFolderDownload(remotePath, com.lumina.engine.platform.resolveFolderReceiveCache()) },
+        cancel = bridge::cancelFileTransfer,
+    )
+
+    override suspend fun uploadFolderToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        nativeFileTransferAdmission(
+            checkAdmission = { requireConnected("Folder upload") },
+            admit = { bridge.uploadFolder(localPath, remoteDirectory) },
+            cancel = bridge::cancelFileTransfer,
+        )
+
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
         nativeFileTransferAdmission(
             checkAdmission = { requireConnected("File upload") },

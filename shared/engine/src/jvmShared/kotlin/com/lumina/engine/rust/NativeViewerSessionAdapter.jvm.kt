@@ -172,6 +172,10 @@ internal class NativeViewerSessionAdapter private constructor(private val native
 
     fun requestRemoteFileDownload(path: String): String = native.requestRemoteFileDownload(path)
 
+    fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String = native.requestRemoteFolderDownload(path, cacheDirectory)
+
+    fun uploadFolder(path: String, destination: String): String = native.uploadFolder(path, destination)
+
     fun fileTransfers(): List<FileTransferProgress> = native.fileTransfers().map { it.toFileProgress() }
 
     fun cancelFileTransfer(transferId: String) = ffiJvmCall { native.cancelFileTransfer(transferId) }
@@ -401,4 +405,16 @@ private fun uniffi.lumina_ffi.LuminaFileTransfer.toFileProgress() = FileTransfer
     },
     canCancel = canCancel,
     receivedFileToken = receivedFileToken,
+    itemKind = when (itemKind) {
+        uniffi.lumina_ffi.LuminaTransferItemKind.FILE -> com.lumina.engine.protocol.TransferItemKind.File
+        uniffi.lumina_ffi.LuminaTransferItemKind.FOLDER -> com.lumina.engine.protocol.TransferItemKind.Folder
+    },
+    receivedFolderToken = receivedFolderToken,
+    folderConfirmation = folderConfirmation?.let {
+        when (it) {
+            uniffi.lumina_ffi.LuminaFolderConfirmation.CONFIRMED -> com.lumina.engine.protocol.FolderConfirmation.Confirmed
+            uniffi.lumina_ffi.LuminaFolderConfirmation.PUBLISHED_UNCONFIRMED ->
+                com.lumina.engine.protocol.FolderConfirmation.PublishedUnconfirmed
+        }
+    },
 )

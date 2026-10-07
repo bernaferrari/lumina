@@ -100,9 +100,13 @@ impl LocalReceivedFiles {
             LocalReceivedEntry::Folder(_) => return Err(LuminaFfiError::FileTransfer),
         };
         // Neither the app-data table nor ENGINE is held across filesystem validation.
-        file.receipt
-            .validate()
-            .map_err(|_| LuminaFfiError::FileTransfer)?;
+        // A retained authentic receipt may be unavailable without being absent.
+        // Keep its token and descriptor available for a later validated retry.
+        file.receipt.validate().map_err(|_| {
+            LuminaFfiError::InvalidInput(
+                "Received file is currently unavailable. Try again.".into(),
+            )
+        })?;
         Ok(Arc::new(ReceivedFile {
             file,
             cursor: Mutex::new(Some(0)),
@@ -622,6 +626,343 @@ mod tests {
             b"other"
         );
     }
+
+    /// The fixture owns this exact directory FD. A failed retirement keeps its
+    /// scratch; no incoming-directory scan, forged token or replacement receipt.
+    struct OrdinaryReopenDirectory {
+        path: PathBuf,
+        parent: std::fs::File,
+        original: std::fs::Permissions,
+        identity: (u64, u64, u32),
+        delete_on_drop: bool,
+    }
+    impl OrdinaryReopenDirectory {
+        fn new() -> Self {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let path = std::env::temp_dir().join(format!(
+                "lumina-ordinary-reopen-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            std::fs::create_dir(&path).unwrap();
+            let parent = std::fs::File::open(&path).unwrap();
+            parent
+                .set_permissions(std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let metadata = parent.metadata().unwrap();
+            let path_metadata = std::fs::symlink_metadata(&path).unwrap();
+            assert!(metadata.is_dir() && !path_metadata.file_type().is_symlink());
+            assert_eq!(
+                (metadata.dev(), metadata.ino()),
+                (path_metadata.dev(), path_metadata.ino())
+            );
+            Self {
+                path,
+                parent,
+                original: metadata.permissions(),
+                identity: (metadata.dev(), metadata.ino(), metadata.uid()),
+                delete_on_drop: false,
+            }
+        }
+        fn set_mode(&self, mode: u32) -> std::io::Result<()> {
+            use std::os::unix::fs::PermissionsExt;
+            self.parent
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+        }
+        fn restore(&self) -> std::io::Result<()> {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            self.parent.set_permissions(self.original.clone())?;
+            let metadata = self.parent.metadata()?;
+            let named = std::fs::symlink_metadata(&self.path)?;
+            if (metadata.dev(), metadata.ino(), metadata.uid()) != self.identity
+                || (named.dev(), named.ino(), named.uid()) != self.identity
+                || !metadata.is_dir()
+                || named.file_type().is_symlink()
+                || metadata.permissions().mode() & 0o777 != 0o700
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Owned parent identity changed",
+                ));
+            }
+            Ok(())
+        }
+    }
+    impl Drop for OrdinaryReopenDirectory {
+        fn drop(&mut self) {
+            if self.restore().is_err() || !self.delete_on_drop {
+                eprintln!(
+                    "Retaining uncertain ordinary receipt fixture at {}",
+                    self.path.display()
+                );
+                return;
+            }
+            if std::fs::remove_dir_all(&self.path).is_err() {
+                eprintln!(
+                    "Could not retire owned ordinary receipt fixture at {}",
+                    self.path.display()
+                );
+            }
+        }
+    }
+    fn ordinary_file_fingerprint(
+        metadata: &std::fs::Metadata,
+    ) -> (u64, u64, u32, u32, u64, i64, i64, i64, i64) {
+        use std::os::unix::fs::MetadataExt;
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.uid(),
+            metadata.mode(),
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        )
+    }
+
+    #[test]
+    fn genuine_eof_ordinary_reopen_denial_keeps_same_receipt_for_offline_save_retry_and_forget() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let _serial = crate::engine::lock_engine_tests();
+        let mut scratch = OrdinaryReopenDirectory::new();
+        let mut downloads = NativeDownloads::new();
+        let original_incoming = downloads.original.clone();
+        let retained_before = LOCAL_RECEIVED_FILES.retained_count();
+        let viewer =
+            NativeViewerSession::open("ordinary-reopen-real-eof".into(), None, "{}".into())
+                .unwrap();
+        let mut disconnected = false;
+        let mut readers: Vec<Arc<ReceivedFile>> = Vec::new();
+        let mut authentic: Option<Arc<CommittedReceivedFile>> = None;
+        let bytes = b"Genuine EOF bytes survive denial, offline retry and Forget.";
+        // Exact known default-receiver leaf from the accepted ASCII ID/name;
+        // this pathname is only a fingerprint/control witness, never authority.
+        let committed_path = scratch.path.join("ordinary-reopen_retry.bin");
+        let saved_path = scratch.path.join("saved-copy.bin");
+        let scenario = catch_unwind(AssertUnwindSafe(|| {
+            let token = downloads.commit(
+                &viewer,
+                &scratch.path,
+                "ordinary-reopen",
+                "retry.bin",
+                bytes,
+            );
+            let LocalReceivedEntry::File(entry) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
+            else {
+                panic!("Genuine ordinary EOF produced another receipt kind");
+            };
+            authentic = Some(entry.receipt.clone());
+            let initial = open_local_received_file(token.clone()).unwrap();
+            let same_initial_owner = Arc::ptr_eq(&initial.file.receipt, &entry.receipt);
+            readers.push(initial.clone());
+            let before =
+                ordinary_file_fingerprint(&std::fs::symlink_metadata(&committed_path).unwrap());
+            let retained_published = LOCAL_RECEIVED_FILES.retained_count();
+            let wrong_kind =
+                crate::received_folder::open_local_received_folder(token.clone()).err();
+            // This fixture has no connection/runtime/control workers: the actual
+            // EOF receiver publishes into the normal viewer's app-data owner.
+            let no_async_network_owners = {
+                let registry = ENGINE.lock();
+                let lease = registry.session_by_generation(viewer.generation()).unwrap();
+                registry
+                    .with_session(&lease, |state| {
+                        state.runtime.is_none()
+                            && state.quic_connection.is_none()
+                            && state.control_stream.is_none()
+                    })
+                    .unwrap()
+            };
+            viewer.disconnect().unwrap();
+            disconnected = true;
+            // Ordinary roots compare dev/inode/type, not private-folder mode.
+            // Prove that adding group-read does not invent a new production rule.
+            scratch.set_mode(0o750).unwrap();
+            let nonprivate_mode_still_valid = entry.receipt.validate().is_ok();
+            scratch.restore().unwrap();
+            // Deny actual pathname traversal while keeping the committed FD and
+            // committed file mtime/ctime unchanged. Require real PermissionDenied.
+            scratch.set_mode(0o000).unwrap();
+            let denied_parent_mode =
+                scratch.parent.metadata().unwrap().permissions().mode() & 0o777;
+            let actual_denial = entry.receipt.validate().err().map(|error| error.kind());
+            let unavailable = match open_local_received_file(token.clone()) {
+                Ok(reader) => {
+                    readers.push(reader);
+                    None
+                }
+                Err(error) => Some(error),
+            };
+            let retained_during_denial = LOCAL_RECEIVED_FILES.retained_count();
+            let LocalReceivedEntry::File(during) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
+            else {
+                panic!("Retained token changed kind during validation failure");
+            };
+            let same_denied_owner = Arc::ptr_eq(&entry.receipt, &during.receipt);
+            scratch.restore().unwrap();
+            let after =
+                ordinary_file_fingerprint(&std::fs::symlink_metadata(&committed_path).unwrap());
+            let retry = open_local_received_file(token.clone()).unwrap();
+            let same_retry_owner = Arc::ptr_eq(&retry.file.receipt, &entry.receipt);
+            readers.push(retry.clone());
+            let mut saved = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&saved_path)
+                .unwrap();
+            loop {
+                let chunk = retry.read_chunk(7).unwrap();
+                if chunk.is_empty() {
+                    break;
+                }
+                saved.write_all(&chunk).unwrap();
+            }
+            retry.validate().unwrap();
+            saved.sync_all().unwrap();
+            drop(saved);
+            let saved_bytes = std::fs::read(&saved_path).unwrap();
+            // The reader acquired before denial still owns the same authentic FD
+            // and its independent cursor; retry never replaces or mints a receipt.
+            let held_bytes = initial.read_chunk(65_536).unwrap();
+            let held_eof = initial.read_chunk(65_536).unwrap().is_empty();
+            initial.validate().unwrap();
+            forget_local_received_file(token.clone()).unwrap();
+            let absent_open = open_local_received_file(token.clone()).err();
+            let absent_forget = forget_local_received_file(token).err();
+            let revoked_held_reader = initial.validate().is_err() && retry.validate().is_err();
+            let original_bytes = std::fs::read(&committed_path).unwrap();
+            (
+                same_initial_owner,
+                before,
+                after,
+                retained_published,
+                retained_during_denial,
+                wrong_kind,
+                no_async_network_owners,
+                nonprivate_mode_still_valid,
+                denied_parent_mode,
+                actual_denial,
+                unavailable,
+                same_denied_owner,
+                same_retry_owner,
+                saved_bytes,
+                held_bytes,
+                held_eof,
+                absent_open,
+                absent_forget,
+                revoked_held_reader,
+                original_bytes,
+            )
+        }));
+        // Complete exact ownership retirement before causal assertions. Even a
+        // setup/control failure restores through the held FD and retains scratch
+        // whenever viewer, token, FD or incoming-directory retirement is uncertain.
+        let parent_restored = scratch.restore().is_ok();
+        let exact_viewer_closed = if disconnected {
+            true
+        } else {
+            viewer.disconnect().is_ok()
+        };
+        let known_tokens = downloads.tokens.clone();
+        for reader in &readers {
+            reader.release_reader();
+        }
+        readers.clear();
+        let downloads_retired = catch_unwind(AssertUnwindSafe(|| drop(downloads))).is_ok();
+        let exact_tokens_absent = known_tokens.iter().all(|token| {
+            matches!(
+                LOCAL_RECEIVED_FILES.lookup(token),
+                Err(LuminaFfiError::FileTransfer)
+            )
+        });
+        let exact_receipt_revoked = authentic
+            .as_ref()
+            .is_none_or(|receipt| !receipt.is_active());
+        let exact_registry_owner_gone = ENGINE
+            .lock()
+            .session_by_generation(viewer.generation())
+            .is_none();
+        let incoming_restored = lumina_core::file_transfer::incoming_directory()
+            .is_ok_and(|path| path == original_incoming);
+        let app_count_restored = LOCAL_RECEIVED_FILES.retained_count() == retained_before;
+        let retired = parent_restored
+            && exact_viewer_closed
+            && downloads_retired
+            && exact_tokens_absent
+            && exact_receipt_revoked
+            && exact_registry_owner_gone
+            && incoming_restored
+            && app_count_restored;
+        scratch.delete_on_drop = retired;
+        let scratch_path = scratch.path.clone();
+        drop(scratch);
+        let scratch_removed = std::fs::symlink_metadata(&scratch_path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        assert!(
+            retired,
+            "Exact ordinary receipt fixture retirement is uncertain; retained {}",
+            scratch_path.display()
+        );
+        assert!(
+            scratch_removed,
+            "Owned retired scratch was not actually removed"
+        );
+        let (
+            same_initial_owner,
+            before,
+            after,
+            retained_published,
+            retained_during_denial,
+            wrong_kind,
+            no_async_network_owners,
+            nonprivate_mode_still_valid,
+            denied_parent_mode,
+            actual_denial,
+            unavailable,
+            same_denied_owner,
+            same_retry_owner,
+            saved_bytes,
+            held_bytes,
+            held_eof,
+            absent_open,
+            absent_forget,
+            revoked_held_reader,
+            original_bytes,
+        ) = scenario.unwrap();
+        assert!(same_initial_owner && same_denied_owner && same_retry_owner);
+        assert_eq!(
+            before, after,
+            "The actual committed file fingerprint must survive reversible parent denial"
+        );
+        assert_eq!(retained_published, retained_before + 1);
+        assert_eq!(retained_during_denial, retained_published);
+        assert!(matches!(wrong_kind, Some(LuminaFfiError::FileTransfer)));
+        assert!(no_async_network_owners && nonprivate_mode_still_valid);
+        assert_eq!(denied_parent_mode, 0);
+        assert_eq!(
+            actual_denial,
+            Some(std::io::ErrorKind::PermissionDenied),
+            "This causal control must genuinely deny traversal; no skip or artificial failure"
+        );
+        assert!(
+            matches!(unavailable, Some(LuminaFfiError::InvalidInput(message)) if !message.is_empty()),
+            "An authentic retained receipt is unavailable, not absent"
+        );
+        assert_eq!(saved_bytes, bytes);
+        assert_eq!(held_bytes, bytes);
+        assert!(held_eof && revoked_held_reader);
+        assert!(matches!(absent_open, Some(LuminaFfiError::FileTransfer)));
+        assert!(matches!(absent_forget, Some(LuminaFfiError::FileTransfer)));
+        assert_eq!(
+            original_bytes, bytes,
+            "Forget revokes authority without deleting the completed download"
+        );
+    }
+
     #[test]
     fn app_store_bound_and_dismissal_revoke_readers_without_deleting_completed_files() {
         let directory = Directory::new();
