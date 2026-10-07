@@ -19,6 +19,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.RemoteDirectoryListing
@@ -111,9 +114,14 @@ fun LuminaRemoteFinderSheet(
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                         itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
                             if (index > 0) LuminaChoiceDivider()
+                            val detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes)
                             LuminaChoiceRow(
                                 title = entry.name,
-                                detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes),
+                                detail = detail,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "${entry.name}, $detail"
+                                    onClick(label = if (entry.isDirectory) "Open folder" else "Download file", action = null)
+                                },
                                 icon =
                                 if (entry.isDirectory) {
                                     com.lumina.ui.components.home.OmarchyHomeIcons.Folder
@@ -128,7 +136,7 @@ fun LuminaRemoteFinderSheet(
                                         } else {
                                             com.lumina.ui.components.home.OmarchyHomeIcons.Download
                                         },
-                                        if (entry.isDirectory) null else "Download",
+                                        null,
                                         Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

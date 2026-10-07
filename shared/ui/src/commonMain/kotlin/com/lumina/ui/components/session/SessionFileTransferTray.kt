@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,8 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -47,10 +50,21 @@ internal fun SessionFileTransferTray(
     OmarchyOutlinedButton(
         onClick = { onExpandedChange(true) },
         modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 56.dp)
-            .semantics { contentDescription = "File transfers" },
+            .semantics {
+                contentDescription = "File transfers"
+                stateDescription = status
+            },
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(OmarchyHomeIcons.Upload, null, Modifier.size(18.dp))
+            Icon(
+                if (latest.direction == TransferDirection.DOWNLOAD) OmarchyHomeIcons.Download else OmarchyHomeIcons.Upload,
+                null,
+                Modifier.size(18.dp),
+            )
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     "File transfers · ${state.fileTransfers.size}",

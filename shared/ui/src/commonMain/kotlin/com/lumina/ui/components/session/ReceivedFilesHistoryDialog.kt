@@ -41,7 +41,7 @@ internal fun ReceivedFilesHistoryDialog(
     ) {
         if (onShowReceivedFiles != null) {
             OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Show received files")
+                Text("Open received folder")
             }
         }
         if (entries.isEmpty()) {

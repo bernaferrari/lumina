@@ -482,7 +482,7 @@ internal fun SessionFileTransfers(
         ) {
             item(key = -1) {
                 OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Show received files")
+                    Text("Open received folder")
                 }
             }
         }

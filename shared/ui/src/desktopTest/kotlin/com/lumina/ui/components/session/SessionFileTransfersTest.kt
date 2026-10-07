@@ -81,7 +81,7 @@ class SessionFileTransfersTest {
     fun completedDownloadRevealsReceivedFolderWithoutOpeningIndividualFilename() = fixture(
         active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed, fileName = "../../foreign.sh"),
     ) {
-        tap(button("Show received files"))
+        tap(button("Open received folder"))
         assertEquals(1, receivedFolderReveals)
         assertTrue(dismissals.isEmpty())
         assertEquals(FileTransferState.Completed, state.fileTransfers.single().state)
@@ -91,20 +91,20 @@ class SessionFileTransfersTest {
     fun receivedFolderActionNeedsCommittedDownloadAndPlatformSupport() = fixture(
         active().copy(direction = TransferDirection.DOWNLOAD),
     ) {
-        assertTrue(buttons("Show received files").isEmpty())
+        assertTrue(buttons("Open received folder").isEmpty())
         for (terminal in listOf(FileTransferState.Failed, FileTransferState.Cancelled, FileTransferState.Interrupted)) {
             state = state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = terminal)))
             draw()
-            assertTrue(buttons("Show received files").isEmpty())
+            assertTrue(buttons("Open received folder").isEmpty())
         }
         state = state.copy(fileTransfers = listOf(active().copy(state = FileTransferState.Completed)))
         draw()
-        assertTrue(buttons("Show received files").isEmpty(), "Completed uploads are on the other computer")
+        assertTrue(buttons("Open received folder").isEmpty(), "Completed uploads are on the other computer")
         receivedFolderSupported = false
         state =
             state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed)))
         draw()
-        assertTrue(buttons("Show received files").isEmpty(), "Unsupported platforms must not advertise a dead action")
+        assertTrue(buttons("Open received folder").isEmpty(), "Unsupported platforms must not advertise a dead action")
         assertEquals(0, receivedFolderReveals)
     }
 
