@@ -44,22 +44,6 @@ expect object PlatformRust {
 
     fun vncSendClipboardImage(data: ByteArray, mimeType: String? = null)
 
-    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?)
-
-    fun vncFileChannelClose()
-
-    fun vncFileChannelIsOpen(): Boolean
-
-    fun vncFileChannelSetIncomingDirectory(path: String)
-
-    fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit)
-
-    fun vncStopFileProgressPump(sessionId: String)
-
-    fun vncFileChannelStartTransfer(path: String, direction: String): String
-
-    fun vncFileChannelRequestDownload(remotePath: String): String
-
     fun vncSftpOpen(config: VncSshConfig)
 
     fun vncSftpClose()

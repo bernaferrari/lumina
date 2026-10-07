@@ -226,15 +226,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                         streams.emitClipboardImage(mimeType, data)
                     }
                 },
-                fileProgressCallback = { id, transferred, total ->
+                fileProgressCallback = { transfers ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        emitFileProgress(
-                            FileTransferProgress(
-                                transferId = id,
-                                bytesTransferred = transferred,
-                                totalBytes = total,
-                            ),
-                        )
+                        fileTransfers.publishAll(transfers)
                     }
                 },
                 collabCursorCallback = { id, name, x, y, active ->
@@ -507,39 +501,41 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         )
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
-        requireConnected("File transfer")
-        val id =
-            withContext(Dispatchers.Default) {
-                bridge.startFileTransfer(request.path, request.direction.name)
-            }
-        FileTransferHandle(id = id, totalBytes = 0)
+    override suspend fun cancelFileTransfer(transferId: String): Result<Unit> = try {
+        withContext(Dispatchers.IO) { bridge.cancelFileTransfer(transferId) }
+        Result.success(Unit)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireConnected("File transfer") },
+        admit = { bridge.startFileTransfer(request.path, request.direction.name) },
+        cancel = bridge::cancelFileTransfer,
+    )
+
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = try {
         requireConnected("Remote directory listing")
-        withContext(Dispatchers.Default) {
-            bridge.fetchRemoteDirectory(path)
-        }
+        Result.success(withContext(Dispatchers.IO) { bridge.fetchRemoteDirectory(path) })
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
-        requireConnected("Remote file download")
-        val id =
-            withContext(Dispatchers.Default) {
-                bridge.requestRemoteFileDownload(remotePath)
-            }
-        FileTransferHandle(id = id, totalBytes = 0)
-    }
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireConnected("Remote file download") },
+        admit = { bridge.requestRemoteFileDownload(remotePath) },
+        cancel = bridge::cancelFileTransfer,
+    )
 
-    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
-        requireConnected("File upload")
-        val id =
-            withContext(Dispatchers.Default) {
-                bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory)
-            }
-        FileTransferHandle(id = id, totalBytes = 0)
-    }
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireConnected("File upload") },
+        admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
+        cancel = bridge::cancelFileTransfer,
+    )
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = controlOperation("Display selection") {
         bridge.selectDisplay(index)

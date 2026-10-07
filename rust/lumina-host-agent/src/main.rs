@@ -14,7 +14,6 @@ mod control;
 mod direct_viewers;
 mod doctor;
 mod encoder_runtime;
-mod file_ops;
 mod frame_analysis;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod input_injection;
@@ -26,6 +25,7 @@ mod power_action;
 mod relay_host;
 mod remote_cursor;
 mod session_media;
+mod session_limits;
 mod stream_runtime;
 mod trust_store;
 mod vpn_tunnel;
@@ -1840,6 +1840,14 @@ async fn stream_to_client(
         session_id.clone(),
         connection.clone(),
     );
+    let _timeout_guard = session_limits::SessionTimeoutSupervisor::start(
+        connection.clone(),
+        session_id.clone(),
+        session_start_millis,
+        last_input.clone(),
+        max_session_millis,
+        idle_timeout_millis,
+    );
     let cursor_rx = remote_cursor::receiver();
     let (video_enabled, cursor_enabled, profile) =
         lumina_transport::session_intent::server_with_cursor_codec_and_profile(
@@ -1939,35 +1947,7 @@ async fn stream_to_client(
     let mut encryptor = Encryptor::new(&video_key);
     let mut waiting_for_keyframe = true;
 
-    // When either timeout policy is active, poll the clocks once per second
-    // alongside the video pump. Both policies are minute-granularity, so a 1s
-    // cadence trips within a second of the threshold at negligible cost and
-    // also wakes the loop if the capture pipeline ever stalls (no frames).
-    let enforce_timeouts = max_session_millis.is_some() || idle_timeout_millis.is_some();
-    let mut timeout_ticker = tokio::time::interval(Duration::from_secs(1));
-    timeout_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // The first tick fires immediately; consume it so a fresh session is not
-    // evaluated against the clocks before it has streamed a single frame.
-    timeout_ticker.tick().await;
-
     loop {
-        if enforce_timeouts {
-            if let Some(reason) = check_session_timeouts(
-                session_start_millis,
-                last_input.load(Ordering::Relaxed),
-                max_session_millis,
-                idle_timeout_millis,
-            ) {
-                warn!("disconnecting {session_id}: {reason}");
-                audit::record_session_timeout(&session_id, reason);
-                // Tear down the whole connection, not just the video stream:
-                // closing here makes the control loop's recv and the tunnel
-                // acceptor error out, ending every per-session task.
-                connection.close(0u32, b"session_timeout");
-                break;
-            }
-        }
-
         if stream
             .as_ref()
             .is_some_and(|video| video.take_keyframe_request())
@@ -2043,7 +2023,6 @@ async fn stream_to_client(
                 },
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
-            _ = timeout_ticker.tick(), if enforce_timeouts => continue,
         };
 
         // Mid-session MSG_STREAM_CONFIG fps changes must re-engage the send

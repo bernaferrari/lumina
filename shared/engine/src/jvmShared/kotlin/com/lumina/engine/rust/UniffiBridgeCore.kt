@@ -7,7 +7,6 @@ import com.lumina.engine.protocol.RemoteDirShortcut
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.VideoFrame
-import uniffi.lumina_ffi.FileTransferCallback
 import uniffi.lumina_ffi.LuminaDiscoveredHost
 import uniffi.lumina_ffi.LuminaDisplay
 import uniffi.lumina_ffi.LuminaEncodedPacket
@@ -286,39 +285,6 @@ internal object UniffiBridgeCore {
     fun vncSendClipboard(text: String) = ffiJvmCall { uniffi.lumina_ffi.vncSendClipboard(text) }
 
     fun vncSendClipboardImage(data: ByteArray, mimeType: String?) = ffiJvmCall { uniffi.lumina_ffi.vncSendClipboardImage(data, mimeType) }
-
-    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) =
-        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelOpen(hostAddr, certPath, credential) }
-
-    fun vncFileChannelClose() {
-        uniffi.lumina_ffi.vncFileChannelClose()
-    }
-
-    fun vncFileChannelIsOpen(): Boolean = uniffi.lumina_ffi.vncFileChannelIsOpen()
-
-    fun vncFileChannelSetIncomingDirectory(path: String) {
-        uniffi.lumina_ffi.vncFileChannelSetIncomingDirectory(path)
-    }
-
-    fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {
-        uniffi.lumina_ffi.vncFileChannelStartProgressPump(
-            object : FileTransferCallback {
-                override fun onProgress(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                    onProgress(transferId, bytesTransferred.toLong(), totalBytes.toLong())
-                }
-            },
-        )
-    }
-
-    fun vncStopFileProgressPump(sessionId: String) {
-        uniffi.lumina_ffi.vncStopFileProgressPump(sessionId)
-    }
-
-    fun vncFileChannelStartTransfer(path: String, direction: String): String =
-        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelStartTransfer(path, direction) }
-
-    fun vncFileChannelRequestDownload(remotePath: String): String =
-        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelRequestDownload(remotePath) }
 
     fun vncSftpOpen(config: com.lumina.engine.platform.VncSshConfig) = ffiJvmCall {
         uniffi.lumina_ffi.vncSftpOpen(

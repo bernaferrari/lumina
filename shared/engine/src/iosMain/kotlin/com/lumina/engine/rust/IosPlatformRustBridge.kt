@@ -13,7 +13,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import lumina_ffi.LuminaFfiBridge
-import lumina_ffi.LuminaFileTransferDelegateProtocol
 import lumina_ffi.LuminaVncClipboardDelegateProtocol
 import platform.Foundation.NSData
 import platform.Foundation.create
@@ -156,54 +155,6 @@ internal object IosPlatformRustBridge {
         IosFfiInterop.runBool("vncSendClipboardImage") { errorPtr ->
             bridge.vncSendClipboardImageWithData(data.toNSData(), mimeType, errorPtr)
         }
-    }
-
-    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
-        IosFfiInterop.runBool("vncFileChannelOpen") { errorPtr ->
-            bridge.vncFileChannelOpenWithHostAddr(hostAddr, certPath, credential, errorPtr)
-        }
-    }
-
-    fun vncFileChannelClose() {
-        bridge.vncFileChannelClose()
-    }
-
-    fun vncFileChannelIsOpen(): Boolean = bridge.vncFileChannelIsOpen()
-
-    fun vncFileChannelSetIncomingDirectory(path: String) {
-        bridge.vncFileChannelSetIncomingDirectoryWithPath(path)
-    }
-
-    fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {
-        bridge.vncFileChannelStartProgressPumpWithDelegate(
-            object : NSObject(), LuminaFileTransferDelegateProtocol {
-                override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                    onProgress(transferId, bytesTransferred.toLong(), totalBytes.toLong())
-                }
-            },
-        )
-    }
-
-    fun vncStopFileProgressPump(sessionId: String) {
-        // The vendored iOS framework predates vnc_stop_file_progress_pump, so
-        // unregistering uses the supported re-registration API instead: swapping
-        // the delegate for a no-op reaches the same observable state (no further
-        // on_progress reaches the host app) and stays idempotent.
-        bridge.vncFileChannelStartProgressPumpWithDelegate(
-            object : NSObject(), LuminaFileTransferDelegateProtocol {
-                override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                }
-            },
-        )
-    }
-
-    fun vncFileChannelStartTransfer(path: String, direction: String): String =
-        IosFfiInterop.runResult("vncFileChannelStartTransfer") { errorPtr ->
-            bridge.vncFileChannelStartTransferWithPath(path, direction, errorPtr)
-        }
-
-    fun vncFileChannelRequestDownload(remotePath: String): String = IosFfiInterop.runResult("vncFileChannelRequestDownload") { errorPtr ->
-        bridge.vncFileChannelRequestDownloadWithPath(remotePath, errorPtr)
     }
 
     fun vncSftpOpen(config: com.lumina.engine.platform.VncSshConfig) {

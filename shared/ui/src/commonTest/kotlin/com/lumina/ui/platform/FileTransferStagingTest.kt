@@ -7,18 +7,19 @@ import kotlin.test.assertNotEquals
 class FileTransferStagingTest {
     @Test
     fun sameNameTasksGetDifferentStagingDestinations() {
-        val first = stagedTransferFileName("clipboard", FileTransferTaskId("task-a"), "photo.png")
-        val second = stagedTransferFileName("clipboard", FileTransferTaskId("task-b"), "photo.png")
+        val first = stagedTransferDirectoryName("clipboard", FileTransferTaskId("task-a"))
+        val second = stagedTransferDirectoryName("clipboard", FileTransferTaskId("task-b"))
 
         assertNotEquals(first, second)
-        assertEquals("lumina_clipboard_task-a_photo.png", first)
-        assertEquals("lumina_clipboard_task-b_photo.png", second)
+        assertEquals("lumina_clipboard_task-a", first)
+        assertEquals("lumina_clipboard_task-b", second)
     }
 
     @Test
-    fun taskDestinationSanitizesKindAndSourceName() {
-        val name = stagedTransferFileName("drop images", FileTransferTaskId("task-1"), "../my photo.png")
+    fun taskDirectorySanitizesKindAndLeafKeepsUserFilename() {
+        val name = stagedTransferDirectoryName("drop images", FileTransferTaskId("task-1"))
 
-        assertEquals("lumina_drop_images_task-1_my_photo.png", name)
+        assertEquals("lumina_drop_images_task-1", name)
+        assertEquals("my photo.png", transferFileLeaf("../my photo.png"))
     }
 }

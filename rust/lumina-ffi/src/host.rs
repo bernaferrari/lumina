@@ -13,9 +13,6 @@ use lumina_core::control::{
     MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
     MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
-};
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
@@ -544,6 +541,24 @@ async fn run_host_control_loop_inner(
         .send_message(&ControlMessage::display_list(displays))
         .await?;
 
+    let supported_files = stream.file_transfer_status_enabled();
+    let file_grant = grant.clone();
+    let file_lifetime = session_lifetime.clone();
+    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
+        supported_files,
+    )
+    .with_admission_guard(Arc::new(move || {
+        let state = HOST.lock();
+        state.owns_grant(&file_grant)
+            && file_grant.allows("file_transfer")
+            && !file_lifetime.stopped.load(Ordering::SeqCst)
+            && state.session_generation.load(Ordering::SeqCst) == session_generation
+            && state
+                .session
+                .as_ref()
+                .is_some_and(|session| Arc::ptr_eq(&session.lifetime, &file_lifetime))
+    }));
     loop {
         tokio::select! {
             biased;
@@ -563,7 +578,7 @@ async fn run_host_control_loop_inner(
                 let scope = match message.kind {
                     MSG_INPUT | MSG_SWITCH_SIDES => "input",
                     MSG_CLIPBOARD => "clipboard",
-                    MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK => "file_transfer",
+                    MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK | lumina_core::control::MSG_FILE_CANCEL | lumina_core::control::MSG_FILE_DOWNLOAD_REQUEST => "file_transfer",
                     MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_DISPLAY_LIST |
                     MSG_COLLAB_CURSOR | MSG_COLLAB_PARTICIPANT | MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO | MSG_REQUEST_KEYFRAME => "view",
                     _ => return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into())),
@@ -654,49 +669,13 @@ async fn run_host_control_loop_inner(
                 }
                 Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
             },
-            MSG_FILE_START => match message.parse_file_start() {
-                Ok(start) => {
-                    if let Ok(path) = register_incoming_transfer(&start) {
-                        tracing::info!(
-                            "mobile host receiving {} -> {} ({} bytes)",
-                            start.transfer_id,
-                            path.display(),
-                            start.total_bytes
-                        );
-                    }
-                }
-                Err(error) => tracing::warn!("invalid file start on mobile host: {error}"),
-            },
-            MSG_FILE_CHUNK => match message.parse_file_chunk() {
-                Ok((transfer_id, offset, eof, data)) => {
-                    // ACK the durable offset only. On write failure we do
-                    // NOT fabricate progress — the sender keeps its real
-                    // offset and EOF completeness is enforced by finish_transfer.
-                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
-                        Ok(received) => received,
-                        Err(error) => {
-                            tracing::warn!("mobile host file chunk failed: {error}");
-                            transfer_written_bytes(&transfer_id).unwrap_or(0)
-                        }
-                    };
-                    stream
-                        .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
-                        .await?;
-                    if eof {
-                        if let Some(path) = finish_transfer(&transfer_id) {
-                            tracing::info!(
-                                "mobile host file complete {transfer_id} -> {}",
-                                path.display()
-                            );
-                        }
-                    }
-                }
-                Err(error) => tracing::warn!("invalid file chunk on mobile host: {error}"),
-            },
+            MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK | lumina_core::control::MSG_FILE_CANCEL | lumina_core::control::MSG_FILE_DOWNLOAD_REQUEST => {
+                files.handle(&message, grant.allows("file_transfer")).await?;
+            }
             MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO => {
                 tracing::trace!("host relayed control message {}", message.kind);
             }
-            MSG_FILE_ACK | MSG_DISPLAY_LIST => {}
+            MSG_DISPLAY_LIST => {}
             other => tracing::warn!("host ignoring control message {other}"),
                 }
             }

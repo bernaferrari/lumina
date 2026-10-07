@@ -1,13 +1,10 @@
 use lumina_core::control::{
-    ControlMessage, FileStartPayload, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_START,
 };
-use lumina_core::file_browser::{open_download_file, DirListPayload};
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
-    FileChunker,
-};
+use lumina_core::file_browser::DirListPayload;
+
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::server_handshake_webrtc;
@@ -562,12 +559,6 @@ pub(crate) fn fetch_displays_for(
 /// Viewer-side remote-finder request over the WebRTC control channel: the
 /// control pump completes the reply slot when the MSG_DIR_LIST response
 /// arrives (mirrors fetch_displays() above and the QUIC engine path).
-pub(crate) fn fetch_remote_directory(
-    path: String,
-) -> Result<lumina_core::file_browser::DirListPayload, LuminaFfiError> {
-    fetch_remote_directory_for(&active_session()?, path)
-}
-
 pub(crate) fn fetch_remote_directory_for(
     session: &crate::engine::SessionLease,
     path: String,
@@ -952,6 +943,7 @@ fn host_control_scope(kind: u8) -> Option<&'static str> {
         MSG_FILE_START
         | MSG_FILE_CHUNK
         | MSG_FILE_ACK
+        | lumina_core::control::MSG_FILE_CANCEL
         | MSG_LIST_DIR
         | MSG_FILE_DOWNLOAD_REQUEST => Some("file_transfer"),
         _ => None,
@@ -968,9 +960,17 @@ async fn run_webrtc_host_control_loop(
         MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
         MSG_STREAM_CONFIG,
     };
-    use lumina_core::file_transfer::{
-        finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
-    };
+    let file_grant = grant.clone();
+    let file_transport = transport.clone();
+    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
+        connection.file_transfer_status_enabled(),
+    )
+    .with_admission_guard(Arc::new(move || {
+        crate::host::host_grant_is_current(&file_grant)
+            && file_grant.allows("file_transfer")
+            && crate::engine::transport_is_current(&file_transport)
+    }));
     let monitor_connection = connection.clone();
     let monitor_grant = grant.clone();
     let _monitor = GrantMonitor(tokio::spawn(async move {
@@ -1093,75 +1093,21 @@ async fn run_webrtc_host_control_loop(
                     break;
                 }
             }
-            MSG_FILE_START => {
-                if let Ok(start) = message.parse_file_start() {
-                    if let Ok(path) = register_incoming_transfer(&start) {
-                        tracing::info!(
-                            "webrtc relay host receiving {} -> {}",
-                            start.transfer_id,
-                            path.display()
-                        );
-                    }
+            MSG_FILE_START
+            | MSG_FILE_CHUNK
+            | MSG_FILE_ACK
+            | lumina_core::control::MSG_FILE_CANCEL
+            | MSG_FILE_DOWNLOAD_REQUEST => {
+                if files.handle(&message, true).await.is_err() {
+                    break;
                 }
             }
-            MSG_FILE_CHUNK => {
-                if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
-                    // ACK the durable offset only. On write failure we do
-                    // NOT fabricate progress — the sender keeps its real
-                    // offset and EOF completeness is enforced by finish_transfer.
-                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
-                        Ok(received) => received,
-                        Err(error) => {
-                            tracing::warn!("webrtc relay host file chunk failed: {error}");
-                            transfer_written_bytes(&transfer_id).unwrap_or(0)
-                        }
-                    };
-                    let _ = connection
-                        .send_control(
-                            &ControlMessage::file_ack(&transfer_id, bytes_received).encode(),
-                        )
-                        .await;
-                    if eof {
-                        if let Some(path) = finish_transfer(&transfer_id) {
-                            tracing::info!(
-                                "webrtc relay host file complete {transfer_id} -> {}",
-                                path.display()
-                            );
-                        }
-                    }
-                }
-            }
-            MSG_FILE_ACK => {}
             MSG_LIST_DIR => {
                 if let Ok(request) = message.parse_list_dir() {
                     let listing = lumina_core::file_browser::list_directory(&request.path);
                     let _ = connection
                         .send_control(&ControlMessage::dir_list(&listing).encode())
                         .await;
-                }
-            }
-            MSG_FILE_DOWNLOAD_REQUEST => {
-                if let Ok(request) = message.parse_file_download_request() {
-                    tracing::info!("webrtc relay host serving download {}", request.path);
-                    // Stream the transfer on its own task: the control loop must
-                    // keep servicing input/clipboard/dir-lists while chunks flow.
-                    // Chunks serialize on the connection's internal send lock, so
-                    // interleaved control messages stay well-formed.
-                    let task_connection = Arc::clone(&connection);
-                    let path = request.path;
-                    let transfer_id = request.transfer_id;
-                    let task_grant = grant.clone();
-                    let task_transport = transport.clone();
-                    tokio::spawn(async move {
-                        webrtc_send_file_download(
-                            &task_connection,
-                            &path,
-                            &transfer_id,
-                            &task_grant,
-                            &task_transport,
-                        )
-                        .await;
-                    });
                 }
             }
             _ => {}
@@ -1174,80 +1120,6 @@ async fn run_webrtc_host_control_loop(
         .and_then(WebRtcEngineState::disconnect);
     if let Some(retired) = retired {
         crate::engine::ENGINE.lock().close_transport(&retired);
-    }
-}
-
-/// Serves a viewer-initiated download over the WebRTC control channel:
-/// announces FILE_START then streams FILE_CHUNK payloads until EOF
-/// (mirrors host-agent file_ops::send_file_over_webrtc). The viewer side
-/// registers via register_incoming_transfer and ACKs the durable written
-/// offset, so EOF completeness is enforced by finish_transfer there.
-async fn webrtc_send_file_download(
-    connection: &WebRtcConnection,
-    requested_path: &str,
-    transfer_id: &str,
-    grant: &crate::host::HostGrantSnapshot,
-    transport: &TransportLease,
-) {
-    if !crate::host::host_grant_is_current(grant)
-        || !grant.allows("file_transfer")
-        || !crate::engine::transport_is_current(transport)
-    {
-        return;
-    }
-    let (mut file, file_name, total_bytes) = match open_download_file(requested_path) {
-        Ok(opened) => opened,
-        Err(error) => {
-            tracing::warn!("webrtc host download rejected {requested_path}: {error}");
-            return;
-        }
-    };
-    if connection
-        .send_control(
-            &ControlMessage::file_start(&FileStartPayload {
-                transfer_id: transfer_id.to_string(),
-                file_name,
-                total_bytes,
-                direction: "DOWNLOAD".to_string(),
-                remote_path: None,
-            })
-            .encode(),
-        )
-        .await
-        .is_err()
-    {
-        return;
-    }
-
-    // eof is read-driven (one chunk of lookahead inside FileChunker), never
-    // derived from `total_bytes`, so a file that grew or shrank after open
-    // can neither truncate a "complete" transfer nor end without an eof
-    // chunk. A FILE_CHUNK message is 9 (frame) + ~14 id/offset/eof + data
-    // bytes; the encoded message must stay under the SCTP max (webrtc-rs
-    // rejects larger sends), so the raw chunk budget is smaller than the
-    // QUIC-path constant.
-    let mut chunker = FileChunker::new(63 * 1024);
-    loop {
-        if !crate::host::host_grant_is_current(grant)
-            || !crate::engine::transport_is_current(transport)
-        {
-            break;
-        }
-        let (offset, eof, chunk) = match chunker.next_chunk(&mut file) {
-            Ok(Some(chunk)) => chunk,
-            Ok(None) => break,
-            Err(error) => {
-                tracing::warn!("webrtc host download read failed: {error}");
-                break;
-            }
-        };
-        if connection
-            .send_control(&ControlMessage::file_chunk(transfer_id, offset, chunk, eof).encode())
-            .await
-            .is_err()
-        {
-            break;
-        }
     }
 }
 
@@ -1634,7 +1506,7 @@ pub(crate) fn webrtc_start_control_pump_for(
             return Err(LuminaFfiError::AlreadyConnected);
         }
         state.clipboard_callback = Some(clipboard_callback);
-        state.file_callback = Some(file_callback);
+        state.file_callback = Some(file_callback.clone());
         state.collab_callback = Some(collab_callback);
         state.audio_callback = Some(audio_callback);
         state.chat_callback = Some(chat_callback);
@@ -1657,8 +1529,15 @@ pub(crate) fn webrtc_start_control_pump_for(
         return Err(LuminaFfiError::NotInitialized);
     };
 
+    let file_tasks = ENGINE
+        .lock()
+        .with_session(&session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    file_tasks.set_callback(file_callback);
+    let file_sender = crate::file_api::FileControlSender::capture(&session).ok();
     thread::spawn(move || {
         runtime.block_on(async move {
+            let mut incoming_files = lumina_core::file_transfer::FileTransferReceiver::default();
             #[cfg(feature = "audio-encode")]
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
 
@@ -1687,14 +1566,13 @@ pub(crate) fn webrtc_start_control_pump_for(
                     Err(_) => continue,
                 };
 
-                let (clipboard, file, collab, audio, chat) = {
+                let (clipboard, collab, audio, chat) = {
                     let registry = WEBRTC.lock();
                     let Some(state) = registry.state_for_transport(&transport) else {
                         break;
                     };
                     (
                         state.clipboard_callback.clone(),
-                        state.file_callback.clone(),
                         state.collab_callback.clone(),
                         state.audio_callback.clone(),
                         state.chat_callback.clone(),
@@ -1780,52 +1658,25 @@ pub(crate) fn webrtc_start_control_pump_for(
                         }
                     }
                     MSG_FILE_START => {
-                        if let Ok(start) = message.parse_file_start() {
-                            if let Err(error) = register_incoming_transfer(&start) {
-                                tracing::warn!(
-                                    "webrtc viewer failed to register download: {error}"
-                                );
-                            } else if let Some(callback) = &file {
-                                callback.on_progress(start.transfer_id, 0, start.total_bytes);
-                            }
+                        if let (Some(sender), Ok(start)) = (file_sender.as_ref(), message.parse_file_start()) {
+                            let response = if file_tasks.begin_download(&transport, &start) { incoming_files.start(&start, None) } else { incoming_files.reject(&start.transfer_id, start.total_bytes, lumina_core::control::FileTransferFailure::UnknownTransfer) };
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_FILE_CHUNK => {
-                        if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
-                            match write_incoming_chunk(&transfer_id, offset, &data) {
-                                Ok(received) => {
-                                    if let Some(callback) = &file {
-                                        let total =
-                                            transfer_total_bytes(&transfer_id).unwrap_or(received);
-                                        callback.on_progress(transfer_id.clone(), received, total);
-                                    }
-                                    if eof {
-                                        if let Some(path) = finish_transfer(&transfer_id) {
-                                            tracing::info!(
-                                                "webrtc viewer received file {transfer_id} -> {}",
-                                                path.display()
-                                            );
-                                        }
-                                    }
-                                }
-                                Err(error) => {
-                                    tracing::warn!(
-                                        "webrtc viewer failed to write file chunk for {transfer_id}: {error}"
-                                    );
-                                }
-                            }
+                        if let (Some(sender), Ok((id, offset, eof, data))) = (file_sender.as_ref(), message.parse_file_chunk()) {
+                            let response = incoming_files.chunk(&id, offset, eof, &data);
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
-                    MSG_FILE_ACK => {
-                        if let (Some(callback), Ok(ack)) = (&file, message.parse_file_ack()) {
-                            let total = crate::engine::ENGINE
-                                .lock()
-                                .with_session(&session, |state| {
-                                    state.upload_totals.get(&ack.transfer_id).copied()
-                                })
-                                .flatten()
-                                .unwrap_or(ack.bytes_received);
-                            callback.on_progress(ack.transfer_id, ack.bytes_received, total);
+                    MSG_FILE_ACK => { if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, incoming_files.remote_terminal(response)); } }
+                    lumina_core::control::MSG_FILE_CANCEL => {
+                        if let (Some(sender), Ok(cancel)) = (file_sender.as_ref(), message.parse_file_transfer_cancel()) {
+                            let response = incoming_files.cancel(&cancel.transfer_id);
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_DIR_LIST => {
@@ -1839,11 +1690,11 @@ pub(crate) fn webrtc_start_control_pump_for(
                             }
                         }
                     }
-                    _ => {
-                        let _ = file;
-                    }
+                    _ => {}
                 }
             }
+            file_tasks.interrupt_transport(transport.generation());
+            file_tasks.notify();
         });
     });
     Ok(())

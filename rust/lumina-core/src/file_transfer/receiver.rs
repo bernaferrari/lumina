@@ -25,7 +25,7 @@ impl FileTransferReceiver {
             return previous.clone();
         }
         if self.incoming.total_bytes(&start.transfer_id).is_some() {
-            self.incoming.cancel(&start.transfer_id);
+            let _ = self.incoming.cancel(&start.transfer_id);
             return self.failed(
                 &start.transfer_id,
                 0,
@@ -70,7 +70,14 @@ impl FileTransferReceiver {
         if let Some(previous) = self.outcomes.get(id) {
             return previous.clone();
         }
-        self.failed(id, 0, total, failure)
+        let total = self.incoming.total_bytes(id).unwrap_or(total);
+        let received = self.incoming.written_bytes(id).unwrap_or(0);
+        let failure = if self.incoming.cancel(id).is_err() {
+            Failure::WriteFailed
+        } else {
+            failure
+        };
+        self.failed(id, received, total, failure)
     }
 
     pub fn chunk(&mut self, id: &str, offset: u64, eof: bool, data: &[u8]) -> Response {
@@ -84,7 +91,7 @@ impl FileTransferReceiver {
             Ok(received) => received,
             Err(_) => {
                 let received = self.incoming.written_bytes(id).unwrap_or(0);
-                self.incoming.cancel(id);
+                let _ = self.incoming.cancel(id);
                 return self.failed(id, received, total, Failure::WriteFailed);
             }
         };
@@ -120,19 +127,48 @@ impl FileTransferReceiver {
         })
     }
 
+    /// A sending peer can abort a download; it cannot certify the local file committed.
+    pub fn remote_terminal(&mut self, mut response: Response) -> Response {
+        if matches!(response.state, State::Failed | State::Cancelled)
+            && self.incoming.total_bytes(&response.transfer_id).is_some()
+        {
+            let counts = (
+                self.incoming
+                    .written_bytes(&response.transfer_id)
+                    .unwrap_or(0),
+                self.incoming
+                    .total_bytes(&response.transfer_id)
+                    .unwrap_or(0),
+            );
+            response.bytes_received = counts.0;
+            response.total_bytes = counts.1;
+            if self.incoming.cancel(&response.transfer_id).is_err() {
+                response.state = State::Failed;
+                response.error = Some(Failure::WriteFailed);
+            }
+            return self.retain(response);
+        }
+        response
+    }
+
     pub fn cancel(&mut self, id: &str) -> Response {
         if let Some(previous) = self.outcomes.get(id) {
             return previous.clone();
         }
+        let counts = (
+            self.incoming.written_bytes(id).unwrap_or(0),
+            self.incoming.total_bytes(id).unwrap_or(0),
+        );
         match self.incoming.cancel(id) {
-            Some((received, total)) => self.retain(Response {
+            Ok(Some((received, total))) => self.retain(Response {
                 transfer_id: id.into(),
                 bytes_received: received,
                 total_bytes: total,
                 state: State::Cancelled,
                 error: None,
             }),
-            None => self.failed(id, 0, 0, Failure::UnknownTransfer),
+            Ok(None) => self.failed(id, 0, 0, Failure::UnknownTransfer),
+            Err(_) => self.failed(id, counts.0, counts.1, Failure::WriteFailed),
         }
     }
 
@@ -249,5 +285,25 @@ mod tests {
             Some(Failure::DestinationExists)
         );
         assert_eq!(std::fs::read(dir.0.join("original.txt")).unwrap(), b"keep");
+    }
+    #[test]
+    fn terminal_permission_rejection_removes_only_its_owned_started_partial() {
+        let first_dir = Directory::new();
+        let second_dir = Directory::new();
+        let mut first = FileTransferReceiver::default();
+        let mut second = FileTransferReceiver::default();
+        first.start(&start(), Some(&first_dir.0));
+        second.start(&start(), Some(&second_dir.0));
+        first.chunk("same-wire-id", 0, false, b"ab");
+        second.chunk("same-wire-id", 0, false, b"xy");
+        let rejected = first.reject("same-wire-id", 0, Failure::PermissionDenied);
+        assert_eq!(rejected.error, Some(Failure::PermissionDenied));
+        assert_eq!((rejected.bytes_received, rejected.total_bytes), (2, 4));
+        assert!(!first_dir.0.join("original.txt").exists());
+        assert_eq!(
+            std::fs::read(second_dir.0.join("original.txt")).unwrap(),
+            b"xy"
+        );
+        assert_eq!(first.cancel("same-wire-id"), rejected);
     }
 }

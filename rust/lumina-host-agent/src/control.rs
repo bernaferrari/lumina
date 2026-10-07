@@ -12,22 +12,17 @@ use crate::clipboard_sync::{
     hash_bytes, read_host_clipboard_image, read_host_clipboard_text, set_host_clipboard,
     ClipboardSyncState,
 };
-use crate::file_ops;
 use crate::input_injection;
 use lumina_capture::list_displays;
 use lumina_core::companion::CompanionActionKind;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER,
-    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP,
-    MSG_WHITEBOARD,
+    MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME,
+    MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
+    MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD,
 };
-use lumina_core::file_browser::{list_directory, resolve_upload_directory};
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer_to, transfer_written_bytes, write_incoming_chunk,
-};
+use lumina_core::file_browser::list_directory;
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
@@ -208,6 +203,11 @@ async fn run_control_loop_with_replies(
     >,
     mut snapshot_replies: crate::companion_snapshots::SnapshotReplies,
 ) -> Result<()> {
+    let supported_files = stream.file_transfer_status_enabled();
+    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
+        supported_files,
+    );
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
     // companion control lease.
@@ -248,7 +248,7 @@ async fn run_control_loop_with_replies(
     let mut vpn: Option<crate::vpn_tunnel::VpnHandle> = None;
     // One native input handle per session. Drop releases held state on
     // cancellation or disconnect, in the task that owns the handle.
-    let mut input = input_injection::InputInjector::new();
+    let mut input = input_injection::InputInjector::new_for_session(&session_id);
     stream_config.request_keyframe();
     // Control-only sessions still need the companion protocol for snapshots
     // and lease handoff. This sender is not connected to video; it only keeps
@@ -435,6 +435,7 @@ async fn run_control_loop_with_replies(
                         }
                     }
                     handle_control_message(
+                        &mut files,
                         &mut stream,
                         &companion_outbound,
                         message,
@@ -614,6 +615,7 @@ pub(crate) fn release_input_if_control_lease_lost(
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
 async fn handle_control_message(
+    files: &mut lumina_transport::file_transfers::FileTransferSession,
     stream: &mut ControlStream,
     companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
@@ -628,6 +630,9 @@ async fn handle_control_message(
     #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
     input: &mut input_injection::InputInjector,
 ) -> Result<()> {
+    if files.handle(&message, permissions.files).await? {
+        return Ok(());
+    }
     match message.kind {
         MSG_LIST_DISPLAYS if permissions.view => {
             let displays = list_displays().unwrap_or_default();
@@ -698,87 +703,6 @@ async fn handle_control_message(
                 companion_outbound.enqueue_message(ControlMessage::dir_list(&listing))?;
             }
             Err(error) => warn!("invalid list dir request: {error}"),
-        },
-        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => {
-            match message.parse_file_download_request() {
-                Ok(request) => {
-                    // Downloads stream for potentially a long time; run them in
-                    // their own task owning a split send half so input,
-                    // clipboard and dir-listing responses keep flowing while the
-                    // transfer is in progress. The loop's recv half stays here;
-                    // this task owns only outbound writes for the transfer.
-                    let session_id = session_id.to_string();
-                    let mut download_stream = stream.split_sender();
-                    tokio::spawn(async move {
-                        if let Err(error) = file_ops::send_file_to_viewer(
-                            &mut download_stream,
-                            &request.path,
-                            &request.transfer_id,
-                        )
-                        .await
-                        {
-                            warn!("failed to send file {} to viewer: {error}", request.path);
-                            return;
-                        }
-                        let size = std::fs::metadata(&request.path)
-                            .map(|meta| meta.len())
-                            .unwrap_or(0);
-                        info!("sent remote file to viewer: {}", request.path);
-                        audit::record_file_transfer(&session_id, "download", &request.path, size);
-                    });
-                }
-                Err(error) => warn!("invalid file download request: {error}"),
-            }
-        }
-        MSG_FILE_START if permissions.files => match message.parse_file_start() {
-            Ok(start) => {
-                let destination = start
-                    .remote_path
-                    .as_deref()
-                    .and_then(|path| resolve_upload_directory(Some(path)).ok());
-                match register_incoming_transfer_to(&start, destination.as_deref()) {
-                    Ok(path) => {
-                        info!(
-                            "file transfer started: {} -> {} ({} bytes)",
-                            start.transfer_id,
-                            path.display(),
-                            start.total_bytes
-                        );
-                        let name = start.remote_path.as_deref().unwrap_or(&start.transfer_id);
-                        audit::record_file_transfer(session_id, "upload", name, start.total_bytes);
-                    }
-                    Err(error) => warn!("failed to register file transfer: {error}"),
-                }
-            }
-            Err(error) => warn!("invalid file start: {error}"),
-        },
-        MSG_FILE_CHUNK if permissions.files => match message.parse_file_chunk() {
-            Ok((transfer_id, offset, eof, data)) => {
-                // ACK the durable offset only. On write failure we do NOT
-                // fabricate progress — the sender keeps its real offset and
-                // EOF completeness is enforced by finish_transfer.
-                let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
-                    Ok(received) => received,
-                    Err(error) => {
-                        warn!("failed to write file chunk: {error}");
-                        transfer_written_bytes(&transfer_id).unwrap_or(0)
-                    }
-                };
-                companion_outbound
-                    .enqueue_message(ControlMessage::file_ack(&transfer_id, bytes_received))?;
-                if eof {
-                    // finish_transfer refuses (returns None) unless every
-                    // byte was durably written, so a truncated transfer is
-                    // never reported as complete.
-                    match finish_transfer(&transfer_id) {
-                        Some(path) => {
-                            info!("file transfer {transfer_id} complete -> {}", path.display())
-                        }
-                        None => warn!("file transfer {transfer_id} incomplete at eof"),
-                    }
-                }
-            }
-            Err(error) => warn!("invalid file chunk: {error}"),
         },
         MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
             Ok(cursor) => {

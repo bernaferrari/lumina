@@ -19,7 +19,7 @@ import Security
 }
 
 @objc public protocol LuminaFileTransferDelegate {
-    func onProgress(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64)
+    func onTransfersChanged(transfers: [NSDictionary])
 }
 
 @objc public protocol LuminaCollabDelegate {
@@ -319,6 +319,16 @@ import Security
         }
     }
 
+    @objc public func fileTransfersAndReturnError(_ error: NSErrorPointer) -> [NSDictionary]? {
+        do { return try requireViewer().fileTransfers().map(fileTransferDictionary) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+
+    @objc public func cancelFileTransferWithId(_ transferId: String, error: NSErrorPointer) -> Bool {
+        do { try requireViewer().cancelFileTransfer(transferId: transferId); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
+
     @objc public func companionRequestWithActionJson(_ actionJson: String, error: NSErrorPointer) -> String? {
         do { return try requireViewer().desktopCompanionRequest(actionJson: actionJson) }
         catch let failure { error?.pointee = failure as NSError; return nil }
@@ -585,75 +595,6 @@ import Security
 
     @objc public func iosHostIsRunning() -> Bool {
         LuminaIosHost.shared.isRunning
-    }
-
-    @objc public func vncFileChannelOpenWithHostAddr(
-        _ hostAddr: String,
-        certPath: String,
-        credential: String?,
-        error: NSErrorPointer
-    ) -> Bool {
-        do {
-            try LuminaFfi.vncFileChannelOpen(hostAddr: hostAddr, certPath: certPath, credential: credential)
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
-        }
-    }
-
-    @objc public func vncFileChannelClose() {
-        LuminaFfi.vncFileChannelClose()
-    }
-
-    @objc public func vncFileChannelIsOpen() -> Bool {
-        LuminaFfi.vncFileChannelIsOpen()
-    }
-
-    @objc public func vncFileChannelSetIncomingDirectory(path: String) {
-        LuminaFfi.vncFileChannelSetIncomingDirectory(path: path)
-    }
-
-    @objc public func vncFileChannelStartProgressPumpWithDelegate(
-        _ delegate: LuminaFileTransferDelegate
-    ) {
-        LuminaFfi.vncFileChannelStartProgressPump(
-            callback: BridgeFileCallback(delegate: delegate)
-        )
-    }
-
-    @objc public func vncFileChannelStartTransferWithPath(
-        _ path: String,
-        direction: String,
-        error: NSErrorPointer
-    ) -> String? {
-        do {
-            return try LuminaFfi.vncFileChannelStartTransfer(path: path, direction: direction)
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
-    }
-
-    @objc public func vncFileChannelRequestDownloadWithPath(
-        _ path: String,
-        error: NSErrorPointer
-    ) -> String? {
-        do {
-            return try LuminaFfi.vncFileChannelRequestDownload(path: path)
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
     }
 
     @objc public func vncSftpOpenWithConfig(
@@ -1867,12 +1808,8 @@ private final class BridgeFileCallback: FileTransferCallback {
         self.delegate = delegate
     }
 
-    func onProgress(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64) {
-        delegate.onProgress(
-            transferId: transferId,
-            bytesTransferred: bytesTransferred,
-            totalBytes: totalBytes
-        )
+    func onTransfersChanged(transfers: [LuminaFileTransfer]) {
+        delegate.onTransfersChanged(transfers: transfers.map(fileTransferDictionary))
     }
 }
 
@@ -1950,4 +1887,42 @@ private final class BridgeCursorCallback: CursorCallback {
         delegate.onRemoteCursor(displayIndex: cursor.displayIndex, visible: cursor.visible, x: cursor.x, y: cursor.y,
             width: cursor.width, height: cursor.height, hotspotX: cursor.hotspotX, hotspotY: cursor.hotspotY, rgba: cursor.rgba, reset: cursor.reset)
     }
+}
+
+private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDictionary {
+    let state: String
+    switch transfer.state {
+    case .pending: state = "Pending"
+    case .transferring: state = "Transferring"
+    case .waitingForReceiver: state = "WaitingForReceiver"
+    case .cancelling: state = "Cancelling"
+    case .completed: state = "Completed"
+    case .cancelled: state = "Cancelled"
+    case .failed: state = "Failed"
+    case .interrupted: state = "Interrupted"
+    }
+    var value: [String: Any] = [
+        "transferId": transfer.transferId,
+        "bytesTransferred": NSNumber(value: transfer.bytesTransferred),
+        "totalBytes": NSNumber(value: transfer.totalBytes),
+        "state": state,
+        "fileName": transfer.fileName,
+        "direction": transfer.direction == .upload ? "UPLOAD" : "DOWNLOAD",
+        "canCancel": transfer.canCancel
+    ]
+    if let failure = transfer.error {
+        switch failure {
+        case .permissionDenied: value["error"] = "PermissionDenied"
+        case .destinationUnavailable: value["error"] = "DestinationUnavailable"
+        case .destinationExists: value["error"] = "DestinationExists"
+        case .sourceReadFailed: value["error"] = "SourceReadFailed"
+        case .writeFailed: value["error"] = "WriteFailed"
+        case .incomplete: value["error"] = "Incomplete"
+        case .peerUpdateRequired: value["error"] = "PeerUpdateRequired"
+        case .disconnected: value["error"] = "Disconnected"
+        case .timedOut: value["error"] = "TimedOut"
+        case .invalidResponse: value["error"] = "InvalidResponse"
+        }
+    }
+    return value as NSDictionary
 }

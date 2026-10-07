@@ -234,11 +234,12 @@ async fn dispatch_companion(
             host_policy.system,
             host_policy.admin,
         ),
-        std::mem::replace(input, InputInjector::new()),
+        std::mem::replace(input, InputInjector::new_for_session(session_id)),
         crate::encoder_runtime::for_session(session_id),
     )
     .await;
     *input = restored_input;
+    input.bind_session(session_id);
     if let Some(snapshot) = response.snapshot.as_mut() {
         snapshot.video_enabled = *media.borrow();
         // Transmission-boundary consent: strip BEFORE caching so the

@@ -15,7 +15,7 @@ internal fun mergeFileTransfers(
         val update = latest[current.transferId]
         when {
             update == null -> current
-            current.state == FileTransferState.Completed -> current
+            current.state.isTerminal && current.state != FileTransferState.Interrupted -> current
             current.state.isTerminal && !update.state.isTerminal -> current
             current.state == FileTransferState.Cancelling && !update.state.isTerminal -> current
             else -> update

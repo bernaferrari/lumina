@@ -34,6 +34,7 @@ static ACTIVE_TRANSFERS: LazyLock<Mutex<IncomingFileTransfers>> =
 #[derive(Default, Debug)]
 pub struct IncomingFileTransfers {
     transfers: HashMap<String, ActiveTransfer>,
+    cleanup_paths: Vec<PathBuf>,
 }
 
 impl Drop for IncomingFileTransfers {
@@ -41,6 +42,9 @@ impl Drop for IncomingFileTransfers {
         for (_, transfer) in self.transfers.drain() {
             drop(transfer.file);
             let _ = fs::remove_file(transfer.path);
+        }
+        for path in self.cleanup_paths.drain(..) {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -73,6 +77,11 @@ impl IncomingFileTransfers {
         destination_dir: Option<&Path>,
     ) -> Result<PathBuf> {
         start.validate()?;
+        self.cleanup_paths
+            .retain(|path| match fs::remove_file(path) {
+                Ok(()) => false,
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            });
         let custom_dir = destination_dir.is_some();
         let dir = match destination_dir {
             Some(path) => {
@@ -192,17 +201,24 @@ impl IncomingFileTransfers {
             .map(|transfer| transfer.file_name.clone())
     }
     pub fn len(&self) -> usize {
-        self.transfers.len()
+        self.transfers.len() + self.cleanup_paths.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.transfers.is_empty()
+        self.transfers.is_empty() && self.cleanup_paths.is_empty()
     }
-    pub fn cancel(&mut self, id: &str) -> Option<(u64, u64)> {
-        let transfer = self.transfers.remove(id)?;
+    pub fn cancel(&mut self, id: &str) -> Result<Option<(u64, u64)>> {
+        let Some(transfer) = self.transfers.remove(id) else {
+            return Ok(None);
+        };
         let counts = (transfer.written_bytes, transfer.total_bytes);
         drop(transfer.file);
-        let _ = fs::remove_file(transfer.path);
-        Some(counts)
+        if let Err(error) = fs::remove_file(&transfer.path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                self.cleanup_paths.push(transfer.path);
+                return Err(LuminaError::Io(error));
+            }
+        }
+        Ok(Some(counts))
     }
     pub fn finish(&mut self, transfer_id: &str) -> Option<PathBuf> {
         let transfers = &mut self.transfers;
@@ -218,12 +234,16 @@ impl IncomingFileTransfers {
             transfer.path.display()
         );
             drop(transfer.file);
-            let _ = fs::remove_file(&transfer.path);
+            if fs::remove_file(&transfer.path).is_err() {
+                self.cleanup_paths.push(transfer.path);
+            }
             return None;
         }
         if transfer.file.sync_all().is_err() {
             drop(transfer.file);
-            let _ = fs::remove_file(&transfer.path);
+            if fs::remove_file(&transfer.path).is_err() {
+                self.cleanup_paths.push(transfer.path);
+            }
             return None;
         }
         drop(transfer.file);

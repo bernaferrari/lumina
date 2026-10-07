@@ -189,6 +189,7 @@ impl From<lumina_core::control::FileTransferFailure> for LuminaFileTransferFailu
             Wire::SourceUnavailable | Wire::ReadFailed => Self::SourceReadFailed,
             Wire::WriteFailed => Self::WriteFailed,
             Wire::Incomplete => Self::Incomplete,
+            Wire::TimedOut => Self::TimedOut,
             Wire::UnknownTransfer | Wire::InvalidTransfer | Wire::TooManyTransfers => {
                 Self::InvalidResponse
             }
@@ -214,8 +215,7 @@ pub struct LuminaFileTransfer {
 
 #[uniffi::export(callback_interface)]
 pub trait FileTransferCallback: Send + Sync {
-    fn on_transfers_changed(&self, transfers: Vec<LuminaFileTransfer>) {}
-    fn on_progress(&self, transfer_id: String, bytes_transferred: u64, total_bytes: u64);
+    fn on_transfers_changed(&self, transfers: Vec<LuminaFileTransfer>);
 }
 
 #[uniffi::export(callback_interface)]

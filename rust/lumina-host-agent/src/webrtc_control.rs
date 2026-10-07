@@ -3,15 +3,10 @@ use std::sync::Arc;
 
 use lumina_capture::list_displays;
 use lumina_core::control::{
-    ControlMessage, MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
-    MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
-    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
+    ControlMessage, MSG_CLIPBOARD, MSG_FILE_DOWNLOAD_REQUEST, MSG_INPUT, MSG_LIST_DIR,
+    MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
 };
 use lumina_core::file_browser::list_directory;
-use lumina_core::file_browser::resolve_upload_directory;
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer_to, transfer_written_bytes, write_incoming_chunk,
-};
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
 use tokio::sync::broadcast;
@@ -22,7 +17,6 @@ use crate::clipboard_sync::set_host_clipboard;
 use crate::control::{
     control_message_requires_lease, release_input_if_control_lease_lost, HostPermissions,
 };
-use crate::file_ops;
 use crate::input_injection;
 use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
@@ -35,6 +29,10 @@ pub async fn run_webrtc_control_loop(
     session_id: String,
     permissions: HostPermissions,
 ) {
+    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
+        connection.file_transfer_status_enabled(),
+    );
     let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
     let lease_registry = companion_lease::global_registry();
     if permissions.view {
@@ -45,7 +43,7 @@ pub async fn run_webrtc_control_loop(
         }
     }
 
-    let mut input = input_injection::InputInjector::new();
+    let mut input = input_injection::InputInjector::new_for_session(&session_id);
     let mut input_status_poll = time::interval(std::time::Duration::from_millis(250));
     input_status_poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     stream_config.request_keyframe();
@@ -99,7 +97,6 @@ pub async fn run_webrtc_control_loop(
                         continue;
                     }
                 };
-                let download_connection = Arc::clone(&connection);
                 if is_lease_mutation(message.kind) && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned()) {
                     let owns_lease = lease_registry.can_mutate(&session_id, crate::now_millis());
                     if !owns_lease {
@@ -109,12 +106,12 @@ pub async fn run_webrtc_control_loop(
                     }
                 }
                 if let Err(error) = handle_message(
+                    &mut files,
                     &connection,
                     message,
                     &display_index,
                     &stream_config,
                     permissions,
-                    download_connection,
                     &mut input,
                 )
                 .await
@@ -127,14 +124,17 @@ pub async fn run_webrtc_control_loop(
 }
 
 async fn handle_message(
+    files: &mut lumina_transport::file_transfers::FileTransferSession,
     connection: &WebRtcConnection,
     message: ControlMessage,
     display_index: &Arc<AtomicUsize>,
     stream_config: &Arc<StreamRuntimeConfig>,
     permissions: HostPermissions,
-    download_connection: Arc<WebRtcConnection>,
     input: &mut input_injection::InputInjector,
 ) -> lumina_core::error::Result<()> {
+    if files.handle(&message, permissions.files).await? {
+        return Ok(());
+    }
     match message.kind {
         MSG_SET_SCROLL_DIR if permissions.input => match message.parse_scroll_dir() {
             Ok(reversed) => input.set_reverse_scroll(reversed),
@@ -209,47 +209,6 @@ async fn handle_message(
                     .await?;
             }
         }
-        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => {
-            if let Ok(request) = message.parse_file_download_request() {
-                // Stream the transfer on its own task: the select loop must keep
-                // servicing input, clipboard, uploads and audio while chunks flow
-                // (same pattern as the QUIC path in control.rs).
-                let task_connection = Arc::clone(&download_connection);
-                let path = request.path;
-                let transfer_id = request.transfer_id;
-                tokio::spawn(async move {
-                    let _ = file_ops::send_file_over_webrtc(&task_connection, &path, &transfer_id)
-                        .await;
-                });
-            }
-        }
-        MSG_FILE_START if permissions.files => {
-            if let Ok(start) = message.parse_file_start() {
-                let destination = start
-                    .remote_path
-                    .as_deref()
-                    .and_then(|path| resolve_upload_directory(Some(path)).ok());
-                let _ = register_incoming_transfer_to(&start, destination.as_deref());
-            }
-        }
-        MSG_FILE_CHUNK if permissions.files => {
-            if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
-                // ACK the durable offset only. On write failure we do NOT
-                // fabricate progress (mirrors control.rs).
-                let bytes_received = write_incoming_chunk(&transfer_id, offset, &data)
-                    .unwrap_or_else(|error| {
-                        warn!("failed to write file chunk: {error}");
-                        transfer_written_bytes(&transfer_id).unwrap_or(0)
-                    });
-                connection
-                    .send_control(&ControlMessage::file_ack(&transfer_id, bytes_received).encode())
-                    .await?;
-                if eof {
-                    let _ = finish_transfer(&transfer_id);
-                }
-            }
-        }
-        MSG_FILE_ACK => {}
         other => {
             tracing::trace!("relay WebRTC host ignored control message {other}");
         }

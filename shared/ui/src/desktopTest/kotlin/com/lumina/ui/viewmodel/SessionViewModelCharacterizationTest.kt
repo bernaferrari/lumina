@@ -556,6 +556,32 @@ class SessionViewModelCharacterizationTest {
         }
     }
 
+    @Test
+    fun terminalFeedbackDuringHeldForegroundCleanupStillReachesUi() = runTest {
+        val harness = newHarness(realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.vm.sendRemoteKeyDown(65).join()
+            harness.engine.keyReleaseGate = CompletableDeferred()
+            harness.vm.onSessionBackground()
+            withTimeout(5_000) { harness.engine.keyReleaseEntered.await() }
+            harness.vm.onSessionForeground()
+            harness.engine.connectionEvents.emit(ConnectionEvent.UnrecoverableError(RuntimeException("authentication denied")))
+            harness.settle(100)
+            harness.engine.keyReleaseGate!!.complete(Unit)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(1, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
+            assertEquals(1, harness.engine.connectCalls.get())
+        } finally {
+            harness.engine.keyReleaseGate?.complete(Unit)
+            harness.close()
+        }
+    }
+
     // ── Scenario 2: transient failure retries through the backoff ──────────────
 
     @Test
@@ -893,9 +919,16 @@ class SessionViewModelCharacterizationTest {
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
         val inputEvents = ConcurrentLinkedQueue<InputEvent>()
+        @Volatile
+        var keyReleaseGate: CompletableDeferred<Unit>? = null
+        val keyReleaseEntered = CompletableDeferred<Unit>()
 
         override suspend fun sendInputEvent(event: InputEvent): Result<Unit> {
             inputEvents.add(event)
+            if (event is InputEvent.Key && !event.pressed && keyReleaseGate != null) {
+                keyReleaseEntered.complete(Unit)
+                keyReleaseGate?.await()
+            }
             return Result.success(Unit)
         }
         override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = Result.success(Unit)

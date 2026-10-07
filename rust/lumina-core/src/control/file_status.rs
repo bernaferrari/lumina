@@ -29,6 +29,7 @@ pub enum FileTransferFailure {
     UnknownTransfer,
     InvalidTransfer,
     TooManyTransfers,
+    TimedOut,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

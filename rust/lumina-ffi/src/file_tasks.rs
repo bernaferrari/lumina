@@ -21,6 +21,7 @@ pub(crate) struct FileTask {
     pub(crate) transport: TransportLease,
     cancelled: AtomicBool,
     worker_active: AtomicBool,
+    total_known: AtomicBool,
     record: Mutex<LuminaFileTransfer>,
     deferred_terminal: Mutex<Option<LuminaFileTransfer>>,
 }
@@ -33,6 +34,9 @@ impl FileTask {
     }
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+    }
+    pub(crate) fn timed_out(&self) -> bool {
+        self.record.lock().error == Some(Failure::TimedOut)
     }
 }
 #[derive(Default)]
@@ -79,6 +83,9 @@ impl FileTasks {
             transport,
             cancelled: AtomicBool::new(false),
             worker_active: AtomicBool::new(worker),
+            total_known: AtomicBool::new(
+                record.direction == crate::types::LuminaFileTransferDirection::Upload,
+            ),
             record: Mutex::new(record),
             deferred_terminal: Mutex::new(None),
         });
@@ -108,7 +115,47 @@ impl FileTasks {
         self.notify();
         Ok(task)
     }
+    pub(crate) fn begin_download(
+        &self,
+        transport: &TransportLease,
+        start: &lumina_core::control::FileStartPayload,
+    ) -> bool {
+        let Some(task) = self.find(&start.transfer_id) else {
+            return false;
+        };
+        if task.transport.generation() != transport.generation() {
+            return false;
+        }
+        let mut record = task.record.lock();
+        if record.state.is_terminal()
+            || record.direction != crate::types::LuminaFileTransferDirection::Download
+        {
+            return false;
+        }
+        if task.total_known.load(Ordering::Acquire) {
+            return false;
+        }
+        record.total_bytes = start.total_bytes;
+        record.file_name = start.file_name.clone();
+        task.total_known.store(true, Ordering::Release);
+        true
+    }
     pub(crate) fn response(&self, transport: &TransportLease, response: FileTransferResponse) {
+        self.apply_response(transport, response, false);
+    }
+    pub(crate) fn receiver_response(
+        &self,
+        transport: &TransportLease,
+        response: FileTransferResponse,
+    ) {
+        self.apply_response(transport, response, true);
+    }
+    fn apply_response(
+        &self,
+        transport: &TransportLease,
+        response: FileTransferResponse,
+        local_receiver: bool,
+    ) {
         let Some(task) = self.find(&response.transfer_id) else {
             return;
         };
@@ -116,8 +163,21 @@ impl FileTasks {
             return;
         }
         let mut record = task.record.lock();
+        let download = record.direction == crate::types::LuminaFileTransferDirection::Download;
+        if (local_receiver && !download)
+            || (download
+                && !local_receiver
+                && !matches!(response.state, WireState::Failed | WireState::Cancelled))
+        {
+            return;
+        }
         if record.state.is_terminal()
-            || response.total_bytes != record.total_bytes && record.total_bytes != 0
+            || task.deferred_terminal.lock().is_some()
+            || (task.total_known.load(Ordering::Acquire)
+                && response.total_bytes != record.total_bytes)
+            || (!task.total_known.load(Ordering::Acquire)
+                && !matches!(response.state, WireState::Failed | WireState::Cancelled))
+            || response.bytes_received < record.bytes_transferred
         {
             return;
         }
@@ -137,6 +197,7 @@ impl FileTasks {
             task.cancel();
             if task.worker_active.load(Ordering::Acquire) {
                 *task.deferred_terminal.lock() = Some(next);
+                record.can_cancel = false;
                 drop(record);
                 self.changed.notify_all();
                 return;
@@ -156,10 +217,17 @@ impl FileTasks {
         if task.deferred_terminal.lock().is_some() {
             return;
         }
-        record.state = state;
-        record.error = Some(failure);
-        record.can_cancel = false;
+        let mut terminal = record.clone();
+        terminal.state = state;
+        terminal.error = Some(failure);
+        terminal.can_cancel = false;
         task.cancel();
+        if task.worker_active.load(Ordering::Acquire) {
+            *task.deferred_terminal.lock() = Some(terminal);
+            record.can_cancel = false;
+        } else {
+            *record = terminal;
+        }
         drop(record);
         self.notify();
     }
@@ -200,9 +268,19 @@ impl FileTasks {
                 let mut record = task.record.lock();
                 if !record.state.is_terminal() {
                     task.cancel();
-                    record.state = State::Interrupted;
-                    record.error = Some(Failure::Disconnected);
-                    record.can_cancel = false;
+                    let mut terminal = record.clone();
+                    terminal.state = State::Interrupted;
+                    terminal.error = Some(Failure::Disconnected);
+                    terminal.can_cancel = false;
+                    if task.worker_active.load(Ordering::Acquire) {
+                        let mut pending = task.deferred_terminal.lock();
+                        if pending.is_none() {
+                            *pending = Some(terminal);
+                        }
+                        record.can_cancel = false;
+                    } else {
+                        *record = terminal;
+                    }
                 }
             }
         }
@@ -214,5 +292,81 @@ impl FileTasks {
         if let Some(callback) = callback {
             callback.on_transfers_changed(self.snapshot());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::SessionLease;
+    use crate::transport_registry::{NativeTransportKind, TransportRegistry};
+    use crate::types::LuminaFileTransferDirection;
+    fn task(worker: bool) -> (FileTasks, Arc<FileTask>, TransportRegistry) {
+        let mut registry = TransportRegistry::default();
+        let transport = registry
+            .open(SessionLease::new(70001), NativeTransportKind::Quic)
+            .unwrap();
+        let tasks = FileTasks::default();
+        let task = tasks
+            .admit(
+                LuminaFileTransfer {
+                    transfer_id: "terminal-order".into(),
+                    bytes_transferred: 0,
+                    total_bytes: 4,
+                    state: State::Pending,
+                    error: None,
+                    file_name: "owned.txt".into(),
+                    direction: LuminaFileTransferDirection::Upload,
+                    can_cancel: true,
+                },
+                transport,
+                worker,
+            )
+            .unwrap();
+        (tasks, task, registry)
+    }
+    #[test]
+    fn accepted_receiver_completion_survives_transport_interruption_before_worker_release() {
+        let (tasks, task, _registry) = task(true);
+        tasks.response(
+            &task.transport,
+            FileTransferResponse {
+                transfer_id: task.id(),
+                bytes_received: 4,
+                total_bytes: 4,
+                state: WireState::Completed,
+                error: None,
+            },
+        );
+        assert!(
+            !tasks.snapshot()[0].state.is_terminal(),
+            "source handle has not been retired yet"
+        );
+        tasks.interrupt_transport(task.transport.generation());
+        tasks.worker_finished(&task);
+        assert_eq!(tasks.snapshot()[0].state, State::Completed);
+        assert_eq!(tasks.snapshot()[0].error, None);
+        tasks.failed(&task, State::Interrupted, Failure::Disconnected);
+        assert_eq!(tasks.snapshot()[0].state, State::Completed);
+    }
+    #[test]
+    fn failed_cancel_waits_for_worker_release_and_cannot_be_replaced_by_late_progress() {
+        let (tasks, task, _registry) = task(true);
+        tasks.cancel(&task.id()).unwrap();
+        tasks.failed(&task, State::Interrupted, Failure::Disconnected);
+        assert_eq!(tasks.snapshot()[0].state, State::Cancelling);
+        tasks.response(
+            &task.transport,
+            FileTransferResponse {
+                transfer_id: task.id(),
+                bytes_received: 4,
+                total_bytes: 4,
+                state: WireState::Progress,
+                error: None,
+            },
+        );
+        tasks.worker_finished(&task);
+        assert_eq!(tasks.snapshot()[0].state, State::Interrupted);
+        assert!(!tasks.snapshot()[0].can_cancel);
     }
 }

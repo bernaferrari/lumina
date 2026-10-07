@@ -377,21 +377,21 @@ class RdpProtocolEngine(
         }
         requireConnected("File transfer")
         val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
-        val bytes =
+        fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
             if (sshTunnel != null) {
                 ensureSftpOpen()
                 PlatformRust.rdpSftpUpload(request.path, fileName)
             } else {
                 PlatformRust.rdpShareUploadLocal(request.path, fileName)
             }
-        fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) { bytes }.getOrThrow()
+        }.getOrThrow()
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
         requireConnected("Remote file download")
         val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
         val localPath = "${resolveIncomingDirectory()}/$fileName"
-        val bytes =
+        fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) {
             when {
                 remotePath.startsWith(WINDOWS_ROOT) -> {
                     ensureSftpOpen()
@@ -408,7 +408,7 @@ class RdpProtocolEngine(
                     )
                 }
             }
-        fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) { bytes }.getOrThrow()
+        }.getOrThrow()
     }
 
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
@@ -426,7 +426,7 @@ class RdpProtocolEngine(
         }
         return runCatching {
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-            val bytes =
+            fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
                 when (target.backend) {
                     RdpUploadBackend.WINDOWS_SFTP -> {
                         ensureSftpOpen()
@@ -448,7 +448,7 @@ class RdpProtocolEngine(
                         PlatformRust.rdpShareUploadLocal(localPath, remotePath)
                     }
                 }
-            fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) { bytes }.getOrThrow()
+            }.getOrThrow()
         }
     }
 

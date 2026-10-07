@@ -19,6 +19,7 @@ const MAX_SESSION_ID_LENGTH: usize = 128;
 struct LeaseState {
     active: Option<CompanionLease>,
     next_lease_id: u64,
+    input_cleanups: Vec<crate::input_injection::InputCleanup>,
 }
 
 /// A process-local, bounded companion control lease registry.
@@ -50,6 +51,11 @@ impl CompanionLeaseRegistry {
             if active.owner_session_id == session_id {
                 return Ok(AcquireOutcome::AlreadyOwned(active.clone()));
             }
+            return Err(CompanionLeaseError::Busy);
+        }
+
+        state.input_cleanups.retain(|cleanup| !cleanup.is_done());
+        if !state.input_cleanups.is_empty() {
             return Err(CompanionLeaseError::Busy);
         }
 
@@ -110,13 +116,13 @@ impl CompanionLeaseRegistry {
             return Err(CompanionLeaseError::NotOwner);
         };
         if !active.is_active_at(now_millis) {
-            state.active = None;
+            retire_locked(&mut state);
             return Err(CompanionLeaseError::Expired);
         }
         if active.owner_session_id != session_id {
             return Err(CompanionLeaseError::NotOwner);
         }
-        state.active = None;
+        retire_locked(&mut state);
         Ok(())
     }
 
@@ -131,7 +137,7 @@ impl CompanionLeaseRegistry {
             return Err(CompanionLeaseError::NotOwner);
         };
         if !active.is_active_at(now_millis) {
-            state.active = None;
+            retire_locked(&mut state);
             return Err(CompanionLeaseError::Expired);
         }
         if active.owner_session_id != lease.owner_session_id {
@@ -140,7 +146,7 @@ impl CompanionLeaseRegistry {
         if active.lease_id != lease.lease_id {
             return Err(CompanionLeaseError::StaleLease);
         }
-        state.active = None;
+        retire_locked(&mut state);
         Ok(())
     }
 
@@ -154,12 +160,38 @@ impl CompanionLeaseRegistry {
             .as_ref()
             .is_some_and(|active| active.owner_session_id == session_id);
         if should_release {
-            state.active = None;
+            retire_locked(&mut state);
             true
         } else {
             expire_locked(&mut state, now_millis);
             false
         }
+    }
+
+    /// Atomic registration precedes backend creation and the first injection.
+    /// A lease that expired between dispatch admission and worker startup
+    /// cannot create an untracked late injector.
+    pub(crate) fn register_input_cleanup(
+        &self,
+        session_id: &str,
+        cleanup: crate::input_injection::InputCleanup,
+        now_millis: u64,
+    ) -> Result<(), CompanionLeaseError> {
+        let mut state = self.state.lock();
+        expire_locked(&mut state, now_millis);
+        if !state
+            .active
+            .as_ref()
+            .is_some_and(|lease| lease.owner_session_id == session_id)
+        {
+            return Err(CompanionLeaseError::NotOwner);
+        }
+        state.input_cleanups.retain(|existing| !existing.is_done());
+        if !state.input_cleanups.is_empty() {
+            return Err(CompanionLeaseError::Busy);
+        }
+        state.input_cleanups.push(cleanup);
+        Ok(())
     }
 
     pub(crate) fn can_mutate(&self, session_id: &str, now_millis: u64) -> bool {
@@ -198,7 +230,7 @@ fn renew_locked(
         return Err(CompanionLeaseError::NotOwner);
     };
     if !active.is_active_at(now_millis) {
-        state.active = None;
+        retire_locked(state);
         return Err(CompanionLeaseError::Expired);
     }
     if active.owner_session_id != session_id {
@@ -215,13 +247,20 @@ fn renew_locked(
     Ok(active.clone())
 }
 
+fn retire_locked(state: &mut LeaseState) {
+    for cleanup in &state.input_cleanups {
+        cleanup.retire();
+    }
+    state.active = None;
+}
+
 fn expire_locked(state: &mut LeaseState, now_millis: u64) {
     if state
         .active
         .as_ref()
         .is_some_and(|active| !active.is_active_at(now_millis))
     {
-        state.active = None;
+        retire_locked(state);
     }
 }
 

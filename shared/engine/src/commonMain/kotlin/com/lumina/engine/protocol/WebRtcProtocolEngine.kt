@@ -10,6 +10,8 @@ import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.sendTextInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -135,15 +137,9 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
                 clipboardImageCallback = { mimeType, data ->
                     connectionGeneration.publishIfCurrent(generation) { streams.emitClipboardImage(mimeType, data) }
                 },
-                fileProgressCallback = { id, transferred, total ->
+                fileProgressCallback = { transfers ->
                     connectionGeneration.publishIfCurrent(generation) {
-                        emitFileProgress(
-                            FileTransferProgress(
-                                transferId = id,
-                                bytesTransferred = transferred,
-                                totalBytes = total,
-                            ),
-                        )
+                        fileTransfers.publishAll(transfers)
                     }
                 },
                 collabCursorCallback = { id, name, x, y, active ->
@@ -308,11 +304,32 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         )
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
-        requireRemoteControl("File transfer")
-        val id = bridge.startFileTransfer(request.path, request.direction.name)
-        FileTransferHandle(id = id, totalBytes = 0)
+    override suspend fun cancelFileTransfer(transferId: String): Result<Unit> = runSuspendCatching {
+        withContext(Dispatchers.IO) { bridge.cancelFileTransfer(transferId) }
     }
+
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireRemoteControl("File transfer") },
+        admit = { bridge.startFileTransfer(request.path, request.direction.name) },
+        cancel = bridge::cancelFileTransfer,
+    )
+
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
+        requireRemoteControl("Remote directory listing")
+        withContext(Dispatchers.IO) { bridge.fetchRemoteDirectory(path) }
+    }
+
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireRemoteControl("Remote file download") },
+        admit = { bridge.requestRemoteFileDownload(remotePath) },
+        cancel = bridge::cancelFileTransfer,
+    )
+
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
+        checkAdmission = { requireRemoteControl("File upload") },
+        admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
+        cancel = bridge::cancelFileTransfer,
+    )
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
         requireRemoteControl("Display selection")

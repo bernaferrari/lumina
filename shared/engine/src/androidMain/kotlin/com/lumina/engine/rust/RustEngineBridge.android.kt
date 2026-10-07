@@ -1,5 +1,7 @@
 package com.lumina.engine.rust
 
+import com.lumina.engine.protocol.FileTransferProgress
+
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.VideoCodec
@@ -146,7 +148,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     actual fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
@@ -293,6 +295,10 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun requestRemoteFileDownload(path: String): String = requireViewerSession().requestRemoteFileDownload(path)
 
+    actual fun fileTransfers(): List<FileTransferProgress> = requireViewerSession().fileTransfers()
+
+    actual fun cancelFileTransfer(transferId: String) = requireViewerSession().cancelFileTransfer(transferId)
+
     actual fun getDisplays(): List<RemoteDisplay> = requireViewerSession().displays()
 
     actual fun fetchDisplays(): List<RemoteDisplay> = requireViewerSession().fetchDisplays()
@@ -357,7 +363,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     actual fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,

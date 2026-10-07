@@ -8,9 +8,7 @@ use lumina_core::control::{
     MSG_COMPANION_RESPONSE, MSG_DESKTOP_IDLE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
     MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
-};
+
 use lumina_crypto::Decryptor;
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
@@ -569,6 +567,14 @@ pub(crate) fn start_control_pump_for(
             })
             .ok_or(LuminaFfiError::NotInitialized)??
     };
+    let file_tasks = ENGINE
+        .lock()
+        .with_session(&session, |state| state.file_tasks.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    if let Some(callback) = file.clone() {
+        file_tasks.set_callback(callback);
+    }
+    let file_sender = crate::file_api::FileControlSender::capture(&session).ok();
     let pump_session = session.clone();
 
     thread::spawn(move || {
@@ -577,6 +583,7 @@ pub(crate) fn start_control_pump_for(
             return;
         };
         runtime.block_on(async move {
+            let mut incoming_files = lumina_core::file_transfer::FileTransferReceiver::default();
             #[cfg(feature = "audio-encode")]
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
 
@@ -592,6 +599,7 @@ pub(crate) fn start_control_pump_for(
                         // until the request timeout keeps the Kotlin session
                         // falsely connected and delays reconnect recovery.
                         tracing::warn!("control channel closed: {error}");
+                        crate::engine::retire_closed_control_for(&pump_session, &transport, control_generation);
                         crate::companion_api::clear_pending_companion_for_session(
                             &pump_session,
                             control_generation,
@@ -624,30 +632,16 @@ pub(crate) fn start_control_pump_for(
                         }
                     }
                     MSG_FILE_START => {
-                        if let Ok(start) = message.parse_file_start() {
-                            if let Err(error) = register_incoming_transfer(&start) {
-                                tracing::warn!("viewer failed to register download: {error}");
-                            } else if let Some(callback) = file.clone() {
-                                callback.on_progress(start.transfer_id, 0, start.total_bytes);
-                            }
+                        if let (Some(sender), Ok(start)) = (file_sender.as_ref(), message.parse_file_start()) {
+                            let response = if file_tasks.begin_download(&transport, &start) {
+                                incoming_files.start(&start, None)
+                            } else { incoming_files.reject(&start.transfer_id, start.total_bytes, lumina_core::control::FileTransferFailure::UnknownTransfer) };
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_FILE_ACK => {
-                        if let (Some(callback), Ok(ack)) = (file.clone(), message.parse_file_ack())
-                        {
-                            let total = ENGINE
-                                .lock()
-                                .with_session(&pump_session, |state| {
-                                    state.upload_totals.get(&ack.transfer_id).copied()
-                                })
-                                .flatten()
-                                .unwrap_or(ack.bytes_received);
-                            callback.on_progress(
-                                ack.transfer_id,
-                                ack.bytes_received,
-                                total,
-                            );
-                        }
+                        if let Ok(response) = message.parse_file_transfer_response() { file_tasks.response(&transport, incoming_files.remote_terminal(response)); }
                     }
                     MSG_DISPLAY_LIST => {
                         if let Ok(displays) = message.parse_display_list() {
@@ -669,40 +663,17 @@ pub(crate) fn start_control_pump_for(
                         }
                     }
                     MSG_FILE_CHUNK => {
-                        if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
-                            match write_incoming_chunk(&transfer_id, offset, &data) {
-                                Ok(received) => {
-                                    if let Some(callback) = file.clone() {
-                                        let total = transfer_total_bytes(&transfer_id)
-                                            .unwrap_or(received);
-                                        callback.on_progress(transfer_id.clone(), received, total);
-                                    }
-                                    if eof {
-                                        if let Some(path) = finish_transfer(&transfer_id) {
-                                            tracing::info!(
-                                                "viewer received file {transfer_id} -> {}",
-                                                path.display()
-                                            );
-                                        }
-                                    }
-                                }
-                                Err(error) => {
-                                    tracing::warn!(
-                                        "viewer failed to write file chunk for {transfer_id}: {error}"
-                                    );
-                                }
-                            }
+                        if let (Some(sender), Ok((id, offset, eof, data))) = (file_sender.as_ref(), message.parse_file_chunk()) {
+                            let response = incoming_files.chunk(&id, offset, eof, &data);
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
-                    lumina_core::control::MSG_REMOTE_CURSOR => {
-                        let callback = ENGINE.lock().with_session(&pump_session, |state| {
-                            if state.cursor_negotiated { state.cursor_callback.clone() } else { None }
-                        }).flatten();
-                        if let Some(callback) = callback {
-                            match lumina_core::remote_cursor::RemoteCursorUpdate::parse(&message) {
-                                Ok(update) => callback.on_remote_cursor(update.into()),
-                                Err(error) => tracing::warn!("rejected cursor metadata: {error}"),
-                            }
+                    lumina_core::control::MSG_FILE_CANCEL => {
+                        if let (Some(sender), Ok(cancel)) = (file_sender.as_ref(), message.parse_file_transfer_cancel()) {
+                            let response = incoming_files.cancel(&cancel.transfer_id);
+                            file_tasks.receiver_response(&transport, response.clone());
+                            if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
                     MSG_COLLAB_CURSOR => {
@@ -821,6 +792,7 @@ pub(crate) fn start_control_pump_for(
                     _ => {}
                 }
             }
+            crate::engine::retire_closed_control_for(&pump_session, &transport, control_generation);
         });
     });
     Ok(())

@@ -2,6 +2,8 @@
 
 package com.lumina.engine.rust
 
+import com.lumina.engine.protocol.FileTransferProgress
+
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.decode.VideoDecoderSurface
@@ -185,7 +187,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     actual fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
@@ -205,12 +207,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                 },
                 fileDelegate =
                 object : NSObject(), LuminaFileTransferDelegateProtocol {
-                    override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                        fileProgressCallback(
-                            transferId,
-                            bytesTransferred.toLong(),
-                            totalBytes.toLong(),
-                        )
+                    override fun onTransfersChangedWithTransfers(transfers: List<*>) {
+                        fileProgressCallback(transfers.filterIsInstance<NSDictionary>().map(::toFileTransferProgress))
                     }
                 },
                 collabDelegate =
@@ -399,6 +397,14 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     actual fun requestRemoteFileDownload(path: String): String = IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
         bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
+    }
+
+    actual fun fileTransfers(): List<FileTransferProgress> = IosFfiInterop
+        .runResult("fileTransfers") { errorPtr -> bridge.fileTransfersAndReturnError(errorPtr) }.orEmpty()
+        .filterIsInstance<NSDictionary>().map(::toFileTransferProgress)
+
+    actual fun cancelFileTransfer(transferId: String) {
+        IosFfiInterop.runBool("cancelFileTransfer") { errorPtr -> bridge.cancelFileTransferWithId(transferId, errorPtr) }
     }
 
     actual fun getDisplays(): List<RemoteDisplay> = IosFfiInterop
@@ -607,7 +613,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     actual fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
@@ -626,12 +632,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                 },
                 fileDelegate =
                 object : NSObject(), LuminaFileTransferDelegateProtocol {
-                    override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                        fileProgressCallback(
-                            transferId,
-                            bytesTransferred.toLong(),
-                            totalBytes.toLong(),
-                        )
+                    override fun onTransfersChangedWithTransfers(transfers: List<*>) {
+                        fileProgressCallback(transfers.filterIsInstance<NSDictionary>().map(::toFileTransferProgress))
                     }
                 },
                 collabDelegate =
@@ -749,3 +751,14 @@ private fun ByteArray.toNSData(): NSData = if (isEmpty()) {
         NSData.create(bytes = pinned.addressOf(0), length = size.toULong())
     }
 }
+
+private fun toFileTransferProgress(value: NSDictionary): FileTransferProgress = FileTransferProgress(
+    transferId = value.objectForKey("transferId") as String,
+    bytesTransferred = (value.objectForKey("bytesTransferred") as platform.Foundation.NSNumber).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+    totalBytes = (value.objectForKey("totalBytes") as platform.Foundation.NSNumber).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+    state = com.lumina.engine.protocol.FileTransferState.valueOf(value.objectForKey("state") as String),
+    error = (value.objectForKey("error") as? String)?.let(com.lumina.engine.protocol.FileTransferFailure::valueOf),
+    fileName = value.objectForKey("fileName") as String,
+    direction = com.lumina.engine.protocol.TransferDirection.valueOf(value.objectForKey("direction") as String),
+    canCancel = (value.objectForKey("canCancel") as platform.Foundation.NSNumber).boolValue,
+)

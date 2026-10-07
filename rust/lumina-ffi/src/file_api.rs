@@ -1,6 +1,6 @@
 //! Remote file browser and transfer over the control channel.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -78,14 +78,15 @@ pub(crate) fn file_transfers_for(
     Ok(tasks.snapshot())
 }
 
-fn next_id(session: &SessionLease) -> String {
+fn next_id(session: &SessionLease) -> Result<String, LuminaFfiError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    format!(
-        "xfer_{}_{}",
-        session.generation(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )
+    let sequence = NEXT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
+        .map_err(|_| LuminaFfiError::FileTransfer)?;
+    Ok(format!("xfer_{}_{}", session.generation(), sequence))
 }
 
 pub(crate) fn request_remote_file_download_for(
@@ -97,7 +98,7 @@ pub(crate) fn request_remote_file_download_for(
         .lock()
         .with_session(session, |state| state.file_tasks.clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
-    let id = next_id(session);
+    let id = next_id(session)?;
     let task = tasks.admit(
         crate::types::LuminaFileTransfer {
             transfer_id: id.clone(),
@@ -124,7 +125,12 @@ pub(crate) fn request_remote_file_download_for(
         );
         return Err(error);
     }
-    thread::spawn(move || tasks.wait_terminal(&task));
+    thread::spawn(move || {
+        tasks.wait_terminal(&task);
+        if task.timed_out() {
+            let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
+        }
+    });
     Ok(id)
 }
 
@@ -156,7 +162,7 @@ pub(crate) fn start_file_transfer_for(
         .lock()
         .with_session(session, |state| state.file_tasks.clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
-    let id = next_id(session);
+    let id = next_id(session)?;
     let file_name = Path::new(&path)
         .file_name()
         .and_then(|name| name.to_str())
@@ -203,12 +209,15 @@ pub(crate) fn start_file_transfer_for(
                 } else {
                     Failure::Disconnected
                 };
-                let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
                 tasks.failed(&task, State::Failed, failure);
+                let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
             }
         }
         tasks.worker_finished(&task);
         tasks.wait_terminal(&task);
+        if task.timed_out() {
+            let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
+        }
     });
     Ok(id)
 }
@@ -246,14 +255,14 @@ enum FileControlWriter {
 
 /// A transfer's writer and transport are captured before the worker is queued.
 /// A reconnect can retire them, never substitute another stream between chunks.
-struct FileControlSender {
+pub(crate) struct FileControlSender {
     runtime: Arc<tokio::runtime::Runtime>,
     transport: TransportLease,
     writer: FileControlWriter,
 }
 
 impl FileControlSender {
-    fn capture(session: &SessionLease) -> Result<Self, LuminaFfiError> {
+    pub(crate) fn capture(session: &SessionLease) -> Result<Self, LuminaFfiError> {
         let (transport, runtime, control, bound_transport, file_status) = ENGINE
             .lock()
             .with_session(session, |state| {
@@ -310,53 +319,60 @@ impl FileControlSender {
     }
 
     fn send(&self, message: ControlMessage) -> Result<(), LuminaFfiError> {
+        self.runtime.block_on(self.send_async(message))
+    }
+    pub(crate) async fn send_async(&self, message: ControlMessage) -> Result<(), LuminaFfiError> {
         if !crate::engine::transport_is_current(&self.transport) {
             return Err(LuminaFfiError::NotInitialized);
         }
-        self.runtime.block_on(async {
-            let deadline = tokio::time::Instant::now() + crate::engine::CONTROL_SEND_TIMEOUT;
-            match &self.writer {
-                FileControlWriter::Quic(control) => {
-                    let mut writer = tokio::select! {
-                        biased;
-                        _ = self.transport.cancelled() => return Err(LuminaFfiError::NotInitialized),
-                        result = tokio::time::timeout_at(deadline, control.lock()) =>
-                            result.map_err(|_| LuminaFfiError::Timeout("File transfer writer is busy.".into()))?,
-                    };
-                    // The previous owner may have retired while this write was queued.
-                    if !crate::engine::transport_is_current(&self.transport) {
-                        return Err(LuminaFfiError::NotInitialized);
-                    }
-                    let result = tokio::time::timeout_at(deadline, writer.send_message(&message)).await;
-                    match result {
-                        Ok(result) => result.map_err(|_| LuminaFfiError::Transport)?,
-                        Err(_) => {
-                            // A deadline may interrupt a partially written envelope.
-                            // Retire this exact writer, never reuse that partial record.
-                            writer.abort_pending_record();
-                            return Err(LuminaFfiError::Timeout("File transfer write timed out.".into()));
-                        }
+        let deadline = tokio::time::Instant::now() + crate::engine::CONTROL_SEND_TIMEOUT;
+        match &self.writer {
+            FileControlWriter::Quic(control) => {
+                let mut writer = tokio::select! {
+                    biased;
+                    _ = self.transport.cancelled() => return Err(LuminaFfiError::NotInitialized),
+                    result = tokio::time::timeout_at(deadline, control.lock()) =>
+                        result.map_err(|_| LuminaFfiError::Timeout("File transfer writer is busy.".into()))?,
+                };
+                // The previous owner may have retired while this write was queued.
+                if !crate::engine::transport_is_current(&self.transport) {
+                    return Err(LuminaFfiError::NotInitialized);
+                }
+                let result = tokio::time::timeout_at(deadline, writer.send_message(&message)).await;
+                match result {
+                    Ok(result) => result.map_err(|_| LuminaFfiError::Transport)?,
+                    Err(_) => {
+                        // A deadline may interrupt a partially written envelope.
+                        // Retire this exact writer, never reuse that partial record.
+                        writer.abort_pending_record();
+                        return Err(LuminaFfiError::Timeout(
+                            "File transfer write timed out.".into(),
+                        ));
                     }
                 }
-                #[cfg(feature = "webrtc")]
-                FileControlWriter::WebRtc(writer) => {
-                    tokio::time::timeout_at(deadline, writer.send(&message, &self.transport)).await
-                        .map_err(|_| LuminaFfiError::Timeout("File transfer write timed out.".into()))??;
-                }
             }
-            if !crate::engine::transport_is_current(&self.transport) {
-                return Err(LuminaFfiError::NotInitialized);
+            #[cfg(feature = "webrtc")]
+            FileControlWriter::WebRtc(writer) => {
+                tokio::time::timeout_at(deadline, writer.send(&message, &self.transport))
+                    .await
+                    .map_err(|_| {
+                        LuminaFfiError::Timeout("File transfer write timed out.".into())
+                    })??;
             }
-            Ok(())
-        })
+        }
+        if !crate::engine::transport_is_current(&self.transport) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        Ok(())
     }
 }
 
+#[cfg(test)]
 fn send_upload_file(
     path: &str,
     start: &FileStartPayload,
     chunk_size: usize,
-    mut send: impl FnMut(ControlMessage) -> Result<(), LuminaFfiError>,
+    send: impl FnMut(ControlMessage) -> Result<(), LuminaFfiError>,
 ) -> Result<(), LuminaFfiError> {
     let mut file = File::open(path).map_err(|_| LuminaFfiError::FileTransfer)?;
     send_upload_reader(&mut file, start, chunk_size, send)
@@ -389,215 +405,4 @@ pub fn set_incoming_directory(path: String) {
     if let Err(error) = configure_incoming_directory(PathBuf::from(path)) {
         tracing::warn!("failed to set incoming directory: {error}");
     }
-}
-
-#[uniffi::export]
-pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
-    // WebRTC sessions keep their control channel in the separate WEBRTC
-    // static (ENGINE.control_stream is QUIC/MoQ only), so route through the
-    // webrtc-aware path first (mirrors dispatch_control_message).
-    #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        let listing =
-            crate::webrtc_transport::fetch_remote_directory(path).map(to_remote_listing)?;
-        return Ok(listing);
-    }
-
-    let (runtime, control, response) = {
-        let mut state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let (sender, response) = std::sync::mpsc::channel();
-        state.pending_directory_response = Some(sender);
-        (runtime, control, response)
-    };
-
-    if let Err(error) = send_control_message(&runtime, &control, ControlMessage::list_dir(path)) {
-        ENGINE.lock().pending_directory_response = None;
-        return Err(error);
-    }
-    let listing = response
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .map_err(|_| {
-            ENGINE.lock().pending_directory_response = None;
-            LuminaFfiError::Transport
-        })?;
-    Ok(to_remote_listing(listing))
-}
-
-#[uniffi::export]
-pub fn request_remote_file_download(path: String) -> Result<String, LuminaFfiError> {
-    // WebRTC sessions keep their control channel in the separate WEBRTC
-    // static (ENGINE.control_stream is QUIC/MoQ only), so route through the
-    // webrtc-aware path first (mirrors dispatch_control_message).
-    #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        let transfer_id = {
-            let mut state = ENGINE.lock();
-            let transfer_id = format!("xfer_{}", state.next_transfer_id);
-            state.next_transfer_id += 1;
-            transfer_id
-        };
-        crate::webrtc_transport::send_control(ControlMessage::file_download_request(
-            path,
-            transfer_id.clone(),
-        ))?;
-        return Ok(transfer_id);
-    }
-
-    let (runtime, control, transfer_id) = {
-        let mut state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let transfer_id = format!("xfer_{}", state.next_transfer_id);
-        state.next_transfer_id += 1;
-        (runtime, control, transfer_id)
-    };
-
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::file_download_request(path, transfer_id.clone()),
-    )?;
-    Ok(transfer_id)
-}
-
-#[uniffi::export]
-pub fn start_file_transfer(path: String, direction: String) -> Result<String, LuminaFfiError> {
-    start_file_transfer_to(path, direction, None)
-}
-
-#[uniffi::export]
-pub fn start_file_transfer_to(
-    path: String,
-    direction: String,
-    remote_path: Option<String>,
-) -> Result<String, LuminaFfiError> {
-    if !Path::new(&path).is_file() {
-        return Err(LuminaFfiError::FileTransfer);
-    }
-
-    // WebRTC sessions keep their control channel in the separate WEBRTC
-    // static (ENGINE.control_stream is QUIC/MoQ only), so detect the transport
-    // up front and route every send through the webrtc-aware path
-    // (mirrors dispatch_control_message).
-    #[cfg(feature = "webrtc")]
-    let over_webrtc = crate::webrtc_transport::is_connected();
-    #[cfg(not(feature = "webrtc"))]
-    let over_webrtc = false;
-    let (runtime, control, transfer_id, file_name, total_bytes) = {
-        let mut state = ENGINE.lock();
-        let runtime = if over_webrtc {
-            None
-        } else {
-            Some(
-                state
-                    .runtime
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?,
-            )
-        };
-        let control = if over_webrtc {
-            None
-        } else {
-            Some(
-                state
-                    .control_stream
-                    .clone()
-                    .ok_or(LuminaFfiError::NotInitialized)?,
-            )
-        };
-        let transfer_id = format!("xfer_{}", state.next_transfer_id);
-        state.next_transfer_id += 1;
-        let file_name = Path::new(&path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("upload.bin")
-            .to_string();
-        let total_bytes = fs::metadata(&path)
-            .map_err(|_| LuminaFfiError::FileTransfer)?
-            .len();
-        state.upload_totals.insert(transfer_id.clone(), total_bytes);
-        (runtime, control, transfer_id, file_name, total_bytes)
-    };
-
-    let start = FileStartPayload {
-        transfer_id: transfer_id.clone(),
-        file_name,
-        total_bytes,
-        direction,
-        remote_path,
-    };
-
-    // Transport-agnostic send: routes through the WebRTC control channel when
-    // connected, otherwise via the QUIC control stream.
-    let send_message = move |message: ControlMessage| -> Result<(), LuminaFfiError> {
-        #[cfg(feature = "webrtc")]
-        if over_webrtc {
-            return crate::webrtc_transport::send_control(message);
-        }
-        match (runtime.as_ref(), control.as_ref()) {
-            (Some(runtime), Some(control)) => {
-                crate::engine::send_control_message(runtime, control, message)
-            }
-            _ => Err(LuminaFfiError::NotInitialized),
-        }
-    };
-
-    let upload_path = path;
-    let chunk_transfer_id = transfer_id.clone();
-    let file_callback = ENGINE.lock().file_callback.clone();
-
-    thread::spawn(move || {
-        let result: Result<(), LuminaFfiError> = (|| {
-            let mut file = File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
-            let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
-            send_message(ControlMessage::file_start(&start))?;
-
-            let mut offset = 0u64;
-            loop {
-                let read_len = file
-                    .read(&mut buffer)
-                    .map_err(|_| LuminaFfiError::FileTransfer)?;
-                if read_len == 0 {
-                    break;
-                }
-                let chunk = &buffer[..read_len];
-                let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
-                offset = offset.saturating_add(chunk_len);
-                let eof = offset >= total_bytes;
-                send_message(ControlMessage::file_chunk(
-                    &chunk_transfer_id,
-                    offset.saturating_sub(chunk_len),
-                    chunk,
-                    eof,
-                ))?;
-
-                if let Some(callback) = file_callback.clone() {
-                    callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
-                }
-                if eof {
-                    break;
-                }
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            tracing::warn!("background file upload failed: {error}");
-        }
-    });
-
-    Ok(transfer_id)
 }

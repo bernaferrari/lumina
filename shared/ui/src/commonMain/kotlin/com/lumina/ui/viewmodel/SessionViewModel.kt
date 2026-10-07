@@ -3115,10 +3115,14 @@ class SessionViewModel(
             engine?.setAppForeground(true)
             sunshineOrchestrator.resumeSunshineStream()
             intent {
-                if (closed || sessionBackgrounded || reconnectGeneration != generation || state.hostId != hostId || lastProfile == null) return@intent
+                if (closed || sessionBackgrounded || state.hostId != hostId || lastProfile == null) return@intent
                 val deferred = deferredConnectionEvent
                 deferredConnectionEvent = null
-                if (deferred != null) onEngineConnectionEvent(deferred.first, deferred.second)
+                if (deferred != null) {
+                    onEngineConnectionEvent(deferred.first, deferred.second)
+                    return@intent
+                }
+                if (reconnectGeneration != generation) return@intent
                 if (state.connectionStatus == ConnectionStatus.RECONNECTING || state.connectionStatus == ConnectionStatus.ERROR) {
                     lastAutoReconnectMessage?.let { scheduleAutoReconnect(it, resumeImmediately = true) }
                 }
@@ -3375,9 +3379,15 @@ class SessionViewModel(
 
     fun downloadRemoteFinderFile(entry: RemoteFileEntry) = finderController.downloadRemoteFinderFile(entry)
 
-    fun uploadToRemoteFinderDirectory(localPath: String) = finderController.uploadToRemoteFinderDirectory(localPath)
+    fun uploadToRemoteFinderDirectory(localPath: String): Job = if (closed) {
+        teardownScope.launch { sessionRemoteIo.discardStagedUpload(localPath) }
+    } else {
+        finderController.uploadToRemoteFinderDirectory(localPath)
+    }
 
-    fun uploadFile(path: String) = intent {
+    fun uploadFile(path: String): Job = if (closed) {
+        teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }
+    } else intent {
         if (path.isBlank()) {
             postSideEffect(SessionSideEffect.ShowToast("No file selected"))
             return@intent
@@ -3385,9 +3395,9 @@ class SessionViewModel(
         val fileName = sessionRemoteIo.fileNameOf(path)
         sessionRemoteIo
             .uploadFile(engine, path, state.permissions)
-            ?.onSuccess {
+            .onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
-            }?.onFailure { error ->
+            }.onFailure { error ->
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
             }
     }

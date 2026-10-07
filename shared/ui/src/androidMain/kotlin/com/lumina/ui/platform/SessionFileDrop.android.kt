@@ -11,7 +11,13 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Streams dropped content in fixed chunks so large drops never load fully into memory. */
 private const val STREAM_COPY_BUFFER_BYTES = 8 * 1024
@@ -28,15 +34,20 @@ actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (Li
                 override fun onDrop(event: DragAndDropEvent): Boolean {
                     val clip = event.toAndroidDragEvent().clipData ?: return false
                     scope.launch {
-                        val paths =
-                            buildList {
-                                for (index in 0 until clip.itemCount) {
-                                    val uri = clip.getItemAt(index).uri ?: continue
-                                    stageAndroidContentUri(context, uri).onSuccess { add(it) }
-                                }
+                        val paths = mutableListOf<String>()
+                        var handedOff = false
+                        try {
+                            for (index in 0 until clip.itemCount) {
+                                val uri = clip.getItemAt(index).uri ?: continue
+                                stageAndroidContentUri(context, uri).onSuccess { paths.add(it) }
                             }
-                        if (paths.isNotEmpty()) {
-                            onFilesDropped(paths)
+                            if (paths.isNotEmpty()) onFilesDropped(paths.toList())
+                            handedOff = true
+                        } finally {
+                            // Claimed uploads survive; cancelled/unconsumed drops do not leak copies.
+                            if (!handedOff) withContext(NonCancellable) {
+                                paths.forEach { discardUnclaimedStagedTransfer(it) }
+                            }
                         }
                     }
                     return true
@@ -58,29 +69,30 @@ actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (Li
 }
 
 internal suspend fun stageAndroidContentUri(context: android.content.Context, uri: Uri): Result<String> {
-    val stagingDir = transferStagingDirectory()
-    val resolver = context.contentResolver
-    val displayName =
-        resolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
-        } ?: uri.lastPathSegment ?: "upload.bin"
-
-    val target = stagingDir / stagedTransferFileName("drop", newFileTransferTaskId(), displayName)
-
-    return runCatching {
-        LuminaOkio.ensureDirectory(stagingDir).getOrThrow()
-        val stagedFile = java.io.File(target.toString())
-        try {
-            resolver.openInputStream(uri)?.use { input ->
-                stagedFile.outputStream().use { output ->
-                    input.copyTo(output, STREAM_COPY_BUFFER_BYTES)
-                }
-            } ?: error("Couldn't read dropped file")
-        } catch (failure: Exception) {
-            stagedFile.delete()
-            throw failure
+    return try {
+        val resolver = context.contentResolver
+        val displayName = withContext(Dispatchers.IO) {
+                resolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
+                } ?: uri.lastPathSegment ?: "upload.bin"
         }
-        target.toString()
+        stageTransfer("drop", displayName) { target ->
+                resolver.openInputStream(uri)?.use { input ->
+                    java.io.File(target.toString()).outputStream().use { output ->
+                        val buffer = ByteArray(STREAM_COPY_BUFFER_BYTES)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                } ?: error("Couldn't read dropped file")
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 }

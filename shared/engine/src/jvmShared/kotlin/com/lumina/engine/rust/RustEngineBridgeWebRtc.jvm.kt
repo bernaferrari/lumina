@@ -1,5 +1,7 @@
 package com.lumina.engine.rust
 
+import com.lumina.engine.protocol.FileTransferProgress
+
 /** WebRTC operations capture the caller bridge's explicit native owner. */
 internal class RustEngineBridgeWebRtc(private val session: () -> NativeViewerSessionAdapter) {
     fun connect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) =
@@ -22,7 +24,7 @@ internal class RustEngineBridgeWebRtc(private val session: () -> NativeViewerSes
     fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,

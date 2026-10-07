@@ -65,33 +65,6 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncSendClipboardImage(data, mimeType)
     }
 
-    actual fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
-        IosPlatformRustBridge.vncFileChannelOpen(hostAddr, certPath, credential)
-    }
-
-    actual fun vncFileChannelClose() {
-        IosPlatformRustBridge.vncFileChannelClose()
-    }
-
-    actual fun vncFileChannelIsOpen(): Boolean = IosPlatformRustBridge.vncFileChannelIsOpen()
-
-    actual fun vncFileChannelSetIncomingDirectory(path: String) {
-        IosPlatformRustBridge.vncFileChannelSetIncomingDirectory(path)
-    }
-
-    actual fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {
-        IosPlatformRustBridge.vncFileChannelStartProgressPump(onProgress)
-    }
-
-    actual fun vncStopFileProgressPump(sessionId: String) {
-        IosPlatformRustBridge.vncStopFileProgressPump(sessionId)
-    }
-
-    actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
-        IosPlatformRustBridge.vncFileChannelStartTransfer(path, direction)
-
-    actual fun vncFileChannelRequestDownload(remotePath: String): String = IosPlatformRustBridge.vncFileChannelRequestDownload(remotePath)
-
     actual fun vncSftpOpen(config: VncSshConfig) {
         IosPlatformRustBridge.vncSftpOpen(config)
     }

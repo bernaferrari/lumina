@@ -55,7 +55,6 @@ import kotlinx.coroutines.withContext
 
 /** RFB 3.8 viewer — Rust [lumina-vnc] TCP/SSH client on every platform. */
 class VncProtocolEngine(
-    private val fileChannel: VncFileChannel = VncFileChannel(),
     /**
      * Outer scope used to run the frame/session pump. The engine does NOT own this scope; it
      * launches a cancellable child ([sessionJob]) and cancels that child in [disconnect], so the
@@ -91,7 +90,6 @@ class VncProtocolEngine(
     private var pointerY = 0
     private var buttonMask = 0
     private var vncHostAddress: String? = null
-    private var fileChannelCredential: String? = null
     private var sshTunnel: SshTunnelConfig? = null
     private var sshSidecarOnly = false
     private var useMacClipboardScripts = true
@@ -166,7 +164,6 @@ class VncProtocolEngine(
             (session.vncAuthMode == VncAuthMode.AUTO && !sshSidecarOnly)
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
-        fileChannelCredential = password
         val tunnelForVnc = session.sshTunnel?.takeUnless { sshSidecarOnly }
         PlatformRust.vncConnectConfig(
             VncConnectOptions(
@@ -184,9 +181,6 @@ class VncProtocolEngine(
         if (session.sshTunnel != null) {
             runCatching { openSftp(session.sshTunnel!!) }
                 .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
-        } else {
-            runSuspendCatching { fileChannel.open(vncHostAddress, fileChannelCredential) }
-                .onFailure { println("WARN [VncProtocolEngine] File channel open failed: ${it.message}") }
         }
         // Connected only once the native session, displays, and file transport
         // are fully open, so the pump never observes a half-open session.
@@ -216,7 +210,6 @@ class VncProtocolEngine(
         _displays.value = emptyList()
         _metrics.value = StreamMetrics()
         vncHostAddress = null
-        fileChannelCredential = null
         sshTunnel = null
         sshSidecarOnly = false
         useMacClipboardScripts = true
@@ -246,7 +239,6 @@ class VncProtocolEngine(
             .onFailure { println("WARN [VncProtocolEngine] vncDisconnect failed: ${it.message}") }
         runCatching { closeSftp() }
             .onFailure { println("WARN [VncProtocolEngine] SFTP close failed: ${it.message}") }
-        runCatching { fileChannel.close() }
             .onFailure { println("WARN [VncProtocolEngine] File channel close failed: ${it.message}") }
         nativeSessionOpen = false
     }

@@ -86,33 +86,6 @@ actual object PlatformRust {
         UniffiBridgeCore.vncSendClipboardImage(data, mimeType)
     }
 
-    actual fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
-        UniffiBridgeCore.vncFileChannelOpen(hostAddr, certPath, credential)
-    }
-
-    actual fun vncFileChannelClose() {
-        UniffiBridgeCore.vncFileChannelClose()
-    }
-
-    actual fun vncFileChannelIsOpen(): Boolean = UniffiBridgeCore.vncFileChannelIsOpen()
-
-    actual fun vncFileChannelSetIncomingDirectory(path: String) {
-        UniffiBridgeCore.vncFileChannelSetIncomingDirectory(path)
-    }
-
-    actual fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {
-        UniffiBridgeCore.vncFileChannelStartProgressPump(onProgress)
-    }
-
-    actual fun vncStopFileProgressPump(sessionId: String) {
-        UniffiBridgeCore.vncStopFileProgressPump(sessionId)
-    }
-
-    actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
-        UniffiBridgeCore.vncFileChannelStartTransfer(path, direction)
-
-    actual fun vncFileChannelRequestDownload(remotePath: String): String = UniffiBridgeCore.vncFileChannelRequestDownload(remotePath)
-
     actual fun vncSftpOpen(config: VncSshConfig) {
         UniffiBridgeCore.vncSftpOpen(config)
     }

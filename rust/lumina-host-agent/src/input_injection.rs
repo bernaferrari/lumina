@@ -11,6 +11,8 @@ use tracing::warn;
 
 use crate::output_mapping;
 
+#[cfg(test)]
+mod ownership_cleanup_tests;
 #[cfg(target_os = "linux")]
 mod uinput;
 
@@ -169,6 +171,7 @@ impl InputStatus {
 /// controlling task between threads.
 pub struct InputInjector {
     owner: Option<NativeOwner>,
+    session_id: Option<String>,
     reverse_scroll: bool,
     pending_status: Option<InputStatus>,
     failure: Option<InputFailedEvent>,
@@ -202,6 +205,28 @@ const OWNER_STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn validate_text(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_TEXT_BYTES && !text.contains('\0')
+}
+
+/// Registered before a worker starts; retained until native cleanup completes.
+#[derive(Clone)]
+pub(crate) struct InputCleanup {
+    queue: Arc<InputQueue>,
+    done: Arc<AtomicBool>,
+}
+impl std::fmt::Debug for InputCleanup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InputCleanup")
+            .field("done", &self.is_done())
+            .finish()
+    }
+}
+impl InputCleanup {
+    pub(crate) fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+    pub(crate) fn retire(&self) {
+        self.queue.close();
+    }
 }
 
 struct NativeOwner {
@@ -409,12 +434,12 @@ fn dispatch_backend_event<B: InputBackend>(
 }
 
 impl NativeOwner {
-    fn start() -> Result<Self, InputStatus> {
+    fn start(session_id: Option<&str>) -> Result<Self, InputStatus> {
         // Counts droppable unsupported events for this owner: the first is
         // logged, later ones only counted.
         let unsupported_events = Arc::new(AtomicU64::new(0));
         let worker_unsupported = Arc::clone(&unsupported_events);
-        Self::start_with_result(
+        Self::start_with_result_registered(
             256,
             || {
                 platform::InputInjector::new().map_err(|error| {
@@ -423,6 +448,12 @@ impl NativeOwner {
                 })
             },
             move |backend, command| dispatch_backend_event(backend, command, &worker_unsupported),
+            |cleanup| match session_id {
+                Some(session) => crate::session_media::companion_lease::global_registry()
+                    .register_input_cleanup(session, cleanup, crate::now_millis())
+                    .map_err(|_| InputStatus::BackendUnavailable),
+                None => Ok(()),
+            },
         )
     }
 
@@ -451,10 +482,20 @@ impl NativeOwner {
         )
     }
 
+    #[cfg(test)]
     fn start_with_result<B: 'static>(
         capacity: usize,
         create: impl FnOnce() -> Result<B, InputStatus> + Send + 'static,
         dispatch: impl Fn(&mut B, InputCommand) -> Result<(), InputStatus> + Send + 'static,
+    ) -> Result<Self, InputStatus> {
+        Self::start_with_result_registered(capacity, create, dispatch, |_| Ok(()))
+    }
+
+    fn start_with_result_registered<B: 'static>(
+        capacity: usize,
+        create: impl FnOnce() -> Result<B, InputStatus> + Send + 'static,
+        dispatch: impl Fn(&mut B, InputCommand) -> Result<(), InputStatus> + Send + 'static,
+        register: impl FnOnce(InputCleanup) -> Result<(), InputStatus>,
     ) -> Result<Self, InputStatus> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
@@ -469,6 +510,17 @@ impl NativeOwner {
             Arc::clone(&cancelled),
             Arc::clone(&failure),
         ));
+        let cleanup_done = Arc::new(AtomicBool::new(false));
+        let cleanup = InputCleanup {
+            queue: queue.clone(),
+            done: cleanup_done.clone(),
+        };
+        if let Err(status) = register(cleanup) {
+            cleanup_done.store(true, Ordering::Release);
+            queue.close();
+            return Err(status);
+        }
+        let worker_cleanup_done = cleanup_done.clone();
         let worker_queue = Arc::clone(&queue);
         let thread = std::thread::Builder::new()
             .name("lumina-input-owner".into())
@@ -487,6 +539,7 @@ impl NativeOwner {
                                 *result = Some(Err(status));
                                 worker_startup.wake.notify_all();
                             }
+                            worker_cleanup_done.store(true, Ordering::Release);
                             worker_queue.fail(status);
                             warn!("native input backend failed during initialization");
                             return;
@@ -496,6 +549,7 @@ impl NativeOwner {
                                 *result = Some(Err(InputStatus::BackendUnavailable));
                                 worker_startup.wake.notify_all();
                             }
+                            worker_cleanup_done.store(true, Ordering::Release);
                             worker_queue.fail(InputStatus::BackendUnavailable);
                             warn!("native input backend failed during initialization");
                             return;
@@ -527,8 +581,14 @@ impl NativeOwner {
                         }
                     }
                 }
+                // Never acknowledge retirement before the native backend has
+                // finished all its held-key/button releases. A panicking Drop
+                // stays fail-closed rather than admitting a replacement.
+                drop(backend);
+                worker_cleanup_done.store(true, Ordering::Release);
             })
             .map_err(|error| {
+                cleanup_done.store(true, Ordering::Release);
                 warn!("failed to start input owner thread: {error}");
                 error
             })
@@ -662,6 +722,7 @@ impl InputInjector {
     pub fn new() -> Self {
         Self {
             owner: None,
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -677,6 +738,7 @@ impl InputInjector {
     pub(crate) fn failed(reason: InputFailureReason) -> Self {
         Self {
             owner: None,
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: Some(InputFailedEvent {
@@ -686,6 +748,16 @@ impl InputInjector {
             failure_reported: false,
             operation_failure: None,
         }
+    }
+
+    pub(crate) fn new_for_session(session_id: &str) -> Self {
+        let mut input = Self::new();
+        input.bind_session(session_id);
+        input
+    }
+
+    pub(crate) fn bind_session(&mut self, session_id: &str) {
+        self.session_id = Some(session_id.to_owned());
     }
 
     pub fn set_reverse_scroll(&mut self, enabled: bool) {
@@ -747,7 +819,7 @@ impl InputInjector {
         if self.owner.is_some() {
             return InputStatus::Ready;
         }
-        match NativeOwner::start() {
+        match NativeOwner::start(self.session_id.as_deref()) {
             Ok(owner) => {
                 self.owner = Some(owner);
                 InputStatus::Ready
@@ -1314,6 +1386,7 @@ mod tests {
         let owner = NativeOwner::start_with_result(4, || Ok(()), reject_text_backend).unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -1568,6 +1641,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -1641,6 +1715,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -1842,6 +1917,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -1942,6 +2018,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -2106,6 +2183,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -2143,6 +2221,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,
@@ -2191,6 +2270,7 @@ mod tests {
         .unwrap();
         let mut injector = InputInjector {
             owner: Some(owner),
+            session_id: None,
             reverse_scroll: false,
             pending_status: None,
             failure: None,

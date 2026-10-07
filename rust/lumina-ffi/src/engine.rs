@@ -72,8 +72,6 @@ pub(crate) struct EngineState {
     pub(crate) audio_callback: Option<Arc<dyn AudioCallback>>,
     pub(crate) chat_callback: Option<Arc<dyn ChatCallback>>,
     pub(crate) audio_enabled: bool,
-    pub(crate) next_transfer_id: u64,
-    pub(crate) upload_totals: HashMap<String, u64>,
     pub(crate) file_tasks: Arc<crate::file_tasks::FileTasks>,
     pub(crate) negotiated_caps: CapabilitySet,
     pub(crate) companion_mode: bool,
@@ -134,8 +132,6 @@ impl Default for EngineState {
             audio_callback: None,
             chat_callback: None,
             audio_enabled: false,
-            next_transfer_id: 1,
-            upload_totals: HashMap::new(),
             file_tasks: Arc::new(crate::file_tasks::FileTasks::default()),
             negotiated_caps: CapabilitySet::default(),
             companion_mode: false,
@@ -312,8 +308,6 @@ impl EngineState {
         self.audio_callback = None;
         self.chat_callback = None;
         self.audio_enabled = false;
-        self.next_transfer_id = 1;
-        self.upload_totals.clear();
         self.moq_active = false;
         self.moq_packet_rx = None;
         self.decryptor = None;
@@ -593,6 +587,49 @@ impl std::ops::DerefMut for EngineRegistry {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.active_state_mut()
     }
+}
+
+/// Retire a mandatory control channel only if its captured resources are still installed.
+/// Foreign callbacks and QUIC close run after the registry lock is released.
+pub(crate) fn retire_closed_control_for(
+    session: &SessionLease,
+    transport: &TransportLease,
+    control_generation: u64,
+) -> bool {
+    let retired = ENGINE
+        .lock()
+        .with_session_mut(session, |state| {
+            if !state.owns_transport(transport)
+                || state.control_generation != control_generation
+                || state
+                    .control_transport
+                    .as_ref()
+                    .is_none_or(|bound| bound.generation() != transport.generation())
+            {
+                return None;
+            }
+            let _ = state.transport_registry.close(transport);
+            state
+                .transport_leases
+                .retain(|_, current| current.generation() != transport.generation());
+            state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Disconnected;
+            state.control_stream = None;
+            state.control_transport = None;
+            state.pending_display_response = None;
+            state.pending_directory_response = None;
+            state.pending_companion.clear();
+            state.file_tasks.interrupt_transport(transport.generation());
+            Some((state.quic_connection.take(), state.file_tasks.clone()))
+        })
+        .flatten();
+    let Some((connection, tasks)) = retired else {
+        return false;
+    };
+    if let Some(connection) = connection {
+        connection.close(0, b"mandatory control stream closed");
+    }
+    tasks.notify();
+    true
 }
 
 pub(crate) fn transport_is_current(lease: &TransportLease) -> bool {

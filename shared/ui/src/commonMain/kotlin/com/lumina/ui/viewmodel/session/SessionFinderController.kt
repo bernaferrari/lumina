@@ -95,7 +95,10 @@ class SessionFinderController(
     }
 
     fun uploadToRemoteFinderDirectory(localPath: String) = host.intent {
-        if (state.finderLoading || !state.finderVisible) return@intent
+        if (state.finderLoading || !state.finderVisible) {
+            sessionRemoteIo.discardStagedUpload(localPath)
+            return@intent
+        }
         if (localPath.isBlank()) {
             postSideEffect(SessionSideEffect.ShowToast("No file selected"))
             return@intent

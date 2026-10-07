@@ -5,12 +5,14 @@ import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ClipboardContent
 import com.lumina.ui.platform.readClipboardContent
+import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
 
@@ -21,6 +23,39 @@ import org.koin.core.annotation.Factory
  */
 @Factory
 class SessionRemoteIo {
+    private val staging = SessionFileStaging()
+
+    suspend fun onFileTransfers(owner: ProtocolEngine, snapshot: List<FileTransferProgress>) = staging.onTransfers(owner, snapshot)
+
+    suspend fun retireEngine(owner: ProtocolEngine) = staging.retire(owner)
+
+    suspend fun discardStagedUpload(path: String) = discardUnclaimedStagedTransfer(path)
+
+    private suspend fun sendFile(
+        engine: ProtocolEngine?,
+        path: String,
+        permissions: SessionPermissions,
+        remoteDirectory: String? = null,
+    ): Result<FileTransferHandle> {
+        if (path.isBlank() || !permissions.allowsFileTransfer() || engine == null) {
+            discardUnclaimedStagedTransfer(path)
+            return Result.failure(
+                when {
+                    path.isBlank() -> IllegalArgumentException("No file selected")
+                    !permissions.allowsFileTransfer() -> IllegalStateException("File transfer is disabled")
+                    else -> IllegalStateException("Session is not connected")
+                },
+            )
+        }
+        return staging.send(engine, path) {
+            if (remoteDirectory != null) {
+                engine.uploadFileToRemote(path, remoteDirectory)
+            } else {
+                engine.requestFileTransfer(FileTransferRequest(path, TransferDirection.UPLOAD))
+            }
+        }
+    }
+
     suspend fun listDirectory(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<RemoteDirectoryListing> {
         if (!permissions.allowsFileTransfer()) {
             return Result.success(
@@ -58,26 +93,11 @@ class SessionRemoteIo {
         remoteDir: String?,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle>? {
-        if (localPath.isBlank()) return Result.failure(IllegalArgumentException("No file selected"))
-        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
-        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
-        return if (remoteDir != null) {
-            protocolEngine.uploadFileToRemote(localPath, remoteDir)
-        } else {
-            protocolEngine.requestFileTransfer(
-                FileTransferRequest(path = localPath, direction = TransferDirection.UPLOAD),
-            )
-        }
+        return sendFile(engine, localPath, permissions, remoteDir)
     }
 
-    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle>? {
-        if (path.isBlank()) return Result.failure(IllegalArgumentException("No file selected"))
-        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
-        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
-        return protocolEngine.requestFileTransfer(
-            FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
-        )
-    }
+    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle> =
+        sendFile(engine, path, permissions)
 
     fun fileNameOf(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
 
@@ -99,9 +119,7 @@ class SessionRemoteIo {
                     onSuccess = { path ->
                         val fileName = fileNameOf(path)
                         val transfer =
-                            engine?.requestFileTransfer(
-                                FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
-                            )
+                            sendFile(engine, path, permissions)
                         ClipboardSendOutcome.ImageTransfer(fileName, transfer)
                     },
                     onFailure = { ClipboardSendOutcome.ImageStageFailed },

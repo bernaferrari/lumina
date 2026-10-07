@@ -1760,7 +1760,7 @@ mod tests {
     struct NoopFileTransferCallback;
 
     impl FileTransferCallback for NoopFileTransferCallback {
-        fn on_progress(&self, _transfer_id: String, _bytes_transferred: u64, _total_bytes: u64) {}
+        fn on_transfers_changed(&self, _transfers: Vec<crate::types::LuminaFileTransfer>) {}
     }
 
     struct NoopCollabCallback;

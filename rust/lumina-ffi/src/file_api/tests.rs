@@ -22,8 +22,20 @@ const DEADLINE: Duration = Duration::from_secs(2);
 struct Progress(mpsc::Sender<(String, u64, u64)>);
 
 impl FileTransferCallback for Progress {
-    fn on_progress(&self, id: String, transferred: u64, total: u64) {
-        let _ = self.0.send((id, transferred, total));
+    fn on_transfers_changed(&self, transfers: Vec<crate::types::LuminaFileTransfer>) {
+        for transfer in transfers {
+            if matches!(
+                transfer.state,
+                crate::types::LuminaFileTransferState::Transferring
+                    | crate::types::LuminaFileTransferState::Completed
+            ) {
+                let _ = self.0.send((
+                    transfer.transfer_id,
+                    transfer.bytes_transferred,
+                    transfer.total_bytes,
+                ));
+            }
+        }
     }
 }
 
@@ -61,6 +73,8 @@ struct UploadPeer {
     replies: tokio::sync::mpsc::UnboundedSender<ControlMessage>,
     progress: mpsc::Receiver<(String, u64, u64)>,
     peer: tokio::task::JoinHandle<()>,
+    close_control: tokio::sync::mpsc::UnboundedSender<()>,
+    closed_control: mpsc::Receiver<bool>,
     scratch: PathBuf,
 }
 
@@ -82,6 +96,8 @@ impl UploadPeer {
                 .unwrap(),
         );
         let (received_tx, received) = mpsc::channel();
+        let (close_control, mut close_control_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let (closed_control_tx, closed_control) = mpsc::channel();
         let (replies, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<ControlMessage>();
         let (connection, control, peer) = runtime.block_on(async {
             let server = QuicServer::new(QuicConfig {
@@ -96,10 +112,24 @@ impl UploadPeer {
                 let Ok(connection) = server.accept().await else {
                     return;
                 };
-                let Ok(control) = connection.accept_control_stream().await else {
+                let Ok(mut control) = connection.accept_control_stream().await else {
                     return;
                 };
-                let (mut send, mut receive) = control.into_split();
+                lumina_transport::server_handshake(
+                    &mut control,
+                    b"owned-upload-fixture-credential",
+                )
+                .await
+                .unwrap();
+                lumina_transport::session_intent::server_with_media_policy(&mut control, false)
+                    .await
+                    .unwrap();
+                assert!(
+                    connection.file_transfer_status_enabled(),
+                    "fixture negotiated typed file status"
+                );
+                let (send, mut receive) = control.into_split();
+                let mut send = Some(send);
                 loop {
                     tokio::select! {
                         message = receive.recv_message() => {
@@ -112,13 +142,30 @@ impl UploadPeer {
                         }
                         reply = reply_rx.recv() => {
                             let Some(reply) = reply else { break };
-                            if send.send_message(&reply).await.is_err() { break }
+                            if let Some(send) = send.as_mut() {
+                                if send.send_message(&reply).await.is_err() { break }
+                            }
+                        }
+                        request = close_control_rx.recv() => {
+                            if request.is_none() { break; }
+                            drop(send.take());
+                            let _ = closed_control_tx.send(!connection.is_closed());
                         }
                     }
                 }
             });
             let connection = client.connect(address).await.unwrap();
-            let control = connection.open_control_stream().await.unwrap();
+            let mut control = connection.open_control_stream().await.unwrap();
+            lumina_transport::client_handshake(&mut control, b"owned-upload-fixture-credential")
+                .await
+                .unwrap();
+            lumina_transport::session_intent::client_versioned(&mut control, false)
+                .await
+                .unwrap();
+            assert!(
+                connection.file_transfer_status_enabled(),
+                "fixture negotiated typed file status"
+            );
             (connection, control, peer)
         });
         let (send, receive) = control.into_split();
@@ -156,6 +203,8 @@ impl UploadPeer {
             replies,
             progress,
             peer,
+            close_control,
+            closed_control,
             scratch,
         }
     }
@@ -181,24 +230,8 @@ impl UploadPeer {
 
 impl Drop for UploadPeer {
     fn drop(&mut self) {
-        let ids = {
-            let registry = ENGINE.lock();
-            registry
-                .session_by_generation(self.owner.generation())
-                .and_then(|lease| {
-                    registry.with_session(&lease, |state| {
-                        state.upload_totals.keys().cloned().collect::<Vec<_>>()
-                    })
-                })
-                .unwrap_or_default()
-        };
         let _ = self.owner.disconnect();
         self.peer.abort();
-        // Retire only this fixture's receiver records after a failed assertion.
-        // Completion assertions above still require the actual wire EOF.
-        for id in ids {
-            let _ = finish_transfer(&id);
-        }
         // The endpoint runtime remains retained through owner retirement.
         let _ = std::fs::remove_dir_all(&self.scratch);
     }
@@ -227,7 +260,17 @@ fn owned_empty_upload_delivers_eof_and_finishes_an_empty_receiver_file() {
     assert_eq!(write_incoming_chunk(&id, offset, &data).unwrap(), 0);
     assert_eq!(finish_transfer(&id), Some(path.clone()));
     assert_eq!(std::fs::read(path).unwrap(), Vec::<u8>::new());
-    peer.replies.send(ControlMessage::file_ack(&id, 0)).unwrap();
+    peer.replies
+        .send(ControlMessage::file_transfer_response(
+            &lumina_core::control::FileTransferResponse {
+                transfer_id: id.clone(),
+                bytes_received: 0,
+                total_bytes: 0,
+                state: lumina_core::control::FileTransferState::Completed,
+                error: None,
+            },
+        ))
+        .unwrap();
     assert_eq!(peer.progress.recv_timeout(DEADLINE).unwrap(), (id, 0, 0));
 }
 
@@ -257,7 +300,15 @@ fn owned_upload_progress_waits_for_receiver_ack_and_stays_on_its_owner() {
         "Local writer admission must not be presented as receiver-acknowledged progress",
     );
     peer.replies
-        .send(ControlMessage::file_ack(&id, bytes.len() as u64))
+        .send(ControlMessage::file_transfer_response(
+            &lumina_core::control::FileTransferResponse {
+                transfer_id: id.clone(),
+                bytes_received: bytes.len() as u64,
+                total_bytes: bytes.len() as u64,
+                state: lumina_core::control::FileTransferState::Progress,
+                error: None,
+            },
+        ))
         .unwrap();
     assert_eq!(
         peer.progress.recv_timeout(DEADLINE).unwrap(),
@@ -446,4 +497,145 @@ fn queued_upload_never_continues_on_same_owner_replacement_transport() {
             );
         }
     }
+}
+
+fn status(
+    peer: &UploadPeer,
+    id: &str,
+    expected: crate::types::LuminaFileTransferState,
+) -> crate::types::LuminaFileTransfer {
+    let end = std::time::Instant::now() + DEADLINE;
+    loop {
+        if let Some(record) = peer
+            .owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .find(|record| record.transfer_id == id)
+        {
+            if record.state == expected {
+                return record;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "expected {expected:?}, actual {:?}",
+                record.state
+            );
+        } else {
+            assert!(std::time::Instant::now() < end, "transfer not retained");
+        }
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn owned_cancel_is_terminal_only_after_receiver_removes_actual_partial() {
+    use crate::types::LuminaFileTransferState as State;
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let id = peer.upload(peer.source("cancel.txt", b"partial source contents"));
+    let start = peer.next_message().parse_file_start().unwrap();
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let destination = peer.scratch.join("cancel-destination");
+    assert_eq!(
+        receiver.start(&start, Some(&destination)).state,
+        lumina_core::control::FileTransferState::Accepted
+    );
+    let chunk = peer.next_message();
+    let (_, offset, _eof, data) = chunk.parse_file_chunk().unwrap();
+    // A real saved prefix without EOF is not committed, even if the source fit in one chunk.
+    let progress = receiver.chunk(&id, offset, false, &data);
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&progress))
+        .unwrap();
+    status(&peer, &id, State::Transferring);
+    peer.owner.cancel_file_transfer(id.clone()).unwrap();
+    status(&peer, &id, State::Cancelling);
+    let cancel = peer.next_message().parse_file_transfer_cancel().unwrap();
+    assert_eq!(cancel.transfer_id, id);
+    let terminal = receiver.cancel(&id);
+    assert_eq!(
+        terminal.state,
+        lumina_core::control::FileTransferState::Cancelled
+    );
+    assert!(!destination.join("cancel.txt").exists());
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&terminal))
+        .unwrap();
+    let final_record = status(&peer, &id, State::Cancelled);
+    assert!(!final_record.can_cancel);
+    // A delayed progress ACK from this same real receiver cannot revive the task.
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&progress))
+        .unwrap();
+    peer.replies
+        .send(ControlMessage::display_list(&[]))
+        .unwrap();
+    assert_eq!(
+        peer.owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .find(|record| record.transfer_id == id)
+            .unwrap()
+            .state,
+        State::Cancelled
+    );
+}
+
+#[test]
+fn mandatory_control_eof_retires_current_owner_and_pending_transfer_only() {
+    use crate::types::LuminaFileTransferState as State;
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    let other = UploadPeer::new();
+    let id = peer.upload(peer.source("interrupted.txt", b"unacknowledged contents"));
+    peer.next_message();
+    peer.next_message();
+    assert!(peer.owner.is_connected());
+    peer.close_control.send(()).unwrap();
+    assert!(
+        peer.closed_control.recv_timeout(DEADLINE).unwrap(),
+        "peer QUIC connection was alive when mandatory sender finished"
+    );
+    status(&peer, &id, State::Interrupted);
+    assert!(!peer.owner.is_connected());
+    assert_eq!(peer.owner.connected_endpoint(), None);
+    assert!(other.owner.is_connected());
+    let other_id = other.upload(other.source("still-owned.txt", b"safe"));
+    assert_eq!(
+        other.next_message().parse_file_start().unwrap().transfer_id,
+        other_id
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_unreadable_open_source_reports_failure_and_cleans_receiver() {
+    use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    // This is a genuine regular proc file: open succeeds, offset-zero read fails EIO.
+    // No fabricated Read adapter or injected task terminal outcome is involved.
+    let id = peer.upload(PathBuf::from("/proc/self/mem"));
+    let start = peer.next_message().parse_file_start().unwrap();
+    let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+    let destination = peer.scratch.join("unreadable-destination");
+    receiver.start(&start, Some(&destination));
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_cancel()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    let response = receiver.cancel(&id);
+    assert!(!destination.join("mem").exists());
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&response))
+        .unwrap();
+    assert_eq!(
+        status(&peer, &id, State::Failed).error,
+        Some(Failure::SourceReadFailed)
+    );
 }

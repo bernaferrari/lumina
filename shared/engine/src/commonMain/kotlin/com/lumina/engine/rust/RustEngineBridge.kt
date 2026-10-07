@@ -1,5 +1,7 @@
 package com.lumina.engine.rust
 
+import com.lumina.engine.protocol.FileTransferProgress
+
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.protocol.InputEvent
@@ -43,7 +45,7 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
     fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
@@ -101,6 +103,10 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun requestRemoteFileDownload(path: String): String
 
+    fun fileTransfers(): List<FileTransferProgress>
+
+    fun cancelFileTransfer(transferId: String)
+
     fun getDisplays(): List<RemoteDisplay>
 
     fun fetchDisplays(): List<RemoteDisplay>
@@ -134,7 +140,7 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
     fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
-        fileProgressCallback: (String, Long, Long) -> Unit,
+        fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
