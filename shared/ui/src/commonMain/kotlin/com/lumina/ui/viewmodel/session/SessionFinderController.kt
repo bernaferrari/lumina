@@ -6,6 +6,7 @@ import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -88,8 +89,10 @@ class SessionFinderController(
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
             }?.onFailure { error ->
+                if (error is CancellationException) throw error
+                recordFailure("download", error::class.simpleName ?: "Unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn't download file"),
+                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn't download this file. Try again.")),
                 )
             }
     }
@@ -110,7 +113,11 @@ class SessionFinderController(
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
             }?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't upload file"))
+                if (error is CancellationException) throw error
+                recordFailure("upload", error::class.simpleName ?: "Unknown")
+                postSideEffect(
+                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn't upload this file. Select it again and try again.")),
+                )
             }
     }
 
@@ -120,7 +127,10 @@ class SessionFinderController(
         val hostId = state.hostId
         reduce { state.copy(finderLoading = true) }
         val result = sessionRemoteIo.listDirectory(engine, path, state.permissions)
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (generation != requestGeneration || hostId != state.hostId || !state.finderVisible) return
+        result.exceptionOrNull()?.let { recordFailure("folder", it::class.simpleName ?: "Unknown") }
+        if (result.getOrNull()?.error != null) recordFailure("folder", "FolderUnavailable")
         reduce {
             // Orbit may reevaluate a reducer after another intent publishes state.
             // Recheck the request and owner here so an old reply cannot overwrite it.
@@ -134,19 +144,45 @@ class SessionFinderController(
                     ),
                 )
                 else -> result.fold(
-                    onSuccess = { listing -> state.copy(finderListing = listing, finderLoading = false) },
-                    onFailure = { error ->
+                    onSuccess = { listing ->
+                        state.copy(
+                            finderListing = if (listing.error != null) {
+                                listing.copy(
+                                    error = when (listing.error) {
+                                        "File transfer is disabled", "Connect to a computer first" -> listing.error
+                                        else -> "Couldn't open this folder. Try again or choose another folder."
+                                    },
+                                )
+                            } else {
+                                listing
+                            },
+                            finderLoading = false,
+                        )
+                    },
+                    onFailure = { _ ->
                         state.copy(
                             finderLoading = false,
                             finderListing = RemoteDirectoryListing(
                                 currentPath = path,
-                                error =
-                                error.message ?: "Couldn't read remote folder",
+                                error = "Couldn't open this folder. Try again or choose another folder.",
                             ),
                         )
                     },
                 )
             }
         }
+    }
+
+    private fun recordFailure(operation: String, failure: String) {
+        // Remote messages may contain filesystem paths or other private details.
+        // Record the failure kind without copying those messages into the audit log.
+        interactionLogger.state("sheet.remote_finder", "finder.$operation.failed", mapOf("failure" to failure))
+    }
+
+    private fun fileTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {
+        // These messages come from the local admission and staging guards.
+        "No file selected", "File transfer is disabled", "Session is not connected",
+        "Connection interrupted. Reconnect to send the file." -> message.orEmpty()
+        else -> fallback
     }
 }

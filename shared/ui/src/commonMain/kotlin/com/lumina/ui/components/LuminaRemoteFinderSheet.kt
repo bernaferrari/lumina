@@ -1,8 +1,10 @@
 package com.lumina.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +48,7 @@ fun LuminaRemoteFinderSheet(
     LuminaToolSheet(title = "Remote files", onDismiss = onDismiss) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!listing?.parentPath.isNullOrBlank()) {
-                IconButton(onClick = onNavigateUp) {
+                IconButton(onClick = onNavigateUp, enabled = !loading) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, contentDescription = "Go up", Modifier.size(18.dp))
                 }
             }
@@ -69,6 +72,7 @@ fun LuminaRemoteFinderSheet(
                 items(listing.shortcuts, key = { it.id }) { shortcut ->
                     LuminaChip(
                         selected = listing.currentPath == shortcut.path,
+                        enabled = !loading,
                         onClick = { onOpenPath(shortcut.path) },
                         label = shortcut.label,
                         leadingIcon = com.lumina.ui.components.home.OmarchyHomeIcons.Folder,
@@ -77,74 +81,88 @@ fun LuminaRemoteFinderSheet(
             }
         }
 
-        when {
-            loading -> {
-                Row(
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LuminaLoadingIndicator()
-                    Text(
-                        text = "Loading remote folder…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 12.dp),
+        Box(Modifier.fillMaxWidth()) {
+            when {
+                loading && listing == null -> {
+                    Row(
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp)
+                            .padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LuminaLoadingIndicator()
+                        Text(
+                            text = "Loading remote folder…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                }
+                listing?.error != null -> {
+                    LuminaErrorCard(
+                        message = listing.error ?: "Couldn't open folder",
+                        title = "Couldn't open folder",
+                        supportingText = null,
+                        retryEnabled = !loading,
+                        onRetry = onRefresh,
+                        onDismiss = onDismiss,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-            listing?.error != null -> {
-                LuminaErrorCard(
-                    message = listing.error ?: "Couldn't open folder",
-                    onRetry = onRefresh,
-                    onDismiss = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            listing?.entries.isNullOrEmpty() -> {
-                LuminaDialogText(
-                    "This folder is empty. Upload a file or open another location.",
-                    Modifier.padding(vertical = 12.dp),
-                )
-            }
-            else -> {
-                LuminaChoiceGroup {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                        itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
-                            if (index > 0) LuminaChoiceDivider()
-                            val detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes)
-                            LuminaChoiceRow(
-                                title = entry.name,
-                                detail = detail,
-                                modifier = Modifier.semantics {
-                                    contentDescription = "${entry.name}, $detail"
-                                    onClick(label = if (entry.isDirectory) "Open folder" else "Download file", action = null)
-                                },
-                                icon =
-                                if (entry.isDirectory) {
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.Folder
-                                } else {
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.File
-                                },
-                                onClick = { if (entry.isDirectory) onOpenPath(entry.path) else onDownloadFile(entry) },
-                                trailing = {
-                                    Icon(
-                                        if (entry.isDirectory) {
-                                            com.lumina.ui.components.home.OmarchyHomeIcons.Forward
-                                        } else {
-                                            com.lumina.ui.components.home.OmarchyHomeIcons.Download
-                                        },
-                                        null,
-                                        Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                            )
+                listing?.entries.isNullOrEmpty() -> {
+                    LuminaDialogText(
+                        "This folder is empty. Upload a file or open another location.",
+                        Modifier.padding(vertical = 12.dp),
+                    )
+                }
+                else -> {
+                    LuminaChoiceGroup {
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                            itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
+                                if (index > 0) LuminaChoiceDivider()
+                                val detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes)
+                                LuminaChoiceRow(
+                                    title = entry.name,
+                                    enabled = !loading,
+                                    detail = detail,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = "${entry.name}, $detail"
+                                        onClick(label = if (entry.isDirectory) "Open folder" else "Download file", action = null)
+                                    },
+                                    icon =
+                                    if (entry.isDirectory) {
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.Folder
+                                    } else {
+                                        com.lumina.ui.components.home.OmarchyHomeIcons.File
+                                    },
+                                    onClick = { if (entry.isDirectory) onOpenPath(entry.path) else onDownloadFile(entry) },
+                                    trailing = {
+                                        Icon(
+                                            if (entry.isDirectory) {
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.Forward
+                                            } else {
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.Download
+                                            },
+                                            null,
+                                            Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
+            }
+            if (loading && listing != null) {
+                LinearProgressIndicator(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp).semantics {
+                        contentDescription = "Loading remote folder"
+                    },
+                )
             }
         }
     }

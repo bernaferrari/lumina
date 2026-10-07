@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.StreamMetrics
@@ -11,32 +12,62 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
+import com.lumina.engine.protocol.RemoteDirShortcut
+import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.syntax.Syntax
+import uniffi.lumina_ffi.LuminaFfiException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionFinderControllerTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container = scope.container<SessionUiState, SessionSideEffect>(SessionUiState(hostId = "box", finderVisible = true))
+        val executions = mutableListOf<IntentExecution>()
+        // Observe Orbit's execution job: its public tracking job completes even
+        // when the underlying request is cancelled.
+        override fun intent(registerIdling: Boolean, transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit): Job =
+            super.intent(registerIdling) {
+                val execution = IntentExecution(requireNotNull(currentCoroutineContext()[Job]))
+                executions += execution
+                execution.job.invokeOnCompletion { execution.completionCause = it }
+                transformer()
+            }
     }
+    private data class IntentExecution(val job: Job, var completionCause: Throwable? = null)
     private class Engine : ProtocolEngine {
         val reads = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Result<RemoteDirectoryListing>>>()
         private val started = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
         fun entered(path: String) = started.computeIfAbsent(path) { CompletableDeferred() }
         val uploads = mutableListOf<String>()
+        val downloads = mutableListOf<String>()
+        val directoryCalls = mutableListOf<String>()
+        val downloadEntered = CompletableDeferred<Unit>()
+        val uploadEntered = CompletableDeferred<Unit>()
+        var downloadReply: CompletableDeferred<Result<FileTransferHandle>>? = null
+        var uploadReply: CompletableDeferred<Result<FileTransferHandle>>? = null
         override val transport = TransportType.QUIC
         override val isConnected = true
         override suspend fun connect(session: NegotiatedSession) = Result.success(Unit)
@@ -50,12 +81,19 @@ class SessionFinderControllerTest {
         override suspend fun stopAudio() = Result.success(Unit)
         override suspend fun sendAudioFrame(frame: AudioFrame) = Result.success(Unit)
         override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> {
+            directoryCalls += path
             entered(path).complete(Unit)
             return reads.getValue(path).await()
         }
         override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
             uploads += remoteDirectory
-            return Result.success(FileTransferHandle("upload", 0))
+            uploadEntered.complete(Unit)
+            return uploadReply?.await() ?: Result.success(FileTransferHandle("upload", 0))
+        }
+        override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> {
+            downloads += remotePath
+            downloadEntered.complete(Unit)
+            return downloadReply?.await() ?: Result.success(FileTransferHandle("download", 0))
         }
     }
 
@@ -111,5 +149,124 @@ class SessionFinderControllerTest {
         assertFalse(host.container.stateFlow.value.finderVisible)
         assertFalse(host.container.stateFlow.value.finderLoading)
         assertEquals("/next", host.container.stateFlow.value.finderListing?.currentPath)
+    }
+
+    @Test fun emptyAndNativeDirectoryFailuresShowRecoveryAndRefreshThroughTheSameOwner() = runTest {
+        for (error in listOf(IllegalStateException(""), LuminaFfiException.Transport())) {
+            val host = Host(backgroundScope)
+            val engine = Engine()
+            val controller = controller(host, engine, backgroundScope)
+            val reply = CompletableDeferred<Result<RemoteDirectoryListing>>()
+            engine.reads["/current"] = reply
+            val pending = controller.openRemoteFinderPath("/current")
+            engine.entered("/current").await()
+            reply.complete(Result.failure(error))
+            pending.join()
+            val failed = host.container.stateFlow.value
+            assertFalse(failed.finderLoading)
+            assertEquals("/current", failed.finderListing?.currentPath)
+            assertEquals("Couldn't open this folder. Try again or choose another folder.", failed.finderListing?.error)
+            assertEquals(ConnectionStatus.DISCONNECTED, failed.connectionStatus, "A file failure cannot relabel the session's connection")
+            val recovered = RemoteDirectoryListing(currentPath = "/current")
+            engine.reads["/current"] = CompletableDeferred(Result.success(recovered))
+            controller.refreshRemoteFinder().join()
+            assertEquals(recovered, host.container.stateFlow.value.finderListing)
+            assertEquals(listOf("/current", "/current"), engine.directoryCalls)
+            assertTrue(engine.uploads.isEmpty())
+            assertTrue(engine.downloads.isEmpty())
+        }
+    }
+
+    @Test fun emptyAndNativeFileAdmissionFailuresHaveOperationSpecificRecoveryWithoutRetrying() = runTest {
+        for (error in listOf(IllegalStateException(""), LuminaFfiException.FileTransfer())) {
+            val host = Host(backgroundScope)
+            val engine = Engine()
+            val controller = controller(host, engine, backgroundScope)
+            val listing = RemoteDirectoryListing(currentPath = "/current")
+            engine.reads["/current"] = CompletableDeferred(Result.success(listing))
+            controller.openRemoteFinderPath("/current").join()
+            val before = host.container.stateFlow.value
+            val entry = RemoteFileEntry("notes.txt", "/current/notes.txt", false, 4096)
+            val download = CompletableDeferred<Result<FileTransferHandle>>()
+            engine.downloadReply = download
+            val downloading = controller.downloadRemoteFinderFile(entry)
+            engine.downloadEntered.await()
+            download.complete(Result.failure(error))
+            downloading.join()
+            assertEquals(
+                SessionSideEffect.ShowToast("Couldn't download this file. Try again."),
+                host.container.sideEffectFlow.first(),
+            )
+            val upload = CompletableDeferred<Result<FileTransferHandle>>()
+            engine.uploadReply = upload
+            val uploading = controller.uploadToRemoteFinderDirectory("/tmp/photo.png")
+            engine.uploadEntered.await()
+            upload.complete(Result.failure(error))
+            uploading.join()
+            assertEquals(
+                SessionSideEffect.ShowToast("Couldn't upload this file. Select it again and try again."),
+                host.container.sideEffectFlow.first(),
+            )
+            assertEquals(before, host.container.stateFlow.value)
+            assertEquals(listOf("/current/notes.txt"), engine.downloads)
+            assertEquals(listOf("/current"), engine.uploads)
+            assertEquals(listOf("/current"), engine.directoryCalls, "Admission failures cannot borrow a new folder or connection")
+        }
+    }
+
+    @Test fun hostFolderErrorHasSafeCopyWithoutChangingItsPathOrShortcuts() = runTest {
+        val host = Host(backgroundScope)
+        val engine = Engine()
+        val controller = controller(host, engine, backgroundScope)
+        val raw = RemoteDirectoryListing(
+            currentPath = "/current/private",
+            parentPath = "/current",
+            shortcuts = listOf(RemoteDirShortcut("home", "Home", "/current")),
+            error = "Permission denied (os error 13): /private/path/not-for-ui",
+        )
+        val reply = CompletableDeferred<Result<RemoteDirectoryListing>>()
+        engine.reads[raw.currentPath] = reply
+        val pending = controller.openRemoteFinderPath(raw.currentPath)
+        engine.entered(raw.currentPath).await()
+        reply.complete(Result.success(raw))
+        pending.join()
+        assertEquals(
+            raw.copy(error = "Couldn't open this folder. Try again or choose another folder."),
+            host.container.stateFlow.value.finderListing,
+        )
+        assertFalse(host.container.stateFlow.value.finderLoading)
+        assertEquals(listOf(raw.currentPath), engine.directoryCalls)
+        assertTrue(engine.uploads.isEmpty())
+        assertTrue(engine.downloads.isEmpty())
+    }
+
+    @Test fun resultCancellationEscapesFolderAndDownloadRequestsWithoutAFailureToast() = runTest {
+        for (folder in listOf(true, false)) {
+            val host = Host(backgroundScope)
+            val engine = Engine()
+            val controller = controller(host, engine, backgroundScope)
+            val effects = mutableListOf<SessionSideEffect>()
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { host.container.sideEffectFlow.collect { effects += it } }
+            val cancellation = CancellationException("request owner retired")
+            val pending = if (folder) {
+                engine.reads["/cancelled"] = CompletableDeferred(Result.failure(cancellation))
+                controller.openRemoteFinderPath("/cancelled")
+            } else {
+                engine.downloadReply = CompletableDeferred(Result.failure(cancellation))
+                controller.downloadRemoteFinderFile(RemoteFileEntry("notes.txt", "/current/notes.txt", false, 4096))
+            }
+            pending.join()
+            runCurrent()
+            val execution = host.executions.single()
+            assertTrue(execution.job.isCancelled)
+            assertSame(cancellation, execution.completionCause)
+            assertTrue(effects.isEmpty(), "Cancellation must not become a recoverable file error")
+        }
+    }
+
+    private fun controller(host: Host, engine: Engine, scope: CoroutineScope): SessionFinderController {
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), scope)
+        return SessionFinderController(host, scope, SessionRemoteIo(), logger) { engine }
     }
 }

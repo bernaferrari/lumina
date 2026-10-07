@@ -31,6 +31,8 @@ fun LuminaErrorCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Couldn't find devices",
+    supportingText: String? = "Make sure Lumina is open on the other computer and you're on the same Wi‑Fi — or use a 9-digit code.",
+    retryEnabled: Boolean = true,
 ) {
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<Float>()
@@ -69,11 +71,13 @@ fun LuminaErrorCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "Make sure Lumina is open on the other computer and you're on the same Wi‑Fi — or use a 9-digit code.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                )
+                supportingText?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -82,7 +86,7 @@ fun LuminaErrorCard(
                     OmarchyTextButton(onClick = onDismiss, shape = RoundedCornerShape(4.dp)) {
                         Text("Dismiss")
                     }
-                    OmarchyButton(onClick = onRetry, shape = RoundedCornerShape(4.dp)) {
+                    OmarchyButton(onClick = onRetry, enabled = retryEnabled, shape = RoundedCornerShape(4.dp)) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null)
                         Text("Try again", modifier = Modifier.padding(start = 6.dp))
                     }
