@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.compose.reload.gradle.ComposeHotRun
 
 plugins {
@@ -168,6 +169,16 @@ compose.desktop {
                 }
             }
         }
+    }
+}
+
+// Keep jpackage's final prepared app available for exact DMG inspection when
+// explicitly requested. Unsigned installers add a marker and re-sign their copy.
+val luminaMacPackageTempDir = providers.gradleProperty("lumina.macPackageTempDir")
+    .orElse(providers.environmentVariable("LUMINA_MAC_PACKAGE_TEMP_DIR"))
+tasks.withType<AbstractJPackageTask>().matching { it.name == "packageDmg" }.configureEach {
+    if (luminaMacPackageTempDir.isPresent) {
+        freeArgs.addAll(luminaMacPackageTempDir.map { listOf("--temp", it) })
     }
 }
 

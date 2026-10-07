@@ -137,7 +137,7 @@ cp -f "$RELEASE_METADATA" "$STAGE/release-metadata.json"
 record_checksum "$RELEASE_METADATA"
 
 BUNDLE_ARCHIVE="$DIST/lumina-host-bundle-${OS}.tar.gz"
-tar -czf "$BUNDLE_ARCHIVE" -C "$DIST" "$(basename "$STAGE")"
+COPYFILE_DISABLE=1 tar -czf "$BUNDLE_ARCHIVE" -C "$DIST" "$(basename "$STAGE")"
 record_checksum "$BUNDLE_ARCHIVE"
 IDENTITY_ARTIFACTS=(
   --artifact "release-metadata=$RELEASE_METADATA"

@@ -31,6 +31,24 @@ For example, local QA can explicitly disable signing with
 `./gradlew :app:desktop:packageDmg -Pcompose.desktop.mac.sign=false`.
 If signing is explicitly enabled without an identity, packaging fails.
 
+For exact installer inspection, retain jpackage's prepared app in a fresh empty
+folder on the packaging machine:
+
+```bash
+PACKAGE_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/lumina-jpackage.XXXXXX")"
+LUMINA_MAC_PACKAGE_TEMP_DIR="$PACKAGE_TEMP" ./scripts/package-desktop.sh
+```
+
+The equivalent Gradle property is `lumina.macPackageTempDir`. The retained final
+app is the single `Lumina.app` beneath `$PACKAGE_TEMP/images/image-*`. Supply
+that app to the commands below and retain its tree fingerprint with the DMG
+checksum. jpackage leaves this temporary tree for its owner to remove later.
+Unsigned app images intentionally gain `Contents/app/.package` and receive new
+ad-hoc signatures during installer preparation, so the original
+`compose/binaries/main/app/Lumina.app` is a different byte identity in local QA.
+The exact contents check still compares every file and symlink. Local unsigned
+packages continue to fail the Developer ID and notarization release gates.
+
 The build signs the staged host executable and FFI library before Compose copies
 the resources into the app. Compose signs its JVM code, launcher and app bundle.
 Both use signing timestamps and hardened runtime. The source Rust binaries are
@@ -45,11 +63,11 @@ profile must be configured separately by its owner; the helper accepts the
 profile name and never receives an Apple ID or password. Apple documents this
 [keychain profile workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
-Run the helper against the fresh app image and the exact DMG that will be shipped:
+Run the helper against the retained final app and the exact DMG that will be shipped:
 
 ```bash
 python3 scripts/macos-release.py notarize \
-  --app app/desktop/build/compose/binaries/main/app/Lumina.app \
+  --app "$PACKAGE_TEMP/images/image-REPLACE_WITH_ACTUAL_DIRECTORY/Lumina.app" \
   --dmg dist/Lumina-VERSION.dmg \
   --keychain-profile YOUR_EXISTING_PROFILE \
   --team-id YOUR_DEVELOPER_TEAM_ID
@@ -80,7 +98,7 @@ The independent verification command performs no signing, upload or stapling:
 
 ```bash
 python3 scripts/macos-release.py verify \
-  --app app/desktop/build/compose/binaries/main/app/Lumina.app \
+  --app "$PACKAGE_TEMP/images/image-REPLACE_WITH_ACTUAL_DIRECTORY/Lumina.app" \
   --dmg dist/Lumina-VERSION.dmg \
   --team-id YOUR_DEVELOPER_TEAM_ID
 ```
