@@ -702,15 +702,24 @@ pub(crate) fn send_control_message(
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
     runtime.block_on(async {
-        match tokio::time::timeout(CONTROL_SEND_TIMEOUT, async {
-            control.lock().await.send_message(&message).await
-        })
-        .await
-        {
-            Ok(result) => result.map_err(|_| LuminaFfiError::Transport),
-            Err(_) => Err(LuminaFfiError::Timeout(
+        let deadline = tokio::time::Instant::now() + CONTROL_SEND_TIMEOUT;
+        let timed_out = || {
+            LuminaFfiError::Timeout(
                 "control send stalled for more than 5s (transport busy or peer stalled)".to_owned(),
-            )),
+            )
+        };
+        let mut writer = tokio::time::timeout_at(deadline, control.lock())
+            .await
+            .map_err(|_| timed_out())?;
+        match tokio::time::timeout_at(deadline, writer.send_message(&message)).await {
+            Ok(result) => result.map_err(|_| LuminaFfiError::Transport),
+            Err(_) => {
+                // Admission used part of the same send budget. This deadline
+                // can interrupt a record before its own transport deadline.
+                // Reset only the captured writer while its guard is held.
+                writer.abort_pending_record();
+                Err(timed_out())
+            }
         }
     })
 }
@@ -993,3 +1002,7 @@ mod tests {
         assert!(registry.with_session_mut(&retired, |_state| ()).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "control_deadline_tests.rs"]
+mod control_deadline_tests;
