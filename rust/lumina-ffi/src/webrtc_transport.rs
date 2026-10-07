@@ -1101,10 +1101,8 @@ async fn run_webrtc_host_control_loop(
                     }
                 }
             }
-            MSG_REQUEST_KEYFRAME => {
-                if crate::host::host_request_granted_keyframe(&grant).is_err() {
-                    break;
-                }
+            MSG_REQUEST_KEYFRAME if crate::host::host_request_granted_keyframe(&grant).is_err() => {
+                break;
             }
             _ => {}
         }
