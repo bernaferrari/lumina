@@ -59,6 +59,25 @@ class SessionFinderControllerTest {
         }
     }
 
+    @Test fun retiredDirectoryOwnerSettlesLoadingWithoutPublishingItsReply() = runTest {
+        val host = Host(backgroundScope)
+        val original = Engine()
+        var current: ProtocolEngine = original
+        val config = FakeConfigRepository(LuminaConfig())
+        val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
+        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+        val reply = CompletableDeferred<Result<RemoteDirectoryListing>>()
+        original.reads["/held"] = reply
+        val pending = controller.openRemoteFinderPath("/held")
+        original.entered("/held").await()
+        current = Engine()
+        reply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
+        pending.join()
+        assertFalse(host.container.stateFlow.value.finderLoading, "An obsolete request cannot strand the current finder in loading")
+        assertEquals("/held", host.container.stateFlow.value.finderListing?.currentPath)
+        kotlin.test.assertTrue(host.container.stateFlow.value.finderListing?.error?.contains("Connection interrupted") == true)
+    }
+
     @Test fun lateDirectoryCannotReplaceNewNavigationOrAuthorizeUploadToOldFolder() = runTest {
         val host = Host(backgroundScope)
         val engine = Engine()

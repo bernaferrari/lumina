@@ -33,6 +33,37 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionFileTransfersTest {
     @Test
+    fun completedDownloadRevealsReceivedFolderWithoutOpeningIndividualFilename() = fixture(
+        active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed, fileName = "../../foreign.sh"),
+    ) {
+        tap(button("Show received files"))
+        assertEquals(1, receivedFolderReveals)
+        assertTrue(dismissals.isEmpty())
+        assertEquals(FileTransferState.Completed, state.fileTransfers.single().state)
+    }
+
+    @Test
+    fun receivedFolderActionNeedsCommittedDownloadAndPlatformSupport() = fixture(
+        active().copy(direction = TransferDirection.DOWNLOAD),
+    ) {
+        assertTrue(buttons("Show received files").isEmpty())
+        for (terminal in listOf(FileTransferState.Failed, FileTransferState.Cancelled, FileTransferState.Interrupted)) {
+            state = state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = terminal)))
+            draw()
+            assertTrue(buttons("Show received files").isEmpty())
+        }
+        state = state.copy(fileTransfers = listOf(active().copy(state = FileTransferState.Completed)))
+        draw()
+        assertTrue(buttons("Show received files").isEmpty(), "Completed uploads are on the other computer")
+        receivedFolderSupported = false
+        state =
+            state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed)))
+        draw()
+        assertTrue(buttons("Show received files").isEmpty(), "Unsupported platforms must not advertise a dead action")
+        assertEquals(0, receivedFolderReveals)
+    }
+
+    @Test
     fun cancelRequestsOwnedTransferOnceAndDisablesWhileStopping() = fixture(active(canCancel = true)) {
         tap(button("Cancel"))
         assertEquals(listOf("transfer-1"), cancellations)
@@ -188,6 +219,8 @@ class SessionFileTransfersTest {
         val dismissals = mutableListOf<String>()
         var uploadRetries = 0
         var downloadRetries = 0
+        var receivedFolderReveals = 0
+        var receivedFolderSupported by mutableStateOf(true)
         val scene = ImageComposeScene(width, height, Density(1f, fontScale)) {
             LuminaTheme {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -206,6 +239,11 @@ class SessionFileTransfersTest {
                         onDismiss = { id ->
                             dismissals += id
                             state = state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id })
+                        },
+                        onShowReceivedFiles = if (receivedFolderSupported) {
+                            { receivedFolderReveals++ }
+                        } else {
+                            null
                         },
                     )
                 }

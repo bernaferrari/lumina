@@ -459,6 +459,11 @@ internal fun SessionBottomBar(
                 onRetryUpload = pickFile,
                 onRetryDownload = { viewModel.openRemoteFinder() },
                 onDismiss = { viewModel.dismissFileTransfer(it) },
+                onShowReceivedFiles = if (remember { com.lumina.ui.platform.canRevealReceivedFiles() }) {
+                    { viewModel.showReceivedFiles() }
+                } else {
+                    null
+                },
             )
         }
 
@@ -481,6 +486,7 @@ internal fun SessionFileTransfers(
     onRetryUpload: () -> Unit,
     onRetryDownload: () -> Unit,
     onDismiss: (String) -> Unit,
+    onShowReceivedFiles: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 640.dp),
@@ -489,6 +495,17 @@ internal fun SessionFileTransfers(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         LazyColumn(Modifier.heightIn(max = 240.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            if (onShowReceivedFiles != null &&
+                state.fileTransfers.any {
+                    it.direction == TransferDirection.DOWNLOAD && it.state == FileTransferState.Completed
+                }
+            ) {
+                item(key = -1) {
+                    OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Show received files")
+                    }
+                }
+            }
             items(state.fileTransfers, key = { it.transferId }) { transfer ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1584,7 +1584,10 @@ class SessionViewModel(
                     // The semantic deck is useful alongside video as well as in
                     // control-only mode; fetch its snapshot whenever the session
                     // transport exposes the companion API.
-                    if (!state.browserScreenViewOnly) refreshDesktopCompanion()
+                    if (!state.browserScreenViewOnly) {
+                        refreshDesktopCompanion()
+                        if (state.finderVisible) finderController.refreshRemoteFinder()
+                    }
                     pluginCoordinator.onSessionConnected(negotiated.sessionId)
                     if (!companionSession) {
                         engineObserver.observe(
@@ -1752,7 +1755,7 @@ class SessionViewModel(
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
-                        errorMessage = "Connection interrupted. Trying again…",
+                        errorMessage = "Connection interrupted. Check your connection and try again.",
                         fileTransfers = interruptFileTransfers(state.fileTransfers),
                     )
                 }
@@ -1834,7 +1837,24 @@ class SessionViewModel(
                         currentStatus = ConnectionStatus.RECONNECTING,
                     )
                 ) {
-                    AutoReconnectDecision.SKIP -> return@launch
+                    AutoReconnectDecision.SKIP -> {
+                        intent {
+                            if (closed || sessionBackgrounded || reconnectGeneration != generation) return@intent
+                            if (state.connectionStatus != ConnectionStatus.RECONNECTING) return@intent
+                            reduce {
+                                if (closed ||
+                                    sessionBackgrounded ||
+                                    reconnectGeneration != generation ||
+                                    state.connectionStatus != ConnectionStatus.RECONNECTING
+                                ) {
+                                    state
+                                } else {
+                                    state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = state.errorMessage ?: message)
+                                }
+                            }
+                        }
+                        return@launch
+                    }
                     AutoReconnectDecision.EXHAUSTED -> {
                         intent {
                             if (closed || sessionBackgrounded || reconnectGeneration != generation) return@intent
@@ -3485,6 +3505,18 @@ class SessionViewModel(
             } finally {
                 // A staged source can stay open until native transfer teardown completes.
                 sessionRemoteIo.retireEngine(owner, retryPendingDeletes = true)
+            }
+        }
+    }
+
+    fun showReceivedFiles() {
+        if (closed) return
+        scope.launch {
+            com.lumina.ui.platform.showReceivedFiles().onFailure { error ->
+                intent {
+                    if (closed) return@intent
+                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't open received files. Try again."))
+                }
             }
         }
     }

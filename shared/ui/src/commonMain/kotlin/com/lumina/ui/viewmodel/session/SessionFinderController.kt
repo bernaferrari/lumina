@@ -120,23 +120,31 @@ class SessionFinderController(
         val hostId = state.hostId
         reduce { state.copy(finderLoading = true) }
         val result = sessionRemoteIo.listDirectory(engine, path, state.permissions)
-        if (generation != requestGeneration || engine !== engineProvider() || hostId != state.hostId || !state.finderVisible) return
-        result.onSuccess { listing ->
-            reduce {
-                state.copy(
-                    finderListing = listing,
+        if (generation != requestGeneration || hostId != state.hostId || !state.finderVisible) return
+        reduce {
+            // Orbit may reevaluate a reducer after another intent publishes state.
+            // Recheck the request and owner here so an old reply cannot overwrite it.
+            when {
+                generation != requestGeneration || hostId != state.hostId || !state.finderVisible -> state
+                engine !== engineProvider() || engine?.isConnected != true -> state.copy(
                     finderLoading = false,
-                )
-            }
-        }.onFailure { error ->
-            reduce {
-                state.copy(
-                    finderLoading = false,
-                    finderListing =
-                    RemoteDirectoryListing(
+                    finderListing = RemoteDirectoryListing(
                         currentPath = path,
-                        error = error.message ?: "Couldn't read remote folder",
+                        error = "Connection interrupted. Try again after reconnecting.",
                     ),
+                )
+                else -> result.fold(
+                    onSuccess = { listing -> state.copy(finderListing = listing, finderLoading = false) },
+                    onFailure = { error ->
+                        state.copy(
+                            finderLoading = false,
+                            finderListing = RemoteDirectoryListing(
+                                currentPath = path,
+                                error =
+                                error.message ?: "Couldn't read remote folder",
+                            ),
+                        )
+                    },
                 )
             }
         }

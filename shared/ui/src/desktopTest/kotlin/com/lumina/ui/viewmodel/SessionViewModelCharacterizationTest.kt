@@ -34,6 +34,7 @@ import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
@@ -192,6 +193,8 @@ class SessionViewModelCharacterizationTest {
         endpointResolver: HostEndpointResolver = StaticVncEndpointResolver,
         onUncaught: ((Throwable) -> Unit)? = null,
         realTime: Boolean = false,
+        config: LuminaConfig = LuminaConfig(),
+        replacementEngine: ProtocolEngine? = null,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -206,7 +209,7 @@ class SessionViewModelCharacterizationTest {
         LuminaDatabase.Schema.create(driver)
         val database = LuminaDatabase(driver)
         val vault = CredentialVault(database)
-        val configRepository = FakeConfigRepository(LuminaConfig())
+        val configRepository = FakeConfigRepository(config)
         val sessionRepository = InMemorySessionRepository()
         val coordinator =
             SessionConnectCoordinator(
@@ -231,7 +234,7 @@ class SessionViewModelCharacterizationTest {
                 sessionInput = SessionInputActions(),
                 sessionRemoteIo = SessionRemoteIo(),
                 connectivity = RecordingConnectivityManager(),
-                engineFactory = ScriptedEngineFactory(engine),
+                engineFactory = ScriptedEngineFactory(engine, replacementEngine),
                 pluginCoordinator =
                 SessionPluginCoordinator(
                     DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)),
@@ -255,6 +258,71 @@ class SessionViewModelCharacterizationTest {
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
         return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
+    }
+
+    @Test
+    fun ownedLossWithAutomaticReconnectDisabledOffersManualRetry() = runTest {
+        val harness = newHarness(
+            realTime = true,
+            config = LuminaConfig().let { it.copy(app = it.app.copy(autoReconnectSessions = false)) },
+        )
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
+            }
+            harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
+            harness.awaitFinalState { it.connectionStatus != ConnectionStatus.CONNECTED }
+            harness.settle(100)
+            val interrupted = harness.vm.container.stateFlow.value
+            assertEquals(ConnectionStatus.ERROR, interrupted.connectionStatus, "Disabled recovery cannot keep a reconnect spinner")
+            assertTrue(interrupted.errorMessage.orEmpty().contains("Connection interrupted"))
+            assertFalse(interrupted.errorMessage.orEmpty().contains("Trying again"))
+            harness.vm.onSessionBackground()
+            harness.vm.onSessionForeground()
+            harness.settle(2_500)
+            assertEquals(1, harness.engine.connectCalls.get(), "Neither backoff nor foreground may open an automatic transport")
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            harness.vm.retryConnect().join()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(2, harness.engine.connectCalls.get(), "The manual retry owns a fresh attempt")
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun visibleFinderReloadsThroughReplacementOwnerAfterReconnect() = runTest {
+        val replacement = ScriptedProtocolEngine()
+        val harness = newHarness(realTime = true, replacementEngine = replacement)
+        val oldReply = CompletableDeferred<Result<RemoteDirectoryListing>>()
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.engine.directoryReply = oldReply
+            val pending = harness.vm.openRemoteFinder()
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { while (harness.engine.directoryCalls.isEmpty()) delay(10) }
+            }
+            assertTrue(harness.vm.container.stateFlow.value.finderLoading)
+            harness.vm.retryConnect().join()
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.settle(100)
+            assertEquals(
+                listOf(""),
+                replacement.directoryCalls.toList(),
+                "Reconnect must reload the visible finder through its current owner",
+            )
+            harness.awaitFinalState { !it.finderLoading && it.finderListing?.currentPath == "/current" }
+            oldReply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
+            pending.join()
+            assertEquals("/current", harness.vm.container.stateFlow.value.finderListing?.currentPath)
+            assertFalse(harness.vm.container.stateFlow.value.finderLoading)
+        } finally {
+            oldReply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
+            harness.close()
+        }
     }
 
     @Test
@@ -573,7 +641,9 @@ class SessionViewModelCharacterizationTest {
             harness.vm.sendRemoteKeyDown(65).join()
             harness.engine.keyReleaseGate = CompletableDeferred()
             harness.vm.onSessionBackground()
-            withTimeout(5_000) { harness.engine.keyReleaseEntered.await() }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { harness.engine.keyReleaseEntered.await() }
+            }
             harness.vm.onSessionForeground()
             harness.engine.connectionEvents.emit(ConnectionEvent.UnrecoverableError(RuntimeException("authentication denied")))
             harness.settle(100)
@@ -1057,6 +1127,15 @@ class SessionViewModelCharacterizationTest {
             return Result.success(Unit)
         }
 
+        val directoryCalls = ConcurrentLinkedQueue<String>()
+
+        @Volatile
+        var directoryReply: CompletableDeferred<Result<RemoteDirectoryListing>>? = null
+        override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> {
+            directoryCalls.add(path)
+            return directoryReply?.await() ?: Result.success(RemoteDirectoryListing(currentPath = path.ifBlank { "/current" }))
+        }
+
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
         val inputEvents = ConcurrentLinkedQueue<InputEvent>()
@@ -1081,8 +1160,11 @@ class SessionViewModelCharacterizationTest {
         override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
     }
 
-    private class ScriptedEngineFactory(private val engine: ProtocolEngine) : ProtocolEngineFactory {
-        override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine = engine
+    private class ScriptedEngineFactory(private val engine: ProtocolEngine, private val replacement: ProtocolEngine? = null) :
+        ProtocolEngineFactory {
+        private val creates = AtomicInteger()
+        override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
+            if (creates.getAndIncrement() > 0 && replacement != null) replacement else engine
         override fun supportedTransports(): List<TransportType> = listOf(TransportType.VNC)
     }
 
