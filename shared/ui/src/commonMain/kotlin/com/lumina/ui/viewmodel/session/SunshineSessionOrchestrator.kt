@@ -282,9 +282,13 @@ internal class SunshineSessionOrchestrator(
     fun startSunshineStream() = startStream(autoStart = false)
 
     fun startStream(autoStart: Boolean) = host.intent {
-        if (backgrounded || state.connectionStatus != ConnectionStatus.CONNECTED ||
-            !state.sunshineVideoEnabled || (autoStart && !companionSessionProvider())
-        ) return@intent
+        if (backgrounded ||
+            state.connectionStatus != ConnectionStatus.CONNECTED ||
+            !state.sunshineVideoEnabled ||
+            (autoStart && !companionSessionProvider())
+        ) {
+            return@intent
+        }
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
         val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
@@ -315,8 +319,10 @@ internal class SunshineSessionOrchestrator(
         }
         val generation = ++startGeneration
         fun ownsStart() = startGeneration == generation &&
-            !backgrounded && state.connectionStatus == ConnectionStatus.CONNECTED &&
-            state.hostId == hostId && state.resolvedEndpoint == endpoint
+            !backgrounded &&
+            state.connectionStatus == ConnectionStatus.CONNECTED &&
+            state.hostId == hostId &&
+            state.resolvedEndpoint == endpoint
         val identity = credentialVault.sunshineIdentity(state.hostId)
         if (!ownsStart()) return@intent
         if (identity.isNullOrBlank()) {
@@ -391,11 +397,12 @@ internal class SunshineSessionOrchestrator(
         val snapshot = host.container.stateFlow.value
         backgrounded = resumeOnForeground
         backgroundSessionKey = if (resumeOnForeground) "${snapshot.hostId}|${snapshot.resolvedEndpoint}" else null
-        wasLiveOnBackground = resumeOnForeground && startBackend.phase in setOf(
-            SunshineStreamPhase.WAITING_FOR_SURFACE,
-            SunshineStreamPhase.CONNECTING,
-            SunshineStreamPhase.STREAMING,
-        )
+        wasLiveOnBackground = resumeOnForeground &&
+            startBackend.phase in setOf(
+                SunshineStreamPhase.WAITING_FOR_SURFACE,
+                SunshineStreamPhase.CONNECTING,
+                SunshineStreamPhase.STREAMING,
+            )
         val generation = ++startGeneration
         host.intent {
             if (startGeneration != generation || state.hostId != snapshot.hostId || state.resolvedEndpoint != snapshot.resolvedEndpoint) {
@@ -415,9 +422,12 @@ internal class SunshineSessionOrchestrator(
         backgroundSessionKey = null
         val resumeWasLive = wasLiveOnBackground
         wasLiveOnBackground = false
-        if (!snapshot.sunshineVideoEnabled || snapshot.connectionStatus != ConnectionStatus.CONNECTED ||
+        if (!snapshot.sunshineVideoEnabled ||
+            snapshot.connectionStatus != ConnectionStatus.CONNECTED ||
             sessionKey != "${snapshot.hostId}|${snapshot.resolvedEndpoint}"
-        ) return
+        ) {
+            return
+        }
         autoStartSession = null
         startGeneration++
         if (resumeWasLive) {

@@ -17,8 +17,8 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
-import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDesktopSessionBackend
@@ -31,8 +31,6 @@ import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.protocol.requireConnected
 import com.lumina.engine.protocol.unsupportedProtocolOperation
-import kotlin.math.min
-import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,12 +46,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.min
+import kotlin.time.Clock
 
 /** Microsoft RDP viewer — Rust [lumina-rdp] / IronRDP on desktop and Android. */
 class RdpProtocolEngine(

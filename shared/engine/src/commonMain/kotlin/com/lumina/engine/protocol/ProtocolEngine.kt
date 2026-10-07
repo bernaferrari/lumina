@@ -391,4 +391,3 @@ data class FileTransferRequest(val path: String, val direction: TransferDirectio
 enum class TransferDirection { UPLOAD, DOWNLOAD }
 
 data class FileTransferHandle(val id: String, val totalBytes: Long)
-

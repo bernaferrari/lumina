@@ -232,8 +232,8 @@ impl FileTasks {
         self.notify();
     }
     pub(crate) fn worker_finished(&self, task: &FileTask) {
-        task.worker_active.store(false, Ordering::Release);
         let mut record = task.record.lock();
+        task.worker_active.store(false, Ordering::Release);
         if let Some(terminal) = task.deferred_terminal.lock().take() {
             if !record.state.is_terminal() {
                 *record = terminal;

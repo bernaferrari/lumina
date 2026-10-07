@@ -43,18 +43,13 @@ class SunshineLifecycleRecoveryTest {
     )
     private val serverInfo = SunshineServerInfo("Box", "box", 1u, true)
 
-    private class Host(
-        scope: CoroutineScope,
-        initial: SessionUiState,
-    ) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+    private class Host(scope: CoroutineScope, initial: SessionUiState) :
+        OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
         override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> = scope.orbitContainer(initial)
         val executions = mutableListOf<IntentExecution>()
         val submitted = mutableListOf<Job>()
 
-        override fun intent(
-            registerIdling: Boolean,
-            transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit,
-        ): Job {
+        override fun intent(registerIdling: Boolean, transformer: suspend Syntax<SessionUiState, SessionSideEffect>.() -> Unit): Job {
             val job = super.intent(registerIdling) {
                 val execution = IntentExecution(requireNotNull(currentCoroutineContext()[Job]))
                 executions += execution
@@ -70,9 +65,8 @@ class SunshineLifecycleRecoveryTest {
 
     private data class IntentExecution(val job: Job, var completionCause: Throwable? = null)
 
-    private class Backend(
-        private val probeResponse: suspend (NativeSunshineEndpoint) -> Result<SunshineServerInfo>,
-    ) : SunshineStartBackend {
+    private class Backend(private val probeResponse: suspend (NativeSunshineEndpoint) -> Result<SunshineServerInfo>) :
+        SunshineStartBackend {
         override var phase = SunshineStreamPhase.IDLE
         var probes = 0
         var stops = 0
@@ -96,11 +90,7 @@ class SunshineLifecycleRecoveryTest {
         }
     }
 
-    private class Fixture(
-        val host: Host,
-        val orchestrator: SunshineSessionOrchestrator,
-        val backend: Backend,
-    ) {
+    private class Fixture(val host: Host, val orchestrator: SunshineSessionOrchestrator, val backend: Backend) {
         suspend fun settleLatestIntent() {
             host.submitted.lastOrNull()?.join()
         }

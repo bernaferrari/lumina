@@ -25,11 +25,11 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import com.lumina.engine.protocol.AudioFrame
-import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FileTransferHandle
-import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
@@ -661,7 +661,15 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(vncHost, vncProfile)
             harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
-            val uploading = FileTransferProgress("owned-file", 512, 512, state = FileTransferState.WaitingForReceiver, fileName = "notes.txt", canCancel = true)
+            val uploading =
+                FileTransferProgress(
+                    "owned-file",
+                    512,
+                    512,
+                    state = FileTransferState.WaitingForReceiver,
+                    fileName = "notes.txt",
+                    canCancel = true,
+                )
             harness.engine.fileTransfers.value = listOf(uploading)
             harness.awaitFinalState { it.fileTransfers.singleOrNull() == uploading }
             assertEquals("Finishing notes.txt…", formatFileTransferProgress(uploading))
@@ -856,6 +864,7 @@ class SessionViewModelCharacterizationTest {
     private class ScriptedProtocolEngine : ProtocolEngine {
         val connectCalls = AtomicInteger()
         val disconnectCalls = AtomicInteger()
+
         @Volatile
         var connectError: Throwable? = null
 
@@ -909,6 +918,7 @@ class SessionViewModelCharacterizationTest {
         override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
         val fileTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
         override fun observeFileTransfers(): Flow<List<FileTransferProgress>> = fileTransfers
+
         @Volatile
         var cancelGate: CompletableDeferred<Unit>? = null
         override suspend fun cancelFileTransfer(id: String): Result<Unit> {
@@ -919,6 +929,7 @@ class SessionViewModelCharacterizationTest {
         override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
         val inputEvents = ConcurrentLinkedQueue<InputEvent>()
+
         @Volatile
         var keyReleaseGate: CompletableDeferred<Unit>? = null
         val keyReleaseEntered = CompletableDeferred<Unit>()

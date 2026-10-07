@@ -33,11 +33,10 @@ import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
-import com.lumina.engine.protocol.FileTransferState
-import com.lumina.engine.protocol.FileTransferFailure
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionStaleDestinationException
+import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
@@ -907,7 +906,14 @@ class SessionViewModel(
                     credentialVault.saveSunshineIdentity(pairedHost, pairedHost, it)
                 }
             }
-            trackConnectJob(connectInternal(pairedHost, companionMode = true, allowFromDisconnected = allowFromDisconnected, automaticOwner = automaticOwner))
+            trackConnectJob(
+                connectInternal(
+                    pairedHost,
+                    companionMode = true,
+                    allowFromDisconnected = allowFromDisconnected,
+                    automaticOwner = automaticOwner,
+                ),
+            )
             return@intent
         }
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
@@ -3387,26 +3393,40 @@ class SessionViewModel(
 
     fun uploadFile(path: String): Job = if (closed) {
         teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }
-    } else intent {
-        if (path.isBlank()) {
-            postSideEffect(SessionSideEffect.ShowToast("No file selected"))
-            return@intent
-        }
-        val fileName = sessionRemoteIo.fileNameOf(path)
-        sessionRemoteIo
-            .uploadFile(engine, path, state.permissions)
-            .onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
-            }.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
+    } else {
+        intent {
+            if (path.isBlank()) {
+                postSideEffect(SessionSideEffect.ShowToast("No file selected"))
+                return@intent
             }
+            val fileName = sessionRemoteIo.fileNameOf(path)
+            sessionRemoteIo
+                .uploadFile(engine, path, state.permissions)
+                .onSuccess {
+                    postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
+                }.onFailure { error ->
+                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
+                }
+        }
     }
 
     fun cancelFileTransfer(id: String) = intent {
         val owner = engine ?: return@intent
         val transfer = state.fileTransfers.firstOrNull { it.transferId == id } ?: return@intent
         if (!transfer.canCancel || transfer.state.isTerminal || transfer.state == FileTransferState.Cancelling) return@intent
-        reduce { state.copy(fileTransfers = state.fileTransfers.map { if (it.transferId == id) it.copy(state = FileTransferState.Cancelling) else it }) }
+        reduce {
+            state.copy(
+                fileTransfers = state.fileTransfers.map {
+                    if (it.transferId ==
+                        id
+                    ) {
+                        it.copy(state = FileTransferState.Cancelling)
+                    } else {
+                        it
+                    }
+                },
+            )
+        }
         // Native delivery is bounded but must not hold the serialized input intent queue.
         scope.launch {
             val result = try {
@@ -3441,7 +3461,7 @@ class SessionViewModel(
                 owner.disconnect()
             } finally {
                 // A staged source can stay open until native transfer teardown completes.
-                sessionRemoteIo.retireEngine(owner)
+                sessionRemoteIo.retireEngine(owner, retryPendingDeletes = true)
             }
         }
     }
@@ -3454,7 +3474,6 @@ class SessionViewModel(
         reduce { state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id }) }
     }
 }
-
 
 /**
  * User-friendly connection-failure copy. Classification itself lives in the engine's

@@ -163,11 +163,7 @@ class NativeRecoveryLifecycleTest {
         assertNull(withTimeoutOrNull(1_200) { backend.opens.receive() })
     }
 
-    private fun fixture(
-        transport: TransportType,
-        observeBeforeConnect: Boolean = false,
-        block: suspend Fixture.() -> Unit,
-    ) = runBlocking {
+    private fun fixture(transport: TransportType, observeBeforeConnect: Boolean = false, block: suspend Fixture.() -> Unit) = runBlocking {
         val fixture = Fixture(transport)
         try {
             fixture.start(observeBeforeConnect)

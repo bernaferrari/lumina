@@ -337,10 +337,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         nativeSessionOpen = false
     }
 
-    private fun emitFileProgress(progress: FileTransferProgress) {
-        fileTransfers.publish(progress)
-    }
-
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {
         if (!_collabParticipants.tryEmit(participant)) {
             println("WARN [LuminaProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
@@ -531,11 +527,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         cancel = bridge::cancelFileTransfer,
     )
 
-    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
-        checkAdmission = { requireConnected("File upload") },
-        admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
-        cancel = bridge::cancelFileTransfer,
-    )
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        nativeFileTransferAdmission(
+            checkAdmission = { requireConnected("File upload") },
+            admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
+            cancel = bridge::cancelFileTransfer,
+        )
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = controlOperation("Display selection") {
         bridge.selectDisplay(index)

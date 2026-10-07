@@ -29,16 +29,30 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         state.value = values + merged
     }
 
-    fun publishAll(transfers: List<FileTransferProgress>) { transfers.forEach(::publish) }
+    fun publishAll(transfers: List<FileTransferProgress>) {
+        transfers.forEach(::publish)
+    }
 
     fun interruptActive() = lock.withLock {
         state.value = state.value.map {
-            if (it.state.isTerminal) it else it.copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected, canCancel = false)
+            if (it.state.isTerminal) {
+                it
+            } else {
+                it.copy(
+                    state = FileTransferState.Interrupted,
+                    error = FileTransferFailure.Disconnected,
+                    canCancel = false,
+                )
+            }
         }
     }
 
     /** Blocking SFTP/share calls expose success only after their real operation returns. */
-    suspend fun blockingTransfer(fileName: String, direction: TransferDirection, operation: suspend () -> Long): Result<FileTransferHandle> {
+    suspend fun blockingTransfer(
+        fileName: String,
+        direction: TransferDirection,
+        operation: suspend () -> Long,
+    ): Result<FileTransferHandle> {
         val id = lock.withLock {
             check(sequence < Long.MAX_VALUE) { "Transfer identity exhausted" }
             "$idPrefix-${++sequence}"
@@ -50,10 +64,30 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
             Result.success(FileTransferHandle(id, bytes))
         } catch (cancelled: CancellationException) {
             // The underlying blocking API has no cancellation primitive. Do not claim remote cancellation.
-            publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected, fileName = fileName, direction = direction))
+            publish(
+                FileTransferProgress(
+                    id,
+                    0,
+                    0,
+                    state = FileTransferState.Interrupted,
+                    error = FileTransferFailure.Disconnected,
+                    fileName = fileName,
+                    direction = direction,
+                ),
+            )
             throw cancelled
         } catch (error: Throwable) {
-            publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Failed, error = FileTransferFailure.WriteFailed, fileName = fileName, direction = direction))
+            publish(
+                FileTransferProgress(
+                    id,
+                    0,
+                    0,
+                    state = FileTransferState.Failed,
+                    error = FileTransferFailure.WriteFailed,
+                    fileName = fileName,
+                    direction = direction,
+                ),
+            )
             Result.failure(error)
         }
     }

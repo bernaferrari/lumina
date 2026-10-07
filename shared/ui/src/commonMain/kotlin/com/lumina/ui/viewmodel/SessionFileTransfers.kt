@@ -11,16 +11,18 @@ internal fun mergeFileTransfers(
     dismissed: Set<String>,
 ): List<FileTransferProgress> {
     val latest = updates.associateBy { it.transferId }
-    return (previous.map { current ->
-        val update = latest[current.transferId]
-        when {
-            update == null -> current
-            current.state.isTerminal && current.state != FileTransferState.Interrupted -> current
-            current.state.isTerminal && !update.state.isTerminal -> current
-            current.state == FileTransferState.Cancelling && !update.state.isTerminal -> current
-            else -> update
-        }
-    } + updates.filter { update -> previous.none { it.transferId == update.transferId } })
+    return (
+        previous.map { current ->
+            val update = latest[current.transferId]
+            when {
+                update == null -> current
+                current.state.isTerminal && current.state != FileTransferState.Interrupted -> current
+                current.state.isTerminal && !update.state.isTerminal -> current
+                current.state == FileTransferState.Cancelling && !update.state.isTerminal -> current
+                else -> update
+            }
+        } + updates.filter { update -> previous.none { it.transferId == update.transferId } }
+        )
         .filterNot { it.transferId in dismissed }
         .takeLast(16)
 }

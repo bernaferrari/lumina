@@ -4,17 +4,18 @@ import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.platform.StagedTransferLease
-import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.claimStagedTransfer
+import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.releaseStagedTransfer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Binds minted staging capabilities before native admission, including early completion and retirement. */
-internal class SessionFileStaging {
+internal class SessionFileStaging(private val release: suspend (StagedTransferLease) -> Boolean = ::releaseStagedTransfer) {
     private class Upload(val lease: StagedTransferLease, var id: String? = null)
     private class Owner(val engine: ProtocolEngine) {
         var retired = false
@@ -69,13 +70,13 @@ internal class SessionFileStaging {
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
                 if (upload != null) {
-                    admitted?.let { cleanup(it, listOf(upload)) } ?: releaseStagedTransfer(upload.lease)
+                    admitted?.let { cleanup(it, listOf(upload)) } ?: release(upload.lease)
                 }
             }
             throw cancelled
         } catch (error: Exception) {
             if (upload != null) {
-                admitted?.let { cleanup(it, listOf(upload)) } ?: releaseStagedTransfer(upload.lease)
+                admitted?.let { cleanup(it, listOf(upload)) } ?: release(upload.lease)
             }
             return Result.failure(error)
         } finally {
@@ -98,13 +99,22 @@ internal class SessionFileStaging {
         cleanup(state, finished)
     }
 
-    suspend fun retire(engine: ProtocolEngine) {
+    suspend fun retire(engine: ProtocolEngine, retryPendingDeletes: Boolean = false) {
         val (state, uploads) = lock.withLock {
             val state = owner(engine)
             state.retired = true
             state to state.uploads.toList()
         }
         cleanup(state, uploads)
+        if (retryPendingDeletes) {
+            // Windows may still hold a source while its bounded native write unwinds.
+            // Retain and retry only minted capabilities, after disconnect has been requested.
+            for (waitMillis in listOf(10L, 40L, 100L, 250L, 500L, 1_000L, 2_000L, 2_000L)) {
+                if (lock.withLock { state.uploads.isEmpty() }) break
+                delay(waitMillis)
+                cleanup(state, lock.withLock { state.uploads.toList() })
+            }
+        }
         lock.withLock {
             // Pending admissions/deletes retain their exact owner; idle tombstones are bounded.
             val idle = owners.filter { it.retired && it.admitting == 0 && it.uploads.isEmpty() }
@@ -114,7 +124,7 @@ internal class SessionFileStaging {
 
     private suspend fun cleanup(state: Owner, uploads: List<Upload>) {
         for (upload in uploads) {
-            if (releaseStagedTransfer(upload.lease)) lock.withLock { state.uploads.remove(upload) }
+            if (release(upload.lease)) lock.withLock { state.uploads.remove(upload) }
         }
     }
 }

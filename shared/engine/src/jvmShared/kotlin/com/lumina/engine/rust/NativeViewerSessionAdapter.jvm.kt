@@ -1,9 +1,11 @@
 package com.lumina.engine.rust
 
-import com.lumina.engine.protocol.FileTransferProgress
-
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.engine.protocol.FileTransferFailure
+import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.RemoteDirectoryListing
+import com.lumina.engine.protocol.TransferDirection
 import uniffi.lumina_ffi.AudioCallback
 import uniffi.lumina_ffi.ChatCallback
 import uniffi.lumina_ffi.ClipboardCallback
@@ -369,33 +371,33 @@ private fun uniffi.lumina_ffi.LuminaFileTransfer.toFileProgress() = FileTransfer
     bytesTransferred = bytesTransferred.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
     totalBytes = totalBytes.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
     state = when (state) {
-        uniffi.lumina_ffi.LuminaFileTransferState.PENDING -> com.lumina.engine.protocol.FileTransferState.Pending
-        uniffi.lumina_ffi.LuminaFileTransferState.TRANSFERRING -> com.lumina.engine.protocol.FileTransferState.Transferring
-        uniffi.lumina_ffi.LuminaFileTransferState.WAITING_FOR_RECEIVER -> com.lumina.engine.protocol.FileTransferState.WaitingForReceiver
-        uniffi.lumina_ffi.LuminaFileTransferState.CANCELLING -> com.lumina.engine.protocol.FileTransferState.Cancelling
-        uniffi.lumina_ffi.LuminaFileTransferState.COMPLETED -> com.lumina.engine.protocol.FileTransferState.Completed
-        uniffi.lumina_ffi.LuminaFileTransferState.CANCELLED -> com.lumina.engine.protocol.FileTransferState.Cancelled
-        uniffi.lumina_ffi.LuminaFileTransferState.FAILED -> com.lumina.engine.protocol.FileTransferState.Failed
-        uniffi.lumina_ffi.LuminaFileTransferState.INTERRUPTED -> com.lumina.engine.protocol.FileTransferState.Interrupted
+        uniffi.lumina_ffi.LuminaFileTransferState.PENDING -> FileTransferState.Pending
+        uniffi.lumina_ffi.LuminaFileTransferState.TRANSFERRING -> FileTransferState.Transferring
+        uniffi.lumina_ffi.LuminaFileTransferState.WAITING_FOR_RECEIVER -> FileTransferState.WaitingForReceiver
+        uniffi.lumina_ffi.LuminaFileTransferState.CANCELLING -> FileTransferState.Cancelling
+        uniffi.lumina_ffi.LuminaFileTransferState.COMPLETED -> FileTransferState.Completed
+        uniffi.lumina_ffi.LuminaFileTransferState.CANCELLED -> FileTransferState.Cancelled
+        uniffi.lumina_ffi.LuminaFileTransferState.FAILED -> FileTransferState.Failed
+        uniffi.lumina_ffi.LuminaFileTransferState.INTERRUPTED -> FileTransferState.Interrupted
     },
     error = error?.let {
         when (it) {
-            uniffi.lumina_ffi.LuminaFileTransferFailure.PERMISSION_DENIED -> com.lumina.engine.protocol.FileTransferFailure.PermissionDenied
-            uniffi.lumina_ffi.LuminaFileTransferFailure.DESTINATION_UNAVAILABLE -> com.lumina.engine.protocol.FileTransferFailure.DestinationUnavailable
-            uniffi.lumina_ffi.LuminaFileTransferFailure.DESTINATION_EXISTS -> com.lumina.engine.protocol.FileTransferFailure.DestinationExists
-            uniffi.lumina_ffi.LuminaFileTransferFailure.SOURCE_READ_FAILED -> com.lumina.engine.protocol.FileTransferFailure.SourceReadFailed
-            uniffi.lumina_ffi.LuminaFileTransferFailure.WRITE_FAILED -> com.lumina.engine.protocol.FileTransferFailure.WriteFailed
-            uniffi.lumina_ffi.LuminaFileTransferFailure.INCOMPLETE -> com.lumina.engine.protocol.FileTransferFailure.Incomplete
-            uniffi.lumina_ffi.LuminaFileTransferFailure.PEER_UPDATE_REQUIRED -> com.lumina.engine.protocol.FileTransferFailure.PeerUpdateRequired
-            uniffi.lumina_ffi.LuminaFileTransferFailure.DISCONNECTED -> com.lumina.engine.protocol.FileTransferFailure.Disconnected
-            uniffi.lumina_ffi.LuminaFileTransferFailure.TIMED_OUT -> com.lumina.engine.protocol.FileTransferFailure.TimedOut
-            uniffi.lumina_ffi.LuminaFileTransferFailure.INVALID_RESPONSE -> com.lumina.engine.protocol.FileTransferFailure.InvalidResponse
+            uniffi.lumina_ffi.LuminaFileTransferFailure.PERMISSION_DENIED -> FileTransferFailure.PermissionDenied
+            uniffi.lumina_ffi.LuminaFileTransferFailure.DESTINATION_UNAVAILABLE -> FileTransferFailure.DestinationUnavailable
+            uniffi.lumina_ffi.LuminaFileTransferFailure.DESTINATION_EXISTS -> FileTransferFailure.DestinationExists
+            uniffi.lumina_ffi.LuminaFileTransferFailure.SOURCE_READ_FAILED -> FileTransferFailure.SourceReadFailed
+            uniffi.lumina_ffi.LuminaFileTransferFailure.WRITE_FAILED -> FileTransferFailure.WriteFailed
+            uniffi.lumina_ffi.LuminaFileTransferFailure.INCOMPLETE -> FileTransferFailure.Incomplete
+            uniffi.lumina_ffi.LuminaFileTransferFailure.PEER_UPDATE_REQUIRED -> FileTransferFailure.PeerUpdateRequired
+            uniffi.lumina_ffi.LuminaFileTransferFailure.DISCONNECTED -> FileTransferFailure.Disconnected
+            uniffi.lumina_ffi.LuminaFileTransferFailure.TIMED_OUT -> FileTransferFailure.TimedOut
+            uniffi.lumina_ffi.LuminaFileTransferFailure.INVALID_RESPONSE -> FileTransferFailure.InvalidResponse
         }
     },
     fileName = fileName,
     direction = when (direction) {
-        uniffi.lumina_ffi.LuminaFileTransferDirection.UPLOAD -> com.lumina.engine.protocol.TransferDirection.UPLOAD
-        uniffi.lumina_ffi.LuminaFileTransferDirection.DOWNLOAD -> com.lumina.engine.protocol.TransferDirection.DOWNLOAD
+        uniffi.lumina_ffi.LuminaFileTransferDirection.UPLOAD -> TransferDirection.UPLOAD
+        uniffi.lumina_ffi.LuminaFileTransferDirection.DOWNLOAD -> TransferDirection.DOWNLOAD
     },
     canCancel = canCancel,
 )

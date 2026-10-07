@@ -639,3 +639,107 @@ fn actual_unreadable_open_source_reports_failure_and_cleans_receiver() {
         Some(Failure::SourceReadFailed)
     );
 }
+
+#[test]
+fn owned_download_rejects_sender_completion_and_cancellation_removes_local_partial() {
+    use crate::types::LuminaFileTransferState as State;
+    let _serial = lock_engine_tests();
+    let peer = UploadPeer::new();
+    struct IncomingDirectory(PathBuf);
+    impl Drop for IncomingDirectory {
+        fn drop(&mut self) {
+            let _ = lumina_core::file_transfer::set_incoming_directory(&self.0);
+        }
+    }
+    let previous = IncomingDirectory(lumina_core::file_transfer::incoming_directory().unwrap());
+    let destination = peer.scratch.join("local-download");
+    lumina_core::file_transfer::set_incoming_directory(&destination).unwrap();
+    let id = peer
+        .owner
+        .request_remote_file_download("remote.txt".into())
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_download_request()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    peer.replies
+        .send(ControlMessage::file_start(
+            &lumina_core::control::FileStartPayload {
+                transfer_id: id.clone(),
+                file_name: "remote.txt".into(),
+                total_bytes: 4,
+                direction: "download".into(),
+                remote_path: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_response()
+            .unwrap()
+            .state,
+        lumina_core::control::FileTransferState::Accepted
+    );
+    peer.replies
+        .send(ControlMessage::file_chunk(&id, 0, b"ab", false))
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_response()
+            .unwrap()
+            .bytes_received,
+        2
+    );
+    let premature = lumina_core::control::FileTransferResponse {
+        transfer_id: id.clone(),
+        bytes_received: 4,
+        total_bytes: 4,
+        state: lumina_core::control::FileTransferState::Completed,
+        error: None,
+    };
+    peer.replies
+        .send(ControlMessage::file_transfer_response(&premature))
+        .unwrap();
+    // The next actual receiver response is an ordered control barrier after the premature ACK.
+    peer.replies
+        .send(ControlMessage::file_chunk(&id, 2, &[], false))
+        .unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_response()
+            .unwrap()
+            .bytes_received,
+        2
+    );
+    assert_eq!(status(&peer, &id, State::Transferring).bytes_transferred, 2);
+    let path = destination.join(format!("{id}_remote.txt"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"ab");
+    peer.owner.cancel_file_transfer(id.clone()).unwrap();
+    assert_eq!(
+        peer.next_message()
+            .parse_file_transfer_cancel()
+            .unwrap()
+            .transfer_id,
+        id
+    );
+    peer.replies
+        .send(ControlMessage::file_transfer_response(
+            &lumina_core::control::FileTransferResponse {
+                transfer_id: id.clone(),
+                bytes_received: 0,
+                total_bytes: 4,
+                state: lumina_core::control::FileTransferState::Cancelled,
+                error: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(status(&peer, &id, State::Cancelled).bytes_transferred, 2);
+    assert!(
+        !path.exists(),
+        "local receiver partial must be removed before terminal callback"
+    );
+    drop(previous);
+}

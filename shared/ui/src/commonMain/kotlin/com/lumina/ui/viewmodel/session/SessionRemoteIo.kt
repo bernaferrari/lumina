@@ -4,15 +4,15 @@ import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.FileTransferHandle
-import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.FileTransferProgress
+import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ClipboardContent
-import com.lumina.ui.platform.readClipboardContent
 import com.lumina.ui.platform.discardUnclaimedStagedTransfer
+import com.lumina.ui.platform.readClipboardContent
 import com.lumina.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
 
@@ -27,7 +27,7 @@ class SessionRemoteIo {
 
     suspend fun onFileTransfers(owner: ProtocolEngine, snapshot: List<FileTransferProgress>) = staging.onTransfers(owner, snapshot)
 
-    suspend fun retireEngine(owner: ProtocolEngine) = staging.retire(owner)
+    suspend fun retireEngine(owner: ProtocolEngine, retryPendingDeletes: Boolean = false) = staging.retire(owner, retryPendingDeletes)
 
     suspend fun discardStagedUpload(path: String) = discardUnclaimedStagedTransfer(path)
 
@@ -92,9 +92,7 @@ class SessionRemoteIo {
         localPath: String,
         remoteDir: String?,
         permissions: SessionPermissions,
-    ): Result<FileTransferHandle>? {
-        return sendFile(engine, localPath, permissions, remoteDir)
-    }
+    ): Result<FileTransferHandle>? = sendFile(engine, localPath, permissions, remoteDir)
 
     suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle> =
         sendFile(engine, path, permissions)

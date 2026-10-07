@@ -2,12 +2,11 @@
 
 package com.lumina.engine.rust
 
-import com.lumina.engine.protocol.FileTransferProgress
-
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.decode.VideoDecoderSurface
 import com.lumina.engine.host.HostStreamRuntimeConfig
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.RemoteDirShortcut
 import com.lumina.engine.protocol.RemoteDirectoryListing
@@ -754,8 +753,16 @@ private fun ByteArray.toNSData(): NSData = if (isEmpty()) {
 
 private fun toFileTransferProgress(value: NSDictionary): FileTransferProgress = FileTransferProgress(
     transferId = value.objectForKey("transferId") as String,
-    bytesTransferred = (value.objectForKey("bytesTransferred") as platform.Foundation.NSNumber).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
-    totalBytes = (value.objectForKey("totalBytes") as platform.Foundation.NSNumber).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+    bytesTransferred = (
+        value.objectForKey(
+            "bytesTransferred",
+        ) as platform.Foundation.NSNumber
+        ).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+    totalBytes = (
+        value.objectForKey(
+            "totalBytes",
+        ) as platform.Foundation.NSNumber
+        ).unsignedLongLongValue.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
     state = com.lumina.engine.protocol.FileTransferState.valueOf(value.objectForKey("state") as String),
     error = (value.objectForKey("error") as? String)?.let(com.lumina.engine.protocol.FileTransferFailure::valueOf),
     fileName = value.objectForKey("fileName") as String,

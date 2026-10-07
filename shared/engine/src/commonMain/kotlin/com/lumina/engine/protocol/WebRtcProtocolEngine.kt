@@ -10,14 +10,14 @@ import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.sendTextInput
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -240,10 +240,6 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         }
     }
 
-    private fun emitFileProgress(progress: FileTransferProgress) {
-        fileTransfers.publish(progress)
-    }
-
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {
         if (!_collabParticipants.tryEmit(participant)) {
             println("WARN [WebRtcProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
@@ -325,11 +321,12 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         cancel = bridge::cancelFileTransfer,
     )
 
-    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
-        checkAdmission = { requireRemoteControl("File upload") },
-        admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
-        cancel = bridge::cancelFileTransfer,
-    )
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        nativeFileTransferAdmission(
+            checkAdmission = { requireRemoteControl("File upload") },
+            admit = { bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory) },
+            cancel = bridge::cancelFileTransfer,
+        )
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
         requireRemoteControl("Display selection")

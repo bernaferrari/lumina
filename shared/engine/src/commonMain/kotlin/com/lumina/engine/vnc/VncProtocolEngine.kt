@@ -18,8 +18,8 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
-import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDesktopSessionBackend
@@ -30,8 +30,6 @@ import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.protocol.requireConnected
 import com.lumina.engine.protocol.unsupportedProtocolOperation
-import kotlin.math.min
-import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +50,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.min
+import kotlin.time.Clock
 
 /** RFB 3.8 viewer — Rust [lumina-vnc] TCP/SSH client on every platform. */
 class VncProtocolEngine(
@@ -97,7 +97,6 @@ class VncProtocolEngine(
     private var lastSession: NegotiatedSession? = null
     private var recoveryGeneration = 0L
     private val appForeground = MutableStateFlow(true)
-
 
     // Mid-session transport failures retry openSession like the RDP engine;
     // exhaustion is reported through connectionEvents instead of crashing into
@@ -400,7 +399,11 @@ class VncProtocolEngine(
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> {
-        if (sshTunnel == null) return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        if (sshTunnel ==
+            null
+        ) {
+            return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        }
         val fileName = remotePath.substringAfterLast('/')
         return fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) {
             requireConnected("Remote file download")
@@ -410,7 +413,11 @@ class VncProtocolEngine(
     }
 
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
-        if (sshTunnel == null) return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        if (sshTunnel ==
+            null
+        ) {
+            return unsupportedProtocolOperation("This file channel needs an update to confirm saved files. Use SSH file transfer.")
+        }
         val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
         return fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
             requireConnected("File upload")

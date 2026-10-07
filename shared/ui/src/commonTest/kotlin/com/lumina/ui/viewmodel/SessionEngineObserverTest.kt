@@ -8,7 +8,9 @@ import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.FileTransferHandle
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
@@ -24,8 +26,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import com.lumina.engine.protocol.FileTransferProgress
-import com.lumina.engine.protocol.FileTransferState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

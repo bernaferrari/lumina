@@ -130,10 +130,20 @@ internal fun purgeStaleFilesIn(directory: Path, maxAgeMs: Long) {
     fs.list(root).forEach { task ->
         runCatching {
             val metadata = fs.metadata(task)
-            if (!metadata.isDirectory || metadata.symlinkTarget != null || (metadata.lastModifiedAtMillis ?: return@runCatching) > cutoff) return@runCatching
+            if (!metadata.isDirectory ||
+                metadata.symlinkTarget != null ||
+                (metadata.lastModifiedAtMillis ?: return@runCatching) > cutoff
+            ) {
+                return@runCatching
+            }
             val marker = task / STAGE_MARKER
             val markerMetadata = fs.metadataOrNull(marker) ?: return@runCatching
-            if (!markerMetadata.isRegularFile || markerMetadata.symlinkTarget != null || (markerMetadata.size ?: 0) > 1024) return@runCatching
+            if (!markerMetadata.isRegularFile ||
+                markerMetadata.symlinkTarget != null ||
+                (markerMetadata.size ?: 0) > 1024
+            ) {
+                return@runCatching
+            }
             val leaf = fs.read(marker) { readUtf8() }
             if (leaf != transferFileLeaf(leaf)) return@runCatching
             removeOwnedStage(StagedTransferLease(task / leaf, task))

@@ -1,10 +1,9 @@
 package com.lumina.engine.rust
 
-import com.lumina.engine.protocol.FileTransferProgress
-
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.host.HostStreamRuntimeConfig
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.runtime.RuntimeIdentityGate
 import com.lumina.engine.runtime.RuntimeIdentityProvider

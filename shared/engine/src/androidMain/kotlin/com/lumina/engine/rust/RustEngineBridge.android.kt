@@ -1,7 +1,5 @@
 package com.lumina.engine.rust
 
-import com.lumina.engine.protocol.FileTransferProgress
-
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.VideoCodec
@@ -9,6 +7,7 @@ import com.lumina.engine.decode.EncodedVideoPacket
 import com.lumina.engine.decode.PlatformVideoDecoder
 import com.lumina.engine.decode.createPlatformVideoDecoder
 import com.lumina.engine.host.HostStreamRuntimeConfig
+import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.runtime.RuntimeIdentityGate
 import com.lumina.engine.runtime.RuntimeIdentityProvider
