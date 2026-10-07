@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
@@ -85,11 +86,17 @@ internal fun LuminaDialogFrame(
             properties = remember { DialogProperties(usePlatformDefaultWidth = false) },
         ) {
             val frameFocus = remember { FocusRequester() }
-            // Own initial keyboard focus even when the body has no editable content.
-            // Child form autofocus effects run afterward and retain their existing priority.
-            LaunchedEffect(Unit) { frameFocus.requestFocus() }
+            var frameHasFocus by remember { mutableStateOf(false) }
+            // Restore a keyboard target when a focused action disappears. Focus moving
+            // between children keeps hasFocus true, preserving editable child autofocus.
+            LaunchedEffect(frameHasFocus) {
+                if (!frameHasFocus) {
+                    withFrameNanos { }
+                    if (!frameHasFocus) frameFocus.requestFocus()
+                }
+            }
             Surface(
-                modifier.focusRequester(frameFocus).imePadding().width(panelWidth).heightIn(
+                modifier.focusRequester(frameFocus).onFocusChanged { frameHasFocus = it.hasFocus }.imePadding().width(panelWidth).heightIn(
                     min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp,
                     max =
                     fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight,

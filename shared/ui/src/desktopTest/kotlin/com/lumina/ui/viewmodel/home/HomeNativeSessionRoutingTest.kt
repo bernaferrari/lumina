@@ -257,7 +257,13 @@ class HomeNativeSessionRoutingTest {
         }
     }
 
-    private suspend fun harness(autoConnect: Boolean = false, saved: SavedHost? = null): Harness {
+    /** Reuses the isolated Home dependencies while letting the real NavHost own navigation effects. */
+    internal suspend fun navigationFixture(): Pair<HomeViewModel, suspend () -> Unit> {
+        val fixture = harness(collectEffects = false)
+        return fixture.vm to { fixture.close() }
+    }
+
+    private suspend fun harness(autoConnect: Boolean = false, saved: SavedHost? = null, collectEffects: Boolean = true): Harness {
         val initial = LuminaConfig().let { config ->
             config.copy(
                 app = config.app.copy(autoConnectEnabled = autoConnect),
@@ -325,12 +331,14 @@ class HomeNativeSessionRoutingTest {
         )
         val effects = Channel<HomeSideEffect.NavigateToSession>(Channel.UNLIMITED)
         val messages = Channel<HomeSideEffect.ShowMessage>(Channel.UNLIMITED)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            vm.container.sideEffectFlow.collect { effect ->
-                when (effect) {
-                    is HomeSideEffect.NavigateToSession -> effects.send(effect)
-                    is HomeSideEffect.ShowMessage -> messages.send(effect)
-                    else -> Unit
+        if (collectEffects) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                vm.container.sideEffectFlow.collect { effect ->
+                    when (effect) {
+                        is HomeSideEffect.NavigateToSession -> effects.send(effect)
+                        is HomeSideEffect.ShowMessage -> messages.send(effect)
+                        else -> Unit
+                    }
                 }
             }
         }

@@ -173,6 +173,7 @@ class SessionNotificationContentConsentTest {
                 rustBridge = RustEngineBridge(),
                 credentialVault = vault,
                 parentScope = vmScope,
+                receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
             )
         return Harness(vm, engine, configRepository, testScheduler, vmScope)
     }

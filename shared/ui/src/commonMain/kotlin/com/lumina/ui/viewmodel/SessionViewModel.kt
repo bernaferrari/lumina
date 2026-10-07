@@ -159,6 +159,7 @@ class SessionViewModel(
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
     @Named("main") parentScope: CoroutineScope,
+    private val receivedFilesHistory: com.lumina.ui.platform.ReceivedFilesHistory,
 ) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
@@ -707,8 +708,18 @@ class SessionViewModel(
     private var pendingVncNegotiated: NegotiatedSession? = null
     private data class PendingFileTransferUi(val owner: ProtocolEngine, val transfers: List<FileTransferProgress>)
     private val pendingFileTransferUi = MutableStateFlow<PendingFileTransferUi?>(null)
+    private val localReceiptObservation = Mutex()
+    private var localReceiptOwner: ProtocolEngine? = null
+    private val observedLocalReceiptTokens = linkedSetOf<String>()
 
     init {
+        scope.launch {
+            receivedFilesHistory.exportingTokens.collect { tokens ->
+                intent {
+                    if (!closed) reduce { state.copy(exportingReceivedFileTokens = tokens) }
+                }.join()
+            }
+        }
         // Exact staging cleanup stays on the control collector. Only UI publication waits
         // for Orbit, with one retained pending snapshot and at most one submitted intent.
         scope.launch(Dispatchers.Default) {
@@ -829,6 +840,29 @@ class SessionViewModel(
             },
             onFileTransfer = { owner, transfers ->
                 sessionRemoteIo.onFileTransfers(owner, transfers)
+                localReceiptObservation.withLock {
+                    if (!closed && engine === owner) {
+                        if (localReceiptOwner !== owner) {
+                            localReceiptOwner = owner
+                            observedLocalReceiptTokens.clear()
+                        }
+                        val current = container.stateFlow.value
+                        val attempted = receivedFilesHistory.recordCompleted(
+                            current.hostId,
+                            current.hostDisplayName,
+                            transfers.filter { it.receivedFileToken !in observedLocalReceiptTokens },
+                            isCurrentOwner = { !closed && engine === owner },
+                        )
+                        if (!closed && engine === owner) {
+                            observedLocalReceiptTokens.addAll(attempted)
+                            while (observedLocalReceiptTokens.size >
+                                64
+                            ) {
+                                observedLocalReceiptTokens.remove(observedLocalReceiptTokens.first())
+                            }
+                        }
+                    }
+                }
                 pendingFileTransferUi.update { previous ->
                     if (closed || engine !== owner) {
                         previous
@@ -3630,58 +3664,13 @@ class SessionViewModel(
     }
 
     fun exportReceivedFile(completionToken: String) = intent {
-        if (closed || completionToken in state.exportingReceivedFileTokens) return@intent
-        val transfer = state.fileTransfers.firstOrNull {
+        if (closed) return@intent
+        val available = state.fileTransfers.any {
             it.receivedFileToken == completionToken &&
                 it.state == FileTransferState.Completed &&
                 it.direction == com.lumina.engine.protocol.TransferDirection.DOWNLOAD
-        } ?: return@intent
-        reduce { state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens + completionToken) }
-        scope.launch {
-            try {
-                val source = com.lumina.engine.files.LocalReceivedFiles.open(completionToken).getOrThrow()
-                val result = com.lumina.ui.platform.exportReceivedFileSnapshot(source, isAvailable = {
-                    !closed &&
-                        container.stateFlow.value.fileTransfers.any {
-                            it.receivedFileToken == transfer.receivedFileToken && it.state == FileTransferState.Completed
-                        }
-                })
-                result.fold(
-                    onSuccess = { outcome ->
-                        if (outcome == com.lumina.ui.platform.ReceivedFileExportOutcome.Saved) {
-                            intent {
-                                if (!closed) postSideEffect(SessionSideEffect.ShowToast("File saved."))
-                            }
-                        }
-                    },
-                    onFailure = { failure ->
-                        intent {
-                            if (!closed) {
-                                postSideEffect(
-                                    SessionSideEffect.ShowToast(
-                                        if (failure is com.lumina.ui.platform.ReceivedFileExportFailure) {
-                                            failure.message!!
-                                        } else {
-                                            "Couldn't save this file. Try again."
-                                        },
-                                    ),
-                                )
-                            }
-                        }
-                    },
-                )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                intent {
-                    if (!closed) postSideEffect(SessionSideEffect.ShowToast("Received file is no longer available. Download it again."))
-                }
-            } finally {
-                intent {
-                    if (!closed) reduce { state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens - completionToken) }
-                }
-            }
         }
+        if (available) receivedFilesHistory.save(completionToken)
     }
 
     fun showReceivedFiles() {
@@ -3703,7 +3692,7 @@ class SessionViewModel(
         if (dismissedFileTransfers.size > 64) dismissedFileTransfers.remove(dismissedFileTransfers.first())
         reduce { state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id }) }
         transfer.receivedFileToken?.let { token ->
-            scope.launch { com.lumina.engine.files.LocalReceivedFiles.forget(token) }
+            receivedFilesHistory.dismiss(token)
         }
     }
 }

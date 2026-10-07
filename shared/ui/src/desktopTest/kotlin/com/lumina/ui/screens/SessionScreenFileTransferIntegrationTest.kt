@@ -1,5 +1,6 @@
 package com.lumina.ui.screens
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -41,6 +42,7 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
+import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
@@ -65,10 +67,15 @@ import com.lumina.plugins.LuminaPlugin
 import com.lumina.plugins.PluginLoader
 import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
+import com.lumina.ui.navigation.LuminaNavHost
+import com.lumina.ui.platform.ReceivedFileExportOutcome
+import com.lumina.ui.platform.ReceivedFilesHistory
+import com.lumina.ui.platform.exportReceivedFileSnapshot
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.home.HomeNativeSessionRoutingTest
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
@@ -84,19 +91,68 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
-import org.koin.compose.KoinApplication
+import okio.Path.Companion.toPath
+import org.koin.compose.KoinIsolatedContext
+import org.koin.compose.koinInject
+import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Actual SessionScreen + Orbit wiring. Native/companion presentation state is injected;
  * the owned protocol interface is in-memory, and no native file/OS export is claimed. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SessionScreenFileTransferIntegrationTest {
+    @Test fun actualDisconnectNavigationKeepsLocalHistoryAndSaveReachableWithoutRemoteAuthority() {
+        repeat(3) {
+            Fixture(navigation = true).use { fixture ->
+                fixture.showShared(native = true)
+                fixture.publish(
+                    active().copy(
+                        direction = TransferDirection.DOWNLOAD,
+                        state = FileTransferState.Completed,
+                        receivedFileToken = fixture.authorizedToken,
+                    ),
+                )
+                // The real current-owner observer registers an independently validated local receipt.
+                // Native EOF authority has separate live/Rust gates; this test exercises actual route retirement.
+                fixture.await { fixture.history.entries.value.singleOrNull()?.token == fixture.authorizedToken }
+                fixture.tap(fixture.buttonNamed("More"))
+                fixture.tap(fixture.buttonText("Disconnect"))
+                fixture.await { fixture.vm.container.stateFlow.value.connectionStatus == ConnectionStatus.DISCONNECTED }
+                fixture.awaitNoTransientLayers()
+                fixture.await { fixture.buttonsNamed("Received files").size == 1 }
+                fixture.await { fixture.videoBoundsOrEmpty().isEmpty() }
+                assertEquals(1, fixture.history.entries.value.size)
+                assertTrue(fixture.videoBoundsOrEmpty().isEmpty(), "The session route and its video have actually left the NavHost")
+                fixture.tap(fixture.buttonNamed("Received files"))
+                assertTrue("Local résumé.txt" in fixture.texts())
+                fixture.saveHistoryScreenshot()
+                assertTrue(fixture.buttonsText("Save file…").single().config.getOrNull(SemanticsProperties.Disabled) == null)
+                fixture.tap(fixture.buttonText("Save file…"))
+                fixture.await { fixture.exportedBytes.size == 1 && fixture.history.exportingTokens.value.isEmpty() }
+                assertContentEquals(fixture.expectedBytes, fixture.exportedBytes.single())
+                fixture.assertReadersClosedExactlyOnce()
+                fixture.await { "File saved." in fixture.texts() }
+                fixture.tap(fixture.buttonNamed("Remove from history"))
+                fixture.await { fixture.history.entries.value.isEmpty() && fixture.forgottenTokens.contains(fixture.authorizedToken) }
+                assertTrue("No received files" in fixture.texts())
+                fixture.escape()
+                assertTrue(fixture.buttonsNamed("Received files").isEmpty(), "An empty local history adds no permanent Home control")
+                assertTrue(fixture.engine.inputs.isEmpty(), "Home file actions do not reach the disconnected engine")
+                assertEquals(1, fixture.engine.connectionCount.get(), "Local Save must not reconnect or borrow fresh remote authority")
+            }
+        }
+    }
+
     @Test fun nativeAndCompanionTransferHistoryCancelThroughTheRealScreenWithoutMovingVideo() {
         for (native in listOf(true, false)) {
             Fixture().use { fixture ->
@@ -254,7 +310,7 @@ class SessionScreenFileTransferIntegrationTest {
         canCancel = true,
     )
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(private val navigation: Boolean = false) : AutoCloseable {
         private val parentScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val directory = Files.createTempDirectory("lumina-session-transfer-screen")
         private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
@@ -263,6 +319,39 @@ class SessionScreenFileTransferIntegrationTest {
         private val host = "vnc://fixture.local:5900"
         private val profile = ConnectionProfile(id = "fixture", name = "Fixture", hostId = host, vncAuthMode = VncAuthMode.NONE)
         private val repository = Repository(profile)
+        val authorizedToken = "controlled-original-receipt"
+        val expectedBytes = ByteArray(150_031) { ((it * 37) % 251).toByte() }
+        val exportedBytes = ConcurrentLinkedQueue<ByteArray>()
+        val forgottenTokens = ConcurrentLinkedQueue<String>()
+        private val availableTokens = ConcurrentHashMap.newKeySet<String>().apply { add(authorizedToken) }
+        private val openedSources = ConcurrentLinkedQueue<OriginalReceiptSource>()
+        val history = ReceivedFilesHistory(
+            parentScope = parentScope,
+            open = { token ->
+                if (token in availableTokens) {
+                    Result.success(OriginalReceiptSource(expectedBytes) { token in availableTokens }.also { openedSources.add(it) })
+                } else {
+                    Result.failure(IllegalStateException("Unavailable controlled receipt"))
+                }
+            },
+            forget = { token ->
+                availableTokens.remove(token)
+                forgottenTokens.add(token)
+                Result.success(Unit)
+            },
+            export = { source, available ->
+                exportReceivedFileSnapshot(
+                    source,
+                    available,
+                    present = { lease ->
+                        exportedBytes.add(Files.readAllBytes(java.nio.file.Path.of(lease.path.toString())))
+                        Result.success(ReceivedFileExportOutcome.Saved)
+                    },
+                    directory = directory.resolve("local-exports").toString().toPath(),
+                )
+            },
+        )
+        private val homeFixture = if (navigation) runBlocking { HomeNativeSessionRoutingTest().navigationFixture() } else null
         private val eventBus = DefaultPluginEventBus()
         private val logger = InteractionLogger(
             JsonlEventLogWriter(directory.resolve("events.jsonl").toString()),
@@ -273,6 +362,7 @@ class SessionScreenFileTransferIntegrationTest {
         private val vault: CredentialVault
         val vm: SessionViewModel
         private val scene: ImageComposeScene
+        private val ownedKoin: org.koin.core.KoinApplication
         private var frameTime = System.nanoTime()
 
         init {
@@ -310,20 +400,46 @@ class SessionScreenFileTransferIntegrationTest {
                 rustBridge = RustEngineBridge(),
                 credentialVault = vault,
                 parentScope = parentScope,
+                receivedFilesHistory = history,
             )
+            // This fixture owns its DI context; composition must never register/reuse a process-global test app.
+            ownedKoin = koinApplication {
+                modules(
+                    module {
+                        single<ConfigRepository> { config }
+                        single<InteractionLogger> { this@Fixture.logger }
+                        single<ReceivedFilesHistory> { history }
+                        single<SessionConnectCoordinator> { coordinator }
+                        single<SessionViewModel> { vm }
+                        single<HostPreviewStore> { HostPreviewStore() }
+                    },
+                )
+            }
             scene = ImageComposeScene(960, 600, Density(1f)) {
-                KoinApplication(application = {
-                    modules(
-                        module {
-                            single<ConfigRepository> { config }
-                            single<InteractionLogger> { this@Fixture.logger }
-                        },
-                    )
-                }) {
-                    LuminaTheme { SessionScreen(hostId = host, onDisconnect = {}, viewModel = vm) }
+                KoinIsolatedContext(ownedKoin) {
+                    val composedVm: SessionViewModel = koinInject()
+                    val composedHistory: ReceivedFilesHistory = koinInject()
+                    val composedCoordinator: SessionConnectCoordinator = koinInject()
+                    SideEffect {
+                        assertSame(this@Fixture.vm, composedVm, "NavHost must resolve this scene's session owner")
+                        assertSame(history, composedHistory, "Local history must belong to this scene's injected app owner")
+                        assertSame(coordinator, composedCoordinator, "Deep-link preflight must use this scene's coordinator")
+                    }
+                    LuminaTheme {
+                        if (navigation) {
+                            LuminaNavHost(initialDeepLink = host, homeViewModel = homeFixture!!.first)
+                        } else {
+                            SessionScreen(hostId = host, onDisconnect = {}, viewModel = vm)
+                        }
+                    }
                 }
             }
-            await { vm.container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED }
+            try {
+                await { vm.container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED }
+            } catch (failure: Throwable) {
+                close()
+                throw failure
+            }
         }
 
         fun update(transform: (SessionUiState) -> SessionUiState) {
@@ -346,6 +462,10 @@ class SessionScreenFileTransferIntegrationTest {
             engine.transfers.value = listOf(transfer)
             await { vm.container.stateFlow.value.fileTransfers.any { it.transferId == transfer.transferId && it.state == transfer.state } }
         }
+        fun assertReadersClosedExactlyOnce() {
+            assertTrue(openedSources.size >= 2, "Validation and Save open independent receipt readers")
+            assertTrue(openedSources.all { it.closeCount.get() == 1 }, "Each acquired descriptor closes exactly once")
+        }
         fun draw() {
             repeat(4) {
                 Snapshot.sendApplyNotifications()
@@ -353,10 +473,24 @@ class SessionScreenFileTransferIntegrationTest {
                 scene.render(frameTime).close()
             }
         }
+        fun saveHistoryScreenshot() {
+            // Capture after the shared dialog's entrance animation has settled.
+            repeat(4) { draw() }
+            System.getenv("LUMINA_RECEIVED_HISTORY_SCREENSHOT_DIR")?.let { destination ->
+                val output = java.nio.file.Path.of(destination)
+                Files.createDirectories(output)
+                scene.render(frameTime).use { image ->
+                    Files.write(output.resolve("received-history-after-navigation.png"), image.encodeToData()!!.bytes)
+                }
+            }
+        }
         fun await(predicate: () -> Boolean) {
             val deadline = System.nanoTime() + 10_000_000_000L
             while (!predicate()) {
-                check(System.nanoTime() < deadline) { "Timed out waiting for in-memory screen state" }
+                check(System.nanoTime() < deadline) {
+                    "Timed out waiting for in-memory screen state: status=${vm.container.stateFlow.value.connectionStatus}, " +
+                        "connections=${engine.connectionCount.get()}, text=${texts()}"
+                }
                 draw()
                 Thread.sleep(5)
             }
@@ -415,6 +549,9 @@ class SessionScreenFileTransferIntegrationTest {
         fun videoBounds(): List<Rect> = nodes().filter {
             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
         }.map { it.boundsInRoot }.also { assertTrue(it.isNotEmpty(), "The real screen must mount video") }
+        fun videoBoundsOrEmpty(): List<Rect> = nodes().filter {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
+        }.map { it.boundsInRoot }
         fun tap(node: SemanticsNode) {
             val point = node.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
@@ -434,16 +571,41 @@ class SessionScreenFileTransferIntegrationTest {
         }
         override fun close() {
             scene.close()
+            ownedKoin.close()
             vm.close()
+            runBlocking {
+                history.close().join()
+                homeFixture?.second?.invoke()
+            }
             parentScope.cancel()
             driver.close()
             directory.toFile().deleteRecursively()
         }
     }
 
+    /** Controlled receipt capability; no native filesystem authority is claimed by this UI fixture. */
+    private class OriginalReceiptSource(private val bytes: ByteArray, private val available: () -> Boolean) : ReceivedFileSource {
+        override val name = "Local résumé.txt"
+        override val size = bytes.size.toLong()
+        private var offset = 0
+        val closeCount = AtomicInteger()
+        override fun readChunk(maxBytes: Int): ByteArray {
+            validate()
+            val end = minOf(bytes.size, offset + maxBytes)
+            return bytes.copyOfRange(offset, end).also { offset = end }
+        }
+        override fun validate() {
+            check(closeCount.get() == 0 && available())
+        }
+        override fun close() {
+            closeCount.incrementAndGet()
+        }
+    }
+
     private class Engine : ProtocolEngine {
         override val transport = TransportType.VNC
         private var connected = false
+        val connectionCount = AtomicInteger()
         override val isConnected get() = connected
         val transfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
         val cancelled = ConcurrentLinkedQueue<String>()
@@ -452,6 +614,7 @@ class SessionScreenFileTransferIntegrationTest {
         val cancelGate = CompletableDeferred<Unit>()
         var snapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = false, generation = 1)
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {
+            connectionCount.incrementAndGet()
             connected = true
             return Result.success(Unit)
         }

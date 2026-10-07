@@ -38,6 +38,7 @@ internal fun LuminaHomeBar(
     compact: Boolean,
     modifier: Modifier = Modifier,
     onInvitation: (() -> Unit)? = null,
+    onReceivedFiles: (() -> Unit)? = null,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)).statusBarsPadding()) {
@@ -50,6 +51,11 @@ internal fun LuminaHomeBar(
             // 5×7 letters on a 35×7 grid: 2.5dp cells on phones, 3dp on larger windows.
             LuminaPixelWordmark(Modifier.width(if (compact) 87.5.dp else 105.dp).height(if (compact) 17.5.dp else 21.dp))
             Spacer(Modifier.weight(1f))
+            if (onReceivedFiles != null) {
+                IconButton(onClick = onReceivedFiles, modifier = Modifier.size(48.dp)) {
+                    Icon(OmarchyHomeIcons.Download, "Received files", Modifier.size(20.dp), tint = muted)
+                }
+            }
             if (onShare != null) {
                 if (compact) {
                     IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {

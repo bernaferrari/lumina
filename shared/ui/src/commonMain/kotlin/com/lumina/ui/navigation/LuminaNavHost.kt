@@ -38,6 +38,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.ui.components.LuminaRdpPasswordDialog
 import com.lumina.ui.components.LuminaVncPasswordDialog
 import com.lumina.ui.platform.LuminaBackHandler
+import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.luminaPlatformBackShortcuts
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.screens.AddressBookScreen
@@ -61,6 +62,15 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
+    val receivedFilesHistory: ReceivedFilesHistory = koinInject()
+    LaunchedEffect(receivedFilesHistory) {
+        receivedFilesHistory.messages.collect { message ->
+            snackbarScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message)
+            }
+        }
+    }
     val sessionConnect: SessionConnectCoordinator = koinInject()
     val launchGate = remember { SessionLaunchGate() }
     val launchController = remember(sessionConnect, homeViewModel) {

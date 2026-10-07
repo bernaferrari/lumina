@@ -45,14 +45,18 @@ import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.components.home.computerGroupRowPosition
 import com.lumina.ui.components.home.computerSearchDetail
 import com.lumina.ui.components.home.homeSearchShortcut
+import com.lumina.ui.components.session.ReceivedFilesHistoryDialog
 import com.lumina.ui.components.session.RecordingsHomeEntry
 import com.lumina.ui.components.session.SessionRecordingPlayer
 import com.lumina.ui.components.session.SessionRecordingsSheet
 import com.lumina.ui.platform.HostModeButton
+import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.SessionRecording
 import com.lumina.ui.platform.TrackInteractionSurface
+import com.lumina.ui.platform.canRevealReceivedFiles
 import com.lumina.ui.platform.listSessionRecordings
 import com.lumina.ui.platform.requestHostOnboarding
+import com.lumina.ui.platform.showReceivedFiles
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeViewModel
@@ -88,8 +92,12 @@ fun HomeScreen(
     onShowMessage: suspend (String) -> Unit = {},
     viewModel: HomeViewModel = koinInject(),
     previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
+    receivedFilesHistory: ReceivedFilesHistory = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
+    val receivedFiles by receivedFilesHistory.entries.collectAsState()
+    val exportingReceivedFiles by receivedFilesHistory.exportingTokens.collectAsState()
+    var receivedFilesOpen by rememberSaveable { mutableStateOf(false) }
     // homeComputers() rebuilds sets over every host/saved host/machine on each
     // call, and the screen called it three times per recomposition. Remember it
     // on exactly the state slices it reads so unrelated state changes
@@ -104,6 +112,27 @@ fun HomeScreen(
     val hostReachability by viewModel.hostReachability.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val scope = rememberCoroutineScope()
+    if (receivedFilesOpen) {
+        ReceivedFilesHistoryDialog(
+            entries = receivedFiles,
+            exportingTokens = exportingReceivedFiles,
+            onSave = if (receivedFilesHistory.saveSupported) ({ receivedFilesHistory.save(it) }) else null,
+            onCancelSave = { receivedFilesHistory.cancelSave(it) },
+            onDismissFile = { receivedFilesHistory.dismiss(it) },
+            onShowReceivedFiles = if (remember { canRevealReceivedFiles() }) {
+                {
+                    scope.launch {
+                        showReceivedFiles().onFailure {
+                            onShowMessage("Couldn't open received files. Check your file manager and try again.")
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+            onClose = { receivedFilesOpen = false },
+        )
+    }
     var renameHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameHostName by rememberSaveable { mutableStateOf("") }
     var editingVncId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -421,6 +450,7 @@ fun HomeScreen(
                             onOpenSettings = onOpenSettings,
                             compact = maxWidth < 600.dp,
                             onInvitation = { viewModel.openInvitationDialog() },
+                            onReceivedFiles = if (receivedFiles.isEmpty()) null else ({ receivedFilesOpen = true }),
                         )
                     },
                 ) { padding ->

@@ -20,10 +20,12 @@ import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.VncAuthMode
+import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
+import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
@@ -46,6 +48,10 @@ import com.lumina.plugins.LuminaPlugin
 import com.lumina.plugins.PluginLoader
 import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
+import com.lumina.ui.di.luminaRootModule
+import com.lumina.ui.platform.ReceivedFileExportOutcome
+import com.lumina.ui.platform.ReceivedFilesHistory
+import com.lumina.ui.platform.createReceivedFilesHistory
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
@@ -56,11 +62,13 @@ import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,6 +82,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.koin.core.KoinApplication
+import org.koin.core.qualifier.named
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -83,6 +95,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -131,6 +145,7 @@ class SessionViewModelCharacterizationTest {
         val collectors: CoroutineScope,
         val vmScope: CoroutineScope,
         private val scheduler: TestCoroutineScheduler,
+        val productionKoin: KoinApplication? = null,
     ) {
         fun sideEffects(): List<SessionSideEffect> = effects.toList()
 
@@ -187,6 +202,7 @@ class SessionViewModelCharacterizationTest {
         fun close() {
             vmScope.cancel()
             collectors.cancel()
+            productionKoin?.close()
         }
     }
     private fun TestScope.newHarness(
@@ -197,6 +213,8 @@ class SessionViewModelCharacterizationTest {
         config: LuminaConfig = LuminaConfig(),
         replacementEngine: ProtocolEngine? = null,
         loggerScope: CoroutineScope? = null,
+        receivedFilesHistory: ReceivedFilesHistory? = null,
+        useProductionKoinFactory: Boolean = false,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -229,37 +247,82 @@ class SessionViewModelCharacterizationTest {
             )
         val eventBus = DefaultPluginEventBus()
         val logDir = Files.createTempDirectory("lumina-session-vm-test")
-        val vm =
-            SessionViewModel(
-                sessionConnect = coordinator,
-                sessionMedia = SessionMediaServices(),
-                sessionInput = SessionInputActions(),
-                sessionRemoteIo = SessionRemoteIo(),
-                connectivity = RecordingConnectivityManager(),
-                engineFactory = ScriptedEngineFactory(engine, replacementEngine),
-                pluginCoordinator =
-                SessionPluginCoordinator(
-                    DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)),
-                    eventBus,
-                ),
-                configRepository = configRepository,
-                hostPreviewStore = HostPreviewStore(),
-                interactionLogger =
-                InteractionLogger(
-                    JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
-                    configRepository,
-                    eventBus,
-                    loggerScope ?: vmScope,
-                ),
-                // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
-                rustBridge = RustEngineBridge(),
-                credentialVault = vault,
-                parentScope = vmScope,
-            )
+        val media = SessionMediaServices()
+        val input = SessionInputActions()
+        val remoteIo = SessionRemoteIo()
+        val connectivity = RecordingConnectivityManager()
+        val factory = ScriptedEngineFactory(engine, replacementEngine)
+        val plugins = SessionPluginCoordinator(DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)), eventBus)
+        val previews = HostPreviewStore()
+        val interactionLogger = InteractionLogger(
+            JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
+            configRepository,
+            eventBus,
+            loggerScope ?: vmScope,
+        )
+        // Real bridge instance; the fixture never connects or reaches its FFI methods in the graph test.
+        val bridge = RustEngineBridge()
+        val productionKoin = if (useProductionKoinFactory) {
+            check(receivedFilesHistory == null) { "The production provider must remain unoverridden in this graph fixture" }
+            koinApplication {
+                allowOverride(true)
+                modules(
+                    luminaRootModule(),
+                    module {
+                        single<CoroutineScope>(named("main")) { vmScope }
+                        single<SessionConnectCoordinator> { coordinator }
+                        single<SessionMediaServices> { media }
+                        single<SessionInputActions> { input }
+                        single<SessionRemoteIo> { remoteIo }
+                        single<ConnectivityManager> { connectivity }
+                        single<ProtocolEngineFactory> { factory }
+                        single<SessionPluginCoordinator> { plugins }
+                        single<ConfigRepository> { configRepository }
+                        single<HostPreviewStore> { previews }
+                        single<InteractionLogger> { interactionLogger }
+                        single<RustEngineBridge> { bridge }
+                        single<CredentialVault> { vault }
+                    },
+                )
+            }
+        } else {
+            null
+        }
+        val vm = productionKoin?.koin?.get<SessionViewModel>() ?: SessionViewModel(
+            sessionConnect = coordinator, sessionMedia = media, sessionInput = input, sessionRemoteIo = remoteIo,
+            connectivity = connectivity, engineFactory = factory, pluginCoordinator = plugins,
+            configRepository = configRepository, hostPreviewStore = previews, interactionLogger = interactionLogger,
+            rustBridge = bridge, credentialVault = vault, parentScope = vmScope,
+            receivedFilesHistory = receivedFilesHistory ?: createReceivedFilesHistory(vmScope),
+        )
         val effects = ConcurrentLinkedQueue<SessionSideEffect>()
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectors.launch { vm.container.sideEffectFlow.collect { effects.add(it) } }
-        return Harness(vm, engine, effects, collectors, vmScope, testScheduler)
+        return Harness(vm, engine, effects, collectors, vmScope, testScheduler, productionKoin)
+    }
+
+    @Test
+    fun productionKoinSessionFactoriesShareTheAppOwnedReceivedHistoryProvider() = runTest {
+        // The real FIR factory/provider stay registered. Only pre-existing fixture collaborators are overridden.
+        // Reflection observes the injected identity without adding a production accessor or issuing any native file call.
+        val harness = newHarness(useProductionKoinFactory = true)
+        var second: SessionViewModel? = null
+        try {
+            val koin = checkNotNull(harness.productionKoin).koin
+            val history = koin.get<ReceivedFilesHistory>()
+            assertSame(history, koin.get<ReceivedFilesHistory>(), "The production provider must be a singleton")
+            second = koin.get<SessionViewModel>()
+            assertNotSame(harness.vm, second, "The production SessionVM registration remains a factory")
+            val field = SessionViewModel::class.java.getDeclaredField("receivedFilesHistory").apply { isAccessible = true }
+            assertSame(history, field.get(harness.vm), "FIR must inject history rather than call a constructor default")
+            assertSame(history, field.get(second), "A replacement session must share the same app owner")
+            harness.vm.close()
+            assertTrue(history.entries.value.isEmpty())
+        } finally {
+            second?.close()
+            harness.vm.close()
+            harness.close()
+        }
     }
 
     @Test
@@ -1457,6 +1520,146 @@ class SessionViewModelCharacterizationTest {
             ),
         )
         assertTrue(classifyConnectionError(plain) != diagnosis, "without a diagnosis the generic kind mapping keeps deciding")
+    }
+
+    @Test
+    fun ownerCompletionHistorySurvivesViewModelClosureAndNewHostWithoutReusingWireIds() = runTest {
+        // This is an injected receipt-authority seam, not native FD/physical Save acceptance.
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val valid = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply {
+            addAll((0..19).map { "receipt-$it" })
+            add("other-host-receipt")
+        }
+        val opens = ConcurrentLinkedQueue<String>()
+        val forgotten = ConcurrentLinkedQueue<String>()
+        val saved = ConcurrentLinkedQueue<String>()
+        val saveEntered = CompletableDeferred<Job>()
+        val finishSave = CompletableDeferred<Unit>()
+        val history = ReceivedFilesHistory(
+            parentScope = appScope,
+            open = { token ->
+                opens.add(token)
+                if (token !in valid) {
+                    Result.failure(IllegalStateException("Unknown receipt"))
+                } else {
+                    Result.success(object : ReceivedFileSource {
+                        override val name = "$token.txt"
+                        override val size = 4L
+                        private var active = true
+                        private var offset = 0
+                        override fun validate() {
+                            check(active && token in valid)
+                        }
+                        override fun readChunk(maxBytes: Int): ByteArray {
+                            validate()
+                            val end = (offset + maxBytes).coerceAtMost(4)
+                            return byteArrayOf(1, 2, 3, 4).copyOfRange(offset, end).also { offset = end }
+                        }
+                        override fun close() {
+                            active = false
+                        }
+                    })
+                }
+            },
+            forget = { token ->
+                valid.remove(token)
+                forgotten.add(token)
+                Result.success(Unit)
+            },
+            export = { source, available ->
+                try {
+                    source.validate()
+                    assertTrue(available())
+                    saveEntered.complete(currentCoroutineContext()[Job]!!)
+                    finishSave.await()
+                    assertTrue(available(), "Session exit must not revoke an app-owned receipt")
+                    Result.success(ReceivedFileExportOutcome.Saved)
+                } finally {
+                    source.close()
+                }
+            },
+        )
+        val listener = appScope.launch(start = CoroutineStart.UNDISPATCHED) { history.messages.collect(saved::add) }
+        val first = newHarness(realTime = true, receivedFilesHistory = history)
+        var second: Harness? = null
+        try {
+            first.vm.connect(vncHost, vncProfile)
+            first.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            val deliveries = Channel<List<FileTransferProgress>>(Channel.UNLIMITED)
+            first.engine.fileTransferDeliveries = deliveries
+            val completed = (0..19).map { index ->
+                FileTransferProgress(
+                    transferId = "wire-$index",
+                    bytesTransferred = 4,
+                    totalBytes = 4,
+                    state = FileTransferState.Completed,
+                    direction = com.lumina.engine.protocol.TransferDirection.DOWNLOAD,
+                    fileName = "wire-name",
+                    receivedFileToken = "receipt-$index",
+                )
+            }
+            first.engine.fileTransfers.value = completed
+            withContext(Dispatchers.Default) {
+                withTimeout(15_000) {
+                    while (deliveries.receive() !=
+                        completed
+                    ) { /* Await the actual observer completion. */ }
+                }
+            }
+            first.awaitFinalState { it.fileTransfers.size == 16 }
+            assertEquals(20, history.entries.value.size, "Capture occurs before terminal UI coalescing drops older rows")
+            assertEquals((0..19).map { "receipt-$it" }, history.entries.value.map { it.token })
+            assertTrue(history.entries.value.all { it.hostId == vncHost })
+            assertTrue(history.entries.value.all { it.fileName == "${it.token}.txt" && it.size == 4L })
+            val repeated = completed.map { it.copy(fileName = "new-wire-name") }
+            first.engine.fileTransfers.value = repeated
+            withContext(Dispatchers.Default) {
+                withTimeout(15_000) {
+                    while (deliveries.receive() !=
+                        repeated
+                    ) { /* Await the actual repeated observer snapshot. */ }
+                }
+            }
+            assertEquals(20, opens.size, "Repeated snapshots do not reopen or reorder retained receipts")
+
+            first.vm.exportReceivedFile("receipt-19").join()
+            val saveOwner = withContext(Dispatchers.Default) { withTimeout(15_000) { saveEntered.await() } }
+            first.awaitFinalState { "receipt-19" in it.exportingReceivedFileTokens }
+            first.vm.close()
+            first.close()
+            assertTrue(saveOwner.isActive, "Save belongs to the app scope rather than the closed session factory")
+            assertEquals(setOf("receipt-19"), history.exportingTokens.value)
+            finishSave.complete(Unit)
+            withContext(Dispatchers.Default) { withTimeout(15_000) { saveOwner.join() } }
+            assertTrue(history.exportingTokens.value.isEmpty())
+            withContext(Dispatchers.Default) { withTimeout(5_000) { while (saved.isEmpty()) delay(10) } }
+            assertEquals(listOf("File saved."), saved.toList())
+
+            val replacement = newHarness(realTime = true, receivedFilesHistory = history)
+            second = replacement
+            val otherHost = "vnc://other.local:5900"
+            replacement.vm.connect(otherHost, vncProfile.copy(hostId = otherHost, name = "Other"))
+            replacement.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertTrue(
+                replacement.vm.container.stateFlow.value.fileTransfers.isEmpty(),
+                "Fresh session rows are not borrowed from previous owners",
+            )
+            replacement.engine.fileTransfers.value = listOf(completed.last().copy(receivedFileToken = "other-host-receipt"))
+            replacement.awaitFinalState { it.fileTransfers.singleOrNull()?.receivedFileToken == "other-host-receipt" }
+            assertEquals(21, history.entries.value.size)
+            assertEquals(otherHost, history.entries.value.last().hostId, "Same wire ID does not merge independent host receipts")
+            history.dismiss("receipt-19").join()
+            assertEquals(listOf("receipt-19"), forgotten.toList())
+            assertTrue(history.entries.value.any { it.token == "other-host-receipt" })
+            assertTrue("other-host-receipt" in valid)
+        } finally {
+            first.close()
+            second?.close()
+            finishSave.complete(Unit)
+            history.close().join()
+            listener.cancel()
+            appScope.cancel()
+        }
     }
 
     // ── Stand-ins ─────────────────────────────────────

@@ -209,6 +209,7 @@ class SessionVideoHealthWatchTest {
                 rustBridge = RustEngineBridge(),
                 credentialVault = vault,
                 parentScope = vmScope,
+                receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
             )
         vm.videoStallNowMs = { clock.get() }
         return Harness(vm, engine, testScheduler, clock, vmScope)

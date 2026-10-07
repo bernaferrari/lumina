@@ -15,3 +15,8 @@ private val mainCoroutineExceptionHandler = CoroutineExceptionHandler { _, throw
 @Single
 @Named("main")
 fun provideMainCoroutineScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main + mainCoroutineExceptionHandler)
+
+/** One process-wide history; factories for individual network sessions share its receipt/Save ownership. */
+@Single
+fun provideReceivedFilesHistory(@Named("main") scope: CoroutineScope): com.lumina.ui.platform.ReceivedFilesHistory =
+    com.lumina.ui.platform.createReceivedFilesHistory(scope)

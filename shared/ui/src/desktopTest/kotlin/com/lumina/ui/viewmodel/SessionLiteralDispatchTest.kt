@@ -310,6 +310,7 @@ class SessionLiteralDispatchTest {
                 rustBridge = RustEngineBridge(),
                 credentialVault = vault,
                 parentScope = vmScope,
+                receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
             )
         val effects = ConcurrentLinkedQueue<SessionSideEffect>()
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
