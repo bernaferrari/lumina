@@ -1,13 +1,12 @@
 package com.lumina.ui.render
 
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import com.lumina.engine.decode.DesktopNativeFrames
 import com.lumina.engine.protocol.PixelFormat
 import com.lumina.engine.protocol.VideoFrame
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 
 /**
@@ -79,7 +78,10 @@ actual class VideoFrameRenderer {
             skiaBitmap.installPixels(info, frame.data, frame.stride)
             frame.timestampUs
         }
-        return RenderedVideoFrame(Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap(), copiedTimestamp)
+        // Compose snapshots the mutable bitmap when recording drawImageRect. Wrap
+        // the owned buffer directly; a fresh wrapper also preserves frame updates
+        // for consumers that render from derivedStateOf.
+        return RenderedVideoFrame(skiaBitmap.asComposeImageBitmap(), copiedTimestamp)
     }
 
     /** Test hook: the instance-owned Skia backing store (distinct per renderer). */

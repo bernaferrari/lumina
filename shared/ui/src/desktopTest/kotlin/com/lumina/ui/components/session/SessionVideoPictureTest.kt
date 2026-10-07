@@ -26,6 +26,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.engine.protocol.CollaboratorCursor
+import com.lumina.engine.protocol.PixelFormat
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.sessionDesktopScrollInput
 import com.lumina.ui.platform.sessionFocusedHardwareInput
@@ -37,21 +38,23 @@ import kotlin.test.assertNotEquals
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SessionVideoPictureTest {
-    private fun frame(color: Color, timestamp: Long = 1, owner: Long = 1) = VideoFrame(
-        width = 4,
-        height = 4,
-        timestampUs = timestamp,
-        data = ByteArray(64) { index ->
-            when (index % 4) {
-                0 -> (color.red * 255).toInt().toByte()
-                1 -> (color.green * 255).toInt().toByte()
-                2 -> (color.blue * 255).toInt().toByte()
-                else -> 255.toByte()
-            }
-        },
-        stride = 16,
-        nativeSessionGeneration = owner,
-    )
+    private fun frame(color: Color, timestamp: Long = 1, owner: Long = 1, size: Int = 4, format: PixelFormat = PixelFormat.RGBA) =
+        VideoFrame(
+            width = size,
+            height = size,
+            timestampUs = timestamp,
+            data = ByteArray(size * size * 4) { index ->
+                when (index % 4) {
+                    0 -> ((if (format == PixelFormat.BGRA) color.blue else color.red) * 255).toInt().toByte()
+                    1 -> (color.green * 255).toInt().toByte()
+                    2 -> ((if (format == PixelFormat.BGRA) color.red else color.blue) * 255).toInt().toByte()
+                    else -> 255.toByte()
+                }
+            },
+            stride = size * 4,
+            format = format,
+            nativeSessionGeneration = owner,
+        )
 
     private fun withScene(
         pointerMode: RemotePointerMode = RemotePointerMode.ABSOLUTE,
@@ -98,6 +101,18 @@ class SessionVideoPictureTest {
 
     private fun ImageComposeScene.pictureColor(x: Int = 50, y: Int = 50): Color = render().use { image ->
         image.toComposeImageBitmap().toPixelMap()[x, y]
+    }
+
+    @Test fun repeatedFramesAndResizedBgraReplacementDrawTheirCurrentPixels() = withScene { scene, frames ->
+        frames.value = frame(Color.Blue, timestamp = 2)
+        scene.settle()
+        assertEquals(Color.Blue, scene.pictureColor())
+        frames.value = frame(Color.Green, timestamp = 3, format = PixelFormat.BGRA)
+        scene.settle()
+        assertEquals(Color.Green, scene.pictureColor())
+        frames.value = frame(Color.Blue, timestamp = 3, owner = 2, size = 8, format = PixelFormat.BGRA)
+        scene.settle()
+        assertEquals(Color.Blue, scene.pictureColor())
     }
 
     @Test fun replacementOwnerWithSameTimestampShowsItsOwnPixels() = withScene { scene, frames ->
