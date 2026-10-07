@@ -16,8 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct FolderSession {
     group: Option<Group>,
-    #[cfg(test)]
-    cache_anchor: Option<PathBuf>,
+    cache: Option<Arc<PrivateReceiveDirectory>>,
     #[cfg(test)]
     import_gate: Option<Arc<ImportGate>>,
 }
@@ -80,15 +79,19 @@ impl FolderSession {
     pub(super) fn new() -> Self {
         Self {
             group: None,
-            #[cfg(test)]
-            cache_anchor: None,
+            cache: None,
             #[cfg(test)]
             import_gate: None,
         }
     }
+    pub(super) fn set_private_cache(&mut self, cache: Arc<PrivateReceiveDirectory>) {
+        self.cache = Some(cache);
+    }
     #[cfg(test)]
     pub(super) fn set_cache(&mut self, path: &Path) {
-        self.cache_anchor = Some(path.to_owned());
+        self.cache = Some(Arc::new(
+            PrivateReceiveDirectory::open(path).expect("actual private fixture cache"),
+        ));
     }
     #[cfg(test)]
     pub(super) fn set_import_gate(&mut self, gate: Arc<ImportGate>) {
@@ -279,6 +282,18 @@ impl FolderSession {
             }
         }
     }
+    pub(super) async fn retire_joined(
+        &mut self,
+        files: &mut FileTransferSession,
+    ) -> std::result::Result<(), Failure> {
+        if let Some(Group::Upload(group)) = &mut self.group {
+            group.active.store(false, Ordering::Release);
+            if let Some(worker) = group.worker.take() {
+                let _ = worker.await;
+            }
+        }
+        self.cancel(files).await
+    }
     pub(super) async fn cancel(
         &mut self,
         files: &mut FileTransferSession,
@@ -309,9 +324,9 @@ impl FolderSession {
                         .filter_map(|id| downloads.remove(&id).map(|task| (id, task)))
                         .collect()
                 };
-                // Abort every owned worker before awaiting any one of them.
+                // Stop every owned worker before awaiting any one of them.
                 for (_, task) in &tasks {
-                    task.abort.abort();
+                    task.worker.stop();
                     task.changed.notify_waiters();
                 }
                 let mut pending = Vec::new();
@@ -401,11 +416,78 @@ impl FolderSession {
                 }
             }
         }
-        let outcome = if !permitted {
+        let original = request.request_id.clone();
+        let prepare = matches!(
+            &request.operation,
+            FolderOperation::PrepareDownload { .. } | FolderOperation::BeginUpload { .. }
+        );
+        let fence = if prepare {
+            files.preparations.lock().active(&original)
+        } else {
+            None
+        };
+        let retired_group = match &request.operation {
+            FolderOperation::Cancel { group_id } | FolderOperation::Finish { group_id } => {
+                Some(group_id.clone())
+            }
+            _ => None,
+        };
+        // SealUpload consumes only its exact Draft before validating/materializing.
+        // If it fails after that take, no group remains to pin its preparation.
+        let consumed_draft = match &request.operation {
+            FolderOperation::SealUpload { group_id } if matches!(&self.group, Some(Group::Draft { id, .. }) if id == group_id) => {
+                Some(group_id.clone())
+            }
+            _ => None,
+        };
+        let mut outcome = if !permitted {
             Err(Failure::PermissionDenied)
         } else {
-            self.operation(files, request.operation).await
+            self.operation(files, request.operation, fence.clone())
+                .await
         };
+        if outcome.is_err() && self.group.is_none() {
+            if let Some(group) = consumed_draft {
+                files.preparations.lock().retire_group(&group);
+            }
+        }
+        if prepare {
+            let group = match &outcome {
+                Ok(FolderOutcome::Prepared { group_id, .. }) => Some(group_id.clone()),
+                _ => None,
+            };
+            files.preparations.lock().settle(&original, group.clone());
+            if fence
+                .as_ref()
+                .is_some_and(|flag| !flag.load(Ordering::Acquire))
+            {
+                // Preparation really returned and any bound group is retired
+                // before either correlated cancellation response can be sent.
+                outcome = if let Some(group) = group {
+                    let cancelled = self.cancel(files).await;
+                    if cancelled.is_ok() {
+                        files.preparations.lock().retire_group(&group);
+                    }
+                    cancelled.map(|()| FolderOutcome::CancelledPending {
+                        request_id: original.clone(),
+                    })
+                } else {
+                    // A rejected/busy prepare owns no group. Never cancel the
+                    // unrelated previously prepared group on this connection.
+                    Ok(FolderOutcome::CancelledPending {
+                        request_id: original.clone(),
+                    })
+                };
+            }
+        }
+        if let Some(group) = retired_group {
+            if matches!(
+                &outcome,
+                Ok(FolderOutcome::Completed { .. } | FolderOutcome::Cancelled { .. })
+            ) {
+                files.preparations.lock().retire_group(&group);
+            }
+        }
         let response = FolderResponse {
             version: 1,
             request_id: request.request_id,
@@ -416,7 +498,10 @@ impl FolderSession {
             .send(ControlMessage::folder_response(&response)?)
             .await
     }
-    async fn retire_finished_upload(&mut self) -> std::result::Result<(), Failure> {
+    async fn retire_finished_upload(
+        &mut self,
+        files: &mut FileTransferSession,
+    ) -> std::result::Result<(), Failure> {
         let Some(Group::Upload(group)) = &mut self.group else {
             return Ok(());
         };
@@ -432,9 +517,11 @@ impl FolderSession {
         {
             return Err(Failure::Busy);
         }
+        let id = group.id.clone();
         let result = Self::settle(group).await;
         if group.worker.is_none() {
             self.group = None;
+            files.preparations.lock().retire_group(&id);
         }
         result
     }
@@ -523,15 +610,16 @@ impl FolderSession {
         &mut self,
         files: &mut FileTransferSession,
         operation: FolderOperation,
+        preparation: Option<Arc<AtomicBool>>,
     ) -> std::result::Result<FolderOutcome, Failure> {
         match operation {
             FolderOperation::PrepareDownload { path } => {
-                self.retire_finished_upload().await?;
+                self.retire_finished_upload(files).await?;
                 if self.group.is_some() {
                     return Err(Failure::Busy);
                 }
                 let (anchor, relative) = selected_home(&path, false)?;
-                let active = Arc::new(AtomicBool::new(true));
+                let active = preparation.unwrap_or_else(|| Arc::new(AtomicBool::new(true)));
                 let flag = active.clone();
                 let permission = files.admission.clone();
                 let guard: Admission =
@@ -542,7 +630,7 @@ impl FolderSession {
                 .await
                 .map_err(|_| Failure::SourceUnavailable)?
                 .map_err(|_| Failure::SourceUnavailable)?;
-                if !(files.admission)() {
+                if !(files.admission)() || !active.load(Ordering::Acquire) {
                     return Err(Failure::PermissionDenied);
                 }
                 let id = lumina_core::folder_transfer::new_folder_id()
@@ -563,7 +651,7 @@ impl FolderSession {
                 destination,
                 header,
             } => {
-                self.retire_finished_upload().await?;
+                self.retire_finished_upload(files).await?;
                 if self.group.is_some() {
                     return Err(Failure::Busy);
                 }
@@ -647,19 +735,15 @@ impl FolderSession {
                 let a = active.clone();
                 let permission = files.admission.clone();
                 let guard: Admission = Arc::new(move || a.load(Ordering::Acquire) && permission());
-                #[cfg(test)]
-                let test_cache = self.cache_anchor.clone();
+                let cache = self.cache.clone();
                 let (namespace, builder) = tokio::task::spawn_blocking({
                     let manifest = manifest.clone();
                     move || {
-                        #[cfg(test)]
-                        let cache = match test_cache {
-                            Some(path) => PrivateReceiveDirectory::open(&path)?,
-                            None => PrivateReceiveDirectory::app_cache()?,
+                        let cache = match cache {
+                            Some(cache) => cache,
+                            None => Arc::new(PrivateReceiveDirectory::app_cache()?),
                         };
-                        #[cfg(not(test))]
-                        let cache = PrivateReceiveDirectory::app_cache()?;
-                        let namespace = Arc::new(PrivateReceiveDirectory::create_in(cache.path())?);
+                        let namespace = Arc::new(PrivateReceiveDirectory::create_under(&cache)?);
                         let builder = ReceivedFolderBuilder::create_private(
                             namespace.clone(),
                             "group-spool",
@@ -739,11 +823,13 @@ impl FolderSession {
                     return Err(Failure::Busy);
                 }
                 // Install actual credit worker before acknowledgement/FILE_START.
-                files.spawn_download(
+                if !files.spawn_download(
                     transfer_id.clone(),
                     (Box::new(opened.0), opened.1, opened.2),
                     Some((group_id.clone(), entry_id)),
-                );
+                ) {
+                    return Err(Failure::Busy);
+                }
                 Ok(FolderOutcome::Bound {
                     group_id,
                     entry_id,
@@ -813,6 +899,28 @@ impl FolderSession {
                     Some(Group::Upload(_)) => Err(Failure::Busy), // finish is owned asynchronous work above
                     _ => Err(Failure::UnknownGroup),
                 }
+            }
+            FolderOperation::CancelPending { request_id } => {
+                let bound = files
+                    .preparations
+                    .lock()
+                    .bound_group(&request_id)
+                    .ok_or(Failure::UnknownGroup)?;
+                if let Some(group) = bound {
+                    let matches = match &self.group {
+                        Some(Group::Download { id, .. }) | Some(Group::Draft { id, .. }) => {
+                            id == &group
+                        }
+                        Some(Group::Upload(group_state)) => group_state.id == group,
+                        None => false,
+                    };
+                    if !matches {
+                        return Err(Failure::UnknownGroup);
+                    }
+                    self.cancel(files).await?;
+                    files.preparations.lock().retire_group(&group);
+                }
+                Ok(FolderOutcome::CancelledPending { request_id })
             }
             FolderOperation::Cancel { group_id } => {
                 let matches = match &self.group {

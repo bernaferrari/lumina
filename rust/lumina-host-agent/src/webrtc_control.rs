@@ -29,13 +29,15 @@ pub async fn run_webrtc_control_loop(
     session_id: String,
     permissions: HostPermissions,
 ) {
-    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+    let files = lumina_transport::file_transfers::FileTransferSession::new(
         lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
         connection.file_transfer_status_enabled(),
     )
     .with_completion_callback(crate::audit::file_transfer_completion_callback(
         session_id.clone(),
     ));
+    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
+    async {
     let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
     let lease_registry = companion_lease::global_registry();
     if permissions.view {
@@ -53,6 +55,10 @@ pub async fn run_webrtc_control_loop(
 
     loop {
         tokio::select! {
+            result = files.wait_finished() => {
+                if let Err(error) = result { warn!("relay file actor failed: {error}"); }
+                break;
+            }
             audio_result = audio_rx.recv() => {
                 match audio_result {
                     Ok(frame) => {
@@ -100,6 +106,11 @@ pub async fn run_webrtc_control_loop(
                         continue;
                     }
                 };
+                match files.try_submit(&message, permissions.files) {
+                    Ok(true) => continue,
+                    Ok(false) => {},
+                    Err(error) => { warn!("relay file admission failed: {error}"); break; },
+                }
                 if is_lease_mutation(message.kind) && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned()) {
                     let owns_lease = lease_registry.can_mutate(&session_id, crate::now_millis());
                     if !owns_lease {
@@ -109,7 +120,6 @@ pub async fn run_webrtc_control_loop(
                     }
                 }
                 if let Err(error) = handle_message(
-                    &mut files,
                     &connection,
                     message,
                     &display_index,
@@ -124,10 +134,13 @@ pub async fn run_webrtc_control_loop(
             }
         }
     }
+    }.await;
+    if let Err(error) = files.shutdown().await {
+        warn!("relay file actor cleanup unconfirmed: {error}");
+    }
 }
 
 async fn handle_message(
-    files: &mut lumina_transport::file_transfers::FileTransferSession,
     connection: &WebRtcConnection,
     message: ControlMessage,
     display_index: &Arc<AtomicUsize>,
@@ -135,9 +148,6 @@ async fn handle_message(
     permissions: HostPermissions,
     input: &mut input_injection::InputInjector,
 ) -> lumina_core::error::Result<()> {
-    if files.handle(&message, permissions.files).await? {
-        return Ok(());
-    }
     match message.kind {
         MSG_SET_SCROLL_DIR if permissions.input => match message.parse_scroll_dir() {
             Ok(reversed) => input.set_reverse_scroll(reversed),

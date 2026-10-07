@@ -1,4 +1,6 @@
 //! Authenticated connection-owned file control. Receiver completion is never inferred from sends.
+mod actor;
+pub use actor::FileTransferActor;
 #[cfg(unix)]
 mod folders;
 use crate::quic::SharedControlSender;
@@ -145,12 +147,65 @@ impl FileTransferCredit {
 
 struct Download {
     file_name: String,
+    #[cfg(test)]
     abort: tokio::task::AbortHandle,
     credit: Arc<Mutex<FileTransferCredit>>,
     changed: Arc<tokio::sync::Notify>,
-    worker: tokio::task::JoinHandle<()>,
+    worker: DownloadWorker,
     #[cfg(unix)]
     folder_entry: Option<(String, u32)>,
+}
+
+// A started blocking task cannot be interrupted by AbortHandle. Keep its actual
+// completion owner even when a caller cancels a join or its bounded wait expires.
+struct DownloadWorker {
+    join: Option<tokio::task::JoinHandle<()>>,
+    active: Arc<std::sync::atomic::AtomicBool>,
+    changed: Arc<tokio::sync::Notify>,
+}
+impl DownloadWorker {
+    fn stop(&self) {
+        self.active
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.changed.notify_waiters();
+    }
+}
+impl std::future::Future for DownloadWorker {
+    type Output = std::result::Result<(), tokio::task::JoinError>;
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let this = self.get_mut();
+        let result = std::future::Future::poll(
+            std::pin::Pin::new(this.join.as_mut().expect("owned download join")),
+            cx,
+        );
+        if result.is_ready() {
+            this.join.take();
+        }
+        result
+    }
+}
+impl Drop for DownloadWorker {
+    fn drop(&mut self) {
+        self.stop();
+        let Some(join) = self.join.take() else {
+            return;
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            // This preserves ownership; it does not certify cleanup to a caller
+            // whose wait was cancelled or timed out.
+            runtime.spawn(async move {
+                if join.await.is_err() {
+                    tracing::warn!("Owned download source cleanup could not be confirmed");
+                }
+            });
+        } else {
+            // The blocking closure still owns its real file until it returns.
+            tracing::warn!("Owned download source join owner unavailable; cleanup unconfirmed");
+        }
+    }
 }
 
 pub struct FileTransferSession {
@@ -158,16 +213,25 @@ pub struct FileTransferSession {
     supported: bool,
     incoming: FileTransferReceiver,
     downloads: Arc<Mutex<HashMap<String, Download>>>,
+    source_slots: Arc<tokio::sync::Semaphore>,
     admission: Arc<dyn Fn() -> bool + Send + Sync>,
     completion: Option<FileTransferCompletionCallback>,
     upload_names: HashMap<String, String>,
     #[cfg(unix)]
     folders: Option<folders::FolderSession>,
+    #[cfg(unix)]
+    preparations: Arc<Mutex<actor::Preparations>>,
 }
 impl Drop for FileTransferSession {
     fn drop(&mut self) {
-        for (_, task) in self.downloads.lock().drain() {
-            task.abort.abort();
+        let tasks: Vec<_> = self
+            .downloads
+            .lock()
+            .drain()
+            .map(|(_, task)| task)
+            .collect();
+        for task in tasks {
+            task.worker.stop();
         }
     }
 }
@@ -178,16 +242,72 @@ impl FileTransferSession {
             supported,
             incoming: FileTransferReceiver::default(),
             downloads: Arc::new(Mutex::new(HashMap::new())),
+            source_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             admission: Arc::new(|| true),
             completion: None,
             upload_names: HashMap::new(),
             #[cfg(unix)]
             folders: Some(folders::FolderSession::new()),
+            #[cfg(unix)]
+            preparations: Arc::new(Mutex::new(actor::Preparations::default())),
         }
     }
     pub fn with_admission_guard(mut self, admission: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.admission = admission;
         self
+    }
+    /// Only the application may provide this authentic prevalidated private cache.
+    #[cfg(unix)]
+    pub fn with_private_folder_cache(
+        mut self,
+        cache: Arc<lumina_core::file_transfer::PrivateReceiveDirectory>,
+    ) -> Self {
+        self.folders
+            .as_mut()
+            .expect("folder session")
+            .set_private_cache(cache);
+        self
+    }
+    /// Admission must already be retired. No map/registry lock spans these joins.
+    async fn retire_joined(&mut self) -> Result<()> {
+        let tasks: Vec<_> = self
+            .downloads
+            .lock()
+            .drain()
+            .map(|(_, task)| task)
+            .collect();
+        for task in &tasks {
+            task.worker.stop();
+            task.changed.notify_waiters();
+        }
+        let mut source_failed = false;
+        for mut task in tasks {
+            // One worker panic must not skip other source joins, folder cleanup
+            // or the actual incoming receiver's partial-file retirement.
+            source_failed |= (&mut task.worker).await.is_err();
+        }
+        #[cfg(unix)]
+        let cleanup = if let Some(mut folders) = self.folders.take() {
+            let result = folders.retire_joined(self).await.map_err(|_| {
+                LuminaError::Io(std::io::Error::other("Owned folder cleanup unconfirmed"))
+            });
+            self.folders = Some(folders);
+            result
+        } else {
+            Ok(())
+        };
+        #[cfg(not(unix))]
+        let cleanup: Result<()> = Ok(());
+        let incoming = self.incoming.retire();
+        self.upload_names.clear();
+        let sources = if source_failed {
+            Err(LuminaError::Transport(
+                "file source worker did not retire".into(),
+            ))
+        } else {
+            Ok(())
+        };
+        sources.and(cleanup).and(incoming)
     }
     #[cfg(all(test, unix))]
     fn with_folder_cache(mut self, path: &std::path::Path) -> Self {
@@ -231,6 +351,19 @@ impl FileTransferSession {
     }
     /// Returns false for non-file control. All task state belongs to this one connection.
     pub async fn handle(&mut self, message: &ControlMessage, permitted: bool) -> Result<bool> {
+        if message.kind == lumina_core::control::MSG_LIST_DIR {
+            if !(self.admission)() {
+                return Err(LuminaError::Auth(
+                    "file connection permission retired".into(),
+                ));
+            }
+            if permitted {
+                let request = message.parse_list_dir()?;
+                let listing = lumina_core::file_browser::list_directory(&request.path);
+                self.sender.send(ControlMessage::dir_list(&listing)).await?;
+            }
+            return Ok(true);
+        }
         #[cfg(unix)]
         if message.kind == lumina_core::control::MSG_FOLDER_REQUEST {
             if !(self.admission)() {
@@ -493,11 +626,20 @@ impl FileTransferSession {
                         return Ok(true);
                     }
                 };
-                self.spawn_download(
-                    request.transfer_id,
+                if !self.spawn_download(
+                    request.transfer_id.clone(),
                     (Box::new(opened.0), opened.1, opened.2),
                     None,
-                );
+                ) {
+                    self.sender
+                        .send(ControlMessage::file_transfer_response(&failed(
+                            &request.transfer_id,
+                            0,
+                            0,
+                            Failure::TooManyTransfers,
+                        )))
+                        .await?;
+                }
             }
             _ => unreachable!(),
         }
@@ -537,7 +679,12 @@ impl FileTransferSession {
         transfer_id: String,
         opened: (Box<dyn std::io::Read + Send>, String, u64),
         folder_entry: Option<(String, u32)>,
-    ) {
+    ) -> bool {
+        // Retained joins still hold a source slot after map removal/caller
+        // cancellation. Never queue another physical worker beyond the same 8.
+        let Ok(source_slot) = self.source_slots.clone().try_acquire_owned() else {
+            return false;
+        };
         #[cfg(not(unix))]
         let _ = folder_entry;
         let file_name = opened.1.clone();
@@ -548,62 +695,90 @@ impl FileTransferSession {
         let sender = self.sender.clone();
         let id = transfer_id.clone();
         let tasks = self.downloads.clone();
-        let admission = self.admission.clone();
+        let admitted = self.admission.clone();
+        let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let worker_active = active.clone();
+        let admission: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
+            worker_active.load(std::sync::atomic::Ordering::Acquire) && admitted()
+        });
+        let runtime = tokio::runtime::Handle::current();
         let (published, admission_ready) = tokio::sync::oneshot::channel();
-        let worker = tokio::spawn(async move {
-            if admission_ready.await.is_err() {
-                return;
-            }
-            let result = send_download(
-                &sender,
-                &id,
-                opened,
-                admission.as_ref(),
-                &worker_credit,
-                &worker_changed,
-            )
-            .await;
-            // send_download owns and drops the real source before waiting
-            // for remote commit or publishing any terminal failure.
-            let result = match result {
-                Ok(()) => {
-                    wait_download_credit(
-                        &worker_credit,
-                        &worker_changed,
-                        None,
-                        admission.as_ref(),
-                        Duration::from_secs(30),
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            };
-            if let Err(failure) = result {
-                let retained = tasks.lock().remove(&id);
-                if retained.is_none() || !admission() {
+        // Existing admission caps downloads at eight per owned connection.
+        // The same sender/credit future runs on a captured blocking worker, so
+        // FileChunker's real Read calls never occupy a Tokio scheduler thread.
+        let worker = tokio::task::spawn_blocking(move || {
+            runtime.block_on(async move {
+                let _source_slot = source_slot;
+                if admission_ready.await.is_err() {
                     return;
                 }
-                let (received, total) = worker_credit.lock().counts();
-                let _ = sender
-                    .send(ControlMessage::file_transfer_response(&failed(
-                        &id, received, total, failure,
-                    )))
-                    .await;
-            }
+                let result = send_download(
+                    &sender,
+                    &id,
+                    opened,
+                    admission.as_ref(),
+                    &worker_credit,
+                    &worker_changed,
+                )
+                .await;
+                // send_download owns and drops the real source before waiting
+                // for remote commit or publishing any terminal failure.
+                let result = match result {
+                    Ok(()) => {
+                        wait_download_credit(
+                            &worker_credit,
+                            &worker_changed,
+                            None,
+                            admission.as_ref(),
+                            Duration::from_secs(30),
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                };
+                if let Err(failure) = result {
+                    let retained = {
+                        let mut tasks = tasks.lock();
+                        if tasks
+                            .get(&id)
+                            .is_some_and(|task| Arc::ptr_eq(&task.credit, &worker_credit))
+                        {
+                            tasks.remove(&id)
+                        } else {
+                            None
+                        }
+                    };
+                    if retained.is_none() || !admission() {
+                        return;
+                    }
+                    let (received, total) = worker_credit.lock().counts();
+                    let _ = sender
+                        .send(ControlMessage::file_transfer_response(&failed(
+                            &id, received, total, failure,
+                        )))
+                        .await;
+                }
+            })
         });
         self.downloads.lock().insert(
             transfer_id,
             Download {
                 file_name,
+                #[cfg(test)]
                 abort: worker.abort_handle(),
                 credit,
-                changed,
-                worker,
+                changed: changed.clone(),
+                worker: DownloadWorker {
+                    join: Some(worker),
+                    active,
+                    changed,
+                },
                 #[cfg(unix)]
                 folder_entry,
             },
         );
         let _ = published.send(());
+        true
     }
 }
 fn failed(id: &str, received: u64, total: u64, error: Failure) -> Response {
@@ -615,14 +790,14 @@ fn failed(id: &str, received: u64, total: u64, error: Failure) -> Response {
         error: Some(error),
     }
 }
-async fn retire_download(task: Download) -> Result<(String, (u64, u64))> {
+async fn retire_download(mut task: Download) -> Result<(String, (u64, u64))> {
     let counts = task.credit.lock().counts();
-    task.abort.abort();
-    task.changed.notify_waiters();
-    // Await source-future destruction outside the task table and before a
-    // terminal ACK/audit. A pathological blocked OS read fails closed.
-    let _ = tokio::time::timeout(Duration::from_secs(3), task.worker)
+    task.worker.stop();
+    // Join the actual blocking source owner before terminal ACK/audit. Timeout
+    // is cleanup-unconfirmed, not Cancelled; Drop preserves the outstanding join.
+    tokio::time::timeout(Duration::from_secs(3), &mut task.worker)
         .await
+        .map_err(|_| LuminaError::Transport("file source worker did not retire".into()))?
         .map_err(|_| LuminaError::Transport("file source worker did not retire".into()))?;
     Ok((task.file_name, counts))
 }
@@ -699,10 +874,17 @@ async fn send_download(
         .await
         .map_err(send_failure)?;
     let mut chunks = FileChunker::new(sender.chunk_size());
-    while let Some((offset, eof, bytes)) = chunks
-        .next_chunk(&mut file)
-        .map_err(|_| Failure::ReadFailed)?
-    {
+    loop {
+        // Do not start another real read after exact-owner cancellation.
+        if !admission() {
+            return Err(Failure::PermissionDenied);
+        }
+        let Some((offset, eof, bytes)) = chunks
+            .next_chunk(&mut file)
+            .map_err(|_| Failure::ReadFailed)?
+        else {
+            break;
+        };
         wait_download_credit(
             credit,
             changed,
@@ -1754,3 +1936,7 @@ mod tests {
         assert!(control_before && control_after);
     }
 }
+
+#[cfg(test)]
+#[path = "file_transfers/download_read_tests.rs"]
+mod download_read_tests;

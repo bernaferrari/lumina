@@ -544,7 +544,7 @@ async fn run_host_control_loop_inner(
     let supported_files = stream.file_transfer_status_enabled();
     let file_grant = grant.clone();
     let file_lifetime = session_lifetime.clone();
-    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+    let files = lumina_transport::file_transfers::FileTransferSession::new(
         lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
         supported_files,
     )
@@ -559,9 +559,12 @@ async fn run_host_control_loop_inner(
                 .as_ref()
                 .is_some_and(|session| Arc::ptr_eq(&session.lifetime, &file_lifetime))
     }));
+    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
+    let result = async {
     loop {
         tokio::select! {
             biased;
+            result = files.wait_finished() => { result?; return Ok(()); }
             _ = grant.cancelled() => return Err(lumina_core::error::LuminaError::Auth("Host permission ended.".into())),
             audio = audio_rx.recv() => {
                 match audio {
@@ -579,6 +582,9 @@ async fn run_host_control_loop_inner(
                     MSG_INPUT | MSG_SWITCH_SIDES => "input",
                     MSG_CLIPBOARD => "clipboard",
                     MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK | lumina_core::control::MSG_FILE_CANCEL | lumina_core::control::MSG_FILE_DOWNLOAD_REQUEST => "file_transfer",
+                    #[cfg(unix)]
+                    lumina_core::control::MSG_FOLDER_REQUEST => "file_transfer",
+                    lumina_core::control::MSG_LIST_DIR => "file_transfer",
                     MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_DISPLAY_LIST |
                     MSG_COLLAB_CURSOR | MSG_COLLAB_PARTICIPANT | MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO | MSG_REQUEST_KEYFRAME => "view",
                     _ => return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into())),
@@ -589,6 +595,7 @@ async fn run_host_control_loop_inner(
                 }
                 #[cfg(test)]
                 let _dispatch_guard = tests::pause_admitted_control(message.kind).await;
+                if files.try_submit(&message, grant.allows("file_transfer"))? { continue; }
                 match message.kind {
             MSG_LIST_DISPLAYS => {
                 stream
@@ -669,9 +676,6 @@ async fn run_host_control_loop_inner(
                 }
                 Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
             },
-            MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK | lumina_core::control::MSG_FILE_CANCEL | lumina_core::control::MSG_FILE_DOWNLOAD_REQUEST => {
-                files.handle(&message, grant.allows("file_transfer")).await?;
-            }
             MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO => {
                 tracing::trace!("host relayed control message {}", message.kind);
             }
@@ -681,6 +685,9 @@ async fn run_host_control_loop_inner(
             }
         }
     }
+    }.await;
+    let cleanup = files.shutdown().await;
+    result.and(cleanup)
 }
 
 mod listener;

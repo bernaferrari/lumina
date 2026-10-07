@@ -935,6 +935,8 @@ impl Drop for GrantMonitor {
 fn host_control_scope(kind: u8) -> Option<&'static str> {
     use lumina_core::control::*;
     match kind {
+        #[cfg(unix)]
+        lumina_core::control::MSG_FOLDER_REQUEST => Some("file_transfer"),
         MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_REQUEST_KEYFRAME => {
             Some("view")
         }
@@ -956,13 +958,12 @@ async fn run_webrtc_host_control_loop(
     grant: crate::host::HostGrantSnapshot,
 ) {
     use lumina_core::control::{
-        MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
-        MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
+        MSG_CLIPBOARD, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
         MSG_STREAM_CONFIG,
     };
     let file_grant = grant.clone();
     let file_transport = transport.clone();
-    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
+    let files = lumina_transport::file_transfers::FileTransferSession::new(
         lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
         connection.file_transfer_status_enabled(),
     )
@@ -971,6 +972,7 @@ async fn run_webrtc_host_control_loop(
             && file_grant.allows("file_transfer")
             && crate::engine::transport_is_current(&file_transport)
     }));
+    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
     let monitor_connection = connection.clone();
     let monitor_grant = grant.clone();
     let _monitor = GrantMonitor(tokio::spawn(async move {
@@ -984,9 +986,15 @@ async fn run_webrtc_host_control_loop(
         {
             break;
         }
-        let payload = match connection.recv_control().await {
-            Ok(bytes) => bytes,
-            Err(_) => break,
+        let payload = tokio::select! {
+            biased;
+            _ = grant.cancelled() => break,
+            _ = transport.cancelled() => break,
+            _ = files.wait_finished() => break,
+            payload = connection.recv_control() => match payload {
+                Ok(bytes) => bytes,
+                Err(_) => break,
+            },
         };
         if !crate::host::host_grant_is_current(&grant)
             || !crate::engine::transport_is_current(&transport)
@@ -1005,6 +1013,11 @@ async fn run_webrtc_host_control_loop(
         // Recheck immediately before dispatch; queued records do not outlive local authority.
         if !crate::host::host_grant_is_current(&grant) {
             break;
+        }
+        match files.try_submit(&message, true) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(_) => break,
         }
         match message.kind {
             MSG_LIST_DISPLAYS => {
@@ -1093,27 +1106,13 @@ async fn run_webrtc_host_control_loop(
                     break;
                 }
             }
-            MSG_FILE_START
-            | MSG_FILE_CHUNK
-            | MSG_FILE_ACK
-            | lumina_core::control::MSG_FILE_CANCEL
-            | MSG_FILE_DOWNLOAD_REQUEST => {
-                if files.handle(&message, true).await.is_err() {
-                    break;
-                }
-            }
-            MSG_LIST_DIR => {
-                if let Ok(request) = message.parse_list_dir() {
-                    let listing = lumina_core::file_browser::list_directory(&request.path);
-                    let _ = connection
-                        .send_control(&ControlMessage::dir_list(&listing).encode())
-                        .await;
-                }
-            }
             _ => {}
         }
     }
     connection.close().await;
+    if files.shutdown().await.is_err() {
+        tracing::warn!("Owned WebRTC file actor cleanup could not be confirmed");
+    }
     let retired = WEBRTC
         .lock()
         .state_for_transport_mut(&transport)

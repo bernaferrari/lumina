@@ -254,6 +254,26 @@ impl IncomingFileTransfers {
     pub fn is_empty(&self) -> bool {
         self.transfers.is_empty() && self.cleanup_paths.is_empty()
     }
+    pub fn retire(&mut self) -> Result<()> {
+        let active = std::mem::take(&mut self.transfers);
+        self.cleanup_paths.extend(active.into_values());
+        let mut retained = Vec::new();
+        let mut first = None;
+        for transfer in self.cleanup_paths.drain(..) {
+            match transfer.destination.remove_owned() {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    if first.is_none() {
+                        first = Some(error);
+                    }
+                    retained.push(transfer);
+                }
+            }
+        }
+        self.cleanup_paths = retained;
+        first.map_or(Ok(()), |error| Err(LuminaError::Io(error)))
+    }
     pub fn cancel(&mut self, id: &str) -> Result<Option<(u64, u64)>> {
         let Some(transfer) = self.transfers.remove(id) else {
             return Ok(None);

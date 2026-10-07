@@ -73,6 +73,9 @@ pub enum FolderOperation {
     Cancel {
         group_id: String,
     },
+    CancelPending {
+        request_id: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +127,9 @@ pub enum FolderOutcome {
     },
     Cancelled {
         group_id: String,
+    },
+    CancelledPending {
+        request_id: String,
     },
     Failed {
         error: FolderFailure,
@@ -201,6 +207,7 @@ impl FolderRequest {
             FolderOperation::SealUpload { group_id }
             | FolderOperation::Finish { group_id }
             | FolderOperation::Cancel { group_id } => id(group_id)?,
+            FolderOperation::CancelPending { request_id } => id(request_id)?,
         }
         bound(self)
     }
@@ -255,6 +262,7 @@ impl FolderResponse {
                     return Err(bad());
                 }
             }
+            FolderOutcome::CancelledPending { request_id } => id(request_id)?,
             FolderOutcome::Failed { .. } => {}
         }
         bound(self)

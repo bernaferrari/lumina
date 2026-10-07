@@ -190,6 +190,57 @@ async fn run_control_loop_with_replies(
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
     session_id: String,
+    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    last_input: Arc<AtomicU64>,
+    allow_power_actions: bool,
+    enable_vpn: bool,
+    permissions: HostPermissions,
+    host_policy: HostPermissions,
+    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
+    desktop_idle_signal: Arc<AtomicU64>,
+    cursor_rx: Option<
+        tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
+    >,
+    snapshot_replies: crate::companion_snapshots::SnapshotReplies,
+) -> Result<()> {
+    let supported_files = stream.file_transfer_status_enabled();
+    let files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
+        supported_files,
+    )
+    .with_completion_callback(crate::audit::file_transfer_completion_callback(
+        session_id.clone(),
+    ));
+    run_control_loop_with_file_session(
+        stream,
+        connection,
+        display_index,
+        stream_config,
+        on_disconnect,
+        session_id,
+        audio_rx,
+        last_input,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+        host_policy,
+        companion_media,
+        desktop_idle_signal,
+        cursor_rx,
+        snapshot_replies,
+        files,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_control_loop_with_file_session(
+    mut stream: ControlStream,
+    connection: lumina_transport::quic::QuicConnection,
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    on_disconnect: DisconnectPowerAction,
+    session_id: String,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     last_input: Arc<AtomicU64>,
     allow_power_actions: bool,
@@ -202,15 +253,10 @@ async fn run_control_loop_with_replies(
         tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
     >,
     mut snapshot_replies: crate::companion_snapshots::SnapshotReplies,
+    files: lumina_transport::file_transfers::FileTransferSession,
 ) -> Result<()> {
-    let supported_files = stream.file_transfer_status_enabled();
-    let mut files = lumina_transport::file_transfers::FileTransferSession::new(
-        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
-        supported_files,
-    )
-    .with_completion_callback(crate::audit::file_transfer_completion_callback(
-        session_id.clone(),
-    ));
+    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
+    let result = async {
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
     // companion control lease.
@@ -323,6 +369,7 @@ async fn run_control_loop_with_replies(
     let mut cursor_initial = true;
     loop {
         tokio::select! {
+                result = files.wait_finished() => { result?; break; }
                 failure = companion_outbound.failed() => {
                     failure?;
                 }
@@ -541,7 +588,10 @@ async fn run_control_loop_with_replies(
         }
     }
 
-    Ok(())
+        Ok(())
+    }.await;
+    let cleanup = files.shutdown().await;
+    result.and(cleanup)
 }
 
 #[cfg(test)]
@@ -618,7 +668,7 @@ pub(crate) fn release_input_if_control_lease_lost(
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
 async fn handle_control_message(
-    files: &mut lumina_transport::file_transfers::FileTransferSession,
+    files: &mut lumina_transport::file_transfers::FileTransferActor,
     stream: &mut ControlStream,
     companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
@@ -633,7 +683,7 @@ async fn handle_control_message(
     #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
     input: &mut input_injection::InputInjector,
 ) -> Result<()> {
-    if files.handle(&message, permissions.files).await? {
+    if files.try_submit(&message, permissions.files)? {
         return Ok(());
     }
     match message.kind {

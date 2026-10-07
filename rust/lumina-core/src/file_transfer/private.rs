@@ -68,6 +68,12 @@ impl PrivateReceiveDirectory {
     /// It is never a peer-supplied path. Its Drop removes only this exact empty root.
     pub fn create_in(parent_path: &Path) -> io::Result<Self> {
         let parent = Self::open(parent_path)?;
+        Self::create_under(&parent)
+    }
+    /// Creates a private child under this authentic held cache descriptor.
+    /// No peer path or replacement pathname is used as creation authority.
+    pub fn create_under(parent: &Self) -> io::Result<Self> {
+        parent.validate()?;
         let mut random = [0u8; 32];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
         let name = format!(

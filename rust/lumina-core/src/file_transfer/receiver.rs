@@ -111,6 +111,13 @@ impl FileTransferReceiver {
         }
     }
 
+    /// Retires only this receiver's unfinished objects; completed paths remain.
+    pub fn retire(&mut self) -> crate::error::Result<()> {
+        self.incoming.retire()?;
+        self.revoke_committed_files();
+        self.committed.clear();
+        Ok(())
+    }
     pub fn reject(&mut self, id: &str, total: u64, failure: Failure) -> Response {
         if let Some(previous) = self.outcomes.get(id) {
             return previous.clone();

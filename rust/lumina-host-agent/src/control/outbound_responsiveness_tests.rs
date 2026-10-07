@@ -176,6 +176,19 @@ async fn connected_peer() -> (
     lumina_transport::quic::QuicConnection,
     ControlStream,
 ) {
+    connected_peer_with_file_status(false).await
+}
+
+async fn connected_peer_with_file_status(
+    file_status: bool,
+) -> (
+    QuicServer,
+    quinn::Endpoint,
+    quinn::Connection,
+    PeerControl,
+    lumina_transport::quic::QuicConnection,
+    ControlStream,
+) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = QuicConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
@@ -221,11 +234,17 @@ async fn connected_peer() -> (
     lumina_transport::handshake::client_handshake_io(&mut peer, b"disposable-loop-fixture")
         .await
         .unwrap();
+    let mut intent = SessionOpenPayload::versioned(false);
+    if file_status {
+        intent
+            .features
+            .push(lumina_core::control::SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
+    }
     peer.send_message(&ControlMessage {
         kind: MSG_SESSION_OPEN,
         // Current versioned control-only negotiation; compression is not
         // requested so record credit stays deterministic in this fixture.
-        payload: serde_json::to_vec(&SessionOpenPayload::versioned(false)).unwrap(),
+        payload: serde_json::to_vec(&intent).unwrap(),
     })
     .await
     .unwrap();
@@ -234,6 +253,14 @@ async fn connected_peer() -> (
     let ack: SessionOpenAckPayload = serde_json::from_slice(&intent_ack.payload).unwrap();
     assert!(ack.error.is_none());
     assert_eq!(ack.video, Some(false));
+    if file_status {
+        assert!(
+            ack.features.iter().any(
+                |feature| feature == lumina_core::control::SESSION_FEATURE_FILE_TRANSFER_STATUS
+            ),
+            "setup: authentic peer must negotiate typed file status"
+        );
+    }
     let (server, host_connection, host_control) = accepting.await.unwrap();
     (
         server,
@@ -926,3 +953,193 @@ async fn power_executor_runs_only_after_successful_actual_confirmation_write() {
     drop(outbound);
     failed_connection.close(0u32.into(), b"failed confirmation fixture complete");
 }
+
+/// Parks the real prepare admission after its authenticated source root is open.
+/// Missing entry is setup failure, and every path releases/joins before assertions.
+#[cfg(unix)]
+struct HeldFolderPrepare {
+    calls: AtomicUsize,
+    entered: AtomicBool,
+    resumed: std::sync::Mutex<bool>,
+    resume: std::sync::Condvar,
+}
+#[cfg(unix)]
+impl HeldFolderPrepare {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+            entered: AtomicBool::new(false),
+            resumed: std::sync::Mutex::new(false),
+            resume: std::sync::Condvar::new(),
+        }
+    }
+    fn admitted(&self) -> bool {
+        // FileTransferSession.handle check, FolderDownloadPlan::prepare check,
+        // then enumerate check with actual held source root + its cloned FD.
+        if self.calls.fetch_add(1, Ordering::AcqRel) == 2 {
+            self.entered.store(true, Ordering::Release);
+            let mut resumed = self.resumed.lock().unwrap();
+            while !*resumed {
+                resumed = self.resume.wait(resumed).unwrap();
+            }
+        }
+        true
+    }
+    fn release(&self) {
+        *self.resumed.lock().unwrap() = true;
+        self.resume.notify_all();
+    }
+}
+#[cfg(unix)]
+struct ReleasePrepare(Arc<HeldFolderPrepare>);
+#[cfg(unix)]
+impl Drop for ReleasePrepare {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_control_release_is_processed_while_real_folder_prepare_is_held() {
+    use lumina_core::control::{FolderOperation, FolderRequest};
+    use lumina_transport::file_transfers::{FileTransferSender, FileTransferSession};
+    use std::os::unix::fs::PermissionsExt;
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let (_server, _endpoint, connection, mut peer, host_connection, mut host_control) =
+        connected_peer_with_file_status(true).await;
+    assert!(
+        host_control.file_transfer_status_enabled(),
+        "fixture requires genuine negotiated file status"
+    );
+    let home = dirs::home_dir().expect("actual HOME source authority");
+    let name = lumina_core::folder_transfer::new_folder_id().unwrap();
+    let source = home.join(format!(".lumina-folder-actor-test-{name}"));
+    std::fs::create_dir(&source).unwrap();
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(source.join("owned.txt"), b"actual source").unwrap();
+    let gate = Arc::new(HeldFolderPrepare::new());
+    let release = ReleasePrepare(gate.clone());
+    let check = gate.clone();
+    let files =
+        FileTransferSession::new(FileTransferSender::Quic(host_control.split_sender()), true)
+            .with_admission_guard(Arc::new(move || check.admitted()));
+    let mut permissions = permissions();
+    permissions.files = true;
+    let session_id = format!("held-folder-control-{name}");
+    let (_audio, audio_rx) = broadcast::channel(1);
+    let mut host = tokio::spawn(run_control_loop_with_file_session(
+        host_control,
+        host_connection,
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
+        DisconnectPowerAction::None,
+        session_id.clone(),
+        audio_rx,
+        Arc::new(AtomicU64::new(0)),
+        false,
+        false,
+        permissions,
+        permissions,
+        None,
+        Arc::new(AtomicU64::new(0)),
+        None,
+        crate::companion_snapshots::SnapshotReplies::default(),
+        files,
+    ));
+    let observed = async {
+        let display = peer
+            .recv_message()
+            .await
+            .map_err(|_| "fixture display read")?;
+        if display.kind != MSG_DISPLAY_LIST {
+            return Err("fixture display kind");
+        }
+        peer.send_message(&lease_request(
+            COMPANION_LEASE_ACQUIRE_ACTION,
+            "folder-acquire",
+        ))
+        .await
+        .map_err(|_| "fixture lease write")?;
+        let acquired = peer
+            .recv_message()
+            .await
+            .map_err(|_| "fixture lease read")?
+            .parse_companion_response()
+            .map_err(|_| "fixture lease decode")?;
+        if acquired != CompanionResponse::applied("folder-acquire") {
+            return Err("fixture lease result");
+        }
+        let prepare = ControlMessage::folder_request(&FolderRequest {
+            version: 1,
+            request_id: "held-prepare".into(),
+            operation: FolderOperation::PrepareDownload {
+                path: source.to_str().ok_or("fixture source encoding")?.into(),
+            },
+        })
+        .map_err(|_| "fixture prepare encode")?;
+        peer.send_message(&prepare)
+            .await
+            .map_err(|_| "fixture prepare write")?;
+        time::timeout(Duration::from_secs(2), async {
+            while !gate.entered.load(Ordering::Acquire) {
+                time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .map_err(|_| "fixture actual held-root preparation gate not entered")?;
+        peer.send_message(&lease_request(
+            COMPANION_LEASE_RELEASE_ACTION,
+            "folder-release",
+        ))
+        .await
+        .map_err(|_| "fixture release write")?;
+        match time::timeout(RESPONSIVENESS_BUDGET, async {
+            let released = peer
+                .recv_message()
+                .await
+                .map_err(|_| "fixture release ACK read")?
+                .parse_companion_response()
+                .map_err(|_| "fixture release ACK decode")?;
+            if released != CompanionResponse::applied("folder-release") {
+                return Err("fixture correlated release ACK result");
+            }
+            if companion_lease::global_registry().can_mutate(&session_id, now_millis()) {
+                return Err("fixture ACK did not release actual lease");
+            }
+            Ok::<_, &'static str>(())
+        })
+        .await
+        {
+            Ok(result) => result.map(|()| true),
+            Err(_) => Ok(false),
+        }
+    };
+    // Keep fixture failures separate and release actual blocking work before propagating.
+    let outcome = time::timeout(Duration::from_secs(5), observed).await;
+    drop(release);
+    connection.close(0u32.into(), b"owned folder fixture finished");
+    let joined = time::timeout(Duration::from_secs(10), &mut host).await;
+    if joined.is_err() {
+        let _ = host.await;
+    }
+    std::fs::remove_file(source.join("owned.txt")).unwrap();
+    std::fs::remove_dir(&source).unwrap();
+    let responsive = outcome
+        .expect("actual fixture setup must complete within its own bound")
+        .expect("actual authenticated fixture setup must succeed");
+    assert!(
+        matches!(joined, Ok(Ok(_))),
+        "actual owned host must settle without a task panic after preparation resumes"
+    );
+    println!(
+        "folder_prepare held_root_entered={} actual_release_ack_within_budget={responsive}",
+        gate.entered.load(Ordering::Acquire)
+    );
+    assert!(
+        responsive,
+        "authenticated control dispatch must continue while real folder prepare is held"
+    );
+}
+
+include!("file_actor_controls.rs");
