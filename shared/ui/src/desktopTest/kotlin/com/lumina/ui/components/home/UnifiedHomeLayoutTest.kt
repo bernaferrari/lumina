@@ -156,7 +156,7 @@ class UnifiedHomeLayoutTest {
                 assertTrue(kotlin.math.abs(add.boundsInRoot.center.x - width / 2f) < 2f, "The first action is centered")
                 scene.click("Add computer")
                 assertEquals(1, added)
-                assertFalse(scene.nodes().any { it.hasText("Set up the other computer") }, "Setup lives inside Add computer")
+                assertFalse(scene.nodes().any { it.hasText("Get Lumina there") }, "Setup lives inside Add computer")
             } finally {
                 scene.close()
             }

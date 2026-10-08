@@ -321,9 +321,10 @@ export default function Home() {
                 Share your Omarchy machine.
               </h2>
               <p className="mt-4 text-pretty text-muted-foreground">
-                Lumina is an engineering beta, so the host builds from source for now. On Omarchy that is two
-                commands, and <code className="font-mono text-foreground">doctor</code> tells you what is missing
-                before anything listens on the network.
+                Lumina is an engineering beta, so the host builds from source for now. After that it is check,
+                share, pair: <code className="font-mono text-foreground">doctor</code> tells you what is missing before
+                anything listens on the network, and <code className="font-mono text-foreground">share pair</code> prints
+                the link to paste into Lumina.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
                 Read the Omarchy host guide
@@ -339,6 +340,9 @@ export default function Home() {
                   "cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml",
                   "# Check prerequisites without starting anything",
                   "./rust/target/release/lumina-host-agent doctor",
+                  "# Share, then print a link to paste into Lumina",
+                  "./rust/target/release/lumina-host-agent share start",
+                  "./rust/target/release/lumina-host-agent share pair",
                 ]}
               />
             </div>

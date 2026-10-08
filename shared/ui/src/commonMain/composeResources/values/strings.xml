@@ -423,11 +423,13 @@
     <string name="ux_setup_beta_body">Public installers are not available yet. This build needs a matching host binary or a source build. Ask the person managing the computer to complete setup.</string>
     <string name="ux_host_guide">Open host setup guide</string>
     <string name="ux_setup_omarchy">On an Omarchy computer</string>
-    <string name="ux_setup_omarchy_body">From the extracted native CPU bundle, run this command on the computer you want to share. Replace YOUR_HOST with its network address. The installer prints where to find your private pairing invitation.</string>
-    <string name="ux_setup_command">./install.sh --pairing-address YOUR_HOST:4434 --nearby --cursor-mode local</string>
-    <string name="ux_copy_command">Copy setup command</string>
+    <string name="ux_setup_omarchy_body">On the computer you want to share, with the Lumina host installed (see the setup guide), run:</string>
+    <string name="ux_setup_command">lumina-host-agent doctor
+lumina-host-agent share start
+lumina-host-agent share pair</string>
+    <string name="ux_copy_command">Copy commands</string>
     <string name="ux_copied">Copied</string>
-    <string name="ux_setup_after">Transfer the pairing file privately to this device. Keep both devices on the same network, or use your configured private network for remote access.</string>
+    <string name="ux_setup_after">The last command prints a link. Send it to yourself privately and paste it here.</string>
     <string name="ux_have_link">I have a pairing link</string>
     <string name="ux_connection_code">Use a connection code</string>
     <string name="ux_code_unavailable">Connection codes need a connection server. Add its address in Settings › Connections. Nearby computers and pairing links work without one.</string>

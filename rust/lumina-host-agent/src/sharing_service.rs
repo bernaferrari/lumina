@@ -34,12 +34,15 @@ enum Action {
         #[arg(value_parser = ["on", "off"])]
         value: String,
     },
-    /// Export a protected pairing file for a new viewer.
+    /// Make a pairing link for a new device and print it.
     Pair {
+        /// Address the other device should reach, as host:port. Detected when omitted:
+        /// this computer's Tailscale address, else its local network address.
         #[arg(long)]
-        address: String,
+        address: Option<String>,
+        /// Write the pairing link to this file instead of printing it.
         #[arg(long)]
-        output: PathBuf,
+        output: Option<PathBuf>,
     },
 }
 #[derive(Serialize, Deserialize)]
@@ -350,6 +353,14 @@ pub fn dispatch() -> Result<bool> {
             }
         }
         Action::Pair { address, output } => {
+            let address = match address {
+                Some(address) => address,
+                None => detect_pairing_address(sharing_port(&config.arguments)).ok_or_else(|| {
+                    anyhow::anyhow!("Couldn't find this computer's network address. Pass it with --address host:port.")
+                })?,
+            };
+            let printed = output.is_none();
+            let output = output.unwrap_or_else(|| base.join("pairing.link"));
             if ![
                 "identity/host-cert.der",
                 "identity/host-key.der",
@@ -373,18 +384,75 @@ pub fn dispatch() -> Result<bool> {
                     &address,
                     "--export-pairing",
                 ])
-                .arg(output)
-                .status()?;
-            if !status.success() {
-                bail!("Could not create pairing file");
+                .arg(&output)
+                .output()?;
+            if !status.status.success() {
+                std::io::Write::write_all(&mut std::io::stderr(), &status.stderr)?;
+                bail!("Couldn't create a pairing link. Is sharing running? Check with: lumina-host-agent share status");
+            }
+            if printed {
+                // The link is the credential: show it once and keep no copy on disk.
+                let link = fs::read_to_string(&output)?;
+                let _ = fs::remove_file(&output);
+                println!(
+                    "Paste this into Lumina on the other device (Add computer › Address or invitation):\n\n{}\n\nIt reaches {address}. Anyone with this link can connect, so send it privately.",
+                    link.trim()
+                );
+            } else {
+                println!("Pairing link written to {}", output.display());
             }
         }
     }
     Ok(true)
 }
+/// The port sharing listens on: its configured --bind, else the default.
+fn sharing_port(arguments: &[String]) -> u16 {
+    arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--bind")
+        .and_then(|pair| pair[1].rsplit(':').next()?.parse().ok())
+        .unwrap_or(4433)
+}
+
+/// Where another device can reach this one: Tailscale when it's up, since it works
+/// from anywhere; otherwise the address of the default route on the local network.
+fn detect_pairing_address(port: u16) -> Option<String> {
+    let tailscale = Command::new("tailscale")
+        .args(["ip", "-4"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|text| text.lines().next().map(|line| line.trim().to_owned()))
+        .filter(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok());
+    let local = || {
+        // Connecting a UDP socket sends nothing; it only selects the outgoing interface.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        let ip = socket.local_addr().ok()?.ip();
+        (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+    };
+    tailscale.or_else(local).map(|ip| format!("{ip}:{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pairing_uses_the_configured_sharing_port() {
+        assert_eq!(sharing_port(&[]), 4433);
+        assert_eq!(
+            sharing_port(&[
+                "--fps".into(),
+                "30".into(),
+                "--bind".into(),
+                "0.0.0.0:4600".into()
+            ]),
+            4600
+        );
+        assert_eq!(sharing_port(&["--bind".into(), "[::]:4700".into()]), 4700);
+    }
+
     #[test]
     fn service_arguments_escape_systemd_expansion() {
         assert_eq!(quote("a%$\"\\b").unwrap(), "\"a%%$$\\\"\\\\b\"");

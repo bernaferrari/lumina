@@ -204,7 +204,7 @@ class AddComputerFlowTest {
     @Test fun setupGuideKeepsTechnicalStepsOptionalAndReturnsToTheChoices() = Sheet().use { sheet ->
         fun hasSetupCommand() = sheet.nodes().any { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.any {
-                it.text.contains("./install.sh --pairing-address YOUR_HOST:4434")
+                it.text.contains("lumina-host-agent share pair")
             } == true
         }
         sheet.click("It isn’t set up yet")
@@ -212,11 +212,11 @@ class AddComputerFlowTest {
         assertTrue(sheet.hasText("Turn on sharing"))
         sheet.capture("add-setup")
         assertFalse(hasSetupCommand(), "The beginner path must not expose a shell command by default")
-        assertFalse(sheet.hasText("Copy setup command"))
+        assertFalse(sheet.hasText("Copy commands"))
 
         sheet.click("Set up from a terminal")
         assertTrue(hasSetupCommand())
-        assertTrue(sheet.hasText("Copy setup command"))
+        assertTrue(sheet.hasText("Copy commands"))
         assertTrue(sheet.hasText("Open setup guide"))
         sheet.click("Hide terminal setup")
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")

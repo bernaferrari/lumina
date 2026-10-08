@@ -19,6 +19,14 @@ cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
 ./rust/target/release/lumina-host-agent doctor
 ```
 
+Then share it and pair a device. `share pair` finds this computer's Tailscale or
+local address and prints a `lumina://` link to paste into Lumina's **Add computer**:
+
+```bash
+./rust/target/release/lumina-host-agent share start
+./rust/target/release/lumina-host-agent share pair
+```
+
 Run the inspector from a terminal inside Hyprland, as the same user who will run
 the host. It does not start capture, inject input, create certificates, or open a
 network listener. `doctor --json` prints a versioned machine-readable
