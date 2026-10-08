@@ -125,7 +125,7 @@ internal fun CompanionMenu(
                         contentDescription = if (query.isNotEmpty()) {
                             "Clear menu search"
                         } else {
-                            "Back to ${menu.folder(folder.parentId)?.label ?: "Apps & commands"}"
+                            "Back to ${menu.folder(folder.parentId)?.label ?: "Omarchy menu"}"
                         },
                     )
                 }
@@ -144,7 +144,7 @@ internal fun CompanionMenu(
                 query = query,
                 onQueryChange = { query = it },
                 label = "Search menu",
-                placeholder = if (folder == null) "Search apps or commands…" else "Search ${folder.label.lowercase()}…",
+                placeholder = if (folder == null) "Search the Omarchy menu…" else "Search ${folder.label.lowercase()}…",
                 onSubmit = { visible.firstOrNull { it.id == highlighted }?.let(::activate) ?: visible.firstOrNull()?.let(::activate) },
                 fieldModifier = Modifier.onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

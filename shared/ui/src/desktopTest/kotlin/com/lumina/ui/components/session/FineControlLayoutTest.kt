@@ -332,9 +332,9 @@ class FineControlLayoutTest {
             scene.draw("tools-menu")
             assertTrue(
                 scene.nodes().any {
-                    it.text("Apps & commands") && it.config.getOrNull(SemanticsProperties.Selected) == true
+                    it.text("Omarchy menu") && it.config.getOrNull(SemanticsProperties.Selected) == true
                 },
-                "Tools initially opens Apps & commands",
+                "Tools initially opens Omarchy menu",
             )
             assertFalse(scene.nodes().any { it.text("Performance comparison") }, "Benchmarks belong in Settings")
             scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
@@ -346,7 +346,7 @@ class FineControlLayoutTest {
                 scene.nodes().any { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null },
                 "Modal tools must own the overlay; the dock must not intercept panel clicks",
             )
-            scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.text("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-apps-panel")
             val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
@@ -362,7 +362,7 @@ class FineControlLayoutTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-reopened")
             assertTrue(
-                scene.nodes().any { it.text("Apps & commands") && it.config.getOrNull(SemanticsProperties.Selected) == true },
+                scene.nodes().any { it.text("Omarchy menu") && it.config.getOrNull(SemanticsProperties.Selected) == true },
                 "Tools restores the last selected Apps section",
             )
             scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
@@ -422,7 +422,7 @@ class FineControlLayoutTest {
             settle()
             val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
             click(scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
-            click(scene.nodes().single { it.text("Apps & commands") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(scene.nodes().single { it.text("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             click(scene.nodes().single { it.named("Run ChatGPT") })
             assertEquals(listOf(action), actions)
             assertEquals(

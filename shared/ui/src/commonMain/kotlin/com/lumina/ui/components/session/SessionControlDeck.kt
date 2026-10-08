@@ -948,7 +948,7 @@ internal fun SessionControlDeck(
                                             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            ToolTab("Apps & commands", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
+                                            ToolTab("Omarchy menu", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
                                                 openToolSection("menu")
                                             }
                                             ToolTab("Computer controls", toolPage == "deck", accent, fg, Modifier.weight(1f)) {

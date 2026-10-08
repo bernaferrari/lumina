@@ -103,7 +103,7 @@ internal fun CompanionLiveRemote(
     nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
     onTools: () -> Unit = {},
-    /** Opens the host's Omarchy menu (Tools › Apps & commands). */
+    /** Opens the host's Omarchy menu (Tools › Omarchy menu). */
     onMenu: (() -> Unit)? = null,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,

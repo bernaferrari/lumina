@@ -69,7 +69,7 @@ class PhoneWorkspaceStripTest {
                 scene.render((20 + it) * 50_000_000L)
             }
             val tab = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Apps & commands" } == true &&
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Omarchy menu" } == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertEquals(true, tab.config.getOrNull(SemanticsProperties.Selected))
