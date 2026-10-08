@@ -279,7 +279,7 @@ private fun LuminaHostRow(
     val lastSeen = status?.lastSeenEpochMs.takeUnless { available }
     val where = when {
         lastSeen != null -> stringResource(Res.string.home_status_last_seen, localizedLastSeenLabel(lastSeen))
-        else -> homeConnectionPathLabel(host)
+        else -> homeConnectionPathLabel(host, available)
     }
     val sunshine = host.id.startsWith("sunshine://")
     ComputerConnectionRow(
@@ -382,7 +382,7 @@ private fun EmptyHome(onAdd: () -> Unit) {
 }
 
 @Composable
-private fun homeConnectionPathLabel(host: RemoteHost): String = stringResource(
+private fun homeConnectionPathLabel(host: RemoteHost, available: Boolean = false): String = stringResource(
     when {
         host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.ux_path_nearby
         // Presence, not a route: the device was seen in the tailnet, and Lumina
@@ -392,6 +392,8 @@ private fun homeConnectionPathLabel(host: RemoteHost): String = stringResource(
         host.path == ConnectivityPath.WIREGUARD -> Res.string.ux_path_private
         host.path == ConnectivityPath.RELAY -> Res.string.ux_path_internet
         host.path == ConnectivityPath.DIRECT_P2P -> Res.string.ux_path_direct
+        // Beside a green dot, "Saved address" reads as a state; say what the dot means.
+        available -> Res.string.ux_status_online
         else -> Res.string.ux_path_saved
     },
 )

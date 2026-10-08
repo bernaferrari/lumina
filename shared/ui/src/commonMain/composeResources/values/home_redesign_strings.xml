@@ -13,6 +13,7 @@
     <string name="ux_path_internet">Internet</string>
     <string name="ux_path_direct">Direct</string>
     <string name="ux_path_saved">Saved address</string>
+    <string name="ux_status_online">Online</string>
     <string name="ux_recordings">Recordings</string>
     <string name="add_address_or_invite">Address or invitation</string>
     <string name="add_address_or_invite_detail">An address, tailnet name, or pairing link</string>
