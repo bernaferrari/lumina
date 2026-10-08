@@ -2,6 +2,7 @@ package com.lumina.ui.platform
 
 import com.lumina.engine.files.LocalReceivedFiles
 import com.lumina.engine.files.LocalReceivedFolders
+import com.lumina.engine.files.ReceivedCatalogRecovery
 import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.files.ReceivedFolderSource
 import com.lumina.engine.files.ReceivedLocalSource
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,7 +46,7 @@ data class ReceivedFileHistoryEntry(
     val receiptUnavailable: Boolean = false,
 )
 
-/** Same-process local downloads and Save jobs, independent of a network/session model. */
+/** Local downloads and Save jobs, independent of a network/session model. */
 class ReceivedFilesHistory internal constructor(
     parentScope: CoroutineScope,
     private val open: suspend (String) -> Result<ReceivedFileSource>,
@@ -63,6 +65,11 @@ class ReceivedFilesHistory internal constructor(
         Result.failure(UnsupportedOperationException("Folder Save is unavailable"))
     },
     val folderSaveSupported: Boolean = false,
+    private val durableOrdinaryFiles: Boolean = false,
+    catalogRecovery: StateFlow<ReceivedCatalogRecovery>? = null,
+    private val recoverCatalog: suspend () -> Result<Unit> = { Result.success(Unit) },
+    private val retryCatalog: suspend () -> Result<Unit> = { Result.success(Unit) },
+    private val shutdownCatalog: suspend () -> Result<Unit> = { Result.success(Unit) },
 ) {
     private val owner = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + owner)
@@ -82,6 +89,7 @@ class ReceivedFilesHistory internal constructor(
     private var admission: Admission? = null
     private val retiring = mutableSetOf<String>()
     private val tokenKinds = mutableMapOf<String, TransferItemKind>()
+    private val catalogOwnedTokens = mutableSetOf<String>()
     private val shutdownTokens = mutableSetOf<String>()
     private val saves = mutableMapOf<String, Job>()
     private val _entries = MutableStateFlow<List<ReceivedFileHistoryEntry>>(emptyList())
@@ -90,9 +98,85 @@ class ReceivedFilesHistory internal constructor(
     val exportingTokens: StateFlow<Set<String>> = _exportingTokens.asStateFlow()
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+    val recovery: StateFlow<ReceivedCatalogRecovery> = catalogRecovery ?: MutableStateFlow(ReceivedCatalogRecovery(loading = false))
 
     init {
         parentScope.coroutineContext[Job]?.invokeOnCompletion { close() }
+        if (catalogRecovery != null) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                catalogRecovery.collect { recovered -> acceptRecoveredFiles(recovered) }
+            }
+            scope.launch { recoverCatalog() }
+        }
+    }
+
+    fun recoverReceivedFiles(): Job = scope.launch { recoverCatalog() }
+    fun retryFinishing(): Job = scope.launch { retryCatalog() }
+
+    /** Native authenticated metadata is app-owned, independent of a current network callback.
+     * Opening/hashing stays deferred to explicit Save; displayed IDs/names never open data. */
+    private suspend fun acceptRecoveredFiles(recovered: ReceivedCatalogRecovery) = admissionLock.withLock {
+        if (!durableOrdinaryFiles ||
+            !owner.isActive ||
+            recovered.loading ||
+            recovered.error != null ||
+            recovery.value !== recovered
+        ) {
+            return@withLock
+        }
+        val files = recovered.files
+        // Ordinary rows must never be evicted/forgotten by shared history pressure.
+        // Retire only existing ephemeral folders before exposing the native bounded snapshot.
+        while (true) {
+            val oldestFolder = lock.withLock {
+                if (!owner.isActive || recovery.value !== recovered) return@withLock null
+                val folders = _entries.value.filter { it.itemKind == TransferItemKind.Folder }
+                val nativeTokens = files.mapTo(mutableSetOf()) { it.token }
+                val awaitingCatalog = _entries.value.count {
+                    it.itemKind == TransferItemKind.File && it.token !in catalogOwnedTokens && it.token !in nativeTokens
+                }
+                if (folders.size + files.size + awaitingCatalog <= MAX_RECEIVED_FILES) return@withLock null
+                folders.firstOrNull { it.token !in retiring }?.also {
+                    retiring.add(it.token)
+                    saves[it.token]?.cancel()
+                }
+            } ?: break
+            if (!retire(oldestFolder.token)) return@withLock
+        }
+        lock.withLock {
+            // The collector may have waited behind a real descriptor admission. Never
+            // let that captured older snapshot retire rows or cancel their current Save.
+            if (!owner.isActive || recovery.value !== recovered) return@withLock
+            val previous = _entries.value.associateBy { it.token }
+            val folders = _entries.value.filter { it.itemKind == TransferItemKind.Folder }
+            val nativeTokens = files.mapTo(mutableSetOf()) { it.token }
+            // A current Completed callback can arrive before its catalog observation.
+            // Absence in an older snapshot cannot revoke such an app-owned row.
+            val awaitingCatalog = _entries.value.filter {
+                it.itemKind == TransferItemKind.File && it.token !in catalogOwnedTokens && it.token !in nativeTokens
+            }
+            if (folders.size + files.size + awaitingCatalog.size > MAX_RECEIVED_FILES) return@withLock
+            val lostTokens = _entries.value.filter {
+                it.itemKind == TransferItemKind.File && it.token in catalogOwnedTokens && it.token !in nativeTokens
+            }.map { it.token }
+            lostTokens.forEach { token ->
+                saves[token]?.cancel()
+                tokenKinds.remove(token)
+            }
+            val ordinary = files.map { file ->
+                tokenKinds[file.token] = TransferItemKind.File
+                previous[file.token]?.copy(fileName = file.name.ifBlank { "File" }, size = file.size) ?: ReceivedFileHistoryEntry(
+                    file.token,
+                    "",
+                    "Computer",
+                    file.name.ifBlank { "File" },
+                    file.size,
+                )
+            }
+            catalogOwnedTokens.clear()
+            catalogOwnedTokens.addAll(nativeTokens)
+            _entries.value = ordinary + awaitingCatalog + folders
+        }
     }
 
     /** Current receiving owner only, before its terminal transfer history is coalesced to sixteen rows. */
@@ -116,6 +200,11 @@ class ReceivedFilesHistory internal constructor(
                 _entries.value.firstOrNull { it.token == token }?.let { entry ->
                     // An unavailable row owns its explicit retry. Repeated terminal
                     // snapshots neither reopen it nor claim successful admission.
+                    if (durableOrdinaryFiles && entry.itemKind == TransferItemKind.File && transfer.itemKind == TransferItemKind.File) {
+                        _entries.value = _entries.value.map {
+                            if (it.token == token) it.copy(hostId = hostId, hostName = hostName.ifBlank { hostId }) else it
+                        }
+                    }
                     if (!entry.receiptUnavailable) attempted.add(token)
                     return@withLock null
                 }
@@ -167,7 +256,9 @@ class ReceivedFilesHistory internal constructor(
                 }
                 val oldest = lock.withLock {
                     if (!owner.isActive || !isCurrentOwner() || candidate.retired || token in retiring) return@withLock null
-                    _entries.value.takeIf { it.size >= MAX_RECEIVED_FILES }?.first()?.also {
+                    _entries.value.takeIf { it.size >= MAX_RECEIVED_FILES }?.firstOrNull {
+                        !durableOrdinaryFiles || it.itemKind == TransferItemKind.Folder
+                    }?.also {
                         retiring.add(it.token)
                         saves[it.token]?.cancel()
                     }
@@ -267,7 +358,15 @@ class ReceivedFilesHistory internal constructor(
             if (opened == null) {
                 if (owner.isActive && job.isActive) {
                     val absent = receiptAbsent(result.exceptionOrNull(), kind)
-                    if (absent) remove(token)
+                    if (absent) {
+                        remove(token)
+                    } else {
+                        lock.withLock {
+                            if (owner.isActive && job.isActive && token !in retiring) {
+                                _entries.value = _entries.value.map { if (it.token == token) it.copy(receiptUnavailable = true) else it }
+                            }
+                        }
+                    }
                     if (owner.isActive && job.isActive) {
                         _messages.tryEmit(
                             if (absent) {
@@ -391,6 +490,15 @@ class ReceivedFilesHistory internal constructor(
                         _entries.value = _entries.value.filterNot { it.token == token }
                         shutdownTokens.remove(token)
                         tokenKinds.remove(token)
+                        catalogOwnedTokens.remove(token)
+                    }
+                    if (durableOrdinaryFiles && owner.isActive) {
+                        // Forget is already confirmed. A best-effort worker wake cannot undo it.
+                        try {
+                            retryCatalog()
+                        } catch (_: Exception) {
+                            // Recovery exposes its own retry state; this receipt stays removed.
+                        }
                     }
                     if (cleanupUnconfirmed &&
                         owner.isActive
@@ -408,7 +516,8 @@ class ReceivedFilesHistory internal constructor(
         }
     }
 
-    /** Nonblocking request; returned Job drains owned readers/snapshots and revokes known tokens even after parent cancellation. */
+    /** Nonblocking request; joins owned Save/admission jobs, then retires ephemeral receipts
+     * and joins the durable native owner without treating process shutdown as user Forget. */
     fun close(): Job {
         owner.cancel()
         closeTask.value?.let { return it }
@@ -421,9 +530,19 @@ class ReceivedFilesHistory internal constructor(
             }
             owner.join()
             admissionLock.withLock { /* Admission's finally closes any acquired descriptor. */ }
-            val tokens = lock.withLock { shutdownTokens.toList() }
+            val tokens = lock.withLock {
+                shutdownTokens.filter { token -> !durableOrdinaryFiles || tokenKinds[token] == TransferItemKind.Folder }
+            }
             var retired = true
             tokens.forEach { if (!retire(it)) retired = false }
+            // IO lifetime cleanup only; no history memory/admission lock is held here.
+            val shutdown = withContext(NonCancellable) { shutdownCatalog() }
+            lock.withLock {
+                shutdownTokens.clear()
+                tokenKinds.clear()
+                catalogOwnedTokens.clear()
+            }
+            shutdown.getOrThrow()
             check(retired) { "Couldn't retire an owned received-file token" }
         }
         if (closeTask.compareAndSet(null, cleanup)) {
@@ -461,4 +580,9 @@ internal fun createReceivedFilesHistory(scope: CoroutineScope): ReceivedFilesHis
     forgetFolder = LocalReceivedFolders::forget,
     exportFolder = { source, available -> exportReceivedFolder(source, available) },
     folderSaveSupported = canExportReceivedFolder(),
+    durableOrdinaryFiles = LocalReceivedFiles.durableRecoverySupported,
+    catalogRecovery = LocalReceivedFiles.recovery,
+    recoverCatalog = LocalReceivedFiles::recover,
+    retryCatalog = LocalReceivedFiles::retryFinishing,
+    shutdownCatalog = LocalReceivedFiles::shutdown,
 )

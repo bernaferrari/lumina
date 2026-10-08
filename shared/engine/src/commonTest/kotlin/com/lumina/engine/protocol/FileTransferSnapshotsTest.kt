@@ -14,6 +14,28 @@ import kotlin.test.assertSame
 
 class FileTransferSnapshotsTest {
     @Test
+    fun acceptedLocalFinishingSurvivesDisconnectAndReceivesActualCompletion() = runBlocking {
+        val retainer = FileTransferSnapshots("native")
+        val finishing = FileTransferProgress(
+            "accepted-eof",
+            4,
+            4,
+            state = FileTransferState.SavingReceivedFile,
+            fileName = "source.txt",
+            direction = TransferDirection.DOWNLOAD,
+            canCancel = false,
+        )
+        retainer.publish(finishing)
+        retainer.interruptActive()
+        assertEquals(finishing, retainer.snapshots.first().single())
+        val completed = finishing.copy(state = FileTransferState.Completed, receivedFileToken = "actual-native-receipt")
+        retainer.publish(completed)
+        assertEquals(completed, retainer.snapshots.first().single())
+        retainer.interruptActive()
+        assertEquals(completed, retainer.snapshots.first().single())
+    }
+
+    @Test
     fun replacementVncRetainerDoesNotReuseThePreviousTransferHandle() = replacementRetainer("vnc")
 
     @Test

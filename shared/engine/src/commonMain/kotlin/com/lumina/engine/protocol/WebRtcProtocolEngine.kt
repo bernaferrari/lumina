@@ -308,22 +308,42 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         withContext(Dispatchers.IO) { bridge.cancelFileTransfer(transferId) }
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = nativeFileTransferAdmission(
-        checkAdmission = { requireRemoteControl("File transfer") },
-        admit = { bridge.startFileTransfer(request.path, request.direction.name) },
-        cancel = bridge::cancelFileTransfer,
-    )
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> {
+        val generation = connectionGeneration.current()
+        return nativeFileTransferAdmission(
+            checkAdmission = {
+                requireRemoteControl("File transfer")
+                check(connectionGeneration.isCurrent(generation)) { "The session connection changed. Try again." }
+            },
+            admit = { bridge.startFileTransfer(request.path, request.direction.name) },
+            cancel = bridge::cancelFileTransfer,
+            prepare = {
+                if (request.direction ==
+                    TransferDirection.DOWNLOAD
+                ) {
+                    com.lumina.engine.files.LocalReceivedFiles.recover().getOrThrow()
+                }
+            },
+        )
+    }
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
         requireRemoteControl("Remote directory listing")
         withContext(Dispatchers.IO) { bridge.fetchRemoteDirectory(path) }
     }
 
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
-        checkAdmission = { requireRemoteControl("Remote file download") },
-        admit = { bridge.requestRemoteFileDownload(remotePath) },
-        cancel = bridge::cancelFileTransfer,
-    )
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> {
+        val generation = connectionGeneration.current()
+        return nativeFileTransferAdmission(
+            checkAdmission = {
+                requireRemoteControl("Remote file download")
+                check(connectionGeneration.isCurrent(generation)) { "The session connection changed. Try again." }
+            },
+            admit = { bridge.requestRemoteFileDownload(remotePath) },
+            cancel = bridge::cancelFileTransfer,
+            prepare = { com.lumina.engine.files.LocalReceivedFiles.recover().getOrThrow() },
+        )
+    }
 
     override suspend fun downloadRemoteFolder(remotePath: String): Result<FileTransferHandle> = nativeFileTransferAdmission(
         checkAdmission = { requireRemoteControl("Folder download") },

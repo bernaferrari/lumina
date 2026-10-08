@@ -38,6 +38,13 @@ pub(crate) struct FileTask {
     received_task_active: Mutex<bool>,
     last_progress: Mutex<Instant>,
     record: Mutex<LuminaFileTransfer>,
+    publication_accepted: AtomicBool,
+    self_ref: std::sync::OnceLock<std::sync::Weak<FileTask>>,
+    #[cfg(unix)]
+    publication_notifier: DownloadPublicationNotifier,
+    unpublished_receipt: Mutex<Option<Arc<lumina_core::file_transfer::CommittedReceivedFile>>>,
+    #[cfg(unix)]
+    receipt_reservation: Option<crate::received_catalog::PublicationReservation>,
     deferred_terminal: Mutex<Option<LuminaFileTransfer>>,
     #[cfg(unix)]
     folder_changed: tokio::sync::Notify,
@@ -53,6 +60,9 @@ impl FileTask {
         self.cancelled.load(Ordering::Acquire)
     }
     pub(crate) fn cancel(&self) {
+        if self.publication_accepted.load(Ordering::Acquire) {
+            return;
+        }
         self.cancelled.store(true, Ordering::Release);
         #[cfg(unix)]
         self.folder_changed.notify_waiters();
@@ -62,18 +72,43 @@ impl FileTask {
     }
 }
 pub(crate) struct FileTasks {
-    entries: Mutex<VecDeque<Arc<FileTask>>>,
-    callback: Mutex<Option<Arc<dyn FileTransferCallback>>>,
+    entries: Arc<Mutex<VecDeque<Arc<FileTask>>>>,
+    callback: Arc<Mutex<Option<Arc<dyn FileTransferCallback>>>>,
     received_owner_active: Arc<Mutex<bool>>,
+    notifications: Arc<FileNotifications>,
+    #[cfg(test)]
+    notification_probe: Arc<Mutex<Option<Arc<NotificationSnapshotHold>>>>,
+    #[cfg(test)]
+    notification_attempt_watch:
+        Mutex<Option<(String, std::sync::mpsc::Sender<LuminaFileTransfer>)>>,
     #[cfg(unix)]
     folders: folders::FolderJobs,
 }
 impl Default for FileTasks {
     fn default() -> Self {
+        let entries = Arc::new(Mutex::new(VecDeque::new()));
+        let callback = Arc::new(Mutex::new(None));
+        let received_owner_active = Arc::new(Mutex::new(true));
+        #[cfg(test)]
+        let notification_probe = Arc::new(Mutex::new(None));
+        let notifications = Arc::new(FileNotifications {
+            entries: Arc::downgrade(&entries),
+            callback: Arc::downgrade(&callback),
+            owner: Arc::downgrade(&received_owner_active),
+            pending: AtomicBool::new(false),
+            delivery: Mutex::new(NotificationDelivery { last: None }),
+            #[cfg(test)]
+            probe: Arc::downgrade(&notification_probe),
+        });
         Self {
-            entries: Mutex::new(VecDeque::new()),
-            callback: Mutex::new(None),
-            received_owner_active: Arc::new(Mutex::new(true)),
+            entries,
+            callback,
+            received_owner_active,
+            notifications,
+            #[cfg(test)]
+            notification_probe,
+            #[cfg(test)]
+            notification_attempt_watch: Mutex::new(None),
             #[cfg(unix)]
             folders: folders::FolderJobs::default(),
         }
@@ -85,7 +120,8 @@ impl FileTasks {
         *self.received_owner_active.lock() = false;
     }
     pub(crate) fn set_callback(&self, callback: Arc<dyn FileTransferCallback>) {
-        *self.callback.lock() = Some(callback);
+        let retired = self.callback.lock().replace(callback);
+        drop(retired);
         self.notify();
     }
     pub(crate) fn snapshot(&self) -> Vec<LuminaFileTransfer> {
@@ -119,6 +155,16 @@ impl FileTasks {
                 retired.receiver.lock().revoke_committed_files();
             }
         }
+        #[cfg(unix)]
+        let receipt_reservation = if record.direction == Direction::Download
+            && record.item_kind == crate::types::LuminaTransferItemKind::File
+        {
+            Some(crate::received_catalog::reserve_download_completion(
+                transport.generation(),
+            )?)
+        } else {
+            None
+        };
         let task = Arc::new(FileTask {
             transport,
             cancelled: AtomicBool::new(false),
@@ -133,10 +179,20 @@ impl FileTasks {
             received_task_active: Mutex::new(true),
             last_progress: Mutex::new(Instant::now()),
             record: Mutex::new(record),
+            publication_accepted: AtomicBool::new(false),
+            self_ref: std::sync::OnceLock::new(),
+            #[cfg(unix)]
+            publication_notifier: DownloadPublicationNotifier {
+                notifications: Arc::downgrade(&self.notifications),
+            },
+            unpublished_receipt: Mutex::new(None),
+            #[cfg(unix)]
+            receipt_reservation,
             deferred_terminal: Mutex::new(None),
             #[cfg(unix)]
             folder_changed: tokio::sync::Notify::new(),
         });
+        let _ = task.self_ref.set(Arc::downgrade(&task));
         entries.push_back(task.clone());
         drop(entries);
         self.notify();
@@ -154,6 +210,11 @@ impl FileTasks {
             .find(id)
             .ok_or(crate::errors::LuminaFfiError::FileTransfer)?;
         let mut record = task.record.lock();
+        if task.publication_accepted.load(Ordering::Acquire) {
+            return Err(crate::errors::LuminaFfiError::InvalidInput(
+                "This download has completed and is finishing. It cannot be cancelled.".into(),
+            ));
+        }
         if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
             return Err(crate::errors::LuminaFfiError::FileTransfer);
         }
@@ -299,7 +360,8 @@ impl FileTasks {
         local_receiver: bool,
     ) {
         let download = record.direction == Direction::Download;
-        if response.validate().is_err()
+        if task.publication_accepted.load(Ordering::Acquire)
+            || response.validate().is_err()
             || (local_receiver && !download)
             || (download
                 && !local_receiver
@@ -324,23 +386,60 @@ impl FileTasks {
             WireState::Cancelled => State::Cancelled,
         };
         next.error = response.error.map(Failure::from);
-        next.received_file_token = if download && local_receiver && next.state == State::Completed {
+        next.received_file_token = None;
+        if download && local_receiver && next.state == State::Completed {
             let receipt = task
                 .receiver
                 .lock()
                 .take_committed_file(&record.transfer_id);
-            receipt.and_then(|receipt| {
-                crate::received_file::publish_local_received_file(
-                    &task.transport,
-                    &task.received_owner_active,
-                    &task.received_task_active,
-                    record.file_name.clone(),
-                    receipt,
-                )
-            })
-        } else {
-            None
-        };
+            #[cfg(unix)]
+            {
+                let accepted = receipt.as_ref().is_some_and(|receipt| {
+                    let Some(reservation) = &task.receipt_reservation else {
+                        return false;
+                    };
+                    let weak = task.self_ref.get().cloned().unwrap_or_default();
+                    let notifier = task.publication_notifier.clone();
+                    reservation.accept(
+                        &task.transport,
+                        &task.received_owner_active,
+                        &task.received_task_active,
+                        record.file_name.clone(),
+                        receipt.clone(),
+                        Arc::new(move |result| finish_local_download(&weak, &notifier, result)),
+                    )
+                });
+                if accepted {
+                    task.publication_accepted.store(true, Ordering::Release);
+                    next.state = State::SavingReceivedFile;
+                    next.error = None;
+                    next.can_cancel = false;
+                } else {
+                    *task.unpublished_receipt.lock() = receipt;
+                    next.state = State::Interrupted;
+                    next.error = Some(Failure::Disconnected);
+                    next.can_cancel = false;
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                next.received_file_token = receipt.and_then(|receipt| {
+                    crate::received_file::publish_local_received_file(
+                        &task.transport,
+                        &task.received_owner_active,
+                        &task.received_task_active,
+                        record.file_name.clone(),
+                        receipt,
+                    )
+                });
+                if next.received_file_token.is_none() {
+                    next.state = State::Interrupted;
+                    next.error = Some(Failure::Disconnected);
+                }
+                next.can_cancel = false;
+            }
+        }
+
         if !task.cancelled()
             && (next.bytes_transferred > record.bytes_transferred
                 || (response.state == WireState::Accepted
@@ -349,6 +448,10 @@ impl FileTasks {
             *task.last_progress.lock() = Instant::now();
         }
         if next.state.is_terminal() {
+            #[cfg(unix)]
+            if let Some(reservation) = &task.receipt_reservation {
+                reservation.release_reserved();
+            }
             next.can_cancel = false;
             task.cancel();
             if task.worker_active.load(Ordering::Acquire) {
@@ -356,7 +459,9 @@ impl FileTasks {
                 record.can_cancel = false;
                 return;
             }
-        } else if record.state == State::Cancelling {
+        } else if record.state == State::Cancelling
+            && !task.publication_accepted.load(Ordering::Acquire)
+        {
             next.state = State::Cancelling;
         }
         *record = next;
@@ -373,6 +478,14 @@ impl FileTasks {
         state: State,
         failure: Failure,
     ) {
+        if task.publication_accepted.load(Ordering::Acquire) {
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(reservation) = &task.receipt_reservation {
+            reservation.release_reserved();
+        }
+
         if record.state.is_terminal() || task.deferred_terminal.lock().is_some() {
             return;
         }
@@ -482,7 +595,13 @@ impl FileTasks {
         }
         for task in &tasks {
             if task.transport.generation() == generation {
+                if task.publication_accepted.load(Ordering::Acquire) {
+                    continue;
+                }
                 let mut record = task.record.lock();
+                if task.publication_accepted.load(Ordering::Acquire) {
+                    continue;
+                }
                 task.receiver.lock().revoke_committed_files();
                 if !record.state.is_terminal() {
                     task.cancel();
@@ -516,6 +635,7 @@ impl FileTasks {
             if record.direction != Direction::Download
                 || record.item_kind == crate::types::LuminaTransferItemKind::Folder
                 || task.worker_active.load(Ordering::Acquire)
+                || task.publication_accepted.load(Ordering::Acquire)
             {
                 continue;
             }
@@ -556,14 +676,256 @@ impl FileTasks {
     }
     pub(crate) fn notify(&self) {
         self.finalize_downloads();
+        // Failed publication owns one genuine EOF reader until all task/authority gates release.
+        let tasks: Vec<_> = self.entries.lock().iter().cloned().collect();
+        for task in tasks {
+            let unpublished = task.unpublished_receipt.lock().take();
+            if let Some(receipt) = unpublished {
+                receipt.revoke();
+            }
+        }
         for task in self.entries.lock().iter() {
             task.changed.notify_all();
         }
-        let callback = self.callback.lock().clone();
-        if let Some(callback) = callback {
-            callback.on_transfers_changed(self.snapshot());
+        #[cfg(test)]
+        let failed_attempt = self.capture_failed_notification_attempt_for_test();
+        self.notifications.notify();
+        #[cfg(test)]
+        if let Some((returned, genuine_terminal)) = failed_attempt {
+            let _ = returned.send(genuine_terminal);
         }
     }
+}
+
+// Opt-in acceptance probe holds a genuinely captured nonterminal snapshot.
+// It never changes task state or callback data, and owns no production thread.
+#[cfg(test)]
+pub(crate) struct NotificationSnapshotHold {
+    id: String,
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+#[cfg(test)]
+impl NotificationSnapshotHold {
+    pub(crate) fn wait_until_entered(&self, bound: Duration) -> bool {
+        let end = Instant::now() + bound;
+        let mut state = self.state.lock();
+        while !state.0 {
+            let Some(remaining) = end.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            self.changed.wait_for(&mut state, remaining);
+        }
+        true
+    }
+    pub(crate) fn release(&self) {
+        self.state.lock().1 = true;
+        self.changed.notify_all();
+    }
+    fn hold(&self) {
+        let mut state = self.state.lock();
+        state.0 = true;
+        self.changed.notify_all();
+        while !state.1 {
+            self.changed.wait(&mut state);
+        }
+    }
+}
+#[cfg(test)]
+fn hold_notification_snapshot(
+    probe: &Mutex<Option<Arc<NotificationSnapshotHold>>>,
+    snapshot: &[LuminaFileTransfer],
+) {
+    let hold = {
+        let mut probe = probe.lock();
+        if probe.as_ref().is_some_and(|hold| {
+            snapshot
+                .iter()
+                .any(|row| row.transfer_id == hold.id && !row.state.is_terminal())
+        }) {
+            probe.take()
+        } else {
+            None
+        }
+    };
+    if let Some(hold) = hold {
+        hold.hold();
+    }
+}
+#[cfg(test)]
+impl FileTasks {
+    /// Observe one exact-ID genuine Failed notification attempt returning.
+    /// The row is read before invoking the unchanged delivery algorithm; it is
+    /// never substituted for callback data, and no record/state is modified.
+    pub(crate) fn watch_failed_notification_return_for_test(
+        &self,
+        id: &str,
+    ) -> std::sync::mpsc::Receiver<LuminaFileTransfer> {
+        let (send, receive) = std::sync::mpsc::channel();
+        *self.notification_attempt_watch.lock() = Some((id.into(), send));
+        receive
+    }
+    fn capture_failed_notification_attempt_for_test(
+        &self,
+    ) -> Option<(std::sync::mpsc::Sender<LuminaFileTransfer>, LuminaFileTransfer)> {
+        let mut watch = self.notification_attempt_watch.lock();
+        let (id, _) = watch.as_ref()?;
+        let row = self.snapshot().into_iter().find(|row| {
+            &row.transfer_id == id && row.state == State::Failed
+        })?;
+        let (_, returned) = watch.take()?;
+        Some((returned, row))
+    }
+    pub(crate) fn hold_next_notification_snapshot_for_test(
+        &self,
+        id: &str,
+    ) -> Arc<NotificationSnapshotHold> {
+        let hold = Arc::new(NotificationSnapshotHold {
+            id: id.into(),
+            state: Mutex::new((false, false)),
+            changed: Condvar::new(),
+        });
+        *self.notification_probe.lock() = Some(hold.clone());
+        hold
+    }
+}
+
+// One bounded latest-snapshot lane serves normal task changes and asynchronous
+// receipt publication. No delivery queue or extra worker is introduced.
+struct NotificationDelivery {
+    // Weak callback custody cannot retain a replaced foreign callback owner.
+    last: Option<(
+        std::sync::Weak<dyn FileTransferCallback>,
+        Vec<LuminaFileTransfer>,
+    )>,
+}
+struct FileNotifications {
+    entries: std::sync::Weak<Mutex<VecDeque<Arc<FileTask>>>>,
+    callback: std::sync::Weak<Mutex<Option<Arc<dyn FileTransferCallback>>>>,
+    owner: std::sync::Weak<Mutex<bool>>,
+    pending: AtomicBool,
+    delivery: Mutex<NotificationDelivery>,
+    #[cfg(test)]
+    probe: std::sync::Weak<Mutex<Option<Arc<NotificationSnapshotHold>>>>,
+}
+impl FileNotifications {
+    fn notify(&self) {
+        self.pending.store(true, Ordering::Release);
+        loop {
+            // Concurrent and reentrant producers leave one dirty bit and return;
+            // no control/source/catalog worker waits for foreign callback code.
+            let Some(mut delivery) = self.delivery.try_lock() else {
+                return;
+            };
+            while self.pending.swap(false, Ordering::AcqRel) {
+                let Some(owner) = self.owner.upgrade() else {
+                    continue;
+                };
+                if !*owner.lock() {
+                    continue;
+                }
+                let Some(entries) = self.entries.upgrade() else {
+                    continue;
+                };
+                let Some(callback_slot) = self.callback.upgrade() else {
+                    continue;
+                };
+                let Some(callback) = callback_slot.lock().clone() else {
+                    continue;
+                };
+                // Capture under the unique delivery owner, then release every
+                // table/record/authority guard before touching foreign code.
+                let snapshot: Vec<_> = entries
+                    .lock()
+                    .iter()
+                    .map(|task| task.record.lock().clone())
+                    .collect();
+                #[cfg(test)]
+                if let Some(probe) = self.probe.upgrade() {
+                    hold_notification_snapshot(&probe, &snapshot);
+                }
+                if !*owner.lock() {
+                    continue;
+                }
+                let still_current = callback_slot
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &callback));
+                if !still_current {
+                    // set_callback marks dirty too; retain the latest request
+                    // even if replacement raced with the captured snapshot.
+                    self.pending.store(true, Ordering::Release);
+                    continue;
+                }
+                let weak = Arc::downgrade(&callback);
+                if delivery.last.as_ref().is_some_and(|(last_callback, last)| {
+                    last_callback.ptr_eq(&weak) && last == &snapshot
+                }) {
+                    // An unchanged reentrant notify must stop rather than
+                    // repeatedly calling the same foreign callback forever.
+                    continue;
+                }
+                delivery.last = Some((weak, snapshot.clone()));
+                // Retirement observed above rejects obsolete work before
+                // admission. An admitted call may still race later retirement.
+                callback.on_transfers_changed(snapshot);
+            }
+            // A producer may mark pending after our final swap but lose
+            // try_lock before this unlock. Recheck after releasing the lane;
+            // otherwise that final update could have no delivery owner.
+            drop(delivery);
+            if !self.pending.load(Ordering::Acquire) {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct DownloadPublicationNotifier {
+    notifications: std::sync::Weak<FileNotifications>,
+}
+#[cfg(unix)]
+impl DownloadPublicationNotifier {
+    fn notify(&self, task: &FileTask) {
+        if !task.transport.is_active() {
+            return;
+        }
+        if let Some(notifications) = self.notifications.upgrade() {
+            notifications.notify();
+        }
+    }
+}
+#[cfg(unix)]
+fn finish_local_download(
+    weak: &std::sync::Weak<FileTask>,
+    notifier: &DownloadPublicationNotifier,
+    result: Result<String, crate::errors::LuminaFfiError>,
+) {
+    let Some(task) = weak.upgrade() else {
+        return;
+    };
+    {
+        let mut record = task.record.lock();
+        if !task.publication_accepted.load(Ordering::Acquire) {
+            return;
+        }
+        match result {
+            Ok(token) => {
+                record.state = State::Completed;
+                record.error = None;
+                record.received_file_token = Some(token);
+            }
+            Err(_) => {
+                record.state = State::SavingReceivedFile;
+                record.error = Some(Failure::WriteFailed);
+            }
+        }
+        record.can_cancel = false;
+    }
+    task.changed.notify_all();
+    notifier.notify(&task);
 }
 
 fn unknown(id: &str, total: u64) -> FileTransferResponse {
@@ -652,10 +1014,168 @@ mod tests {
             let _ = crate::received_file::forget_local_received_file(self.0.clone());
         }
     }
+    #[cfg(not(unix))]
+    #[test]
+    fn non_unix_genuine_completed_download_retains_same_process_offline_reader() {
+        let _serial = crate::engine::lock_engine_tests();
+        struct RestoreIncoming(std::path::PathBuf);
+        impl Drop for RestoreIncoming {
+            fn drop(&mut self) {
+                let _ = lumina_core::file_transfer::set_incoming_directory(&self.0);
+            }
+        }
+        let previous = RestoreIncoming(lumina_core::file_transfer::incoming_directory().unwrap());
+        let directory =
+            std::env::temp_dir().join(format!("lumina-nonunix-received-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        lumina_core::file_transfer::set_incoming_directory(&directory).unwrap();
+        let mut registry = TransportRegistry::default();
+        let transport = registry
+            .open(SessionLease::new(72820), NativeTransportKind::Quic)
+            .unwrap();
+        let tasks = FileTasks::default();
+        let id = "nonunix-genuine-eof";
+        tasks
+            .admit(
+                LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
+                    transfer_id: id.into(),
+                    bytes_transferred: 0,
+                    total_bytes: 4,
+                    state: State::Pending,
+                    error: None,
+                    file_name: "source.txt".into(),
+                    direction: Direction::Download,
+                    can_cancel: true,
+                    received_file_token: None,
+                },
+                transport.clone(),
+                false,
+            )
+            .unwrap();
+        let start = FileStartPayload {
+            transfer_id: id.into(),
+            file_name: "source.txt".into(),
+            total_bytes: 4,
+            direction: "download".into(),
+            remote_path: None,
+        };
+        assert_eq!(
+            tasks.receive_start(&transport, &start).state,
+            WireState::Accepted
+        );
+        assert_eq!(
+            tasks.receive_chunk(&transport, id, 0, true, b"data").state,
+            WireState::Completed
+        );
+        let completed = tasks.snapshot().remove(0);
+        assert_eq!(completed.state, State::Completed);
+        assert!(!completed.can_cancel);
+        let token = completed.received_file_token.unwrap();
+        registry.close(&transport);
+        tasks.interrupt_transport(transport.generation());
+        let reader = crate::received_file::open_local_received_file(token.clone()).unwrap();
+        assert_eq!(reader.read_chunk(4).unwrap(), b"data");
+        crate::received_file::forget_local_received_file(token).unwrap();
+        assert!(reader.validate().is_err());
+        drop(reader);
+        drop(previous);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn genuine_download_accepted_eof_rejects_late_cancel_until_actual_finish() {
+        let _serial = crate::engine::lock_engine_tests();
+        let catalog = crate::received_catalog::TemporaryCatalog::new();
+        struct RestoreIncoming(std::path::PathBuf);
+        impl Drop for RestoreIncoming {
+            fn drop(&mut self) {
+                let _ = lumina_core::file_transfer::set_incoming_directory(&self.0);
+            }
+        }
+        let previous = RestoreIncoming(lumina_core::file_transfer::incoming_directory().unwrap());
+        lumina_core::file_transfer::set_incoming_directory(catalog.incoming()).unwrap();
+        let mut registry = TransportRegistry::default();
+        let transport = registry
+            .open(SessionLease::new(72819), NativeTransportKind::Quic)
+            .unwrap();
+        let tasks = FileTasks::default();
+        let id = "accepted-actual-eof";
+        let task = tasks
+            .admit(
+                LuminaFileTransfer {
+                    item_kind: crate::types::LuminaTransferItemKind::File,
+                    folder_confirmation: None,
+                    received_folder_token: None,
+                    transfer_id: id.into(),
+                    bytes_transferred: 0,
+                    total_bytes: 4,
+                    state: State::Pending,
+                    error: None,
+                    file_name: "source.txt".into(),
+                    direction: Direction::Download,
+                    can_cancel: true,
+                    received_file_token: None,
+                },
+                transport.clone(),
+                false,
+            )
+            .unwrap();
+        let start = FileStartPayload {
+            transfer_id: id.into(),
+            file_name: "source.txt".into(),
+            total_bytes: 4,
+            direction: "download".into(),
+            remote_path: None,
+        };
+        assert_eq!(
+            tasks.receive_start(&transport, &start).state,
+            WireState::Accepted
+        );
+        let held = catalog.hold_next_io();
+        assert_eq!(
+            tasks.receive_chunk(&transport, id, 0, true, b"data").state,
+            WireState::Completed
+        );
+        let entered = held.wait_entered();
+        let before = tasks.snapshot().remove(0);
+        let cancelled = tasks.cancel(id);
+        let after_cancel = tasks.snapshot().remove(0);
+        tasks.interrupt_transport(transport.generation());
+        let after_interrupt = tasks.snapshot().remove(0);
+        // Always unblock the real worker before assertions or fixture retirement.
+        held.release();
+        tasks.wait_terminal_for(&task, Duration::from_secs(1));
+        let completed = tasks.snapshot().remove(0);
+        assert!(entered);
+        assert_eq!(before.state, State::SavingReceivedFile);
+        assert!(!before.can_cancel);
+        assert!(matches!(
+            cancelled,
+            Err(crate::errors::LuminaFfiError::InvalidInput(_))
+        ));
+        assert_eq!(after_cancel.state, State::SavingReceivedFile);
+        assert_eq!(after_interrupt.state, State::SavingReceivedFile);
+        assert!(!after_cancel.can_cancel && !after_interrupt.can_cancel);
+        assert_eq!(completed.state, State::Completed);
+        assert!(!completed.can_cancel);
+        let token = completed.received_file_token.unwrap();
+        let reader = crate::received_file::open_local_received_file(token.clone()).unwrap();
+        assert_eq!(reader.read_chunk(4).unwrap(), b"data");
+        crate::received_file::forget_local_received_file(token).unwrap();
+        drop(reader);
+        drop(previous);
+        drop(catalog);
+    }
+
     #[cfg(unix)]
     #[test]
     fn actual_owner_close_does_not_wait_for_busy_receiver_or_revoke_completed_app_data() {
         let _serial = crate::engine::lock_engine_tests();
+        let _catalog = crate::received_catalog::TemporaryCatalog::new();
         let owner = crate::session_api::NativeViewerSession::open(
             "busy-local-owner".into(),
             None,
@@ -822,6 +1342,7 @@ mod tests {
         use crate::engine::{lock_engine_tests, retire_closed_control_for, ENGINE};
         use crate::session_api::NativeViewerSession;
         let _serial = lock_engine_tests();
+        let _catalog = crate::received_catalog::TemporaryCatalog::new();
         let owner = NativeViewerSession::open("busy-receiver".into(), None, "{}".into()).unwrap();
         let other = NativeViewerSession::open("unrelated-owner".into(), None, "{}".into()).unwrap();
         let (session, other_session, transport, tasks) = {
@@ -967,6 +1488,119 @@ mod tests {
         assert!(
             all_terminal,
             "every admitted record must retire after its caller exits"
+        );
+    }
+
+    #[test]
+    fn reentrant_unchanged_notification_has_one_foreign_delivery_owner() {
+        use std::sync::atomic::AtomicUsize;
+        struct Reentrant {
+            tasks: std::sync::Weak<FileTasks>,
+            calls: AtomicUsize,
+            depth: AtomicUsize,
+            maximum: AtomicUsize,
+        }
+        impl FileTransferCallback for Reentrant {
+            fn on_transfers_changed(&self, _transfers: Vec<LuminaFileTransfer>) {
+                let depth = self.depth.fetch_add(1, Ordering::AcqRel) + 1;
+                self.maximum.fetch_max(depth, Ordering::AcqRel);
+                let call = self.calls.fetch_add(1, Ordering::AcqRel);
+                if let Some(tasks) = self.tasks.upgrade() {
+                    // Real reentry also reads the actual table. No table,
+                    // record or owner guard may be held across foreign code.
+                    let _current = tasks.snapshot();
+                    if call == 0 {
+                        tasks.notify();
+                    }
+                }
+                self.depth.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let tasks = Arc::new(FileTasks::default());
+        let callback = Arc::new(Reentrant {
+            tasks: Arc::downgrade(&tasks),
+            calls: AtomicUsize::new(0),
+            depth: AtomicUsize::new(0),
+            maximum: AtomicUsize::new(0),
+        });
+        tasks.set_callback(callback.clone());
+        let calls = callback.calls.load(Ordering::Acquire);
+        let maximum = callback.maximum.load(Ordering::Acquire);
+        let depth = callback.depth.load(Ordering::Acquire);
+        tasks.retire_received_owner();
+        drop(tasks);
+        drop(callback);
+        assert_eq!(depth, 0);
+        assert_eq!(
+            maximum, 1,
+            "foreign callback reentry must queue latest work, never nest"
+        );
+        assert_eq!(
+            calls, 1,
+            "unchanged reentrant work must not spin the delivery lane"
+        );
+    }
+
+    #[test]
+    fn retired_file_owner_cannot_start_a_new_foreign_notification() {
+        use std::sync::atomic::AtomicUsize;
+        struct Count(AtomicUsize);
+        impl FileTransferCallback for Count {
+            fn on_transfers_changed(&self, _transfers: Vec<LuminaFileTransfer>) {
+                self.0.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        let tasks = FileTasks::default();
+        let callback = Arc::new(Count(AtomicUsize::new(0)));
+        tasks.set_callback(callback.clone());
+        tasks.retire_received_owner();
+        tasks.notify();
+        let calls = callback.0.load(Ordering::Acquire);
+        drop(tasks);
+        drop(callback);
+        assert_eq!(
+            calls, 1,
+            "retired ownership must reject subsequent callback work"
+        );
+    }
+
+    #[test]
+    fn replaced_foreign_callback_destructor_runs_outside_callback_slot_gate() {
+        struct ForeignDrop {
+            tasks: std::sync::Weak<FileTasks>,
+            released: Arc<AtomicBool>,
+        }
+        impl FileTransferCallback for ForeignDrop {
+            fn on_transfers_changed(&self, _transfers: Vec<LuminaFileTransfer>) {}
+        }
+        impl Drop for ForeignDrop {
+            fn drop(&mut self) {
+                if let Some(tasks) = self.tasks.upgrade() {
+                    // The real Arc destructor must not run under this gate.
+                    // try_lock diagnoses the predecessor without deadlocking.
+                    let outside = tasks.callback.try_lock().is_some();
+                    self.released.store(outside, Ordering::Release);
+                }
+            }
+        }
+        struct Replacement;
+        impl FileTransferCallback for Replacement {
+            fn on_transfers_changed(&self, _transfers: Vec<LuminaFileTransfer>) {}
+        }
+        let tasks = Arc::new(FileTasks::default());
+        let released = Arc::new(AtomicBool::new(false));
+        tasks.set_callback(Arc::new(ForeignDrop {
+            tasks: Arc::downgrade(&tasks),
+            released: released.clone(),
+        }));
+        tasks.set_callback(Arc::new(Replacement));
+        let outside = released.load(Ordering::Acquire);
+        tasks.retire_received_owner();
+        drop(tasks);
+        drop(released);
+        assert!(
+            outside,
+            "foreign callback destruction must not hold its callback slot mutex"
         );
     }
 }

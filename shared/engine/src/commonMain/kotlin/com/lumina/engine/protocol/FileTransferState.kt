@@ -5,6 +5,7 @@ enum class FileTransferState {
     Pending,
     Transferring,
     WaitingForReceiver,
+    SavingReceivedFile,
     Cancelling,
     Completed,
     Cancelled,

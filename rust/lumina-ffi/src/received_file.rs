@@ -16,17 +16,45 @@ pub(crate) struct LocalReceivedFile {
     receipt: Arc<CommittedReceivedFile>,
 }
 
+#[cfg(unix)]
+pub(crate) struct DurableReceivedFile {
+    pub(crate) owner: std::sync::Weak<crate::received_catalog::LocalReceivedCatalog>,
+    // The exact live genuine Arc is retained; recovered rows stay lazy until authentic reopen.
+    pub(crate) live: Option<Arc<LocalReceivedFile>>,
+}
+
 /// Files and folders consume the same bounded local-data ownership capacity.
 #[derive(Clone)]
 pub(crate) enum LocalReceivedEntry {
+    #[cfg(any(test, not(unix)))]
     File(Arc<LocalReceivedFile>),
+    #[cfg(unix)]
+    Durable(Arc<DurableReceivedFile>),
+    #[cfg(unix)]
+    Finishing(std::sync::Weak<crate::received_catalog::LocalReceivedCatalog>),
     #[cfg(unix)]
     Folder(Arc<crate::received_folder::LocalReceivedFolder>),
 }
 impl LocalReceivedEntry {
     fn validate(&self) -> Result<(), LuminaFfiError> {
         match self {
+            #[cfg(any(test, not(unix)))]
             Self::File(file) => file.receipt.validate(),
+            #[cfg(unix)]
+            Self::Durable(file) => match &file.live {
+                Some(file) => file.receipt.validate(),
+                None => {
+                    return Err(LuminaFfiError::InvalidInput(
+                        "Received file must be reopened through its catalog.".into(),
+                    ))
+                }
+            },
+            #[cfg(unix)]
+            Self::Finishing(_) => {
+                return Err(LuminaFfiError::InvalidInput(
+                    "This download is still finishing.".into(),
+                ))
+            }
             #[cfg(unix)]
             Self::Folder(folder) => folder.receipt.validate(),
         }
@@ -34,10 +62,20 @@ impl LocalReceivedEntry {
     }
     fn revoke(&self) -> Result<(), LuminaFfiError> {
         match self {
+            #[cfg(any(test, not(unix)))]
             Self::File(file) => {
                 file.receipt.revoke();
                 Ok(())
             }
+            #[cfg(unix)]
+            Self::Durable(file) => {
+                if let Some(live) = &file.live {
+                    live.receipt.revoke();
+                }
+                Ok(())
+            }
+            #[cfg(unix)]
+            Self::Finishing(_) => Ok(()),
             #[cfg(unix)]
             Self::Folder(folder) => folder.receipt.revoke().map_err(|_| {
                 LuminaFfiError::InvalidInput(
@@ -49,7 +87,10 @@ impl LocalReceivedEntry {
     }
     fn kind(&self) -> LocalReceivedKind {
         match self {
+            #[cfg(any(test, not(unix)))]
             Self::File(_) => LocalReceivedKind::File,
+            #[cfg(unix)]
+            Self::Durable(_) | Self::Finishing(_) => LocalReceivedKind::File,
             #[cfg(unix)]
             Self::Folder(_) => LocalReceivedKind::Folder,
         }
@@ -76,9 +117,25 @@ impl LocalReceivedFiles {
         if files.iter().any(|(existing, _)| existing == &token) {
             return None;
         }
-        let evicted = (files.len() >= RETAINED_LOCAL_FILES)
-            .then(|| files.pop_front().map(|(_, entry)| entry))
-            .flatten();
+        let evicted = if files.len() >= RETAINED_LOCAL_FILES {
+            let index = files.iter().position(|(_, entry)| {
+                #[cfg(unix)]
+                {
+                    !matches!(
+                        entry,
+                        LocalReceivedEntry::Durable(_) | LocalReceivedEntry::Finishing(_)
+                    )
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = entry;
+                    true
+                }
+            })?;
+            files.remove(index).map(|(_, entry)| entry)
+        } else {
+            None
+        };
         files.push_back((token, entry));
         Some(evicted)
     }
@@ -94,24 +151,36 @@ impl LocalReceivedFiles {
             .ok_or(LuminaFfiError::FileTransfer)
     }
     pub(crate) fn open(&self, token: &str) -> Result<Arc<ReceivedFile>, LuminaFfiError> {
-        let file = match self.lookup(token)? {
-            LocalReceivedEntry::File(file) => file,
+        match self.lookup(token)? {
+            #[cfg(any(test, not(unix)))]
+            LocalReceivedEntry::File(file) => {
+                // Preserve the exact live owner; no registry lock is held during validation.
+                file.receipt.validate().map_err(|_| {
+                    LuminaFfiError::InvalidInput(
+                        "Received file is currently unavailable. Try again.".into(),
+                    )
+                })?;
+                Ok(Arc::new(ReceivedFile {
+                    file,
+                    cursor: Mutex::new(Some(0)),
+                }))
+            }
             #[cfg(unix)]
-            LocalReceivedEntry::Folder(_) => return Err(LuminaFfiError::FileTransfer),
-        };
-        // Neither the app-data table nor ENGINE is held across filesystem validation.
-        // A retained authentic receipt may be unavailable without being absent.
-        // Keep its token and descriptor available for a later validated retry.
-        file.receipt.validate().map_err(|_| {
-            LuminaFfiError::InvalidInput(
-                "Received file is currently unavailable. Try again.".into(),
-            )
-        })?;
-        Ok(Arc::new(ReceivedFile {
-            file,
-            cursor: Mutex::new(Some(0)),
-        }))
+            LocalReceivedEntry::Durable(file) => {
+                let owner = file.owner.upgrade().ok_or_else(|| {
+                    LuminaFfiError::InvalidInput("Received files are closed.".into())
+                })?;
+                owner.open_file(token.into())
+            }
+            #[cfg(unix)]
+            LocalReceivedEntry::Finishing(_) => Err(LuminaFfiError::InvalidInput(
+                "This download is still finishing.".into(),
+            )),
+            #[cfg(unix)]
+            LocalReceivedEntry::Folder(_) => Err(LuminaFfiError::FileTransfer),
+        }
     }
+
     #[cfg(unix)]
     pub(crate) fn open_folder(
         &self,
@@ -132,6 +201,26 @@ impl LocalReceivedFiles {
     fn forget_kind(&self, token: &str, kind: LocalReceivedKind) -> Result<(), LuminaFfiError> {
         if !valid_token(token) {
             return Err(LuminaFfiError::FileTransfer);
+        }
+        #[cfg(unix)]
+        if kind == LocalReceivedKind::File {
+            match self.lookup(token)? {
+                LocalReceivedEntry::Durable(file) => {
+                    return file
+                        .owner
+                        .upgrade()
+                        .ok_or_else(|| {
+                            LuminaFfiError::InvalidInput("Received files are closed.".into())
+                        })?
+                        .forget_file(token.into())
+                }
+                LocalReceivedEntry::Finishing(_) => {
+                    return Err(LuminaFfiError::InvalidInput(
+                        "This download is still finishing.".into(),
+                    ))
+                }
+                _ => {}
+            }
         }
         let retired = {
             let mut files = self.files.lock();
@@ -154,6 +243,131 @@ impl LocalReceivedFiles {
     pub(crate) fn forget_folder(&self, token: &str) -> Result<(), LuminaFfiError> {
         self.forget_kind(token, LocalReceivedKind::Folder)
     }
+    #[cfg(unix)]
+    pub(crate) fn install_catalog(
+        &self,
+        owner: &Arc<crate::received_catalog::LocalReceivedCatalog>,
+        tokens: &[String],
+    ) -> Result<(), LuminaFfiError> {
+        let prepared: Vec<_> = tokens
+            .iter()
+            .map(|token| {
+                (
+                    token.clone(),
+                    LocalReceivedEntry::Durable(Arc::new(DurableReceivedFile {
+                        owner: Arc::downgrade(owner),
+                        live: None,
+                    })),
+                )
+            })
+            .collect();
+        let mut files = self.files.lock();
+        if files.len() + prepared.len() > RETAINED_LOCAL_FILES
+            || prepared
+                .iter()
+                .any(|(token, _)| files.iter().any(|(existing, _)| token == existing))
+        {
+            return Err(history_full());
+        }
+        files.extend(prepared);
+        Ok(())
+    }
+    #[cfg(unix)]
+    pub(crate) fn reserve_finishing(
+        &self,
+        owner: &Arc<crate::received_catalog::LocalReceivedCatalog>,
+        token: &str,
+    ) -> Result<(), LuminaFfiError> {
+        let mut files = self.files.lock();
+        if let Some((_, entry)) = files.iter().find(|(existing, _)| existing == token) {
+            return if matches!(entry, LocalReceivedEntry::Finishing(existing) if existing.ptr_eq(&Arc::downgrade(owner)))
+            {
+                Ok(())
+            } else {
+                Err(history_full())
+            };
+        }
+        if files.len() >= RETAINED_LOCAL_FILES {
+            return Err(history_full());
+        }
+        files.push_back((
+            token.into(),
+            LocalReceivedEntry::Finishing(Arc::downgrade(owner)),
+        ));
+        Ok(())
+    }
+    #[cfg(unix)]
+    pub(crate) fn publish_finished(
+        &self,
+        owner: &Arc<crate::received_catalog::LocalReceivedCatalog>,
+        token: &str,
+        name: String,
+        receipt: Arc<CommittedReceivedFile>,
+    ) -> Result<(), LuminaFfiError> {
+        let prepared = LocalReceivedEntry::Durable(Arc::new(DurableReceivedFile {
+            owner: Arc::downgrade(owner),
+            live: Some(Arc::new(LocalReceivedFile { name, receipt })),
+        }));
+        let mut files = self.files.lock();
+        let entry = files
+            .iter_mut()
+            .find(|(existing, _)| existing == token)
+            .ok_or_else(history_full)?;
+        if !matches!(&entry.1, LocalReceivedEntry::Finishing(existing) if existing.ptr_eq(&Arc::downgrade(owner)))
+        {
+            return Err(history_full());
+        }
+        entry.1 = prepared;
+        Ok(())
+    }
+    #[cfg(unix)]
+    pub(crate) fn retire_catalog_token(&self, token: &str) {
+        let retired = {
+            let mut files = self.files.lock();
+            files
+                .iter()
+                .position(|(existing, entry)| {
+                    existing == token
+                        && matches!(
+                            entry,
+                            LocalReceivedEntry::Durable(_) | LocalReceivedEntry::Finishing(_)
+                        )
+                })
+                .and_then(|index| files.remove(index))
+                .map(|(_, entry)| entry)
+        };
+        if let Some(retired) = retired {
+            let _ = retired.revoke();
+        }
+    }
+    #[cfg(unix)]
+    pub(crate) fn retire_catalog(&self, owner: &crate::received_catalog::LocalReceivedCatalog) {
+        let retired = {
+            let mut files = self.files.lock();
+            let mut retired = Vec::new();
+            let mut index = 0;
+            while index < files.len() {
+                let owns = match &files[index].1 {
+                    LocalReceivedEntry::Durable(file) => std::ptr::eq(file.owner.as_ptr(), owner),
+                    LocalReceivedEntry::Finishing(existing) => {
+                        std::ptr::eq(existing.as_ptr(), owner)
+                    }
+                    _ => false,
+                };
+                if owns {
+                    if let Some((_, entry)) = files.remove(index) {
+                        retired.push(entry);
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+            retired
+        };
+        for entry in retired {
+            let _ = entry.revoke();
+        }
+    }
     #[cfg(test)]
     pub(crate) fn retained_count(&self) -> usize {
         self.files.lock().len()
@@ -170,6 +384,14 @@ impl Drop for LocalReceivedFiles {
 }
 pub(crate) static LOCAL_RECEIVED_FILES: LazyLock<LocalReceivedFiles> =
     LazyLock::new(LocalReceivedFiles::default);
+
+#[cfg(unix)]
+fn history_full() -> LuminaFfiError {
+    LuminaFfiError::InvalidInput(
+        "Received history is full. Save files and remove them from history, then retry finishing."
+            .into(),
+    )
+}
 
 fn valid_token(token: &str) -> bool {
     token.len() == TOKEN_LENGTH
@@ -193,6 +415,7 @@ pub(crate) fn completion_token() -> Result<String, LuminaFfiError> {
 /// Moves one real committed receipt into app ownership only while its receiving owner is live.
 /// Retirement takes the same memory gates, so it either precedes publication or follows it.
 /// A successfully published completion survives later session close; unpublished receipts do not.
+#[cfg(any(test, not(unix)))]
 pub(crate) fn publish_local_received_file(
     transport: &TransportLease,
     owner_active: &Mutex<bool>,
@@ -209,6 +432,7 @@ pub(crate) fn publish_local_received_file(
         receipt,
     )
 }
+#[cfg(any(test, not(unix)))]
 pub(crate) fn publish_into(
     store: &LocalReceivedFiles,
     transport: &TransportLease,
@@ -229,6 +453,7 @@ pub(crate) fn publish_into(
 
 /// The exact captured lease generation and retirement gates authorize memory publication.
 /// Validation and receipt retirement perform filesystem work only outside all gates.
+#[cfg(any(test, not(unix)))]
 pub(crate) fn publish_entry_into(
     store: &LocalReceivedFiles,
     transport: &TransportLease,
@@ -410,11 +635,19 @@ impl ReceivedFile {
 pub fn open_local_received_file(
     completion_token: String,
 ) -> Result<Arc<ReceivedFile>, LuminaFfiError> {
+    #[cfg(unix)]
+    if let Some(owner) = crate::received_catalog::active_catalog_for_token(&completion_token) {
+        return owner.open_file(completion_token);
+    }
     LOCAL_RECEIVED_FILES.open(&completion_token)
 }
 /// Dismisses this local capability and invalidates acquired readers, without deleting the file.
 #[uniffi::export]
 pub fn forget_local_received_file(completion_token: String) -> Result<(), LuminaFfiError> {
+    #[cfg(unix)]
+    if let Some(owner) = crate::received_catalog::active_catalog_for_token(&completion_token) {
+        return owner.forget_file(completion_token);
+    }
     LOCAL_RECEIVED_FILES.forget(&completion_token)
 }
 
@@ -482,12 +715,54 @@ mod tests {
     struct NativeDownloads {
         original: PathBuf,
         tokens: Vec<String>,
+        incoming: PathBuf,
+        journal: PathBuf,
+        catalog: Arc<crate::received_catalog::LocalReceivedCatalog>,
+    }
+    struct ActualCompletion {
+        id: String,
+        completed: std::sync::mpsc::Sender<String>,
+    }
+    impl crate::types::FileTransferCallback for ActualCompletion {
+        fn on_transfers_changed(&self, transfers: Vec<LuminaFileTransfer>) {
+            if let Some(token) = transfers
+                .iter()
+                .find(|transfer| {
+                    transfer.transfer_id == self.id
+                        && transfer.state == LuminaFileTransferState::Completed
+                })
+                .and_then(|transfer| transfer.received_file_token.clone())
+            {
+                let _ = self.completed.send(token);
+            }
+        }
     }
     impl NativeDownloads {
-        fn new() -> Self {
+        fn new(incoming: &Path) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(incoming).unwrap();
+            std::fs::set_permissions(incoming, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let incoming = incoming.canonicalize().unwrap();
+            let journal = incoming.parent().unwrap().join(format!(
+                "lumina-native-receipts-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&journal).unwrap();
+            std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let catalog = crate::received_catalog::open_local_received_catalog(
+                journal.to_str().unwrap().into(),
+                incoming.to_str().unwrap().into(),
+                vec![0x3d; 32],
+            )
+            .unwrap();
+            crate::received_catalog::activate_local_received_catalog(catalog.clone()).unwrap();
             Self {
                 original: lumina_core::file_transfer::incoming_directory().unwrap(),
                 tokens: Vec::new(),
+                incoming,
+                journal,
+                catalog,
             }
         }
         fn commit(
@@ -498,7 +773,12 @@ mod tests {
             name: &str,
             bytes: &[u8],
         ) -> String {
-            lumina_core::file_transfer::set_incoming_directory(root).unwrap();
+            assert_eq!(
+                root.canonicalize().unwrap(),
+                self.incoming,
+                "An active catalog has one fixed app incoming root"
+            );
+            lumina_core::file_transfer::set_incoming_directory(&self.incoming).unwrap();
             let (tasks, transport) = {
                 let mut registry = ENGINE.lock();
                 let lease = registry.session_by_generation(viewer.generation()).unwrap();
@@ -515,6 +795,11 @@ mod tests {
                     })
                     .unwrap()
             };
+            let (completed, actual_completion) = std::sync::mpsc::channel();
+            tasks.set_callback(Arc::new(ActualCompletion {
+                id: id.into(),
+                completed,
+            }));
             tasks
                 .admit(
                     LuminaFileTransfer {
@@ -550,15 +835,18 @@ mod tests {
                 tasks.receive_chunk(&transport, id, 0, true, bytes).state,
                 lumina_core::control::FileTransferState::Completed
             );
-            let token = viewer
+            let token = actual_completion
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .expect("Genuine async native finishing must report actual Completed + token");
+            let record = viewer
                 .file_transfers()
                 .unwrap()
-                .iter()
+                .into_iter()
                 .find(|record| record.transfer_id == id)
-                .unwrap()
-                .received_file_token
-                .clone()
                 .unwrap();
+            assert_eq!(record.state, LuminaFileTransferState::Completed);
+            assert_eq!(record.received_file_token.as_deref(), Some(token.as_str()));
+            assert!(!record.can_cancel);
             self.tokens.push(token.clone());
             token
         }
@@ -568,35 +856,49 @@ mod tests {
             for token in &self.tokens {
                 let _ = forget_local_received_file(token.clone());
             }
+            // Always join the actual app-owned IO worker before restoring global config or deleting scratch.
+            let closed = self.catalog.shutdown();
             lumina_core::file_transfer::set_incoming_directory(&self.original).unwrap();
+            if closed.is_ok() {
+                let _ = std::fs::remove_dir_all(&self.journal);
+            } else {
+                eprintln!(
+                    "Retaining uncertain native receipt journal at {}",
+                    self.journal.display()
+                );
+            }
+            assert!(
+                closed.is_ok(),
+                "The genuine native catalog worker must actually join"
+            );
         }
     }
     #[test]
     fn same_wire_id_produces_distinct_app_tokens_and_friendly_names_with_offline_readers() {
         let _serial = crate::engine::lock_engine_tests();
         let root = Directory::new();
-        let mut downloads = NativeDownloads::new();
+        let mut downloads = NativeDownloads::new(&root.0.join("incoming"));
         let first =
             NativeViewerSession::open("local-received-first".into(), None, "{}".into()).unwrap();
         let second =
             NativeViewerSession::open("local-received-second".into(), None, "{}".into()).unwrap();
         let a = downloads.commit(
             &first,
-            &root.0.join("first"),
+            &root.0.join("incoming"),
             "same-wire-id",
             "Résumé 🌿 notes.txt",
             b"data",
         );
         let b = downloads.commit(
             &second,
-            &root.0.join("second"),
+            &root.0.join("incoming"),
             "same-wire-id",
             "Other notes.txt",
             b"other",
         );
         let empty = downloads.commit(
             &first,
-            &root.0.join("empty"),
+            &root.0.join("incoming"),
             "empty-file",
             "Empty notes.txt",
             b"",
@@ -664,6 +966,7 @@ mod tests {
                 NEXT.fetch_add(1, Ordering::Relaxed),
             ));
             std::fs::create_dir(&path).unwrap();
+            let path = path.canonicalize().unwrap();
             let parent = std::fs::File::open(&path).unwrap();
             parent
                 .set_permissions(std::fs::Permissions::from_mode(0o700))
@@ -748,7 +1051,7 @@ mod tests {
         use std::panic::{catch_unwind, AssertUnwindSafe};
         let _serial = crate::engine::lock_engine_tests();
         let mut scratch = OrdinaryReopenDirectory::new();
-        let mut downloads = NativeDownloads::new();
+        let mut downloads = NativeDownloads::new(&scratch.path);
         let original_incoming = downloads.original.clone();
         let retained_before = LOCAL_RECEIVED_FILES.retained_count();
         let viewer =
@@ -770,10 +1073,14 @@ mod tests {
                 "retry.bin",
                 bytes,
             );
-            let LocalReceivedEntry::File(entry) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
+            let LocalReceivedEntry::Durable(durable) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
             else {
                 panic!("Genuine ordinary EOF produced another receipt kind");
             };
+            let entry = durable
+                .live
+                .as_ref()
+                .expect("A live completion retains its exact genuine EOF owner");
             authentic = Some(entry.receipt.clone());
             let initial = open_local_received_file(token.clone()).unwrap();
             let same_initial_owner = Arc::ptr_eq(&initial.file.receipt, &entry.receipt);
@@ -783,8 +1090,8 @@ mod tests {
             let retained_published = LOCAL_RECEIVED_FILES.retained_count();
             let wrong_kind =
                 crate::received_folder::open_local_received_folder(token.clone()).err();
-            // This fixture has no connection/runtime/control workers: the actual
-            // EOF receiver publishes into the normal viewer's app-data owner.
+            // No connection/runtime/control workers are fabricated. One real app-owned
+            // IO finishing worker consumes the native EOF and is joined by fixture cleanup.
             let no_async_network_owners = {
                 let registry = ENGINE.lock();
                 let lease = registry.session_by_generation(viewer.generation()).unwrap();
@@ -817,10 +1124,14 @@ mod tests {
                 Err(error) => Some(error),
             };
             let retained_during_denial = LOCAL_RECEIVED_FILES.retained_count();
-            let LocalReceivedEntry::File(during) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
+            let LocalReceivedEntry::Durable(during) = LOCAL_RECEIVED_FILES.lookup(&token).unwrap()
             else {
                 panic!("Retained token changed kind during validation failure");
             };
+            let during = during
+                .live
+                .as_ref()
+                .expect("Validation failure must keep the actual live EOF owner");
             let same_denied_owner = Arc::ptr_eq(&entry.receipt, &during.receipt);
             scratch.restore().unwrap();
             let after =

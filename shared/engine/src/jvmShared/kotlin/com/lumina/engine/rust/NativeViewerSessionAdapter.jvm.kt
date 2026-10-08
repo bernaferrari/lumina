@@ -378,6 +378,7 @@ private fun uniffi.lumina_ffi.LuminaFileTransfer.toFileProgress() = FileTransfer
         uniffi.lumina_ffi.LuminaFileTransferState.PENDING -> FileTransferState.Pending
         uniffi.lumina_ffi.LuminaFileTransferState.TRANSFERRING -> FileTransferState.Transferring
         uniffi.lumina_ffi.LuminaFileTransferState.WAITING_FOR_RECEIVER -> FileTransferState.WaitingForReceiver
+        uniffi.lumina_ffi.LuminaFileTransferState.SAVING_RECEIVED_FILE -> FileTransferState.SavingReceivedFile
         uniffi.lumina_ffi.LuminaFileTransferState.CANCELLING -> FileTransferState.Cancelling
         uniffi.lumina_ffi.LuminaFileTransferState.COMPLETED -> FileTransferState.Completed
         uniffi.lumina_ffi.LuminaFileTransferState.CANCELLED -> FileTransferState.Cancelled

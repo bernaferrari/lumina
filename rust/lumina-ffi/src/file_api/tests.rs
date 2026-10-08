@@ -103,6 +103,13 @@ impl ChatCallback for ChatReceipt {
     }
 }
 
+#[derive(Default)]
+struct UploadNotificationJoins {
+    pump: Arc<parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>>,
+    endpoint_drain: Arc<parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>>,
+    uploads: Arc<parking_lot::Mutex<Vec<std::thread::JoinHandle<()>>>>,
+}
+
 struct UploadPeer {
     owner: Arc<NativeViewerSession>,
     _runtime: Arc<tokio::runtime::Runtime>,
@@ -116,10 +123,16 @@ struct UploadPeer {
     close_control: tokio::sync::mpsc::UnboundedSender<()>,
     closed_control: mpsc::Receiver<bool>,
     scratch: PathBuf,
+    notification_joins: Option<UploadNotificationJoins>,
 }
 
 impl UploadPeer {
     fn new() -> Self {
+        Self::new_with_notification_joins(false)
+    }
+
+    fn new_with_notification_joins(capture: bool) -> Self {
+        let notification_joins = capture.then(UploadNotificationJoins::default);
         let owner =
             NativeViewerSession::open("file-upload-fixture".into(), None, "{}".into()).unwrap();
         let scratch = std::env::temp_dir().join(format!(
@@ -223,6 +236,11 @@ impl UploadPeer {
                     state.control_stream = Some(Arc::new(tokio::sync::Mutex::new(send)));
                     state.control_receiver = Some(receive);
                     state.control_transport = Some(transport);
+                    if let Some(joins) = notification_joins.as_ref() {
+                        state.test_control_pump_join = Some(joins.pump.clone());
+                        state.test_endpoint_drain_join = Some(joins.endpoint_drain.clone());
+                        state.test_upload_worker_joins = Some(joins.uploads.clone());
+                    }
                 })
                 .unwrap();
         }
@@ -256,6 +274,7 @@ impl UploadPeer {
             close_control,
             closed_control,
             scratch,
+            notification_joins,
         }
     }
 
@@ -737,7 +756,10 @@ fn owned_download_rejects_sender_completion_and_cancellation_removes_local_parti
     }
     let previous = IncomingDirectory(lumina_core::file_transfer::incoming_directory().unwrap());
     let destination = peer.scratch.join("local-download");
+    std::fs::create_dir_all(&destination).unwrap();
+    let destination = destination.canonicalize().unwrap();
     lumina_core::file_transfer::set_incoming_directory(&destination).unwrap();
+    let _catalog = crate::received_catalog::TemporaryCatalog::at_incoming(&destination);
     let id = peer
         .owner
         .request_remote_file_download("remote.txt".into())
@@ -840,6 +862,8 @@ impl DownloadDestination {
     fn new(peer: &UploadPeer, name: &str) -> Self {
         let previous = lumina_core::file_transfer::incoming_directory().unwrap();
         let path = peer.scratch.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let path = path.canonicalize().unwrap();
         lumina_core::file_transfer::set_incoming_directory(&path).unwrap();
         Self { previous, path }
     }
@@ -901,6 +925,7 @@ fn stalled_owned_download_removes_partial_before_timeout_and_rejects_late_eof() 
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let destination = DownloadDestination::new(&peer, "timeout-destination");
+    let _catalog = crate::received_catalog::TemporaryCatalog::at_incoming(&destination.path);
     let id = start_download(&peer, "timed-out.txt", 4);
     peer.replies
         .send(ControlMessage::file_chunk(&id, 0, b"ab", false))
@@ -963,6 +988,7 @@ fn valid_owned_download_progress_renews_inactivity_until_real_commit() {
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let destination = DownloadDestination::new(&peer, "healthy-destination");
+    let _catalog = crate::received_catalog::TemporaryCatalog::at_incoming(&destination.path);
     let contents = b"abcdefghij";
     let id = start_download(&peer, "healthy.txt", contents.len() as u64);
     let waiter = short_download_wait(&peer, &id);
@@ -1023,6 +1049,7 @@ fn pending_owned_download_cancel_is_local_and_rejects_late_start_and_eof() {
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let destination = DownloadDestination::new(&peer, "cancel-before-start");
+    let _catalog = crate::received_catalog::TemporaryCatalog::at_incoming(&destination.path);
     let id = peer
         .owner
         .request_remote_file_download("late.txt".into())
@@ -1950,3 +1977,288 @@ fn owned_upload_permission_refusal_removes_only_its_partial_and_keeps_other_uplo
 
 #[cfg(unix)]
 mod folders;
+
+// Actual ownership acceptance: no terminal result is asserted until the held
+// snapshot, source worker, real encrypted peer, pump and endpoint drain are joined.
+struct HeldUploadNotification {
+    hold: Arc<crate::file_tasks::NotificationSnapshotHold>,
+    producer: Option<std::thread::JoinHandle<()>>,
+}
+impl HeldUploadNotification {
+    fn release_and_join(&mut self) -> bool {
+        self.hold.release();
+        self.producer
+            .take()
+            .is_some_and(|producer| producer.join().is_ok())
+    }
+}
+impl Drop for HeldUploadNotification {
+    fn drop(&mut self) {
+        self.hold.release();
+        if let Some(producer) = self.producer.take() {
+            let _ = producer.join();
+        }
+    }
+}
+struct NotificationRetirement {
+    disconnected: bool,
+    peer_within_deadline: bool,
+    peer_joined: bool,
+    source_workers: usize,
+    sources_joined: bool,
+    pump_joined: bool,
+    endpoint_drain_joined: bool,
+    fixture_removed: bool,
+}
+fn with_joined_notification_peer<T>(
+    exercise: impl FnOnce(&UploadPeer) -> T,
+) -> (T, NotificationRetirement) {
+    let mut peer = UploadPeer::new_with_notification_joins(true);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&peer)));
+    let disconnected = peer.owner.disconnect().is_ok();
+    peer.peer.abort();
+    let (peer_within_deadline, peer_joined) = peer._runtime.block_on(async {
+        let (within, joined) = match tokio::time::timeout(DEADLINE, &mut peer.peer).await {
+            Ok(joined) => (true, joined),
+            // Preserve the original 2s diagnostic gate, then still join the
+            // exact owned task; expiration is never substituted for retirement.
+            Err(_) => (false, (&mut peer.peer).await),
+        };
+        (
+            within,
+            joined.is_ok() || joined.is_err_and(|error| error.is_cancelled()),
+        )
+    });
+    let joins = peer
+        .notification_joins
+        .as_ref()
+        .expect("opt-in actual joins");
+    let uploads: Vec<_> = joins.uploads.lock().drain(..).collect();
+    let source_workers = uploads.len();
+    let source_results: Vec<_> = uploads.into_iter().map(|worker| worker.join()).collect();
+    let sources_joined = source_results.iter().all(Result::is_ok);
+    let actual_pump = joins.pump.lock().take();
+    let pump_joined = actual_pump.is_some_and(|pump| pump.join().is_ok());
+    let actual_drain = joins.endpoint_drain.lock().take();
+    let endpoint_drain_joined = actual_drain.is_some_and(|drain| drain.join().is_ok());
+    let scratch = peer.scratch.clone();
+    drop(peer);
+    let retirement = NotificationRetirement {
+        disconnected,
+        peer_within_deadline,
+        peer_joined,
+        source_workers,
+        sources_joined,
+        pump_joined,
+        endpoint_drain_joined,
+        fixture_removed: !scratch.exists(),
+    };
+    match outcome {
+        Ok(value) => (value, retirement),
+        Err(original) => std::panic::resume_unwind(original),
+    }
+}
+
+#[test]
+fn held_actual_upload_snapshot_cannot_follow_genuine_receiver_denial() {
+    use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
+    use lumina_core::control::{
+        FileTransferFailure as WireFailure, FileTransferState as WireState,
+    };
+    struct Observations {
+        id: String,
+        start_id: String,
+        total: u64,
+        denial: lumina_core::control::FileTransferResponse,
+        replay: lumina_core::control::FileTransferResponse,
+        late_eof: lumina_core::control::FileTransferResponse,
+        receiver_has_receipt: bool,
+        producer_joined: bool,
+        failed_attempt_returned: Option<crate::types::LuminaFileTransfer>,
+        terminal: crate::types::LuminaFileTransfer,
+        rows: Vec<crate::types::LuminaFileTransfer>,
+        observed: Vec<crate::types::LuminaFileTransfer>,
+        source_bytes: Vec<u8>,
+        prior_bytes: Vec<u8>,
+        destination_entries: usize,
+        control_seen: bool,
+        chunks: Vec<ControlMessage>,
+        live_control_while_held: bool,
+        #[cfg(target_os = "linux")]
+        source_fds_at_terminal: usize,
+    }
+    let _serial = lock_engine_tests();
+    let bytes = b"genuine encrypted denial preserves the owned source";
+    let prior_bytes = b"already-owned destination bytes are never replaced";
+    let (seen, retirement) = with_joined_notification_peer(|peer| {
+        let source = peer.source("held-snapshot-refusal.bin", bytes);
+        let id = peer.upload(source.clone());
+        let start = peer.next_message().parse_file_start().unwrap();
+        let (update_tx, updates) = mpsc::channel();
+        *peer.snapshot_watch.lock() = Some((id.clone(), update_tx));
+        let tasks = {
+            let registry = ENGINE.lock();
+            let lease = registry
+                .session_by_generation(peer.owner.generation())
+                .unwrap();
+            registry
+                .with_session(&lease, |state| state.file_tasks.clone())
+                .unwrap()
+        };
+        let failed_return = tasks.watch_failed_notification_return_for_test(&id);
+        let hold = tasks.hold_next_notification_snapshot_for_test(&id);
+        let producer_tasks = tasks.clone();
+        let mut held = HeldUploadNotification {
+            hold,
+            producer: Some(std::thread::spawn(move || producer_tasks.notify())),
+        };
+        if !held.hold.wait_until_entered(DEADLINE) {
+            panic!("actual nonterminal snapshot was not captured within original 2s gate");
+        }
+        let destination = peer.scratch.join("held-denied-destination");
+        std::fs::create_dir(&destination).unwrap();
+        let prior = destination.join(&start.file_name);
+        std::fs::write(&prior, prior_bytes).unwrap();
+        let mut receiver = lumina_core::file_transfer::FileTransferReceiver::default();
+        // Authentic exclusive creation denial, sent over the fixture's real
+        // authenticated QUIC stream. No record, callback or enum is injected.
+        let denial = receiver.start(&start, Some(&destination));
+        let denial_started = std::time::Instant::now();
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&denial))
+            .unwrap();
+        // Inspect the actual task while the older snapshot is held; callback
+        // delivery is intentionally allowed to coalesce behind that one owner.
+        let terminal = status(peer, &id, State::Failed);
+        // The same original 2s denial budget ends at send time + DEADLINE.
+        // Original delivery must return from its genuine Failed callback; the
+        // successor returns from the coalesced attempt behind the held lane.
+        let remaining = DEADLINE.saturating_sub(denial_started.elapsed());
+        let failed_attempt_returned = failed_return.recv_timeout(remaining).ok();
+        #[cfg(target_os = "linux")]
+        let source_fds_at_terminal = exact_source_fd_count(&source);
+        let live_marker = "private-held-denial-live-control";
+        peer.replies
+            .send(ControlMessage::chat(live_marker, true))
+            .unwrap();
+        let live_control_while_held = peer
+            .received_chats
+            .recv_timeout(DEADLINE)
+            .is_ok_and(|text| text == live_marker);
+        let mut observed: Vec<_> = updates.try_iter().collect();
+        // Original concurrent implementation now releases Pending *after* the
+        // authentic Failed callback. The serialized successor releases Pending
+        // only if changed, then drains the authentic Failed snapshot.
+        let producer_joined = held.release_and_join();
+        observed.extend(updates.try_iter());
+        if !observed.iter().any(|row| row.state.is_terminal()) {
+            let (_, tail) = watched_upload_terminal(&updates);
+            observed.extend(tail);
+        }
+        let replay = receiver.start(&start, Some(&destination));
+        let late_eof = receiver.chunk(&id, 0, true, bytes);
+        let receiver_has_receipt = receiver.take_committed_file(&id).is_some();
+        peer.replies
+            .send(ControlMessage::file_transfer_response(&denial))
+            .unwrap();
+        let barrier = "private-held-denial-final-barrier";
+        peer.replies
+            .send(ControlMessage::chat(barrier, true))
+            .unwrap();
+        let barrier_seen = peer
+            .received_chats
+            .recv_timeout(DEADLINE)
+            .is_ok_and(|text| text == barrier);
+        observed.extend(updates.try_iter());
+        let rows = peer
+            .owner
+            .file_transfers()
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.transfer_id == id)
+            .collect();
+        peer.owner.send_chat(barrier.into()).unwrap();
+        let (control_seen, chunks) = observe_upload_credit_wait(peer, &id, barrier);
+        let seen = Observations {
+            id,
+            start_id: start.transfer_id,
+            total: start.total_bytes,
+            denial,
+            replay,
+            late_eof,
+            receiver_has_receipt,
+            producer_joined,
+            failed_attempt_returned,
+            terminal,
+            rows,
+            observed,
+            source_bytes: std::fs::read(&source).unwrap(),
+            prior_bytes: std::fs::read(&prior).unwrap(),
+            destination_entries: std::fs::read_dir(&destination).unwrap().count(),
+            control_seen: control_seen && barrier_seen,
+            chunks,
+            live_control_while_held,
+            #[cfg(target_os = "linux")]
+            source_fds_at_terminal,
+        };
+        drop(receiver);
+        drop(tasks);
+        seen
+    });
+    // All genuine resource owners, including the source, are retired above.
+    assert!(retirement.disconnected && retirement.peer_within_deadline && retirement.peer_joined);
+    assert_eq!(retirement.source_workers, 1);
+    assert!(
+        retirement.sources_joined && retirement.pump_joined && retirement.endpoint_drain_joined
+    );
+    assert!(retirement.fixture_removed);
+    assert!(seen.producer_joined);
+    let returned = seen.failed_attempt_returned.as_ref().expect(
+        "genuine Failed notification attempt must return before releasing old snapshot, within original 2s",
+    );
+    assert_eq!(returned.transfer_id, seen.id);
+    assert_eq!(returned.state, State::Failed);
+    assert_eq!(returned.error, Some(Failure::DestinationExists));
+    assert_eq!((returned.bytes_transferred, returned.total_bytes), (0, bytes.len() as u64));
+    assert!(returned.received_file_token.is_none());
+    assert!(!returned.can_cancel);
+    assert_eq!(seen.start_id, seen.id);
+    assert_eq!(seen.total, bytes.len() as u64);
+    assert_eq!(seen.denial.state, WireState::Failed);
+    assert_eq!(seen.denial.error, Some(WireFailure::DestinationExists));
+    assert_eq!(
+        (seen.denial.bytes_received, seen.denial.total_bytes),
+        (0, bytes.len() as u64)
+    );
+    assert_eq!(seen.replay, seen.denial);
+    assert_eq!(seen.late_eof, seen.denial);
+    assert!(!seen.receiver_has_receipt);
+    assert_eq!(seen.source_bytes, bytes);
+    assert_eq!(seen.prior_bytes, prior_bytes);
+    assert_eq!(seen.destination_entries, 1);
+    assert!(seen.live_control_while_held && seen.control_seen);
+    assert!(
+        seen.chunks.is_empty(),
+        "real denied upload must send no payload or EOF"
+    );
+    assert_eq!(seen.terminal.state, State::Failed);
+    assert_eq!(seen.terminal.error, Some(Failure::DestinationExists));
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        seen.source_fds_at_terminal, 0,
+        "source closes before the actual terminal record"
+    );
+    assert_eq!(seen.rows.len(), 1);
+    assert_eq!(seen.rows[0].state, State::Failed);
+    assert_eq!(seen.rows[0].error, Some(Failure::DestinationExists));
+    assert!(seen.rows[0].received_file_token.is_none());
+    // Keep the original assertion unchanged: repeated terminal snapshots are
+    // permitted, but no active snapshot may follow the genuine denied outcome.
+    assert_stable_upload_denial(
+        &seen.observed,
+        &seen.id,
+        Failure::DestinationExists,
+        0,
+        bytes.len() as u64,
+    );
+}

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lumina.engine.files.ReceivedCatalogRecovery
 import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyTextButton
@@ -33,8 +35,12 @@ internal fun ReceivedFilesHistoryDialog(
     onDismissFile: (String) -> Unit,
     onShowReceivedFiles: (() -> Unit)? = null,
     canSaveEntry: (ReceivedFileHistoryEntry) -> Boolean = { true },
+    recovery: ReceivedCatalogRecovery = ReceivedCatalogRecovery(loading = false),
+    onRecover: (() -> Unit)? = null,
+    onRetryFinishing: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
+    val recoveryError = recovery.error
     LuminaDialogFrame(
         title = { Text("Received files", style = MaterialTheme.typography.titleMedium) },
         onDismiss = onClose,
@@ -46,10 +52,31 @@ internal fun ReceivedFilesHistoryDialog(
                 Text("Open received folder")
             }
         }
-        if (entries.isEmpty()) {
+        if (recovery.loading || recoveryError != null || recovery.pendingCount > 0) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (recovery.loading) {
+                    Text("Restoring received files…", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (recoveryError != null) {
+                    Text(recoveryError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                } else if (recovery.retryableCount > 0) {
+                    Text(
+                        "Couldn't finish ${recovery.retryableCount} downloads. Try again, or remove saved files from this history to make room.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text("Finishing ${recovery.pendingCount} downloads…", style = MaterialTheme.typography.bodySmall)
+                }
+                val retry = if (recovery.retryableCount > 0) onRetryFinishing else onRecover
+                if (!recovery.loading && retry != null && (recoveryError != null || recovery.retryableCount > 0)) {
+                    OmarchyTextButton(onClick = retry, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try again") }
+                }
+            }
+        }
+        if (entries.isEmpty() && !recovery.loading && recoveryError == null && recovery.pendingCount == 0) {
             Text("No received files", style = MaterialTheme.typography.titleSmall)
             Text("Files and folders you download will appear here.", style = MaterialTheme.typography.bodySmall)
-        } else {
+        } else if (entries.isNotEmpty()) {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

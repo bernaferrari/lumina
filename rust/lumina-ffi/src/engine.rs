@@ -54,6 +54,9 @@ pub(crate) struct EngineState {
     /// Opt-in fixture owns the actual existing bounded endpoint drain worker.
     #[cfg(test)]
     pub(crate) test_endpoint_drain_join: Option<Arc<Mutex<Option<std::thread::JoinHandle<()>>>>>,
+    /// Opt-in acceptance fixture joins the actual existing upload source worker.
+    #[cfg(test)]
+    pub(crate) test_upload_worker_joins: Option<Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>>,
     /// Identifies the published control stream so an old receive pump cannot
     /// clear requests belonging to a replacement session.
     pub(crate) control_generation: u64,
@@ -123,6 +126,8 @@ impl Default for EngineState {
             test_control_pump_join: None,
             #[cfg(test)]
             test_endpoint_drain_join: None,
+            #[cfg(test)]
+            test_upload_worker_joins: None,
             control_generation: 0,
             pending_display_response: None,
             pending_directory_response: None,

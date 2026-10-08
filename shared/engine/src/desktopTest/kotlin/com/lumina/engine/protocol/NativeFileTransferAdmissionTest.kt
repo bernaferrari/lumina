@@ -25,6 +25,26 @@ import kotlin.test.assertTrue
 /** Same dispatched suspend boundary used by native QUIC and owned WebRTC file callers; no JNI/host measurement. */
 class NativeFileTransferAdmissionTest {
     @Test
+    fun preparationCannotAdmitAfterItsCapturedConnectionOwnerRetires() = runBlocking {
+        var currentOwner = 7
+        val capturedOwner = currentOwner
+        val admitted = AtomicInteger()
+        val cancelled = AtomicInteger()
+        val result = nativeFileTransferAdmission(
+            checkAdmission = { check(currentOwner == capturedOwner) },
+            prepare = { currentOwner = 8 },
+            admit = {
+                admitted.incrementAndGet()
+                "must-not-admit"
+            },
+            cancel = { cancelled.incrementAndGet() },
+        )
+        assertTrue(result.isFailure)
+        assertEquals(0, admitted.get())
+        assertEquals(0, cancelled.get())
+    }
+
+    @Test
     fun heldNativeAdmissionCancelsItsExactLateIdAndNeverReturnsAFailureResult() = runBlocking {
         withTimeout(5_000) {
             val entered = CompletableDeferred<Unit>()
@@ -139,7 +159,8 @@ class NativeFileTransferAdmissionTest {
             cancel = { cancellations.incrementAndGet() },
         )
         assertEquals(FileTransferHandle("native-upload-12", 0), result.getOrThrow())
-        assertEquals(1, checks.get())
+        // Initial readiness, after suspend preparation, and immediately inside native IO admission.
+        assertEquals(3, checks.get())
         assertEquals(0, cancellations.get())
     }
 

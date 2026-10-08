@@ -58,7 +58,8 @@ pub use host::{
 };
 pub use pumps::*;
 pub use received_catalog::{
-    open_local_received_catalog, LocalReceivedCatalog, LuminaReceivedCatalogFile,
+    activate_local_received_catalog, open_local_received_catalog, LocalReceivedCatalog,
+    LuminaReceivedCatalogFile, LuminaReceivedCatalogSnapshot, ReceivedCatalogCallback,
 };
 pub use received_file::{forget_local_received_file, open_local_received_file, ReceivedFile};
 pub use received_folder::*;

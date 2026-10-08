@@ -36,8 +36,9 @@ private fun findProjectRoot(): Path {
 }
 
 actual fun resolveIncomingDirectory(): String {
-    val home = System.getProperty("user.home") ?: "."
-    return ensureDirectory(File(home, ".lumina/incoming").absolutePath)
+    // Resolve only the OS-provided app base alias, never the incoming or journal leaf.
+    val home = Paths.get(checkNotNull(System.getProperty("user.home"))).toRealPath()
+    return ensureDirectory(home.resolve(".lumina/incoming").toString())
 }
 
 actual fun resolveUploadStagingDirectory(): String {
@@ -46,3 +47,6 @@ actual fun resolveUploadStagingDirectory(): String {
 }
 
 actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(Paths.get(resolveUploadStagingDirectory()))
+
+internal actual fun resolveReceivedCatalogRoot(): String =
+    Paths.get(checkNotNull(System.getProperty("user.home"))).toRealPath().resolve(".lumina/received-catalog").toString()

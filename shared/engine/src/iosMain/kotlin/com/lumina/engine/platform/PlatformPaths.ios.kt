@@ -1,12 +1,15 @@
 package com.lumina.engine.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
 import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
+import platform.posix.free
+import platform.posix.realpath
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveHostCertPath(configPath: String): String {
@@ -37,7 +40,7 @@ actual fun resolveHostCertPath(configPath: String): String {
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveIncomingDirectory(): String {
-    val path = "${NSHomeDirectory()}/Documents/incoming"
+    val path = "${canonicalReceivedAppHome()}/Documents/incoming"
     NSFileManager.defaultManager.createDirectoryAtPath(
         path,
         withIntermediateDirectories = true,
@@ -118,3 +121,16 @@ actual fun resolveFolderReceiveCache(): String {
     ) { "Private receive cache is unavailable" }
     return path
 }
+
+@OptIn(ExperimentalForeignApi::class)
+private fun canonicalReceivedAppHome(): String {
+    // Only the trusted OS home alias is resolved; neither data nor journal leaves are followed.
+    val resolved = checkNotNull(realpath(NSHomeDirectory(), null)) { "App storage is unavailable" }
+    return try {
+        resolved.toKString()
+    } finally {
+        free(resolved)
+    }
+}
+
+internal actual fun resolveReceivedCatalogRoot(): String = "${canonicalReceivedAppHome()}/Library/Lumina-received-catalog"

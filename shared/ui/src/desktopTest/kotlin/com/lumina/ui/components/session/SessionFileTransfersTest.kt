@@ -25,6 +25,8 @@ import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.formatFileTransferProgress
+import com.lumina.ui.viewmodel.interruptFileTransfers
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,6 +35,31 @@ import kotlin.test.assertTrue
 /** Real transfer-row pointer interactions; VM/native outcomes are covered by their separate caller tests. */
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionFileTransfersTest {
+    @Test
+    fun acceptedLocalFinishingKeepsTruthfulOfflineCopyWithoutCancelOrSaveCapability() = fixture(
+        active().copy(
+            direction = TransferDirection.DOWNLOAD,
+            state = FileTransferState.SavingReceivedFile,
+            bytesTransferred = 4,
+            totalBytes = 4,
+            canCancel = false,
+            receivedFileToken = null,
+        ),
+    ) {
+        val finishing = state.fileTransfers.single()
+        state = state.copy(
+            connectionStatus = ConnectionStatus.RECONNECTING,
+            fileTransfers = interruptFileTransfers(state.fileTransfers),
+        )
+        draw()
+        assertEquals(finishing, state.fileTransfers.single())
+        assertTrue(formatFileTransferProgress(finishing).contains("Finishing download"))
+        assertTrue(buttons("Cancel").isEmpty())
+        assertTrue(buttons("Save file…").isEmpty())
+        val retryable = finishing.copy(error = FileTransferFailure.WriteFailed)
+        assertTrue(formatFileTransferProgress(retryable).contains("Open Received files and retry"))
+    }
+
     @Test
     fun mobileExportUsesCompletionTokenAndDisablesDuplicatePreparation() = fixture(
         active().copy(

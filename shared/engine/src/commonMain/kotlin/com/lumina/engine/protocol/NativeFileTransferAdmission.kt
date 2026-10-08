@@ -13,13 +13,18 @@ internal suspend fun nativeFileTransferAdmission(
     checkAdmission: () -> Unit,
     admit: () -> String,
     cancel: (String) -> Unit,
+    prepare: suspend () -> Unit = {},
 ): Result<FileTransferHandle> {
     var admittedId: String? = null
     return try {
         currentCoroutineContext().ensureActive()
         checkAdmission()
+        prepare()
+        currentCoroutineContext().ensureActive()
+        checkAdmission()
         val id = withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
+            checkAdmission()
             admit().also { admittedId = it }
         }
         currentCoroutineContext().ensureActive()

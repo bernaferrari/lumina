@@ -7,6 +7,7 @@ import uniffi.lumina_ffi.uniffiCallbackInterfaceCursorCallback
 import uniffi.lumina_ffi.uniffiCallbackInterfaceEncodedPacketCallback
 import uniffi.lumina_ffi.uniffiCallbackInterfaceFrameCallback
 import uniffi.lumina_ffi.uniffiCallbackInterfaceMetricsCallback
+import uniffi.lumina_ffi.uniffiCallbackInterfaceReceivedCatalogCallback
 
 /** Configure the generated trampolines without modifying generated bindings. */
 internal object NativeCallbackThreads {
@@ -21,6 +22,7 @@ internal object NativeCallbackThreads {
             uniffiCallbackInterfaceAudioCallback.onAudioFrame,
             uniffiCallbackInterfaceCursorCallback.onRemoteCursor,
             uniffiCallbackInterfaceMetricsCallback.onMetrics,
+            uniffiCallbackInterfaceReceivedCatalogCallback.onReceivedFiles,
         ).forEach { Native.setCallbackThreadInitializer(it, policy) }
     }
 

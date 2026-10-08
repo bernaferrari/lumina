@@ -97,6 +97,7 @@ fun HomeScreen(
     val state by viewModel.container.stateFlow.collectAsState()
     val receivedFiles by receivedFilesHistory.entries.collectAsState()
     val exportingReceivedFiles by receivedFilesHistory.exportingTokens.collectAsState()
+    val receivedRecovery by receivedFilesHistory.recovery.collectAsState()
     var receivedFilesOpen by rememberSaveable { mutableStateOf(false) }
     // homeComputers() rebuilds sets over every host/saved host/machine on each
     // call, and the screen called it three times per recomposition. Remember it
@@ -124,6 +125,9 @@ fun HomeScreen(
                 null
             },
             canSaveEntry = receivedFilesHistory::canSave,
+            recovery = receivedRecovery,
+            onRecover = { receivedFilesHistory.recoverReceivedFiles() },
+            onRetryFinishing = { receivedFilesHistory.retryFinishing() },
             onCancelSave = { receivedFilesHistory.cancelSave(it) },
             onDismissFile = { receivedFilesHistory.dismiss(it) },
             onShowReceivedFiles = if (remember { canRevealReceivedFiles() }) {
@@ -457,7 +461,15 @@ fun HomeScreen(
                             onOpenSettings = onOpenSettings,
                             compact = maxWidth < 600.dp,
                             onInvitation = { viewModel.openInvitationDialog() },
-                            onReceivedFiles = if (receivedFiles.isEmpty()) null else ({ receivedFilesOpen = true }),
+                            onReceivedFiles = if (receivedFiles.isEmpty() &&
+                                !receivedRecovery.loading &&
+                                receivedRecovery.error == null &&
+                                receivedRecovery.pendingCount == 0
+                            ) {
+                                null
+                            } else {
+                                { receivedFilesOpen = true }
+                            },
                         )
                     },
                 ) { padding ->

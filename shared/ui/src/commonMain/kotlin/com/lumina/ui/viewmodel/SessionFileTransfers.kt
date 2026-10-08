@@ -31,7 +31,7 @@ internal fun mergeFileTransfers(
 }
 
 internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = transfers.map {
-    if (it.state == FileTransferState.Completed) {
+    if (it.state == FileTransferState.Completed || it.state == FileTransferState.SavingReceivedFile) {
         it
     } else if (it.state.isTerminal) {
         it.copy(receivedFileToken = null, receivedFolderToken = null, folderConfirmation = null)
@@ -53,6 +53,11 @@ internal fun formatFileTransferProgress(progress: FileTransferProgress): String 
     return when (progress.state) {
         FileTransferState.Pending -> "Preparing $name…"
         FileTransferState.WaitingForReceiver -> "Finishing $name…"
+        FileTransferState.SavingReceivedFile -> if (progress.error == null) {
+            "$name · Finishing download…"
+        } else {
+            "$name · Couldn't finish. Open Received files and retry."
+        }
         FileTransferState.Cancelling -> "Stopping $name…"
         FileTransferState.Completed -> if (progress.folderConfirmation ==
             com.lumina.engine.protocol.FolderConfirmation.PublishedUnconfirmed

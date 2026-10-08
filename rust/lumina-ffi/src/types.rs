@@ -167,6 +167,8 @@ pub enum LuminaFileTransferState {
     Pending,
     Transferring,
     WaitingForReceiver,
+    /// Genuine EOF accepted by app-owned receipt finishing; never cancellable remotely.
+    SavingReceivedFile,
     Cancelling,
     Completed,
     Cancelled,
@@ -228,7 +230,7 @@ pub enum LuminaTransferItemKind {
     Folder,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct LuminaFileTransfer {
     pub item_kind: LuminaTransferItemKind,
     pub folder_confirmation: Option<LuminaFolderConfirmation>,

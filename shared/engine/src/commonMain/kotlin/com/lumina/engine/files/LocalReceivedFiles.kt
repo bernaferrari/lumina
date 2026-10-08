@@ -8,6 +8,17 @@ import kotlinx.coroutines.withContext
 
 /** Completed local files remain available independently of the network session. */
 object LocalReceivedFiles {
+    private val catalog = ReceivedCatalogStore(::openPlatformReceivedCatalog)
+    private val sameProcessRecovery = kotlinx.coroutines.flow.MutableStateFlow(ReceivedCatalogRecovery(loading = false))
+    val durableRecoverySupported: Boolean get() = supportsDurableReceivedCatalog
+    val recovery: kotlinx.coroutines.flow.StateFlow<ReceivedCatalogRecovery>
+        get() = if (durableRecoverySupported) catalog.recovery else sameProcessRecovery
+
+    /** Independent of remote connect: restore authenticated local metadata with fresh tokens. */
+    suspend fun recover(): Result<Unit> = if (durableRecoverySupported) catalog.recover() else Result.success(Unit)
+    suspend fun retryFinishing(): Result<Unit> = if (durableRecoverySupported) catalog.retryPending() else Result.success(Unit)
+    suspend fun shutdown(): Result<Unit> = if (durableRecoverySupported) catalog.shutdown() else Result.success(Unit)
+
     suspend fun open(completionToken: String): Result<ReceivedFileSource> {
         var acquired: ReceivedFileSource? = null
         return try {

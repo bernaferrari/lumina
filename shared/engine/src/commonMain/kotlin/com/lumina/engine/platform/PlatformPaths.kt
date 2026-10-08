@@ -10,3 +10,6 @@ expect fun resolveUploadStagingDirectory(): String
 
 /** Pre-existing private 0700 cache for genuine folder receipts; never a chosen export destination. */
 expect fun resolveFolderReceiveCache(): String
+
+/** Fixed durable receipt journal leaf; native anchored creation/validation owns authority. */
+internal expect fun resolveReceivedCatalogRoot(): String

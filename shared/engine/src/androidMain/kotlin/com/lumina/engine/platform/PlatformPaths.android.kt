@@ -33,8 +33,9 @@ actual fun resolveHostCertPath(configPath: String): String {
 }
 
 actual fun resolveIncomingDirectory(): String {
-    val context = appContext ?: return ensureDirectory(".lumina/incoming")
-    return ensureDirectory(File(context.filesDir, "incoming").absolutePath)
+    // Resolve only the trusted OS app-base alias; native validates the fixed leaf without following it.
+    val base = requirePlatformContext().filesDir.canonicalFile
+    return ensureDirectory(File(base, "incoming").absolutePath)
 }
 
 actual fun resolveUploadStagingDirectory(): String {
@@ -43,3 +44,6 @@ actual fun resolveUploadStagingDirectory(): String {
 }
 
 actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(requirePlatformContext().cacheDir.toPath())
+
+internal actual fun resolveReceivedCatalogRoot(): String =
+    File(requirePlatformContext().filesDir.canonicalFile, "received-catalog").absolutePath

@@ -1909,6 +1909,7 @@ private func fileTransferDictionary(_ transfer: LuminaFileTransfer) -> NSDiction
     case .pending: state = "Pending"
     case .transferring: state = "Transferring"
     case .waitingForReceiver: state = "WaitingForReceiver"
+    case .savingReceivedFile: state = "SavingReceivedFile"
     case .cancelling: state = "Cancelling"
     case .completed: state = "Completed"
     case .cancelled: state = "Cancelled"
@@ -2017,4 +2018,72 @@ private func folderReceiptError(_ failure: Error, accessRevoked: Bool = false) -
         } catch let failure { error?.pointee = failure as NSError; return nil }
     }
     @objc public func close() { reader.releaseReader() }
+}
+
+/// The delegate receives display metadata and app-owned finishing status only.
+@objc public protocol LuminaReceivedCatalogDelegate {
+    func onReceivedFiles(snapshot: NSDictionary)
+}
+
+private func receivedCatalogDictionary(_ snapshot: LuminaReceivedCatalogSnapshot) -> NSDictionary {
+    [
+        "revision": NSNumber(value: snapshot.revision),
+        "pendingCount": NSNumber(value: snapshot.pendingCount),
+        "retryableCount": NSNumber(value: snapshot.retryableCount),
+        "files": snapshot.files.map { row in
+            ["completionToken": row.completionToken, "catalogId": row.catalogId, "name": row.name, "size": NSNumber(value: row.size)] as NSDictionary
+        },
+    ] as NSDictionary
+}
+
+private final class BridgeReceivedCatalogCallback: ReceivedCatalogCallback {
+    private let delegate: LuminaReceivedCatalogDelegate
+    init(_ delegate: LuminaReceivedCatalogDelegate) { self.delegate = delegate }
+    func onReceivedFiles(snapshot: LuminaReceivedCatalogSnapshot) { delegate.onReceivedFiles(snapshot: receivedCatalogDictionary(snapshot)) }
+}
+
+/// No viewer, video decoder or remote connection is constructed by local recovery.
+@objc public final class LuminaLocalReceivedCatalog: NSObject {
+    @objc public static func runtimeIdentity() -> String { LuminaFfi.runtimeIdentity() }
+    @objc public static func openWithCatalogRoot(_ catalogRoot: String, incomingRoot: String, deviceKey: NSData, error: NSErrorPointer) -> LuminaReceivedCatalogOwner? {
+        var key = deviceKey as Data
+        defer { key.resetBytes(in: 0..<key.count) }
+        do {
+            let owner = try openLocalReceivedCatalog(catalogRoot: catalogRoot, incomingRoot: incomingRoot, deviceKey: key)
+            do { try activateLocalReceivedCatalog(owner: owner); return LuminaReceivedCatalogOwner(owner) }
+            catch { try? owner.shutdown(); throw error }
+        } catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+}
+
+@objc public final class LuminaReceivedCatalogOwner: NSObject {
+    private let memory = NSLock()
+    // Native IO lifetime serialization only; no authority, task or native publication lock.
+    private let shutdownLock = NSLock()
+    private var owner: LocalReceivedCatalog?
+    fileprivate init(_ owner: LocalReceivedCatalog) { self.owner = owner; super.init() }
+    private func current() throws -> LocalReceivedCatalog {
+        memory.lock(); defer { memory.unlock() }
+        guard let owned = owner else { throw NSError(domain: "LuminaReceivedCatalogClosed", code: 1, userInfo: [NSLocalizedDescriptionKey: "Received files are closed."]) }
+        return owned
+    }
+    @objc public func setDelegateWithDelegate(_ delegate: LuminaReceivedCatalogDelegate, error: NSErrorPointer) -> Bool {
+        do { try current().setCallback(callback: BridgeReceivedCatalogCallback(delegate)); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
+    @objc public func snapshotAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
+        do { return receivedCatalogDictionary(try current().snapshot()) }
+        catch let failure { error?.pointee = failure as NSError; return nil }
+    }
+    @objc public func retryPendingAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do { try current().retryPending(); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
+    @objc public func shutdownAndReturnError(_ error: NSErrorPointer) -> Bool {
+        shutdownLock.lock(); defer { shutdownLock.unlock() }
+        memory.lock(); let owned = owner; owner = nil; memory.unlock()
+        guard let owned else { return true }
+        do { try owned.shutdown(); return true }
+        catch let failure { error?.pointee = failure as NSError; return false }
+    }
 }

@@ -101,7 +101,7 @@ fn genuine_eof_close_then_new_native_owner_restores_offline_with_fresh_token() {
         .open_file(completed.completion_token.clone())
         .unwrap();
     assert_eq!(read(&old_reader), bytes);
-    original.shutdown();
+    original.shutdown().unwrap();
     assert!(old_reader.read_chunk(7).is_err());
     assert!(matches!(
         original.files(),
@@ -155,7 +155,7 @@ fn exact_forget_revokes_readers_survives_new_owner_and_keeps_original_and_saved_
         owner.forget_file(entry.completion_token),
         Err(LuminaFfiError::FileTransfer)
     ));
-    owner.shutdown();
+    owner.shutdown().unwrap();
     drop(owner);
     drop(held);
     assert!(disk.open().files().unwrap().is_empty());
@@ -171,7 +171,7 @@ fn recovered_source_replacement_is_retryable_not_absent_and_foreign_bytes_surviv
     original
         .commit_receipt("source.txt".into(), receipt)
         .unwrap();
-    original.shutdown();
+    original.shutdown().unwrap();
     drop(original);
     let owner = disk.open();
     let row = owner.files().unwrap().remove(0);
@@ -199,7 +199,7 @@ fn same_size_content_edit_or_symlink_never_opens_as_a_recovered_source() {
         original
             .commit_receipt("source.txt".into(), receipt)
             .unwrap();
-        original.shutdown();
+        original.shutdown().unwrap();
         drop(original);
         let owner = disk.open();
         let row = owner.files().unwrap().remove(0);
@@ -227,7 +227,7 @@ fn wrong_key_or_corrupt_private_record_fails_non_destructively_instead_of_empty_
     let owner = disk.open();
     let receipt = disk.eof("authentic-5", "source.txt", b"kept original");
     owner.commit_receipt("source.txt".into(), receipt).unwrap();
-    owner.shutdown();
+    owner.shutdown().unwrap();
     drop(owner);
     let record = fs::read_dir(&disk.journal)
         .unwrap()
@@ -321,11 +321,335 @@ fn untrusted_full_size_incoming_file_and_partial_byte_count_never_create_recover
     assert!(receiver.take_committed_file("partial-1").is_none());
     let owner = disk.open();
     assert!(owner.files().unwrap().is_empty());
-    owner.shutdown();
+    owner.shutdown().unwrap();
     drop(owner);
     assert!(disk.open().files().unwrap().is_empty());
     assert_eq!(
         fs::read(disk.incoming.join("untrusted.txt")).unwrap(),
         b"same-size file"
     );
+}
+
+fn live_transport() -> (
+    crate::transport_registry::TransportRegistry,
+    crate::transport_registry::TransportLease,
+) {
+    let mut registry = crate::transport_registry::TransportRegistry::default();
+    let transport = registry
+        .open(
+            crate::engine::SessionLease::new(98231),
+            crate::transport_registry::NativeTransportKind::Quic,
+        )
+        .unwrap();
+    (registry, transport)
+}
+#[test]
+fn eight_reservations_are_bounded_and_retirement_before_acceptance_cannot_publish() {
+    let disk = Disk::new();
+    let catalog = disk.open();
+    let (mut registry, transport) = live_transport();
+    let mut reservations = Vec::new();
+    for _ in 0..8 {
+        reservations.push(catalog.supervisor.reserve(transport.generation()).unwrap());
+    }
+    assert!(matches!(
+        catalog.supervisor.reserve(transport.generation()),
+        Err(LuminaFfiError::InvalidInput(_))
+    ));
+    assert!(catalog.files().unwrap().is_empty());
+    let receipt = disk.eof(
+        "retired-before-acceptance",
+        "source.txt",
+        b"real but not app accepted",
+    );
+    let owner = Mutex::new(true);
+    let task = Mutex::new(true);
+    registry.close(&transport);
+    let (sent, finished) = std::sync::mpsc::channel();
+    assert!(!reservations[0].accept(
+        &transport,
+        &owner,
+        &task,
+        "source.txt".into(),
+        receipt.clone(),
+        Arc::new(move |result| {
+            let _ = sent.send(result);
+        })
+    ));
+    assert!(finished.try_recv().is_err());
+    assert!(catalog.files().unwrap().is_empty());
+    assert_eq!(
+        receipt.read_at(0, 65_536).unwrap(),
+        b"real but not app accepted"
+    );
+    drop(reservations);
+    catalog.shutdown().unwrap();
+    assert!(disk.open().files().unwrap().is_empty());
+}
+#[test]
+fn accepted_eof_has_free_memory_gates_and_real_close_waits_for_actual_io_worker() {
+    let disk = Disk::new();
+    let catalog = disk.open();
+    let (mut registry, transport) = live_transport();
+    let reservation = catalog.supervisor.reserve(transport.generation()).unwrap();
+    let held = catalog.supervisor.hold_next_io();
+    let receipt = disk.eof(
+        "accepted-before-retirement",
+        "source.txt",
+        b"authentic accepted EOF",
+    );
+    let owner = Mutex::new(true);
+    let task = Mutex::new(true);
+    let (sent, finished) = std::sync::mpsc::channel();
+    assert!(reservation.accept(
+        &transport,
+        &owner,
+        &task,
+        "source.txt".into(),
+        receipt,
+        Arc::new(move |result| {
+            let _ = sent.send(result);
+        })
+    ));
+    let entered = held.wait_entered();
+    let owner_gate_free = owner.try_lock().is_some();
+    let task_gate_free = task.try_lock().is_some();
+    let transport_gate_free = transport.publish_if_active(|| true) == Some(true);
+    *owner.lock() = false;
+    *task.lock() = false;
+    registry.close(&transport);
+    let closing = catalog.clone();
+    let (closed, close_observed) = std::sync::mpsc::channel();
+    let closer = std::thread::spawn(move || {
+        let _ = closed.send(closing.shutdown());
+    });
+    let early = close_observed.recv_timeout(std::time::Duration::from_millis(75));
+    // Always release and join the actual worker/closer before checking regression assertions.
+    held.release();
+    closer.join().unwrap();
+    assert!(entered);
+    assert!(owner_gate_free && task_gate_free && transport_gate_free);
+    assert!(
+        early.is_err(),
+        "Close must not report completion while its real worker is held"
+    );
+    close_observed
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert!(finished
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap()
+        .is_ok());
+    let recovered = disk.open();
+    let rows = recovered.files().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        read(
+            &recovered
+                .open_file(rows[0].completion_token.clone())
+                .unwrap()
+        ),
+        b"authentic accepted EOF"
+    );
+}
+#[test]
+fn actual_full_catalog_keeps_accepted_eof_retry_without_busy_loop_or_old_receipt_eviction() {
+    let disk = Disk::new();
+    let catalog = disk.open();
+    struct AppStatus(std::sync::mpsc::Sender<LuminaReceivedCatalogSnapshot>);
+    impl ReceivedCatalogCallback for AppStatus {
+        fn on_received_files(&self, snapshot: LuminaReceivedCatalogSnapshot) {
+            let _ = self.0.send(snapshot);
+        }
+    }
+    let (app, app_status) = std::sync::mpsc::channel();
+    catalog.set_callback(Box::new(AppStatus(app))).unwrap();
+    assert_eq!(
+        app_status
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .pending_count,
+        0
+    );
+    let mut rows = Vec::new();
+    for index in 0..64 {
+        let name = format!("saved-{index}.txt");
+        let receipt = disk.eof(&format!("bounded-{index}"), &name, b"original");
+        rows.push(catalog.commit_receipt(name, receipt).unwrap());
+    }
+    let (_registry, transport) = live_transport();
+    let reservation = catalog.supervisor.reserve(transport.generation()).unwrap();
+    let receipt = disk.eof("pending-extra", "extra.txt", b"genuine pending EOF");
+    let owner = Mutex::new(true);
+    let task = Mutex::new(true);
+    let (sent, finished) = std::sync::mpsc::channel();
+    assert!(reservation.accept(
+        &transport,
+        &owner,
+        &task,
+        "extra.txt".into(),
+        receipt.clone(),
+        Arc::new(move |result| {
+            let _ = sent.send(result);
+        })
+    ));
+    assert!(matches!(
+        finished
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap(),
+        Err(LuminaFfiError::InvalidInput(_))
+    ));
+    assert_eq!(catalog.pending_count(), 1);
+    assert_eq!(catalog.files().unwrap().len(), 64);
+    let started = app_status
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    let failed = app_status
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!((started.pending_count, started.retryable_count), (1, 0));
+    assert_eq!((failed.pending_count, failed.retryable_count), (1, 1));
+    assert!(failed.revision > started.revision);
+    assert_eq!(failed.files.len(), 64);
+    assert!(
+        finished
+            .recv_timeout(std::time::Duration::from_millis(75))
+            .is_err(),
+        "No timer retry storm"
+    );
+    assert_eq!(receipt.read_at(0, 65_536).unwrap(), b"genuine pending EOF");
+    assert_eq!(
+        read(&catalog.open_file(rows[0].completion_token.clone()).unwrap()),
+        b"original"
+    );
+    catalog
+        .forget_file(rows[0].completion_token.clone())
+        .unwrap();
+    let token = finished
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        read(&catalog.open_file(token).unwrap()),
+        b"genuine pending EOF"
+    );
+    assert_eq!(catalog.pending_count(), 0);
+    assert_eq!(catalog.files().unwrap().len(), 64);
+    assert_eq!(
+        fs::read(disk.incoming.join("saved-0.txt")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn protected_catalog_receipts_share_one_bound_and_cannot_be_evicted_by_legacy_insert() {
+    let disk = Disk::new();
+    let catalog = disk.open();
+    let mut rows = Vec::new();
+    for index in 0..64 {
+        let name = format!("protected-{index}.txt");
+        rows.push(
+            catalog
+                .commit_receipt(
+                    name.clone(),
+                    disk.eof(
+                        &format!("protected-eof-{index}"),
+                        &name,
+                        b"original protected bytes",
+                    ),
+                )
+                .unwrap(),
+        );
+    }
+    let store = crate::received_file::LocalReceivedFiles::default();
+    let tokens: Vec<_> = rows
+        .iter()
+        .map(|row| row.completion_token.clone())
+        .collect();
+    store.install_catalog(&catalog, &tokens).unwrap();
+    let (_registry, transport) = live_transport();
+    let owner = Mutex::new(true);
+    let task = Mutex::new(true);
+    let extra = disk.eof("legacy-extra", "extra.txt", b"unpublished extra bytes");
+    assert!(crate::received_file::publish_into(
+        &store,
+        &transport,
+        &owner,
+        &task,
+        "extra.txt".into(),
+        extra.clone()
+    )
+    .is_none());
+    assert_eq!(store.retained_count(), 64);
+    assert_eq!(catalog.files().unwrap(), rows);
+    for token in tokens {
+        assert_eq!(
+            read(&store.open(&token).unwrap()),
+            b"original protected bytes"
+        );
+    }
+    assert!(!extra.is_active());
+    assert_eq!(
+        fs::read(disk.incoming.join("extra.txt")).unwrap(),
+        b"unpublished extra bytes"
+    );
+    // Removing the temporary registry retires readers only; confirmed durable rows survive.
+    drop(store);
+    catalog.shutdown().unwrap();
+    drop(catalog);
+    assert_eq!(disk.open().files().unwrap().len(), 64);
+}
+
+#[test]
+fn held_real_shutdown_rejects_same_or_new_activation_and_callback_reinstallation() {
+    let _serial = crate::engine::lock_engine_tests();
+    struct Callback;
+    impl ReceivedCatalogCallback for Callback {
+        fn on_received_files(&self, _snapshot: LuminaReceivedCatalogSnapshot) {}
+    }
+    for originally_active in [true, false] {
+        let disk = Disk::new();
+        let catalog = disk.open();
+        if originally_active {
+            activate_local_received_catalog(catalog.clone()).unwrap();
+        }
+        catalog.set_callback(Box::new(Callback)).unwrap();
+        let (_registry, transport) = live_transport();
+        let reservation = catalog.supervisor.reserve(transport.generation()).unwrap();
+        let held = catalog.supervisor.hold_next_io();
+        let receipt = disk.eof("closing-eof", "source.txt", b"actual shutdown EOF");
+        let owner = Mutex::new(true);
+        let task = Mutex::new(true);
+        assert!(reservation.accept(
+            &transport,
+            &owner,
+            &task,
+            "source.txt".into(),
+            receipt,
+            Arc::new(|_| {})
+        ));
+        let entered = held.wait_entered();
+        let closing = catalog.clone();
+        let closer = std::thread::spawn(move || closing.shutdown());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !catalog.supervisor.is_closing() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let observed_closing = catalog.supervisor.is_closing();
+        let activation = activate_local_received_catalog(catalog.clone());
+        let callback_install = catalog.set_callback(Box::new(Callback));
+        // Always release and join actual accepted IO before semantic assertions.
+        held.release();
+        let closed = closer.join().unwrap();
+        assert!(entered && observed_closing);
+        assert!(closed.is_ok());
+        assert!(matches!(activation, Err(LuminaFfiError::InvalidInput(_))));
+        assert!(matches!(
+            callback_install,
+            Err(LuminaFfiError::InvalidInput(_))
+        ));
+        assert!(catalog.state.lock().callback.is_none());
+        assert_eq!(disk.open().files().unwrap().len(), 1);
+    }
 }

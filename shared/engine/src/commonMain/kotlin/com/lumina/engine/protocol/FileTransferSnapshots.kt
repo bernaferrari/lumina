@@ -44,7 +44,7 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
 
     fun interruptActive() = lock.withLock {
         state.value = state.value.map {
-            if (it.state.isTerminal) {
+            if (it.state.isTerminal || it.state == FileTransferState.SavingReceivedFile) {
                 it
             } else {
                 it.copy(

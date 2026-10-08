@@ -315,7 +315,12 @@ pub(crate) fn start_file_transfer_for(
         sender.transport.clone(),
         true,
     )?;
-    thread::spawn(move || {
+    #[cfg(test)]
+    let test_worker_joins = ENGINE
+        .lock()
+        .with_session(session, |state| state.test_upload_worker_joins.clone())
+        .flatten();
+    let _upload_worker = thread::spawn(move || {
         let result = send_upload_reader(&mut source, &start, sender.chunk_size(), |message| {
             if task.cancelled() {
                 return Err(LuminaFfiError::FileTransfer);
@@ -351,6 +356,10 @@ pub(crate) fn start_file_transfer_for(
             let _ = sender.send(ControlMessage::file_transfer_cancel(task.id()));
         }
     });
+    #[cfg(test)]
+    if let Some(joins) = test_worker_joins {
+        joins.lock().push(_upload_worker);
+    }
     Ok(id)
 }
 
