@@ -319,8 +319,14 @@ class MarketingShotsTest {
             click("Tools")
             click("Computer controls")
         }) { Deck("tokyo-night") }
-        for (theme in listOf("gruvbox", "catppuccin", "rose-pine", "osaka-jade", "retro-82", "matte-black")) {
+        // Every theme, so the website can show the session in whichever one a visitor picks.
+        for (theme in omarchyWebsiteThemes.map { it.id }) {
             shot("deck-live-$theme", 1440, 900, theme) { Deck(theme) }
+            shot("deck-windows-$theme", 1440, 900, theme) { Deck(theme, pinned = true) }
+            shot("deck-palette-theme-$theme", 1440, 900, theme, actions = {
+                click("Search windows and actions")
+                type("theme")
+            }) { Deck(theme) }
         }
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
         shot("phone-deck-windows", 390, 844, actions = { click("Windows") }) { Deck("tokyo-night") }
