@@ -99,7 +99,7 @@ fun LuminaRemoteKeyboardSheet(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LuminaSectionLabel("Special keys")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
+                (remoteModifierKeys + remoteNavigationKeys + remoteArrowKeys).forEach { key ->
                     LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) })
                 }
             }

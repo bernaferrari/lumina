@@ -75,12 +75,14 @@ val remoteArrowKeys =
         RemoteSpecialKey("↓", 40, VncKeySym.DOWN),
     )
 
+// Words, in the order Omarchy and the companion keyboard use: the remote is as often
+// Linux or Windows as a Mac, where ⌘ and ⌥ mean nothing.
 val remoteModifierKeys =
     listOf(
-        RemoteSpecialKey("⇧", 16, VncKeySym.SHIFT),
-        RemoteSpecialKey("⌃", 17, VncKeySym.CONTROL),
-        RemoteSpecialKey("⌥", 18, VncKeySym.ALT),
-        RemoteSpecialKey("⌘", 91, VncKeySym.SUPER),
+        RemoteSpecialKey("Ctrl", 17, VncKeySym.CONTROL),
+        RemoteSpecialKey("Super", 91, VncKeySym.SUPER),
+        RemoteSpecialKey("Alt", 18, VncKeySym.ALT),
+        RemoteSpecialKey("Shift", 16, VncKeySym.SHIFT),
     )
 
 val remoteFunctionKeys =
