@@ -40,6 +40,8 @@ data class ReceivedFileHistoryEntry(
     val fileName: String,
     val size: Long,
     val itemKind: TransferItemKind = TransferItemKind.File,
+    /** Display-only completion metadata until explicit Save can validate the exact local receipt. */
+    val receiptUnavailable: Boolean = false,
 )
 
 /** Same-process local downloads and Save jobs, independent of a network/session model. */
@@ -71,7 +73,12 @@ class ReceivedFilesHistory internal constructor(
     private val closeTask = MutableStateFlow<Job?>(null)
     private val lock = Mutex()
     private val admissionLock = Mutex()
-    private class Admission(val token: String, val itemKind: TransferItemKind, var validated: Boolean = false, var retired: Boolean = false)
+    private class Admission(
+        val token: String,
+        val itemKind: TransferItemKind,
+        var ownsReceipt: Boolean = false,
+        var retired: Boolean = false,
+    )
     private var admission: Admission? = null
     private val retiring = mutableSetOf<String>()
     private val tokenKinds = mutableMapOf<String, TransferItemKind>()
@@ -105,46 +112,58 @@ class ReceivedFilesHistory internal constructor(
             if (transfer.state != FileTransferState.Completed || transfer.direction != TransferDirection.DOWNLOAD) continue
             val candidate = lock.withLock {
                 if (!owner.isActive || !isCurrentOwner()) return@withLock null
-                if (token in retiring || _entries.value.any { it.token == token }) {
-                    attempted.add(token)
+                if (token in retiring) return@withLock null
+                _entries.value.firstOrNull { it.token == token }?.let { entry ->
+                    // An unavailable row owns its explicit retry. Repeated terminal
+                    // snapshots neither reopen it nor claim successful admission.
+                    if (!entry.receiptUnavailable) attempted.add(token)
                     return@withLock null
                 }
                 Admission(token, transfer.itemKind).also { admission = it }
             } ?: continue
             var source: ReceivedLocalSource? = null
             try {
-                val opened = openReceipt(token, candidate.itemKind).getOrNull()
-                if (opened == null) {
-                    attempted.add(token)
-                    continue
+                val result = try {
+                    openReceipt(token, candidate.itemKind)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Result.failure(failure)
                 }
-                source = opened
-                // LocalReceivedFiles.open validates the original FD; only this admitted token may be retired.
-                withContext(NonCancellable) {
-                    lock.withLock {
-                        candidate.validated = true
-                        tokenKinds[token] = candidate.itemKind
+                val opened = result.getOrNull()
+                val metadata = if (opened == null) {
+                    if (receiptAbsent(result.exceptionOrNull(), candidate.itemKind)) {
+                        attempted.add(token)
+                        continue
                     }
-                }
-                val metadata = withContext(Dispatchers.IO) {
-                    opened.validate()
-                    check(opened.size >= 0)
-                    ReceivedFileHistoryEntry(
-                        token,
-                        hostId,
-                        hostName.ifBlank { hostId },
-                        opened.name.ifBlank {
-                            if (candidate.itemKind ==
-                                TransferItemKind.Folder
-                            ) {
-                                "Folder"
-                            } else {
-                                "File"
-                            }
-                        },
-                        opened.size,
-                        candidate.itemKind,
-                    )
+                    unavailableCompletion(hostId, hostName, transfer, token, candidate.itemKind)
+                } else {
+                    source = opened
+                    // Local open validates the original FD. Only this admitted token may be retired.
+                    withContext(NonCancellable) {
+                        lock.withLock {
+                            candidate.ownsReceipt = true
+                            tokenKinds[token] = candidate.itemKind
+                        }
+                    }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            opened.validate()
+                            check(opened.size >= 0)
+                            ReceivedFileHistoryEntry(
+                                token,
+                                hostId,
+                                hostName.ifBlank { hostId },
+                                opened.name.ifBlank { if (candidate.itemKind == TransferItemKind.Folder) "Folder" else "File" },
+                                opened.size,
+                                candidate.itemKind,
+                            )
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        unavailableCompletion(hostId, hostName, transfer, token, candidate.itemKind)
+                    }
                 }
                 val oldest = lock.withLock {
                     if (!owner.isActive || !isCurrentOwner() || candidate.retired || token in retiring) return@withLock null
@@ -157,19 +176,23 @@ class ReceivedFilesHistory internal constructor(
                 lock.withLock {
                     if (!owner.isActive || !isCurrentOwner() || candidate.retired || token in retiring) return@withLock
                     if (_entries.value.none { it.token == token } && _entries.value.size < MAX_RECEIVED_FILES) {
+                        // This authenticated Completed callback's opaque receipt is
+                        // now app-owned for retry/Forget, not a new path authority.
+                        candidate.ownsReceipt = true
+                        tokenKinds[token] = candidate.itemKind
                         _entries.value = _entries.value + metadata
-                        attempted.add(token)
+                        if (!metadata.receiptUnavailable) attempted.add(token)
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                attempted.add(token)
+                // A failed retirement/admission cannot finalize observation of this token.
             } finally {
                 withContext(NonCancellable) {
                     source?.let { withContext(Dispatchers.IO) { runCatching { it.close() } } }
                     lock.withLock {
-                        if (!owner.isActive && candidate.validated) {
+                        if (!owner.isActive && candidate.ownsReceipt) {
                             shutdownTokens.add(token)
                         } else if (_entries.value.none { it.token == token } && token !in retiring) {
                             tokenKinds.remove(token)
@@ -181,6 +204,23 @@ class ReceivedFilesHistory internal constructor(
         }
         attempted
     }
+
+    /** Authenticated callback metadata is only a retry label; Save still opens the native token. */
+    private fun unavailableCompletion(
+        hostId: String,
+        hostName: String,
+        transfer: FileTransferProgress,
+        token: String,
+        kind: TransferItemKind,
+    ) = ReceivedFileHistoryEntry(
+        token,
+        hostId,
+        hostName.ifBlank { hostId },
+        transfer.fileName.ifBlank { if (kind == TransferItemKind.Folder) "Folder" else "File" },
+        transfer.totalBytes.coerceAtLeast(0),
+        kind,
+        receiptUnavailable = true,
+    )
 
     fun canSave(entry: ReceivedFileHistoryEntry): Boolean = when (entry.itemKind) {
         TransferItemKind.File -> saveSupported
@@ -242,6 +282,33 @@ class ReceivedFilesHistory internal constructor(
             }
             untransferred = opened
             if (!owner.isActive || !job.isActive || _entries.value.none { it.token == token }) return@launch
+            if (_entries.value.firstOrNull { it.token == token }?.receiptUnavailable == true) {
+                val verified = withContext(Dispatchers.IO) {
+                    opened.validate()
+                    check(opened.size >= 0)
+                    opened.name.ifBlank { if (kind == TransferItemKind.Folder) "Folder" else "File" } to opened.size
+                }
+                val promoted = lock.withLock {
+                    if (!owner.isActive ||
+                        !job.isActive ||
+                        token in retiring ||
+                        _entries.value.none { it.token == token }
+                    ) {
+                        return@withLock false
+                    }
+                    _entries.value = _entries.value.map {
+                        if (it.token ==
+                            token
+                        ) {
+                            it.copy(fileName = verified.first, size = verified.second, receiptUnavailable = false)
+                        } else {
+                            it
+                        }
+                    }
+                    true
+                }
+                if (!promoted) return@launch
+            }
             untransferred = null
             val available = { owner.isActive && job.isActive && _entries.value.any { it.token == token } }
             when (opened) {
@@ -295,7 +362,7 @@ class ReceivedFilesHistory internal constructor(
     private suspend fun remove(token: String) {
         val caller = currentCoroutineContext()[Job]
         val admitted = lock.withLock {
-            val pending = admission?.takeIf { it.token == token && it.validated }
+            val pending = admission?.takeIf { it.token == token && it.ownsReceipt }
             if ((_entries.value.none { it.token == token } && pending == null) || token in retiring) return@withLock false
             pending?.retired = true
             retiring.add(token)

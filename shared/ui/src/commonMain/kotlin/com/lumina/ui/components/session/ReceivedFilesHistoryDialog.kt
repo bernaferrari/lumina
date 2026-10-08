@@ -59,7 +59,11 @@ internal fun ReceivedFilesHistoryDialog(
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(entry.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${entry.hostName.ifBlank { "Computer" }} · ${receivedFileSize(entry.size)}",
+                            if (entry.receiptUnavailable) {
+                                "${entry.hostName.ifBlank { "Computer" }} · Save unavailable"
+                            } else {
+                                "${entry.hostName.ifBlank { "Computer" }} · ${receivedFileSize(entry.size)}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -84,6 +88,8 @@ internal fun ReceivedFilesHistoryDialog(
                                     Text(
                                         if (saving) {
                                             "Saving…"
+                                        } else if (entry.receiptUnavailable) {
+                                            "Retry save…"
                                         } else if (entry.itemKind ==
                                             TransferItemKind.Folder
                                         ) {
