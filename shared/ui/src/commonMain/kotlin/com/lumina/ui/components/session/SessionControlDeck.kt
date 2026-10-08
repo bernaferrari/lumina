@@ -451,6 +451,9 @@ internal fun SessionControlDeck(
                                                 // overview is where narrow headers manage workspaces. The chip
                                                 // needs the semantic-action capability (N08), not just any
                                                 // snapshot — a Sunshine-only placeholder has nothing to manage.
+                                                // Phones switch workspaces from the row in their bottom
+                                                // controls; the chip would only repeat it.
+                                                compactHeader && enabled && prefersOnScreenKeyboard -> Unit
                                                 compactHeader && enabled -> {
                                                     val activeWorkspace = snapshot?.workspaces?.firstOrNull { it.active && it.id > 0 }
                                                     val workspaceLabel = activeWorkspace?.let { workspace ->
