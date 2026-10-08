@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,7 +88,8 @@ internal fun SessionMoreMenu(
                 OmarchyDropdownMenuItem(
                     text = { Text(item.title) },
                     leadingIcon = { Icon(item.icon, null, Modifier.size(20.dp)) },
-                    trailingIcon = { Icon(OmarchyHomeIcons.ArrowRight, null, Modifier.size(16.dp)) },
+                    // A chevron opens a section, as folders do in Tools and Settings.
+                    trailingIcon = { Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp)) },
                     onClick = { section = item.title },
                 )
             }
@@ -95,7 +97,12 @@ internal fun SessionMoreMenu(
             SessionMenuActionRow(SessionMenuAction("Settings", onClick = onSettings), ::dismiss, OmarchyHomeIcons.Settings)
             HorizontalDivider()
             SessionMenuActionRow(SessionMenuAction("Reconnect", onClick = onReconnect), ::dismiss, OmarchyHomeIcons.Refresh)
-            SessionMenuActionRow(SessionMenuAction("Disconnect", onClick = onDisconnect), ::dismiss, OmarchyHomeIcons.Close)
+            SessionMenuActionRow(
+                SessionMenuAction("Disconnect", onClick = onDisconnect),
+                ::dismiss,
+                OmarchyHomeIcons.Power,
+                destructive = true,
+            )
         } else {
             OmarchyDropdownMenuItem(
                 text = { Text(group.title, color = MaterialTheme.colorScheme.primary) },
@@ -110,18 +117,25 @@ internal fun SessionMoreMenu(
 }
 
 @Composable
-private fun SessionMenuActionRow(action: SessionMenuAction, onDismiss: () -> Unit, icon: ImageVector? = null) {
+private fun SessionMenuActionRow(
+    action: SessionMenuAction,
+    onDismiss: () -> Unit,
+    icon: ImageVector? = null,
+    /** Ends the session: the same red power mark as the session tools panel. */
+    destructive: Boolean = false,
+) {
+    val tint = if (destructive) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
     OmarchyDropdownMenuItem(
         text = {
             Column {
-                Text(action.label)
+                Text(action.label, color = if (destructive) tint else androidx.compose.ui.graphics.Color.Unspecified)
                 if (!action.enabled && action.unavailableReason != null) {
                     Text(action.unavailableReason, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
         enabled = action.enabled,
-        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp)) } },
+        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp), tint = if (destructive) tint else LocalContentColor.current) } },
         modifier = Modifier.semantics {
             action.selected?.let { selected = it }
             action.unavailableReason?.let { stateDescription = "Unavailable: $it" }

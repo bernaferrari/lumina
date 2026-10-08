@@ -374,7 +374,7 @@ class FineControlLayoutTest {
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-restored")
-            assertTrue(scene.nodes().any { it.text("Deck") }, "Tools restores Computer controls when it was selected last")
+            assertTrue(scene.nodes().any { it.text("Pinned buttons") }, "Tools restores Computer controls when it was selected last")
             assertTrue(actions.isEmpty(), "Browsing tools is local")
         } finally {
             scene.close()

@@ -487,6 +487,7 @@ internal fun SessionControlDeck(
                                                     snapshot,
                                                     enabled,
                                                     onSelect = ::goToWorkspace,
+                                                    onMenu = { openToolSection("menu") },
                                                     modifier = Modifier.weight(1f, fill = false),
                                                 )
                                             }
@@ -801,6 +802,7 @@ internal fun SessionControlDeck(
                                                 hideWindowStrip = showSidebar || pinnedWindows || videoOnly,
                                                 videoOnly = videoOnly,
                                                 onTools = { toolPage = lastToolPage },
+                                                onMenu = { openToolSection("menu") },
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,

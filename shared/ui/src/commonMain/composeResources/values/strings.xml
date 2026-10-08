@@ -262,7 +262,7 @@
     <string name="companion_close_keyboard">Close keyboard</string>
 
     <!-- Companion action deck -->
-    <string name="companion_deck_title">Deck</string>
+    <string name="companion_deck_title">Pinned buttons</string>
     <string name="companion_deck_close_cd">Close deck</string>
     <string name="companion_deck_no_actions_pinned">No actions pinned</string>
     <string name="companion_deck_empty_description">Choose shortcuts and menu actions from this computer to build your deck.</string>

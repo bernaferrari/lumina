@@ -314,6 +314,8 @@ class MarketingShotsTest {
             type("theme")
         }) { Deck("tokyo-night") }
         shot("deck-tools", 1440, 900, actions = { click("Tools") }) { Deck("tokyo-night") }
+        shot("deck-more", 1440, 900, actions = { click("More") }) { Deck("tokyo-night") }
+        shot("deck-omarchy-menu", 1440, 900, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
         shot("deck-tools-folder", 1440, 900, actions = {
             click("Tools")
             click("Style")

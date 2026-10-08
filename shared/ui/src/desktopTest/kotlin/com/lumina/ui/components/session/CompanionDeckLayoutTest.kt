@@ -307,7 +307,7 @@ class CompanionDeckLayoutTest {
                 settle()
                 button("Computer controls").config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
-                val title = scene.nodes().single { it.hasText("Deck") }.boundsInRoot
+                val title = scene.nodes().single { it.hasText("Pinned buttons") }.boundsInRoot
                 val tabs = button("Computer controls").boundsInRoot
                 assertTrue(title.top - tabs.bottom in 0f..32f, "The deck header must follow its tab without an empty feedback gap")
                 val scroller = scene.nodes().single {

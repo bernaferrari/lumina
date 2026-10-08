@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
@@ -31,6 +32,7 @@ class PhoneWorkspaceStripTest {
             workspaces = (1..4).map { DesktopCompanionWorkspace(it, it.toString(), active = it == 1, windows = 1) },
             windows = listOf(DesktopCompanionWindow("0x1", "nvim", "nvim", 1, focused = true)),
             capabilities = listOf("remote_navigation"),
+            menu = listOf(DesktopCompanionMenuItem("style", label = "Style")),
         )
         val actions = mutableListOf<DesktopCompanionAction>()
         desktopTouchPreview = true
@@ -57,6 +59,20 @@ class PhoneWorkspaceStripTest {
             assertTrue(cell.boundsInRoot.top > 844 / 2, "Within thumb reach, in the bottom controls")
             cell.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals("3", actions.single().target)
+
+            // The Waybar-style launcher leads the row and opens the Omarchy menu in Tools.
+            val menu = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Omarchy menu") == true }
+            assertTrue(menu.boundsInRoot.right <= cell.boundsInRoot.left, "The menu leads the workspaces, as on Waybar")
+            menu.config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(10) {
+                Snapshot.sendApplyNotifications()
+                scene.render((20 + it) * 50_000_000L)
+            }
+            val tab = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Apps & commands" } == true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            assertEquals(true, tab.config.getOrNull(SemanticsProperties.Selected))
         } finally {
             scene.close()
             desktopTouchPreview = false

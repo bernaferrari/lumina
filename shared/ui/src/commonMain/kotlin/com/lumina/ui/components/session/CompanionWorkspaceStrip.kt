@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +55,8 @@ internal fun CompanionWorkspaceStrip(
     modifier: Modifier = Modifier,
     /** Thumb-sized cells for touch screens, where the strip sits in the bottom controls. */
     touch: Boolean = false,
+    /** Opens the host's Omarchy menu; leads the strip as the menu button leads Waybar. */
+    onMenu: (() -> Unit)? = null,
 ) {
     val workspaces = snapshot?.workspaces.orEmpty().filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
     if (workspaces.isEmpty()) return
@@ -61,6 +65,11 @@ internal fun CompanionWorkspaceStrip(
         horizontalArrangement = Arrangement.spacedBy(if (touch) 8.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onMenu != null && snapshot?.menu?.isNotEmpty() == true) {
+            LuminaTooltip("Omarchy menu") { MenuCell(enabled, touch, onMenu) }
+            // Waybar keeps a little air between the menu and the workspaces.
+            Box(Modifier.size(if (touch) 4.dp else 2.dp))
+        }
         workspaces.forEach { workspace ->
             val name = workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
             val label = "Workspace ${workspace.id}" + (name?.let { " · $it" } ?: "")
@@ -113,6 +122,25 @@ private fun WorkspaceCell(
             id.toString(),
             color = ink,
             style = MaterialTheme.typography.labelMedium.copy(fontSize = if (touch) 15.sp else 12.sp, letterSpacing = 0.sp),
+        )
+    }
+}
+
+@Composable
+private fun MenuCell(enabled: Boolean, touch: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(3.dp)
+    Box(
+        Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Omarchy menu" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
+            null,
+            Modifier.size(if (touch) 22.dp else 17.dp),
+            tint = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.5f),
         )
     }
 }

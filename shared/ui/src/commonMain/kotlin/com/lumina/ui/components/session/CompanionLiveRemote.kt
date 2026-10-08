@@ -103,6 +103,8 @@ internal fun CompanionLiveRemote(
     nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
     onTools: () -> Unit = {},
+    /** Opens the host's Omarchy menu (Tools › Apps & commands). */
+    onMenu: (() -> Unit)? = null,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
     /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
@@ -464,6 +466,7 @@ internal fun CompanionLiveRemote(
                             },
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 4.dp),
                             touch = true,
+                            onMenu = onMenu,
                         )
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
