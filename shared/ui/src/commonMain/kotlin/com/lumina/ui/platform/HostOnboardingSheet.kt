@@ -173,7 +173,7 @@ fun HostOnboardingSheet(
                                 autoFocus = true,
                                 value = relayUrlDraft,
                                 onValueChange = onRelayUrlDraftChange,
-                                label = "Relay address",
+                                label = "Connection server",
                                 placeholder = { Text("https://relay.example.com") },
                                 isError = fieldError != null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -326,7 +326,7 @@ fun HostOnboardingSheet(
 private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String?, isRegisteringRelay: Boolean) {
     Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
     Text(
-        text = "The relay helps your devices find each other. Access is granted by your private invitation after you start sharing.",
+        text = "The connection server helps your devices find each other. It can’t see your screen; only people you invite get in.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -350,7 +350,7 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
         }
         else -> {
             Text(
-                text = "Setting up relay registration…",
+                text = "Connecting to the server…",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

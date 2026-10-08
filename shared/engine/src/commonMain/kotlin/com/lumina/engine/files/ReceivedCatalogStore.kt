@@ -90,7 +90,7 @@ internal class ReceivedCatalogStore(private val openPlatform: () -> ReceivedCata
                 if (!closed) {
                     mutableRecovery.value = mutableRecovery.value.copy(
                         loading = false,
-                        error = "Couldn't restore received files. Your original files have been kept. Try again.",
+                        error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
                     )
                 }
             }

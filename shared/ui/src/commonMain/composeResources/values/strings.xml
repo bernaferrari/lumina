@@ -32,7 +32,7 @@
     <string name="home_connectivity_copied">Connectivity settings copied (YAML)</string>
     <string name="home_connect_header">Connect to your computers</string>
     <string name="home_share_this_computer">Share this computer</string>
-    <string name="home_share_subtitle">Let someone else connect securely — we’ll walk you through relay and trust.</string>
+    <string name="home_share_subtitle">Let someone else connect securely. We’ll walk you through it.</string>
 
     <string name="home_vnc_computers">VNC computers</string>
     <string name="home_windows_pcs">Windows PCs</string>
@@ -50,7 +50,7 @@
     <string name="quick_title">Three steps to your desktop</string>
     <string name="quick_intro">On the computer you want to reach, open Lumina and turn on Share this computer — then come back here.</string>
     <string name="quick_step1_title">Share from the host</string>
-    <string name="quick_step1_body">Open Lumina on that computer and complete the sharing setup (relay + trust).</string>
+    <string name="quick_step1_body">Open Lumina on that computer and finish the sharing setup.</string>
     <string name="quick_step2_title">Find on this device</string>
     <string name="quick_step2_body">Tap Find my devices on your network, or enter the 9-digit code from the host.</string>
     <string name="quick_step3_title">Open and control</string>
@@ -93,9 +93,9 @@
     <string name="settings_lock_fps">Lock frame rate</string>
     <string name="settings_lock_fps_desc">Keeps a steady %1$d fps. Adaptive quality only changes resolution and bitrate.</string>
     <string name="settings_anywhere">Connect from anywhere</string>
-    <string name="settings_relay_desc">Relay URL for 9-digit IDs, support codes, and NAT traversal. Leave blank for LAN-only.</string>
-    <string name="settings_relay_url">Relay URL</string>
-    <string name="settings_relay_placeholder">https://relay.example.com</string>
+    <string name="settings_relay_desc">Lets your computers reach each other away from home, with 9-digit IDs and connection codes. Leave blank to connect only on your network.</string>
+    <string name="settings_relay_url">Connection server</string>
+    <string name="settings_relay_placeholder">https://lumina.example.com</string>
     <string name="settings_reconnect">Reconnect after a drop</string>
     <string name="settings_reconnect_desc">Try once to resume if the connection blips during a session.</string>
     <string name="settings_transport">Session transport</string>
@@ -152,7 +152,7 @@
     <string name="session_hide_controls_cd">Hide controls</string>
     <string name="session_show_controls_cd">Show controls</string>
     <string name="session_couldnt_connect">Couldn’t connect</string>
-    <string name="session_connect_help">Confirm the host is sharing, awake, and reachable on your network or relay.</string>
+    <string name="session_connect_help">Check that the other computer is awake, sharing, and on your network or connection server.</string>
     <string name="session_go_back">Go back</string>
     <string name="session_try_again">Try again</string>
     <string name="session_display_switch_failed">Couldn’t switch displays. Try again.</string>
@@ -171,7 +171,7 @@
     <string name="session_diagnostic_label_remedy">Remedy</string>
     <string name="session_diagnostic_route_lan">Nearby network</string>
     <string name="session_diagnostic_route_tailnet">Private network</string>
-    <string name="session_diagnostic_route_relay">Relay</string>
+    <string name="session_diagnostic_route_relay">Connection server</string>
     <string name="session_diagnostic_route_manual">Saved route</string>
     <string name="session_diagnostic_route_wireguard">Private network</string>
     <string name="session_diagnostic_route_unknown">Unknown</string>
@@ -304,7 +304,7 @@
     <string name="status_not_connected">Not connected</string>
     <string name="connecting_decoding">Almost there — bringing your screen in…</string>
     <string name="connecting_reconnecting">Connection dropped — restoring your session…</string>
-    <string name="connecting_error">Check that the other device is awake, Lumina is open, and you're on the same network (or using a relay code).</string>
+    <string name="connecting_error">Check that the other computer is awake, Lumina is open there, and you’re on the same network or using a connection code.</string>
     <string name="connecting_setup">Setting up a secure connection…</string>
 
     <!-- Host mode / sharing -->
@@ -314,14 +314,14 @@
     <!-- Host onboarding -->
     <string name="onb_step_of">Step %1$d of %2$d</string>
     <string name="onb_welcome_title">Share this computer</string>
-    <string name="onb_relay_title">Relay for remote access</string>
-    <string name="onb_relay_body">Add your relay URL so friends can reach you with a 9-digit ID when you're away from home Wi‑Fi.</string>
+    <string name="onb_relay_title">Reach your computers from anywhere</string>
+    <string name="onb_relay_body">Add a connection server so you can be reached with a 9-digit ID away from home Wi‑Fi.</string>
     <string name="onb_pin_title">Protect this device</string>
     <string name="onb_pin_body">Set a PIN so only you can open Lumina on this computer while screen sharing is enabled.</string>
     <string name="onb_pin_set_continue">PIN set — continue</string>
     <string name="onb_ready_title">You’re all set</string>
-    <string name="onb_relay_share_body">Share this 9-digit ID and password so others can reach you through the relay.</string>
-    <string name="onb_registering">Registering with relay…</string>
+    <string name="onb_relay_share_body">Share this 9-digit ID and password so others can reach you from anywhere.</string>
+    <string name="onb_registering">Connecting to the server…</string>
     <string name="onb_copy_id">Copy ID</string>
     <string name="onb_copy_password">Copy password</string>
     <string name="onb_create_help_code">Create one-time help code</string>
@@ -430,7 +430,7 @@
     <string name="ux_setup_after">Transfer the pairing file privately to this device. Keep both devices on the same network, or use your configured private network for remote access.</string>
     <string name="ux_have_link">I have a pairing link</string>
     <string name="ux_connection_code">Use a connection code</string>
-    <string name="ux_code_unavailable">Connection codes need a configured relay. Ask your administrator for the relay address, then add it in Connections settings. Nearby connections and pairing links can work without a relay.</string>
+    <string name="ux_code_unavailable">Connection codes need a connection server. Add its address in Settings › Connections. Nearby computers and pairing links work without one.</string>
     <string name="ux_manual_address">Use a computer address</string>
     <string name="ux_existing_service">Existing remote desktop services</string>
     <string name="ux_available">Available</string>
@@ -465,7 +465,7 @@
     <string name="ux_advanced_video">Advanced video options</string>
     <string name="ux_advanced_transport">Advanced connection options</string>
     <string name="ux_transfer_title">Continue on another device</string>
-    <string name="ux_transfer_body">Enter the receiving device’s registered ID. It must be available through the same relay. The transfer is requested before the receiving device takes over.</string>
+    <string name="ux_transfer_body">Enter the other device’s 9-digit ID. It must use the same connection server, and it asks before taking over.</string>
     <string name="ux_transfer_device">Receiving device ID</string>
     <string name="ux_transfer_helper">Use the ID shown in Lumina on the receiving device.</string>
     <string name="ux_transfer_action">Request transfer</string>
@@ -488,7 +488,7 @@
     <string name="ux_connection_code_body">Enter a 9-digit device ID and its password.</string>
     <string name="ux_support_code_body">Enter a temporary 6-digit support code.</string>
     <string name="ux_setup_connection_codes">Set up connection codes</string>
-    <string name="ux_setup_connection_codes_body">Add your relay address in Settings → Connections to use a code. You can also connect with an address or pairing link.</string>
+    <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use a code. You can also connect with an address or a pairing link.</string>
     <string name="ux_address_label">IP address or hostname</string>
     <string name="ux_address_placeholder">192.168.1.5</string>
     <string name="ux_address_hint">Examples: desktop.local or 192.168.1.5:4433. For VNC or RDP, use More connection options.</string>

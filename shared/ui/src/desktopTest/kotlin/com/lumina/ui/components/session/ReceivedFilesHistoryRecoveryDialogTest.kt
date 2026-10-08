@@ -27,7 +27,7 @@ class ReceivedFilesHistoryRecoveryDialogTest {
         Fixture(
             ReceivedCatalogRecovery(
                 loading = false,
-                error = "Couldn't restore received files. Your original files have been kept. Try again.",
+                error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
             ),
         ).use { fixture ->
             assertFalse(fixture.hasText("No received files"), "A failed bootstrap is not successful empty history")
@@ -37,7 +37,7 @@ class ReceivedFilesHistoryRecoveryDialogTest {
             assertEquals(listOf("recover"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = true))
             assertFalse(fixture.hasButton("Try again"), "The ongoing bootstrap cannot admit another recovery click")
-            assertTrue(fixture.hasText("Restoring received files…"))
+            assertTrue(fixture.hasText("Loading received files…"))
             assertFalse(fixture.hasText("No received files"))
             assertEquals(listOf("recover"), fixture.actions)
         }

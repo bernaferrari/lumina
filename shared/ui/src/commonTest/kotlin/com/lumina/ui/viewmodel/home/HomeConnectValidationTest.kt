@@ -179,7 +179,7 @@ class HomeConnectValidationTest {
     fun relayOnboarding_missing_url_guides_settings() {
         val status = HomeConnectValidation.relayOnboardingHint(LuminaConfig())
         assertFalse(status.ready)
-        assertTrue(status.message.contains("relay URL", ignoreCase = true))
+        assertTrue(status.message.contains("connection server", ignoreCase = true))
     }
 
     @Test

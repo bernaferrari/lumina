@@ -83,7 +83,7 @@ fun LuminaInvitationSheet(
                 webUrl?.let { InvitationLinkRow(label = "Web link", value = it, onCopy = onCopy) }
             } else {
                 Text(
-                    "Register this device with a relay to generate a shareable invitation.",
+                    "Invitation links need a connection server. Add one in Settings › Connections.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

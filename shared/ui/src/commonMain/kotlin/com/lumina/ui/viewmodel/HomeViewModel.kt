@@ -298,16 +298,16 @@ class HomeViewModel(
             state.copy(
                 relayUrl = null,
                 settings = settings,
-                statusMessage = "Relay removed. Nearby connections still work.",
+                statusMessage = "Connection server removed. Computers on your network still connect.",
             )
         }
-        postSideEffect(HomeSideEffect.ShowMessage("Relay removed"))
+        postSideEffect(HomeSideEffect.ShowMessage("Connection server removed"))
     }
 
     /** Saves a relay URL and completes host registration before onboarding advances. */
     suspend fun configureRelayForHost(url: String): Result<Unit> {
         val normalized = homeConnect.normalizeRelayUrl(url)
-            ?: return Result.failure(IllegalArgumentException("Enter a valid http:// or https:// relay address."))
+            ?: return Result.failure(IllegalArgumentException("Enter the server address, starting with https://"))
         return runCatching {
             val applied = homeConnect.applyRelayUrl(normalized)
             val settings = configRepository.getConfig().toHomeSettingsState()
@@ -321,7 +321,7 @@ class HomeViewModel(
             }
             relayPresence.ensureRegistered().getOrThrow()
             check(!configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
-                "The relay didn't register this device. Check the address and try again."
+                "The connection server didn’t accept this device. Check the address and try again."
             }
         }
     }
@@ -334,7 +334,7 @@ class HomeViewModel(
         }
         val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
         if (relayUrl.isNullOrBlank()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Set a relay URL in Settings first."))
+            postSideEffect(HomeSideEffect.ShowMessage("Add a connection server in Settings › Connections first."))
             return@intent
         }
         reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTING) }
@@ -429,7 +429,7 @@ class HomeViewModel(
         val deviceId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
         val password = config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
         if (relayUrl == null || deviceId == null || password == null) {
-            intent { postSideEffect(HomeSideEffect.ShowMessage("Register this device with a relay first.")) }
+            intent { postSideEffect(HomeSideEffect.ShowMessage("Add a connection server in Settings › Connections first.")) }
             return null
         }
         return try {
@@ -511,12 +511,20 @@ class HomeViewModel(
                     )
                 }
                 if (url == null) {
-                    postSideEffect(HomeSideEffect.ShowMessage("Register this device with a relay to share an invitation."))
+                    postSideEffect(
+                        HomeSideEffect.ShowMessage("Invitation links need a connection server. Add one in Settings › Connections."),
+                    )
                 }
             },
             onFailure = { error ->
                 reduce { state.copy(isGeneratingInvitation = false, invitationDialogVisible = false) }
-                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Couldn't create invitation."))
+                // Internal registry reasons ("not registered", "missing token") mean nothing to
+                // a person; they all come down to the connection server.
+                postSideEffect(
+                    HomeSideEffect.ShowMessage(
+                        "Couldn’t create an invitation link. Check the connection server in Settings › Connections.",
+                    ),
+                )
             },
         )
     }
@@ -548,7 +556,7 @@ class HomeViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage("Couldn't apply this invitation. Check its relay address and try again."))
+            postSideEffect(HomeSideEffect.ShowMessage("This invitation didn’t work. Ask for a new one."))
             return@intent
         }
         reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }

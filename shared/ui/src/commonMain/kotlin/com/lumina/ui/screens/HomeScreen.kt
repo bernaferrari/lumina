@@ -340,7 +340,7 @@ fun HomeScreen(
             onConfirm = { viewModel.acceptPendingInvitation() },
             onDismiss = { viewModel.clearPendingInvitation() },
         ) {
-            Text("Relay: ${invitation.relayUrl ?: state.relayUrl ?: "Not configured"}")
+            Text("Connection server: ${invitation.relayUrl ?: state.relayUrl ?: "none"}")
             Text("Only connect if you recognize this invitation. Access codes may expire.")
         }
     }
@@ -487,7 +487,13 @@ fun HomeScreen(
                             onShare = shareThisComputer,
                             onOpenSettings = onOpenSettings,
                             compact = maxWidth < 600.dp,
-                            onInvitation = { viewModel.openInvitationDialog() },
+                            // Invitation links ride the connection server; without one there is
+                            // nothing to share, so the button stays away rather than failing.
+                            onInvitation = if (!state.relayUrl.isNullOrBlank() && !state.relayDeviceId.isNullOrBlank()) {
+                                { viewModel.openInvitationDialog() }
+                            } else {
+                                null
+                            },
                             onReceivedFiles = if (receivedFiles.isEmpty() &&
                                 !receivedRecovery.loading &&
                                 receivedRecovery.error == null &&

@@ -135,7 +135,7 @@ internal fun SettingsSecurityPage(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Encrypted by default", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Relays can route a session, but they cannot read it.",
+                    "Connection servers can route a session, but they can’t read it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

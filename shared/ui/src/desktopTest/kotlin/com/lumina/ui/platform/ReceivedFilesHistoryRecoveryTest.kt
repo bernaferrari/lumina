@@ -175,7 +175,7 @@ class ReceivedFilesHistoryRecoveryTest {
         val recovery = MutableStateFlow(
             ReceivedCatalogRecovery(
                 loading = false,
-                error = "Couldn't restore received files. Your original files have been kept. Try again.",
+                error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
             ),
         )
         var recoveries = 0

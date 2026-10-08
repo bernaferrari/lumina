@@ -156,7 +156,7 @@ class AddComputerFlowTest {
         )
         sheet.draw()
         assertTrue(sheet.hasText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable."))
-        assertTrue(sheet.hasText("Viewer application: https://viewer.example.test\nRelay: https://relay.example.test"))
+        assertTrue(sheet.hasText("Opens in: https://viewer.example.test\nConnection server: https://relay.example.test"))
         assertFalse(sheet.hasText("Identity details"))
         assertEquals(1, sheet.calls.size, "A browser invitation still needs explicit owner and role confirmation")
         sheet.pointerClick("Add and open")

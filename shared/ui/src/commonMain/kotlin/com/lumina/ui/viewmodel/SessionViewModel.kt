@@ -3779,7 +3779,7 @@ internal object ConnectionErrorMessages {
     const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
     const val AUTH_FAILED = "Authentication failed — check your password"
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
-    const val RELAY_ERROR = "Relay error — the relay server may be down. Try again later."
+    const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
     const val GENERIC = "Couldn't connect. Check that the other device is online."
 }
 

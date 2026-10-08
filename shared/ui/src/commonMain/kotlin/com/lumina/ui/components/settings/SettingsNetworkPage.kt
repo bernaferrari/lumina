@@ -85,6 +85,6 @@ internal fun SettingsNetworkPage(
 private fun transportSummary(preference: TransportPreference): String = when (preference) {
     TransportPreference.AUTO -> "Chooses the best path for each connection."
     TransportPreference.QUIC -> "Fastest for local networks and Tailscale."
-    TransportPreference.WEBRTC -> "Most reliable through relays and restrictive networks."
+    TransportPreference.WEBRTC -> "Most reliable on restrictive networks."
     TransportPreference.MOQ -> "Experimental media streaming over QUIC."
 }

@@ -188,10 +188,10 @@ private fun relayOnboardingHintLine(config: LuminaConfig): String {
         !config.connectivity.relayDevicePassword.isNullOrBlank() ||
             !config.viewer.relayConnectPassword.isNullOrBlank()
     return when {
-        relayUrl.isEmpty() -> "Set a relay URL (or LUMINA_DEFAULT_RELAY_URL) to connect over the internet."
+        relayUrl.isEmpty() -> "Add a connection server to reach your computers away from home."
         deviceId.isEmpty() -> "Start sharing this device to get a 9-digit ID and password for remote viewers."
-        hasPassword -> "Relay ready — share ID $deviceId and password, or generate a one-time support code."
-        else -> "Relay registered as $deviceId — share your device ID and password from host mode."
+        hasPassword -> "Ready. Your ID is $deviceId; share it with your password, or make a one-time code."
+        else -> "Connected to the server as $deviceId. Share this ID and your password to let others in."
     }
 }
 

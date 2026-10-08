@@ -115,7 +115,7 @@ object HomeConnectValidation {
             relayUrl.isEmpty() ->
                 RelayOnboardingStatus(
                     ready = false,
-                    message = "Set a relay URL in Settings (or LUMINA_DEFAULT_RELAY_URL) to connect over the internet.",
+                    message = "Add a connection server in Settings › Connections to reach computers away from home.",
                 )
             deviceId.isEmpty() ->
                 RelayOnboardingStatus(
@@ -126,7 +126,7 @@ object HomeConnectValidation {
                 RelayOnboardingStatus(
                     ready = true,
                     message =
-                    "Relay ready. Start sharing and copy a private invitation to grant access.",
+                    "Ready. Start sharing, then send a private invitation to let someone in.",
                     deviceId = deviceId,
                     relayUrl = relayUrl,
                 )

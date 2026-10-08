@@ -64,7 +64,7 @@ internal fun SettingsAdvancedPage(
         }
         SettingsSectionHeader(
             title = stringResource(Res.string.settings_turn_server),
-            subtitle = "Optional relay credentials for restricted networks.",
+            subtitle = "Optional server credentials, for networks that block direct connections.",
         )
         SettingsGroup {
             SettingsTextField(

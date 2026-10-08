@@ -225,7 +225,7 @@ class HomeConnectCoordinator(
      */
     suspend fun applyInvitation(invitation: SessionInvitation): SessionInvitation {
         val relayUrl = invitation.relayUrl?.let {
-            normalizeRelayUrl(it) ?: throw IllegalArgumentException("This invitation has an invalid relay address.")
+            normalizeRelayUrl(it) ?: throw IllegalArgumentException("This invitation is damaged. Ask for a new one.")
         }
         if (relayUrl != null) applyRelayUrl(relayUrl)
         return invitation.copy(relayUrl = relayUrl)

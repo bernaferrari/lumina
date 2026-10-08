@@ -506,7 +506,7 @@ private fun ConfirmComputer(preview: PairingPreview) {
     }
     if (preview.authority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN) {
         LuminaDialogText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable.")
-        LuminaDialogText("Viewer application: ${preview.applicationOrigin}\nRelay: ${preview.relayOrigin}")
+        LuminaDialogText("Opens in: ${preview.applicationOrigin}\nConnection server: ${preview.relayOrigin}")
         return
     }
     LuminaDialogText(stringResource(Res.string.add_confirm_body))

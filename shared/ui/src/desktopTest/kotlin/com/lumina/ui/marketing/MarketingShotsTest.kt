@@ -376,6 +376,29 @@ class MarketingShotsTest {
         shot("launcher-themes", 1440, 900) { Launcher("theme") }
     }
 
+    @Test fun receivedFiles() {
+        val files = listOf(
+            com.lumina.ui.platform.ReceivedFileHistoryEntry("a", "omarchy", "omarchy", "screenshot-2026-10-08.png", 812_000),
+            com.lumina.ui.platform.ReceivedFileHistoryEntry("b", "omarchy", "omarchy", "dotfiles", 48_000, com.lumina.engine.protocol.TransferItemKind.Folder),
+            com.lumina.ui.platform.ReceivedFileHistoryEntry("c", "studio", "Mac Studio", "invoice.pdf", 220_000, receiptUnavailable = true),
+        )
+        shot("received-error", 1100, 700, "gruvbox") {
+            Home(1100)
+            com.lumina.ui.components.session.ReceivedFilesHistoryDialog(
+                emptyList(), emptySet(), {}, {}, {}, onShowReceivedFiles = {},
+                recovery = com.lumina.engine.files.ReceivedCatalogRecovery(
+                    loading = false,
+                    error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
+                ),
+                onRecover = {}, onClose = {},
+            )
+        }
+        shot("received-files", 1100, 700, "gruvbox") {
+            Home(1100)
+            com.lumina.ui.components.session.ReceivedFilesHistoryDialog(files, emptySet(), {}, {}, {}, onShowReceivedFiles = {}, onClose = {})
+        }
+    }
+
     @Test fun themes() {
         shot("theme-picker-elsewhere", 1100, 600) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
