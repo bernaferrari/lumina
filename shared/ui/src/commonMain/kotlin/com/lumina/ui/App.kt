@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.eventlog.InteractionLogger
@@ -20,7 +21,9 @@ import com.lumina.ui.platform.SessionWindowHost
 import com.lumina.ui.platform.interactionLogPlatformId
 import com.lumina.ui.security.AppLockGate
 import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.theme.isAutomaticAppearance
 import com.lumina.ui.theme.omarchyWebsiteTheme
+import com.lumina.ui.theme.rememberLocalOmarchyTheme
 import com.lumina.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
 
@@ -60,13 +63,16 @@ fun LuminaApp(
             }
         }
     }
+    // Automatic appearance wears this computer's own Omarchy theme when it has one.
+    val localTheme = if (isAutomaticAppearance(config.app.accent, config.app.theme)) rememberLocalOmarchyTheme() else null
     val darkTheme =
-        omarchyWebsiteTheme(config.app.accent)?.dark ?: when (config.app.theme) {
+        localTheme?.dark ?: omarchyWebsiteTheme(config.app.accent)?.dark ?: when (config.app.theme) {
             "dark" -> true
             "light" -> false
             else -> isSystemInDarkTheme()
         }
-    val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme, config.app.accent)
+    val seededScheme = rememberLuminaDynamicColorScheme(darkTheme, config.app.accent)
+    val dynamicScheme = remember(localTheme, seededScheme) { localTheme?.colorScheme() ?: seededScheme }
 
     CompositionLocalProvider(
         LocalSessionWindowHost provides sessionWindowHost,

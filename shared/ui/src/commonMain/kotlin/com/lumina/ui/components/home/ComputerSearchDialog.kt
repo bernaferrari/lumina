@@ -40,9 +40,15 @@ internal fun RemoteHost.computerSearchDetail(): String {
 }
 
 @Composable
-internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss: () -> Unit, onAdd: () -> Unit) {
+internal fun ComputerSearchDialog(
+    entries: List<ComputerSearchEntry>,
+    onDismiss: () -> Unit,
+    onAdd: () -> Unit,
+    /** What the person had already typed on the home screen. */
+    initialQuery: String = "",
+) {
     val searchLabel = stringResource(Res.string.home_search_computers)
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val results = entries.filter { entry -> words.all { word -> "${entry.name} ${entry.detail}".contains(word, ignoreCase = true) } }

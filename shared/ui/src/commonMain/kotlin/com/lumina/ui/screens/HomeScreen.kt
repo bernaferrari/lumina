@@ -157,6 +157,7 @@ fun HomeScreen(
     var showAndroidShareOnboarding by rememberSaveable { mutableStateOf(false) }
     var showOmarchySetup by rememberSaveable { mutableStateOf(false) }
     var showComputerSearch by rememberSaveable { mutableStateOf(false) }
+    var searchSeed by rememberSaveable { mutableStateOf("") }
     var startWithNearby by rememberSaveable { mutableStateOf(false) }
     var startWithServices by rememberSaveable { mutableStateOf(false) }
     var startWithAddress by rememberSaveable { mutableStateOf(false) }
@@ -446,10 +447,30 @@ fun HomeScreen(
                 onConnect = { viewModel.connectToRdpMachine(machine) },
             )
         }
-        ComputerSearchDialog(entries, onDismiss = { showComputerSearch = false }, onAdd = { openAddComputer() })
+        ComputerSearchDialog(
+            entries,
+            onDismiss = {
+                showComputerSearch = false
+                searchSeed = ""
+            },
+            onAdd = { openAddComputer() },
+            initialQuery = searchSeed,
+        )
     }
 
-    Box(Modifier.fillMaxSize().homeSearchShortcut(if (hasSearchableComputers) ({ showComputerSearch = true }) else null)) {
+    Box(
+        Modifier.fillMaxSize().homeSearchShortcut(
+            if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
+            onTypeToSearch = if (hasSearchableComputers) {
+                { typed ->
+                    searchSeed = typed
+                    showComputerSearch = true
+                }
+            } else {
+                null
+            },
+        ),
+    ) {
         LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val desktopLayout = maxWidth >= 840.dp

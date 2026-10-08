@@ -145,7 +145,9 @@ class SessionControlDeckFixtureTest {
                 assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
                 assertTrue(pictureMounted, "The modal keeps the native picture mounted throughout feedback")
                 assertEquals(1, pictureMounts, "Opening tools and action feedback must not remount the native presenter")
-                invoke("Done")
+                scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Close tools") == true }
+                    .config[SemanticsActions.OnClick].action!!.invoke()
+                settle()
                 assertEquals(originalDock, dockButton().boundsInRoot, "Closing the modal restores the dock at its original anchor")
                 assertEquals(originalPicture, pictureBounds)
             } finally {

@@ -330,7 +330,12 @@ class FineControlLayoutTest {
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-menu")
-            assertTrue(scene.nodes().any { it.named("Back to remote") }, "Tools initially opens Apps & commands")
+            assertTrue(
+                scene.nodes().any {
+                    it.text("Apps & commands") && it.config.getOrNull(SemanticsProperties.Selected) == true
+                },
+                "Tools initially opens Apps & commands",
+            )
             assertFalse(scene.nodes().any { it.text("Performance comparison") }, "Benchmarks belong in Settings")
             scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
@@ -350,17 +355,20 @@ class FineControlLayoutTest {
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertEquals(1, mounts)
             assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
-            scene.nodes().single { it.text("Done") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.named("Close tools") }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-dismissed")
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-reopened")
-            assertTrue(scene.nodes().any { it.named("Back to remote") }, "Tools restores the last selected Apps section")
+            assertTrue(
+                scene.nodes().any { it.text("Apps & commands") && it.config.getOrNull(SemanticsProperties.Selected) == true },
+                "Tools restores the last selected Apps section",
+            )
             scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-again")
-            scene.nodes().single { it.named("Close deck") }
+            scene.nodes().single { it.named("Close tools") }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-dismissed")
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
@@ -426,7 +434,7 @@ class FineControlLayoutTest {
             val reason = descendants(panel).single { it.text(failure) }
             assertTrue(panel.boundsInRoot.contains(reason.boundsInRoot.center), "The actual action error must be visible inside Tools")
             assertFalse(scene.nodes().any { it.text("Action failed") }, "The generic feedback must not sit behind the modal")
-            click(scene.nodes().single { it.text("Done") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(scene.nodes().single { it.named("Close tools") })
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertTrue(scene.nodes().any { it.text(failure) }, "Availability feedback stays accessible over the retained video")
             assertTrue(
@@ -500,7 +508,7 @@ class FineControlLayoutTest {
             assertEquals(menuBounds, scene.nodes().single { it.named("Run ChatGPT") }.boundsInRoot)
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertFalse(scene.nodes().any { it.text("Refresh controls") }, "A leaf refusal does not require reconnecting controls")
-            clickText("Done")
+            click(scene.nodes().single { it.named("Close tools") })
             clickText("Keyboard")
             // Dismissing the modal restores hover at the cursor; keyboard keycaps themselves must not steer/click the remote.
             input.clear()

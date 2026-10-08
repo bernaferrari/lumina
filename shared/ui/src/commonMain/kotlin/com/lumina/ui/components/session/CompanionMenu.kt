@@ -113,29 +113,30 @@ internal fun CompanionMenu(
             }
         },
     ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = navigateBack) {
-                Icon(
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Back,
-                    contentDescription = when {
-                        query.isNotEmpty() -> "Clear menu search"
-                        folder ==
-                            null -> "Back to remote"
-                        else -> "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}"
-                    },
+        // The Tools tab names the root; a header appears only to lead back out of a folder.
+        if (folder != null) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = navigateBack) {
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                        contentDescription = if (query.isNotEmpty()) {
+                            "Clear menu search"
+                        } else {
+                            "Back to ${menu.folder(folder.parentId)?.label ?: "Apps & commands"}"
+                        },
+                    )
+                }
+                Text(
+                    folder.label,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                folder?.label ?: "Apps & commands",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            OmarchyTextButton(onClick = onDismiss) { Text("Done") }
         }
         Column(Modifier.weight(1f, fill = false).padding(horizontal = 12.dp, vertical = 8.dp)) {
             LuminaSearchField(

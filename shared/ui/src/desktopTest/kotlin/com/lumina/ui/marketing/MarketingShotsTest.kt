@@ -304,12 +304,21 @@ class MarketingShotsTest {
         shot("deck-live", 1440, 900) { Deck("tokyo-night") }
         shot("deck-ws2", 1440, 900) { Deck("tokyo-night", workspace = 2) }
         shot("deck-windows", 1440, 900) { Deck("tokyo-night", pinned = true) }
+        shot("deck-windows-loose", 1440, 900, actions = { click("Windows") }) { Deck("tokyo-night") }
         shot("deck-palette", 1440, 900, actions = { click("Search windows and actions") }) { Deck("tokyo-night") }
         shot("deck-palette-theme", 1440, 900, actions = {
             click("Search windows and actions")
             type("theme")
         }) { Deck("tokyo-night") }
         shot("deck-tools", 1440, 900, actions = { click("Tools") }) { Deck("tokyo-night") }
+        shot("deck-tools-folder", 1440, 900, actions = {
+            click("Tools")
+            click("Style")
+        }) { Deck("tokyo-night") }
+        shot("deck-tools-controls", 1440, 900, actions = {
+            click("Tools")
+            click("Computer controls")
+        }) { Deck("tokyo-night") }
         for (theme in listOf("gruvbox", "catppuccin", "rose-pine", "osaka-jade", "retro-82", "matte-black")) {
             shot("deck-live-$theme", 1440, 900, theme) { Deck(theme) }
         }
@@ -319,9 +328,14 @@ class MarketingShotsTest {
     }
 
     @Test fun themes() {
+        shot("theme-picker-elsewhere", 1100, 600) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
+                OmarchyThemePicker("omarchy", {}, {}, selectedMode = "system", localTheme = null)
+            }
+        }
         shot("theme-picker", 1100, 1400) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
-                OmarchyThemePicker("omarchy:tokyo-night", {}, {})
+                OmarchyThemePicker("omarchy", {}, {}, selectedMode = "system", localTheme = omarchyWebsiteTheme("omarchy:tokyo-night"))
             }
         }
     }

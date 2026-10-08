@@ -2,6 +2,7 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -61,7 +64,14 @@ internal data class PaletteEntry(
     /** Extra words that should match, such as the app class or a workspace number. */
     val keywords: String = "",
     val chord: List<com.lumina.engine.sunshine.SunshineInputEvent>? = null,
+    /** The host's active Omarchy theme, for a theme entry. */
+    val current: Boolean = false,
 )
+
+/** The shipped palette an Omarchy theme entry would apply, for its swatch; null for other actions. */
+internal fun PaletteEntry.themePreview(): com.lumina.ui.theme.OmarchyWebsiteTheme? =
+    action?.takeIf { it.type == "theme" }?.target?.let { com.lumina.ui.theme.omarchyWebsiteTheme("omarchy:$it") }
+        ?: action?.takeIf { it.type == "theme" }?.let { com.lumina.ui.theme.hostOmarchyTheme(title, null, null, null) }
 
 internal enum class PaletteKind(val label: String) {
     Window(
@@ -141,7 +151,9 @@ internal fun companionPaletteEntries(
         )
     }
     val menuById = snapshot.menu.associateBy { it.id }
-    snapshot.menu.filter { it.action != null }.forEach { item ->
+    val activeTheme = snapshot.theme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent) }
+    snapshot.menu.forEach { item ->
+        val action = item.action ?: return@forEach
         val path = generateSequence(item.parentId?.let(menuById::get)) { it.parentId?.let(menuById::get) }
             .map { it.label }.toList().asReversed()
         add(
@@ -150,8 +162,11 @@ internal fun companionPaletteEntries(
                 kind = PaletteKind.Action,
                 title = item.label,
                 detail = (path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: item.description),
-                action = item.action!!,
+                action = action,
                 keywords = path.joinToString(" "),
+                current = action.type == "theme" &&
+                    activeTheme != null &&
+                    (action.target == activeTheme.id || item.label.equals(activeTheme.name, ignoreCase = true)),
             ),
         )
     }
@@ -313,7 +328,7 @@ internal fun CompanionCommandPalette(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     Text(
-                        "↑↓ to move · Enter to run · Esc to close",
+                        "↑↓ move · Enter run · Esc close · Ctrl+Alt+1–9 workspaces · Ctrl+Alt+W windows",
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -336,12 +351,24 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            if (entry.kind == PaletteKind.Window) windowAppIcon(entry.keywords) else entry.kind.icon(),
-            null,
-            Modifier.size(16.dp),
-            tint = if (selected) colors.primary else colors.onSurfaceVariant,
-        )
+        val swatch = remember(entry) { entry.themePreview() }
+        if (swatch != null) {
+            // A theme shows its own colors: the page, with its accent along the bottom.
+            Box(
+                Modifier.size(16.dp).background(swatch.background, RoundedCornerShape(2.dp))
+                    .border(Dp.Hairline, swatch.foreground.copy(alpha = 0.35f), RoundedCornerShape(2.dp)),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box(Modifier.fillMaxWidth().height(5.dp).padding(horizontal = 3.dp).padding(bottom = 3.dp).background(swatch.accent))
+            }
+        } else {
+            Icon(
+                if (entry.kind == PaletteKind.Window) windowAppIcon(entry.keywords) else entry.kind.icon(),
+                null,
+                Modifier.size(16.dp),
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 entry.title,
@@ -360,6 +387,10 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
                 )
             }
         }
-        Text(note ?: entry.kind.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = colors.onSurfaceVariant)
+        Text(
+            note ?: if (entry.current) "Current" else entry.kind.label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = if (entry.current && note == null) colors.primary else colors.onSurfaceVariant,
+        )
     }
 }

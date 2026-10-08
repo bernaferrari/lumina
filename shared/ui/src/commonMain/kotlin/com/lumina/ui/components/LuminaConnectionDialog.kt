@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -223,15 +224,21 @@ fun ConnectionFormField(
     showLabel: Boolean = true,
     fieldModifier: Modifier = Modifier,
     autoFocus: Boolean = false,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    keyboardActions: KeyboardActions? = null,
+    colors: TextFieldColors = omarchyTextFieldColors(),
 ) {
     FormFieldFrame(label, showLabel, enabled, focusRequester, null, modifier, autoFocus) { inputModifier ->
         OutlinedTextField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
+            placeholder = placeholder, leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             singleLine = true, readOnly = !enabled,
-            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = omarchyTextFieldColors(),
+            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
-            keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
+            keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
         )
     }
 }
@@ -251,8 +258,17 @@ fun LuminaSearchField(
     autoFocus: Boolean = false,
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
+    // Text set from outside (a seeded or cleared search) puts the cursor at its end,
+    // so the next key extends the query instead of landing in front of it.
+    var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    if (field.text != query) field = TextFieldValue(query, TextRange(query.length))
     ConnectionFormField(
-        query, onQueryChange, label, modifier,
+        field,
+        {
+            field = it
+            if (it.text != query) onQueryChange(it.text)
+        },
+        label, modifier,
         placeholder = { Text(placeholder, maxLines = 1) },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),

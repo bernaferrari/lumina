@@ -18,7 +18,12 @@ import kotlin.test.*
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 class ComputerSearchDialogTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
-    private inner class Search(val width: Int = 390, val height: Int = 800, val theme: String = "tokyo-night") : AutoCloseable {
+    private inner class Search(
+        val width: Int = 390,
+        val height: Int = 800,
+        val theme: String = "tokyo-night",
+        val initialQuery: String = "",
+    ) : AutoCloseable {
         val calls = mutableListOf<String>()
         var visible by mutableStateOf(true)
         val scene = ImageComposeScene(width, height, Density(1f)) {
@@ -35,6 +40,7 @@ class ComputerSearchDialogTest {
                             visible = false
                         },
                         onAdd = { calls.add("add") },
+                        initialQuery = initialQuery,
                     )
                 }
             }
@@ -64,6 +70,27 @@ class ComputerSearchDialogTest {
                 descendants(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == value } == true }
         }
         override fun close() = scene.close()
+    }
+
+    @Test fun typingOnHomeSeedsTheSearchAndKeepsTheCursorAfterIt() {
+        Search(initialQuery = "wo").use { search ->
+            val field = search.nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            assertEquals("wo", field.config.getOrNull(SemanticsProperties.EditableText)?.text)
+            assertEquals(2, field.config.getOrNull(SemanticsProperties.TextSelectionRange)?.start, "The next letter types after the first")
+            assertTrue(search.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Work PC" } == true })
+            assertFalse(search.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Studio" } == true })
+        }
+    }
+
+    @Test fun onlyBareLettersAndDigitsStartASearch() {
+        fun typed(key: Key, code: Int, ctrl: Boolean = false) = typeToSearchCharacter(
+            KeyEvent(key, KeyEventType.KeyDown, codePoint = code, isCtrlPressed = ctrl),
+        )
+        assertEquals("s", typed(Key.S, 's'.code))
+        assertEquals("7", typed(Key.Seven, '7'.code))
+        assertNull(typed(Key.K, 'k'.code, ctrl = true), "Shortcuts are not typing")
+        assertNull(typed(Key.Spacebar, ' '.code))
+        assertNull(typed(Key.Tab, '\t'.code))
     }
 
     @Test fun searchHasOneDismissActionAndAppBarOpensSearch() {

@@ -34,7 +34,28 @@ internal object OmarchyHomeIcons {
 
     // Session tools.
     val Keyboard = svg("OmarchyKeyboard", "M2 5h20v14H2z M5 9h1 M9 9h1 M13 9h1 M17 9h1 M5 13h1 M9 13h1 M13 13h1 M17 13h1 M7 16h10")
-    val Pin = svg("OmarchyPin", "M12 17v5 M5 17h14l-4-5V5l2-3H7l2 3v7z")
+
+    // A pushpin: head cap, pinched waist, flared collar, short needle. Symmetric about x = 12.
+    private const val PIN_BODY = "M8 3h8v2.5c-1 0-1.6.6-1.6 1.6v2.4l2.6 3.2V14H7v-1.3l2.6-3.2V7.1C9.6 6.1 9 5.5 8 5.5z"
+    val Pin = svg("OmarchyPin", "$PIN_BODY M12 14v7")
+
+    /** The pin while it holds something in place: the same outline, solid. */
+    val PinFilled = ImageVector.Builder("OmarchyPinFilled", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.addPathNodes(PIN_BODY),
+            fill = SolidColor(Color.Black),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.addPathNodes("M12 14v7"),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+        )
+    }.build()
     val Paste = svg("OmarchyPaste", "M9 4h6v3H9z M8 5H5v16h14V5h-3 M9 12h6 M9 16h4")
     val Eye = svg("OmarchyEye", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6")
     val Upload = svg("OmarchyUpload", "M12 16V4 M7 9l5-5 5 5 M4 20h16")

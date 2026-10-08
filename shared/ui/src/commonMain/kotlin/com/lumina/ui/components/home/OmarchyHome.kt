@@ -122,7 +122,7 @@ private fun DrawScope.drawComputerGroupChrome(position: ComputerGroupRowPosition
  * ⌘K / Ctrl+K opens search from anywhere on the home screen. Clicking empty space or
  * non-focusable content (like the logo) restores focus, so the shortcut keeps working.
  */
-internal fun Modifier.homeSearchShortcut(onSearch: (() -> Unit)?): Modifier = composed {
+internal fun Modifier.homeSearchShortcut(onSearch: (() -> Unit)?, onTypeToSearch: ((String) -> Unit)? = null): Modifier = composed {
     if (onSearch == null) return@composed this
     val focus = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
@@ -148,7 +148,21 @@ internal fun Modifier.homeSearchShortcut(onSearch: (() -> Unit)?): Modifier = co
         } else {
             false
         }
+    }.onKeyEvent { event ->
+        // Like a launcher: typing a name on the home screen starts searching for it.
+        // This runs after focused children, so text fields keep their own typing.
+        val typed = typeToSearchCharacter(event) ?: return@onKeyEvent false
+        onTypeToSearch?.invoke(typed) != null
     }.focusable()
+}
+
+/** The character a bare key press types, when it can start a computer search. */
+internal fun typeToSearchCharacter(event: KeyEvent): String? {
+    if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return null
+    val code = event.utf16CodePoint
+    if (code <= 0 || code > 0xFFFF) return null
+    val char = code.toChar()
+    return char.toString().takeIf { char.isLetterOrDigit() }
 }
 
 /**

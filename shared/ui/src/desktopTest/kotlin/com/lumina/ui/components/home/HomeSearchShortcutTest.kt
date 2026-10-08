@@ -27,10 +27,10 @@ class HomeSearchShortcutTest {
         val scene = ImageComposeScene(840, 800, Density(1f)) {
             LuminaTheme {
                 Column(
-                    Modifier.homeSearchShortcut {
+                    Modifier.homeSearchShortcut(onSearch = {
                         openings++
                         searchVisible = true
-                    },
+                    }),
                 ) {
                     LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
                     OmarchyHome(

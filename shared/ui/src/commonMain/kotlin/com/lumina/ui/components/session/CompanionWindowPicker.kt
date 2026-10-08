@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -275,24 +276,32 @@ internal fun CompanionWindowPicker(
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     fineWindows,
-                    Modifier.weight(1f),
                     style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 )
+                // The count belongs to the title it counts, not to the actions.
                 Text(
                     snapshot.windows.distinctBy { it.address }.size.toString(),
+                    Modifier.padding(start = 8.dp)
+                        .background(colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.onSurfaceVariant,
                 )
+                Spacer(Modifier.weight(1f))
                 if (onPinToggle != null) {
-                    IconButton(onClick = onPinToggle) {
+                    IconButton(onClick = onPinToggle, Modifier.size(40.dp)) {
                         Icon(
-                            com.lumina.ui.components.home.OmarchyHomeIcons.Pin,
+                            with(com.lumina.ui.components.home.OmarchyHomeIcons) { if (pinned) PinFilled else Pin },
                             if (pinned) "Unpin Windows panel" else "Pin Windows panel to left",
+                            // Upright and solid when pinned, tilted outline when loose: the usual pin convention.
+                            Modifier.size(18.dp).rotate(if (pinned) 0f else 45f),
                             tint = if (pinned) colors.primary else colors.onSurfaceVariant,
                         )
                     }
                 }
-                IconButton(onClick = onClose) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows) }
+                IconButton(onClick = onClose, Modifier.size(40.dp)) {
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows, Modifier.size(20.dp))
+                }
             }
             LuminaSearchField(
                 autoFocus = !compact, // The docked sidebar must not take keys from the remote screen.

@@ -12,20 +12,31 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -927,15 +938,24 @@ internal fun SessionControlDeck(
                                             max = (toolHeight - 48.dp).coerceAtLeast(0.dp).coerceAtMost(600.dp),
                                         ),
                                     ) {
+                                        // One header for the whole panel: two tabs and the only close.
                                         Row(
-                                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            OmarchyTextButton(onClick = { openToolSection("menu") }, modifier = Modifier.weight(1f)) {
-                                                Text("Apps & commands", color = if (toolPage == "menu") accent else fg)
+                                            ToolTab("Apps & commands", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
+                                                openToolSection("menu")
                                             }
-                                            OmarchyTextButton(onClick = { openToolSection("deck") }, modifier = Modifier.weight(1f)) {
-                                                Text("Computer controls", color = if (toolPage == "deck") accent else fg)
+                                            ToolTab("Computer controls", toolPage == "deck", accent, fg, Modifier.weight(1f)) {
+                                                openToolSection("deck")
+                                            }
+                                            IconButton(onClick = { toolPage = null }, Modifier.size(40.dp)) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Close,
+                                                    "Close tools",
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
                                             }
                                         }
                                         if (errorMessage != null) {
@@ -976,7 +996,7 @@ internal fun SessionControlDeck(
                                                         CompanionActionDeck(
                                                             snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
                                                             layout = deckLayout, onLayoutChange = onDeckLayoutChange,
-                                                            compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
+                                                            compactHeight = toolHeight * .8f - 64.dp, onDismiss = null,
                                                             unavailableReason = companionControlsUnavailableReason(
                                                                 snapshot,
                                                                 watchOnly,
@@ -1175,4 +1195,22 @@ internal fun companionWorkspaceTargetIndex(activeIndex: Int?, dragDistance: Floa
     if (activeIndex == null || workspaceCount == 0 || kotlin.math.abs(dragDistance) < thresholdPx) return null
     val active = activeIndex.coerceIn(0, workspaceCount - 1)
     return (active + if (dragDistance < 0f) 1 else -1).coerceIn(0, workspaceCount - 1)
+}
+
+/** A Tools tab: the selected one carries the accent and a rule under its label. */
+@Composable
+private fun ToolTab(label: String, selected: Boolean, accent: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.heightIn(min = 48.dp)
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .drawBehind {
+                if (selected) {
+                    val rule = 2.dp.toPx()
+                    drawRect(accent, Offset(size.width * 0.2f, size.height - rule), Size(size.width * 0.6f, rule))
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (selected) accent else fg.copy(alpha = 0.72f), style = MaterialTheme.typography.labelLarge)
+    }
 }

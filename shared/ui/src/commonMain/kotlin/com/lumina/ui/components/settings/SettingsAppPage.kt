@@ -59,6 +59,7 @@ internal fun SettingsAppPage(
         onModeSelected = { theme ->
             updateSetting { it.copy(app = it.app.copy(theme = theme)) }
         },
+        selectedMode = settings.theme,
     )
     ThemePicker(
         selected = settings.theme,
