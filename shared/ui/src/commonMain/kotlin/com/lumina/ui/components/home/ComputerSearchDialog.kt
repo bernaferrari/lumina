@@ -1,8 +1,11 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,8 +30,37 @@ import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
 
-/** Actual saved/discovered entries; selecting one invokes its existing connection path. */
-internal data class ComputerSearchEntry(val id: String, val name: String, val detail: String, val onConnect: () -> Unit)
+/** What a launcher entry is: a computer to connect to, an app action, or a theme to wear. */
+internal enum class LauncherKind { Computer, Action, Theme }
+
+/**
+ * One launcher entry. Computers invoke their existing connection path; actions and themes
+ * run [onConnect] the same way, so Enter always means "do this".
+ */
+internal data class ComputerSearchEntry(
+    val id: String,
+    val name: String,
+    val detail: String,
+    val kind: LauncherKind = LauncherKind.Computer,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** A theme entry's own palette, drawn as its swatch. */
+    val swatch: com.lumina.ui.theme.OmarchyWebsiteTheme? = null,
+    /** The theme Lumina is wearing now. */
+    val current: Boolean = false,
+    val onConnect: () -> Unit,
+)
+
+/**
+ * Entries matching every word, computers before actions before themes. Themes wait for a
+ * query, like Omarchy's own theme menu: an empty launcher is for going somewhere.
+ */
+internal fun filterLauncher(entries: List<ComputerSearchEntry>, query: String): List<ComputerSearchEntry> {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return entries
+        .filter { entry -> words.isNotEmpty() || entry.kind != LauncherKind.Theme }
+        .filter { entry -> words.all { word -> "${entry.name} ${entry.detail}".contains(word, ignoreCase = true) } }
+        .sortedBy { it.kind.ordinal }
+}
 
 internal fun RemoteHost.computerSearchDetail(): String {
     val service = when (capabilities.transport) {
@@ -47,11 +79,10 @@ internal fun ComputerSearchDialog(
     /** What the person had already typed on the home screen. */
     initialQuery: String = "",
 ) {
-    val searchLabel = stringResource(Res.string.home_search_computers)
+    val searchLabel = stringResource(Res.string.home_launcher_title)
     var query by remember { mutableStateOf(initialQuery) }
     var selectedId by remember { mutableStateOf<String?>(null) }
-    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    val results = entries.filter { entry -> words.all { word -> "${entry.name} ${entry.detail}".contains(word, ignoreCase = true) } }
+    val results = remember(entries, query) { filterLauncher(entries, query) }
     val selectedIndex = results.indexOfFirst { it.id == selectedId }
     val focus = remember { FocusRequester() }
     fun connect(entry: ComputerSearchEntry) {
@@ -139,12 +170,30 @@ internal fun ComputerSearchDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    OmarchyHomeIcons.Computer,
-                                    null,
-                                    Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                val swatch = entry.swatch
+                                if (swatch != null) {
+                                    // A theme shows its own page and accent, as in the session palette.
+                                    Box(
+                                        Modifier.size(20.dp).background(swatch.background, RoundedCornerShape(3.dp))
+                                            .border(1.dp, swatch.foreground.copy(alpha = 0.3f), RoundedCornerShape(3.dp)),
+                                        contentAlignment = Alignment.BottomCenter,
+                                    ) {
+                                        Box(
+                                            Modifier.padding(
+                                                start = 4.dp,
+                                                end = 4.dp,
+                                                bottom = 4.dp,
+                                            ).fillMaxWidth().height(5.dp).background(swatch.accent),
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        entry.icon ?: OmarchyHomeIcons.Computer,
+                                        null,
+                                        Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         entry.name,
@@ -160,7 +209,21 @@ internal fun ComputerSearchDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Icon(OmarchyHomeIcons.Forward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                when {
+                                    entry.current -> Text(
+                                        "Current",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    entry.kind == LauncherKind.Computer ->
+                                        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                    entry.kind == LauncherKind.Theme -> Unit
+                                    else -> Text(
+                                        "Action",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }

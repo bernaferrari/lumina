@@ -1,7 +1,8 @@
 <resources>
     <string name="home_search_computers">Find a computer</string>
-    <string name="home_search_placeholder">Name, address, or connection type</string>
-    <string name="home_search_empty">No matching computers</string>
-    <string name="home_search_empty_help">Try another name or address, or add a computer.</string>
+    <string name="home_search_placeholder">Computers, actions, themes…</string>
+    <string name="home_launcher_title">Search Lumina</string>
+    <string name="home_search_empty">Nothing matches</string>
+    <string name="home_search_empty_help">Try a computer name, an address, an action or a theme. Or add a computer.</string>
     <string name="home_search_clear">Clear search</string>
 </resources>

@@ -175,7 +175,7 @@ class ComputerSearchDialogTest {
             search.input("missing")
             search.key(Key.Enter)
             assertTrue(search.calls.isEmpty())
-            assertTrue(search.text("No matching computers"))
+            assertTrue(search.text("Nothing matches"))
             search.key(Key.Escape)
             assertEquals(listOf("dismiss"), search.calls)
         }

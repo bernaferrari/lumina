@@ -36,8 +36,10 @@ import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
+import com.lumina.ui.components.home.LauncherKind
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
+import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.home.OmarchySetupSheet
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
@@ -59,6 +61,8 @@ import com.lumina.ui.platform.requestHostOnboarding
 import com.lumina.ui.platform.showReceivedFiles
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.isAutomaticAppearance
+import com.lumina.ui.theme.omarchyWebsiteThemes
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.homeComputers
 import com.lumina.ui.viewmodel.isTailnetCandidate
@@ -446,6 +450,12 @@ fun HomeScreen(
                 "RDP · ${machine.host}:${machine.port}",
                 onConnect = { viewModel.connectToRdpMachine(machine) },
             )
+        } + homeLauncherActions(
+            onAdd = { openAddComputer() },
+            onShare = shareThisComputer,
+            onSettings = onOpenSettings,
+        ) + homeLauncherThemes(state.settings.accent, state.settings.theme) { accent, mode ->
+            viewModel.updateSetting { it.copy(app = it.app.copy(accent = accent, theme = mode)) }
         }
         ComputerSearchDialog(
             entries,
@@ -460,14 +470,10 @@ fun HomeScreen(
 
     Box(
         Modifier.fillMaxSize().homeSearchShortcut(
-            if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-            onTypeToSearch = if (hasSearchableComputers) {
-                { typed ->
-                    searchSeed = typed
-                    showComputerSearch = true
-                }
-            } else {
-                null
+            { showComputerSearch = true },
+            onTypeToSearch = { typed ->
+                searchSeed = typed
+                showComputerSearch = true
             },
         ),
     ) {
@@ -629,3 +635,53 @@ fun HomeScreen(
         )
     }
 }
+
+/** What the launcher can do besides connecting: the home screen's own actions. */
+private fun homeLauncherActions(onAdd: () -> Unit, onShare: () -> Unit, onSettings: () -> Unit): List<ComputerSearchEntry> = listOf(
+    ComputerSearchEntry(
+        "action:add",
+        "Add computer",
+        "Nearby, by address, or set one up",
+        LauncherKind.Action,
+        OmarchyHomeIcons.Add,
+        onConnect = onAdd,
+    ),
+    ComputerSearchEntry(
+        "action:share",
+        "Share this computer",
+        "Let another device connect here",
+        LauncherKind.Action,
+        OmarchyHomeIcons.Upload,
+        onConnect = onShare,
+    ),
+    ComputerSearchEntry(
+        "action:settings",
+        "Settings",
+        "Appearance, connections, picture and privacy",
+        LauncherKind.Action,
+        OmarchyHomeIcons.Settings,
+        onConnect = onSettings,
+    ),
+)
+
+/** Every Omarchy theme, plus Automatic; choosing one applies it at once, like `omarchy-theme-set`. */
+private fun homeLauncherThemes(accent: String, mode: String, apply: (accent: String, mode: String) -> Unit): List<ComputerSearchEntry> =
+    listOf(
+        ComputerSearchEntry(
+            "theme:automatic",
+            "Automatic",
+            "Theme that follows this computer",
+            LauncherKind.Theme,
+            OmarchyHomeIcons.Theme,
+            current = isAutomaticAppearance(accent, mode),
+        ) { apply("omarchy", "system") },
+    ) + omarchyWebsiteThemes.map { theme ->
+        ComputerSearchEntry(
+            "theme:${theme.id}",
+            theme.name,
+            if (theme.dark) "Dark theme" else "Light theme",
+            LauncherKind.Theme,
+            swatch = theme,
+            current = accent == "omarchy:${theme.id}" && !isAutomaticAppearance(accent, mode),
+        ) { apply("omarchy:${theme.id}", if (theme.dark) "dark" else "light") }
+    }

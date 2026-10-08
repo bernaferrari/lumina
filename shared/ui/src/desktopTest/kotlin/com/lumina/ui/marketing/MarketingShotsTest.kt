@@ -338,6 +338,44 @@ class MarketingShotsTest {
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
     }
 
+    @Composable
+    private fun Launcher(query: String) {
+        val entries = listOf(
+            com.lumina.ui.components.home.ComputerSearchEntry("lumina:omarchy", "omarchy", "Lumina · Linux PC · On this network") {},
+            com.lumina.ui.components.home.ComputerSearchEntry("lumina:studio", "Mac Studio", "Lumina · Mac · Online") {},
+            com.lumina.ui.components.home.ComputerSearchEntry(
+                "action:add",
+                "Add computer",
+                "Nearby, by address, or set one up",
+                com.lumina.ui.components.home.LauncherKind.Action,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Add,
+            ) {},
+            com.lumina.ui.components.home.ComputerSearchEntry(
+                "action:share",
+                "Share this computer",
+                "Let another device connect here",
+                com.lumina.ui.components.home.LauncherKind.Action,
+                com.lumina.ui.components.home.OmarchyHomeIcons.Upload,
+            ) {},
+        ) + omarchyWebsiteThemes.map { theme ->
+            com.lumina.ui.components.home.ComputerSearchEntry(
+                "theme:${theme.id}",
+                theme.name,
+                if (theme.dark) "Dark theme" else "Light theme",
+                com.lumina.ui.components.home.LauncherKind.Theme,
+                swatch = theme,
+                current = theme.id == "tokyo-night",
+            ) {}
+        }
+        Home(1440)
+        com.lumina.ui.components.home.ComputerSearchDialog(entries, {}, {}, initialQuery = query)
+    }
+
+    @Test fun launcher() {
+        shot("launcher", 1440, 900) { Launcher("") }
+        shot("launcher-themes", 1440, 900) { Launcher("theme") }
+    }
+
     @Test fun themes() {
         shot("theme-picker-elsewhere", 1100, 600) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
