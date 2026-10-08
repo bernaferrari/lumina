@@ -1,0 +1,350 @@
+package com.lumina.ui.marketing
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.CompanionFavorite
+import com.lumina.domain.model.CompanionFavoriteSource
+import com.lumina.domain.model.DiscoverySighting
+import com.lumina.domain.model.HostOnlineStatus
+import com.lumina.domain.model.HostPresence
+import com.lumina.domain.model.Platform
+import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.VncMachine
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionKeybind
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
+import com.lumina.engine.protocol.DesktopCompanionShortcut
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.engine.protocol.DesktopCompanionTheme
+import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.engine.protocol.DesktopCompanionWorkspace
+import com.lumina.ui.components.LuminaOmarchyBackdrop
+import com.lumina.ui.components.home.LuminaHomeBar
+import com.lumina.ui.components.home.OmarchyHome
+import com.lumina.ui.components.home.VncMachineRow
+import com.lumina.ui.components.home.computerGroupRow
+import com.lumina.ui.components.home.computerGroupRowPosition
+import com.lumina.ui.components.session.NativeDeckVideo
+import com.lumina.ui.components.session.SessionControlDeck
+import com.lumina.ui.screens.OmarchyThemePicker
+import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.theme.omarchyWebsiteTheme
+import com.lumina.ui.theme.omarchyWebsiteThemes
+import java.io.File
+import kotlin.test.Test
+
+/**
+ * Renders the production composables with fixture data for the launch video in
+ * `videos/lumina-launch`. Does nothing unless `LUMINA_MARKETING_SHOTS` names an
+ * output directory; `LUMINA_MARKETING_DESKTOPS` supplies the remote-screen PNGs
+ * (`desktop-<theme>.png`) drawn inside the session. Run through
+ * `videos/lumina-launch/scripts/capture.sh` so a UI change can re-record the video.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class MarketingShotsTest {
+    private val out = System.getenv("LUMINA_MARKETING_SHOTS")?.let(::File)
+    private val desktops = System.getenv("LUMINA_MARKETING_DESKTOPS")?.let(::File)
+    private val scale = 2f
+
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun SemanticsNode.hasLabel(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true ||
+        config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+
+    private fun ImageComposeScene.click(label: String) {
+        nodes().first { it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            .config[SemanticsActions.OnClick].action!!.invoke()
+        settle()
+    }
+
+    private fun ImageComposeScene.type(text: String) {
+        nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text))
+        settle()
+    }
+
+    private var clock = 0L
+    private fun ImageComposeScene.settle() {
+        // Let enter animations finish so every shot is a resting frame.
+        repeat(40) {
+            Snapshot.sendApplyNotifications()
+            clock += 50_000_000L
+            render(clock).close()
+        }
+    }
+
+    private fun shot(
+        name: String,
+        width: Int,
+        height: Int,
+        theme: String = "tokyo-night",
+        actions: ImageComposeScene.() -> Unit = {},
+        content: @Composable () -> Unit,
+    ) {
+        val dir = out ?: return
+        dir.mkdirs()
+        val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) {
+            LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:$theme")!!.colorScheme()) { content() }
+        }
+        try {
+            scene.settle()
+            scene.actions()
+            clock += 1_000_000_000L
+            File(dir, "$name.png").writeBytes(scene.render(clock).encodeToData()!!.bytes)
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun desktop(theme: String, workspace: Int = 1): ImageBitmap? {
+        val file = desktops?.let { File(it, "desktop-$theme-$workspace.png") }?.takeIf { it.exists() } ?: return null
+        return org.jetbrains.skia.Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap()
+    }
+
+    private fun snapshot(theme: String, activeWorkspace: Int = 1): DesktopCompanionSnapshot {
+        val t = omarchyWebsiteTheme("omarchy:$theme")!!
+        fun window(address: String, title: String, app: String, workspace: Int, focused: Boolean, x: Int, y: Int, w: Int, h: Int) =
+            DesktopCompanionWindow(address, title, app, workspace, focused, x = x, y = y, width = w, height = h)
+        fun hex(c: androidx.compose.ui.graphics.Color) = "#%06X".format(c.value.toLong().ushr(32).toInt() and 0xFFFFFF)
+        return DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            message = "${t.name} · Hyprland",
+            theme = DesktopCompanionTheme(
+                name = t.name,
+                background = hex(t.background),
+                foreground = hex(t.foreground),
+                accent = hex(t.accent),
+            ),
+            workspaces = listOf(
+                DesktopCompanionWorkspace(1, "1", active = activeWorkspace == 1, windows = 3),
+                DesktopCompanionWorkspace(2, "2", active = activeWorkspace == 2, windows = 2),
+                DesktopCompanionWorkspace(3, "3", active = activeWorkspace == 3, windows = 1),
+                DesktopCompanionWorkspace(4, "4", active = activeWorkspace == 4, windows = 1),
+            ),
+            windows = listOf(
+                window("0x01", "hyprland.rs — nvim", "nvim", 1, activeWorkspace == 1, 10, 40, 1010, 1030),
+                window("0x02", "btop", "Alacritty", 1, false, 1030, 40, 880, 510),
+                window("0x03", "~ — fastfetch", "Alacritty", 1, false, 1030, 560, 880, 510),
+                window("0x04", "Omarchy — Chromium", "chromium", 2, activeWorkspace == 2, 10, 40, 1260, 1030),
+                window("0x05", "Spotify", "Spotify", 2, false, 1280, 40, 630, 1030),
+                window("0x06", "Signal", "Signal", 3, activeWorkspace == 3, 10, 40, 1900, 1030),
+                window("0x07", "Obsidian", "obsidian", 4, activeWorkspace == 4, 10, 40, 1900, 1030),
+            ),
+            shortcuts = listOf(
+                DesktopCompanionShortcut("semantic:fullscreen", "Fullscreen", "Super + F"),
+                DesktopCompanionShortcut("semantic:floating", "Toggle floating", "Super + T"),
+                DesktopCompanionShortcut("focus_left", "Focus left", "Super + ←"),
+                DesktopCompanionShortcut("focus_right", "Focus right", "Super + →"),
+            ),
+            keybinds = listOf(
+                DesktopCompanionKeybind(listOf("SUPER"), "RETURN", "Terminal"),
+                DesktopCompanionKeybind(listOf("SUPER"), "SPACE", "Launch apps"),
+                DesktopCompanionKeybind(listOf("SUPER", "ALT"), "SPACE", "Omarchy menu"),
+                DesktopCompanionKeybind(listOf("SUPER", "SHIFT"), "B", "Browser"),
+                DesktopCompanionKeybind(listOf("SUPER"), "W", "Close window"),
+            ),
+            menu = listOf(
+                DesktopCompanionMenuItem("omarchy:style", label = "Style"),
+                DesktopCompanionMenuItem("omarchy:style:theme", "omarchy:style", "Theme"),
+            ) + omarchyWebsiteThemes.take(12).map {
+                DesktopCompanionMenuItem(
+                    "omarchy:style:theme:${it.id}",
+                    "omarchy:style:theme",
+                    it.name,
+                    action = DesktopCompanionAction("theme", it.id),
+                )
+            } + listOf(
+                DesktopCompanionMenuItem("omarchy:trigger", label = "Trigger"),
+                DesktopCompanionMenuItem("omarchy:trigger:toggle", "omarchy:trigger", "Toggle"),
+                DesktopCompanionMenuItem(
+                    "omarchy:trigger:toggle:nightlight",
+                    "omarchy:trigger:toggle",
+                    "Nightlight",
+                    action = DesktopCompanionAction("menu_action", "trigger.toggle.nightlight"),
+                ),
+            ),
+            capabilities = listOf("move_window_to_workspace", "remote_navigation"),
+            videoEnabled = true,
+        )
+    }
+
+    @Composable
+    private fun Deck(theme: String, workspace: Int = 1, pinned: Boolean = false) {
+        val picture = desktop(theme, workspace)
+        val scheme = MaterialTheme.colorScheme
+        SessionControlDeck(
+            visible = true,
+            fullScreen = true,
+            hostName = "omarchy",
+            hostId = "omarchy",
+            snapshot = snapshot(theme, workspace),
+            loading = false,
+            errorMessage = null,
+            watchOnly = false,
+            onRefresh = {},
+            onDismiss = {},
+            onDisconnect = {},
+            onInvokeAction = {},
+            sessionInputAvailable = true,
+            favorites = listOf(
+                CompanionFavorite(CompanionFavoriteSource.SHORTCUT, "semantic:fullscreen", "Fullscreen"),
+                CompanionFavorite(CompanionFavoriteSource.MENU, "omarchy:trigger:toggle:nightlight", "Nightlight"),
+            ),
+            windowsPinned = pinned,
+            sessionColorScheme = scheme,
+            nativeVideo = NativeDeckVideo(
+                enabled = true,
+                changing = false,
+                live = true,
+                connected = true,
+                error = null,
+                width = 1920,
+                height = 1080,
+                touchMode = false,
+                audioSupported = true,
+                audioEnabled = true,
+                onEnabledChange = {},
+                onTouchModeChange = {},
+                onFit = {},
+                onToggleAudio = {},
+                surface = {
+                    if (picture != null) {
+                        Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
+                },
+            ),
+        )
+    }
+
+    @Composable
+    private fun Home(width: Int) {
+        val desktopLayout = width >= 840
+        LuminaOmarchyBackdrop {
+            Column(Modifier.fillMaxSize()) {
+                LuminaHomeBar(onShare = {}, onOpenSettings = {}, compact = width < 600)
+                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    OmarchyHome(
+                        hosts = listOf(
+                            RemoteHost(
+                                "omarchy",
+                                "omarchy",
+                                Platform.LINUX,
+                                presence = HostPresence(discoverySighting = DiscoverySighting.MDNS),
+                            ),
+                            RemoteHost(
+                                "framework",
+                                "Framework 13",
+                                Platform.LINUX,
+                                presence = HostPresence(discoverySighting = DiscoverySighting.MDNS),
+                            ),
+                            RemoteHost("studio", "Mac Studio", Platform.MACOS),
+                            RemoteHost("gaming", "Gaming PC", Platform.WINDOWS),
+                        ),
+                        onAdd = {},
+                        onConnect = {},
+                        onSearch = {},
+                        reachability = mapOf(
+                            "studio" to HostOnlineStatus("studio", online = true, lastSeenEpochMs = null),
+                            "gaming" to
+                                HostOnlineStatus("gaming", online = false, lastSeenEpochMs = System.currentTimeMillis() - 3 * 3_600_000L),
+                        ),
+                        otherComputerCount = 1,
+                        otherComputers = { offset, count ->
+                            item(key = "vnc-pi") {
+                                Box(Modifier.fillMaxWidth().computerGroupRow(computerGroupRowPosition(offset, count))) {
+                                    VncMachineRow(
+                                        VncMachine(id = "pi", name = "Raspberry Pi", host = "192.168.1.42"),
+                                        onConnect = {},
+                                        onWake = null,
+                                        onEdit = {},
+                                        onRemove = {},
+                                        desktopLayout = desktopLayout,
+                                    )
+                                }
+                            }
+                        },
+                        desktopLayout = desktopLayout,
+                        modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun home() {
+        for (theme in omarchyWebsiteThemes) shot("home-${theme.id}", 1440, 900, theme.id) { Home(1440) }
+        shot("phone-home", 390, 844) { Home(390) }
+    }
+
+    @Test fun deck() {
+        shot("deck-live", 1440, 900) { Deck("tokyo-night") }
+        shot("deck-ws2", 1440, 900) { Deck("tokyo-night", workspace = 2) }
+        shot("deck-windows", 1440, 900) { Deck("tokyo-night", pinned = true) }
+        shot("deck-palette", 1440, 900, actions = { click("Search windows and actions") }) { Deck("tokyo-night") }
+        shot("deck-palette-theme", 1440, 900, actions = {
+            click("Search windows and actions")
+            type("theme")
+        }) { Deck("tokyo-night") }
+        shot("deck-tools", 1440, 900, actions = { click("Tools") }) { Deck("tokyo-night") }
+        for (theme in listOf("gruvbox", "catppuccin", "rose-pine", "osaka-jade", "retro-82", "matte-black")) {
+            shot("deck-live-$theme", 1440, 900, theme) { Deck(theme) }
+        }
+        shot("phone-deck", 390, 844) { Deck("tokyo-night") }
+        shot("phone-deck-windows", 390, 844, actions = { click("Windows") }) { Deck("tokyo-night") }
+        shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
+    }
+
+    @Test fun themes() {
+        shot("theme-picker", 1100, 1400) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
+                OmarchyThemePicker("omarchy:tokyo-night", {}, {})
+            }
+        }
+    }
+
+    @Test fun sharing() {
+        shot("share-panel", 1100, 800, "tokyo-night") {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                com.lumina.ui.platform.DesktopSharingPanel(
+                    running = true,
+                    nearbyEnabled = true,
+                    tailscaleAddress = "100.74.12.5",
+                    connectionCode = "482 913 076",
+                    busy = false,
+                    error = null,
+                    fingerprint = "9f2c41aa07be3d11c4e8905f6ad27b3c11e0f4a98d2c7b6e5f1a0c3d9e8b7a6f",
+                    onPairDevice = {},
+                    onDismiss = {},
+                    onNearbyChange = {},
+                    onCopyAddress = {},
+                    onCopyCode = {},
+                    onStartStop = {},
+                )
+            }
+        }
+    }
+}

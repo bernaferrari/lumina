@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Re-records every app screenshot used by the launch video from the production
+# Compose UI. Run after any UI change, then re-render the video:
+#
+#   videos/lumina-launch/scripts/capture.sh
+#   (cd videos/lumina-launch && npx hyperframes render --quality high --output renders/lumina.mp4)
+set -euo pipefail
+
+project="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cd "$project/../.." && pwd)"
+chrome="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+desktops="$project/capture/desktops"
+shots="$project/assets/shots"
+mkdir -p "$desktops" "$shots"
+
+# 1. The remote Omarchy screen, once per theme the video shows inside a session.
+themes=$(sed -n 's/^  \["\([a-z0-9-]*\)".*/\1/p' "$project/capture/themes.js")
+for theme in $themes; do
+  "$chrome" --headless=new --disable-gpu --hide-scrollbars --allow-file-access-from-files \
+    --force-device-scale-factor=1 --window-size=1920,1080 \
+    --screenshot="$desktops/desktop-$theme-1.png" \
+    "file://$project/capture/desktop.html?theme=$theme&ws=1" >/dev/null 2>&1
+done
+
+# 2. The real composables, driven with fixture data (2x density).
+cd "$repo"
+LUMINA_MARKETING_SHOTS="$shots" LUMINA_MARKETING_DESKTOPS="$desktops" \
+  ./gradlew :shared:ui:desktopTest --tests 'com.lumina.ui.marketing.MarketingShotsTest' --rerun -q
+
+ls "$shots" | wc -l | xargs echo "screenshots:"

@@ -1,0 +1,6 @@
+renders/
+snapshots/
+capture/desktops/
+node_modules/
+.hyperframes/
+assets/shots/

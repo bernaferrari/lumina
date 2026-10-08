@@ -186,6 +186,8 @@ internal fun CompanionLiveRemote(
         val compactDock = maxWidth < 500.dp
         val motionDuration = if (reducedMotionRequested()) 0 else 180
         val floatingControls = !prefersOnScreenKeyboard
+        // A live picture is letterboxed in the page color so it sits flush with
+        // the header; placeholders keep the raised surface.
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
                 videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
@@ -213,7 +215,7 @@ internal fun CompanionLiveRemote(
                         } else {
                             Modifier
                         },
-                    ).background(colors.surfaceContainerLow)
+                    ).background(if (live) colors.background else colors.surfaceContainerLow)
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
                         contentDescription = "Remote desktop video"
@@ -439,7 +441,10 @@ internal fun CompanionLiveRemote(
         }
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
             Column(
-                dockModifier.widthIn(max = 550.dp).background(colors.surface.copy(alpha = .96f)),
+                // Floating over the picture, the dock is one framed strip; a backing
+                // panel around it would read as a second frame.
+                dockModifier.widthIn(max = 550.dp)
+                    .then(if (floatingControls) Modifier else Modifier.background(colors.surface.copy(alpha = .96f))),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedVisibility(
@@ -456,7 +461,10 @@ internal fun CompanionLiveRemote(
                 if (!videoOnly || live) {
                     Row(
                         Modifier.widthIn(max = 550.dp).fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = if (videoOnly) 0.dp else 8.dp)
+                            .padding(
+                                horizontal = if (floatingControls) 0.dp else 12.dp,
+                                vertical = if (videoOnly || floatingControls) 0.dp else 8.dp,
+                            )
                             .border(Dp.Hairline, colors.outlineVariant, RectangleShape).background(colors.surface).heightIn(min = 48.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,

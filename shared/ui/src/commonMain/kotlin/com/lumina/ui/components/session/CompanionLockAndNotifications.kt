@@ -214,10 +214,12 @@ internal fun CompanionNotifications(
 
 @Composable
 private fun CompanionNotificationIndicator(count: Int, available: Boolean, onToggle: () -> Unit) {
+    val quiet = available && count == 0
     Surface(
         Modifier.clickable(onClick = onToggle),
         shape = RoundedCornerShape(4.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        // An empty inbox stays findable but recedes; it floats over the remote's own bar.
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (quiet) 0.72f else 1f),
         border = BorderStroke(1.dp, if (available) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error),
     ) {
         Row(
@@ -229,7 +231,11 @@ private fun CompanionNotificationIndicator(count: Int, available: Boolean, onTog
                 if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
                 if (available) "Notifications" else "Notifications unavailable",
                 Modifier.size(15.dp),
-                tint = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                tint = when {
+                    !available -> MaterialTheme.colorScheme.error
+                    quiet -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.primary
+                },
             )
             when {
                 !available -> Text(

@@ -73,7 +73,9 @@ internal fun Modifier.computerGroupRow(position: ComputerGroupRowPosition): Modi
         ComputerGroupRowPosition.MIDDLE -> RoundedCornerShape(0.dp)
     }
     return clip(fill)
-        .background(colors.surfaceContainerLow.copy(alpha = 0.5f))
+        // Same tint as a half-transparent surface, but opaque: the backdrop's pixels
+        // must not show through behind computer names.
+        .background(androidx.compose.ui.graphics.lerp(colors.background, colors.surfaceContainerLow, 0.5f))
         .drawBehind {
             drawComputerGroupChrome(position, colors.outlineVariant.copy(alpha = 0.7f), colors.outlineVariant.copy(alpha = 0.5f))
         }

@@ -72,3 +72,7 @@ dist/
 
 # Generated iOS application project (source of truth: project.yml)
 app/ios/native/*.xcodeproj/
+
+# Agent skills installed with `npx skills add` (restore from skills-lock.json)
+.agents/skills/
+.claude/skills/

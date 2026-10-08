@@ -124,7 +124,8 @@ internal fun DesktopSharingPanel(
             }
             if (running && connectionCode != null) {
                 LuminaChoiceDivider()
-                ValueRow("Connection code", connectionCode.chunked(3).joinToString(" "), mono = true) { SmallAction("Copy", onCopyCode) }
+                val grouped = connectionCode.filterNot(Char::isWhitespace).chunked(3).joinToString(" ")
+                ValueRow("Connection code", grouped, mono = true) { SmallAction("Copy", onCopyCode) }
             }
         }
         if (running && fingerprint != null) {

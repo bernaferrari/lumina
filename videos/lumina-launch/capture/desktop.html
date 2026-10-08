@@ -1,0 +1,165 @@
+<!doctype html>
+<!--
+  A stylized Omarchy / Hyprland desktop used as the "remote screen" inside Lumina
+  marketing renders. Open with ?theme=<omarchy-id>&ws=<1..5>. Rendered to PNG by
+  ../scripts/capture.mjs; never shipped in the app.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<script src="themes.js"></script>
+<style>
+  @font-face { font-family: "JBM"; src: url("../assets/fonts/jetbrains_mono_regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "JBM"; src: url("../assets/fonts/jetbrains_mono_bold.ttf"); font-weight: 700; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; }
+  body {
+    font-family: "JBM", monospace; color: var(--fg); font-size: 17px; line-height: 1.5;
+    background:
+      radial-gradient(1200px 700px at 78% 108%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 70%),
+      radial-gradient(900px 600px at 8% -10%, color-mix(in srgb, var(--border) 70%, transparent), transparent 70%),
+      var(--bg);
+  }
+  .bar {
+    position: absolute; left: 0; right: 0; top: 0; height: 30px; padding: 0 14px;
+    display: flex; align-items: center; justify-content: space-between; font-size: 14px;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+  }
+  .ws { display: flex; gap: 14px; color: var(--muted); }
+  .ws b { color: var(--fg); }
+  .ws span.on { color: var(--accent); font-weight: 700; }
+  .clock { position: absolute; left: 50%; transform: translateX(-50%); }
+  .tray { display: flex; gap: 18px; color: var(--muted); }
+  .grid { position: absolute; inset: 40px 10px 10px 10px; display: grid; gap: 10px;
+    grid-template-columns: 1.15fr 1fr; grid-template-rows: 1fr 1fr; }
+  .win { border: 2px solid var(--border); background: color-mix(in srgb, var(--bg) 94%, transparent);
+    overflow: hidden; padding: 16px 20px; position: relative; }
+  .win.focus { border-color: var(--accent); }
+  .tall { grid-row: span 2; }
+  .muted { color: var(--muted); } .acc { color: var(--accent); } .fg { color: var(--fg); }
+  .kw { color: var(--accent); font-weight: 700; } .str { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+  .ln { display: inline-block; width: 2.6em; color: var(--border); text-align: right; margin-right: 1.2em; }
+  .cur { background: var(--selection); display: block; margin: 0 -20px; padding: 0 20px; }
+  .status { position: absolute; left: 0; right: 0; bottom: 0; display: flex; font-size: 14px; }
+  .status .mode { background: var(--accent); color: var(--bg); padding: 2px 14px; font-weight: 700; }
+  .status .rest { background: var(--raised); flex: 1; padding: 2px 14px; color: var(--muted); }
+  .meter { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+  .meter i { flex: 1; height: 10px; background: var(--raised); position: relative; display: block; }
+  .meter i::after { content: ""; position: absolute; inset: 0; width: var(--v); background: var(--accent); }
+  .graph { display: flex; align-items: flex-end; gap: 3px; height: 120px; margin: 14px 0 10px; }
+  .graph u { flex: 1; background: color-mix(in srgb, var(--accent) 70%, transparent); display: block; }
+  .ff { display: grid; grid-template-columns: auto 1fr; gap: 0 34px; align-items: start; }
+  .logo { color: var(--accent); white-space: pre; font-size: 15px; line-height: 1.15; font-weight: 700; }
+  .k { color: var(--accent); font-weight: 700; }
+  .sw { display: flex; gap: 0; margin-top: 10px; } .sw i { width: 30px; height: 18px; display: block; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="ws" id="ws"></div>
+    <div class="clock">Thu 17:42</div>
+    <div class="tray"><span>wifi</span><span>vol 64%</span><span>bat 92%</span></div>
+  </div>
+  <div class="grid">
+    <div class="win tall focus">
+      <div id="code" style="white-space:pre"></div>
+      <div class="status"><span class="mode">NORMAL</span><span class="rest">  main  ~/lumina/host/hyprland.rs                           rust  42:17</span></div>
+    </div>
+    <div class="win">
+      <div class="fg"><span class="acc">btop</span> <span class="muted">— cpu · mem · net</span></div>
+      <div class="graph" id="graph"></div>
+      <div class="meter"><span>cpu</span><i style="--v:38%"></i><span class="muted">38%</span></div>
+      <div class="meter"><span>mem</span><i style="--v:54%"></i><span class="muted">8.6G</span></div>
+      <div class="meter"><span>net</span><i style="--v:22%"></i><span class="muted">↑ 4.1 Mb/s</span></div>
+      <div style="margin-top:18px;white-space:pre" class="muted">  pid  program               cpu    mem</div>
+      <div style="white-space:pre">  812  <span class="acc">lumina-host-agent</span>     3.1%   48M
+ 1204  Hyprland              2.4%  212M
+ 2290  nvim                  0.9%   96M
+ 2311  alacritty             0.6%   74M
+ 3007  chromium              0.4%  640M
+  944  waybar                0.2%   38M</div>
+    </div>
+    <div class="win">
+      <div><span class="acc">~</span> <span class="muted">❯</span> fastfetch</div>
+      <div class="ff" style="margin-top:10px">
+        <div class="logo" id="logo"></div>
+        <div>
+          <div><span class="k">user</span>@<span class="k">omarchy</span></div>
+          <div class="muted">─────────────</div>
+          <div><span class="k">OS</span>  Omarchy (Arch Linux)</div>
+          <div><span class="k">WM</span>  Hyprland</div>
+          <div><span class="k">Theme</span>  <span id="tname"></span></div>
+          <div><span class="k">Term</span>  Alacritty</div>
+          <div><span class="k">Font</span>  JetBrains Mono</div>
+          <div class="sw" id="sw"></div>
+        </div>
+      </div>
+      <div style="margin-top:22px"><span class="acc">~</span> <span class="muted">❯</span> omarchy-theme-set <span id="tset"></span></div>
+      <div class="muted">  ✓ theme applied · lumina viewer updated</div>
+      <div style="margin-top:6px"><span class="acc">~</span> <span class="muted">❯</span> <span style="background:var(--fg);display:inline-block;width:10px;height:20px;vertical-align:middle"></span></div>
+    </div>
+  </div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const t = OMARCHY_THEMES.find(x => x.id === (q.get("theme") || "tokyo-night"));
+  const ws = Number(q.get("ws") || 1);
+  const r = document.documentElement.style;
+  for (const k of ["bg", "fg", "accent", "surface", "raised", "muted", "border", "selection"]) r.setProperty("--" + k, t[k]);
+  document.getElementById("ws").innerHTML = [1, 2, 3, 4, 5].map(n => `<span class="${n === ws ? "on" : ""}">${n}</span>`).join("");
+  document.getElementById("tname").textContent = t.name;
+  document.getElementById("tset").textContent = t.id;
+  document.getElementById("sw").innerHTML = [t.bg, t.surface, t.raised, t.border, t.muted, t.accent, t.fg].map(c => `<i style="background:${c}"></i>`).join("");
+  document.getElementById("logo").textContent = [
+    "  ▄▄▄▄▄▄▄▄▄▄▄▄  ",
+    " ██          ██ ",
+    " ██  ▄▄▄▄▄▄  ██ ",
+    " ██  ██  ██  ██ ",
+    " ██  ██  ██  ██ ",
+    " ██  ▀▀▀▀▀▀  ██ ",
+    " ██          ██ ",
+    "  ▀▀▀▀▀▀▀▀▀▀▀▀  ",
+  ].join("\n");
+  // Deterministic pseudo-random graph so every render is identical.
+  let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  document.getElementById("graph").innerHTML = Array.from({ length: 48 }, (_, i) =>
+    `<u style="height:${Math.round(18 + 70 * Math.abs(Math.sin(i / 5)) * (0.55 + 0.45 * rnd()))}%"></u>`).join("");
+  const code = [
+    ["// Hyprland workspaces, windows and keybinds over one encrypted channel.", "muted"],
+    ["<span class=kw>use</span> hyprland::data::{Clients, Workspaces};"],
+    [""],
+    ["<span class=kw>pub async fn</span> <span class=fg>snapshot</span>(ctx: &amp;Ctx) -&gt; Result&lt;Snapshot&gt; {"],
+    ["    <span class=kw>let</span> workspaces = Workspaces::get_async().<span class=kw>await</span>?;"],
+    ["    <span class=kw>let</span> windows = Clients::get_async().<span class=kw>await</span>?;"],
+    ["    <span class=kw>let</span> theme = omarchy::current_theme()?;", "cur"],
+    ["    Ok(Snapshot {"],
+    ["        workspaces: workspaces.map(Workspace::from),"],
+    ["        windows: windows.map(Window::from),"],
+    ["        theme, <span class=muted>// the viewer adopts it</span>"],
+    ["        keybinds: hyprctl::binds()?,"],
+    ["    })"],
+    ["}"],
+    [""],
+    ["<span class=kw>pub fn</span> <span class=fg>dispatch</span>(action: Action) -&gt; Result&lt;()&gt; {"],
+    ["    <span class=kw>match</span> action {"],
+    ["        Action::Workspace(n) =&gt; hyprctl(<span class=str>\"workspace\"</span>, n),"],
+    ["        Action::Focus(addr) =&gt; hyprctl(<span class=str>\"focuswindow\"</span>, addr),"],
+    ["        Action::Theme(name) =&gt; omarchy(<span class=str>\"theme-set\"</span>, name),"],
+    ["        Action::Layout(l) =&gt; hyprctl(<span class=str>\"layoutmsg\"</span>, l),"],
+    ["    }"],
+    ["}"],
+    [""],
+    ["<span class=muted>// Super + 1..5 on the phone lands here, not on the phone.</span>"],
+    ["<span class=kw>fn</span> <span class=fg>keybind</span>(mods: Mods, key: Key) -&gt; Result&lt;()&gt; {"],
+    ["    hyprctl(<span class=str>\"dispatch\"</span>, format!(<span class=str>\"sendshortcut {mods}, {key}\"</span>))"],
+    ["}"],
+    [""],
+    ["<span class=kw>#[cfg(test)]</span>"],
+    ["<span class=kw>mod</span> tests {"],
+    ["    <span class=kw>use super</span>::*;"],
+    ["}"],
+  ];
+  document.getElementById("code").innerHTML = code.map(([l, c], i) =>
+    `<span class="${c || ""}" style="display:block"><span class=ln>${i + 30}</span>${l}</span>`).join("");
+</script>
+</body>
+</html>
