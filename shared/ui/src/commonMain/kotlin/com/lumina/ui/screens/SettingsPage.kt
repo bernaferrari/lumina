@@ -30,8 +30,8 @@ internal enum class SettingsPage(val route: String, val title: String, val summa
     ),
     TrustedDevices(
         route = "trusted-devices",
-        title = "Trusted computers",
-        summary = "Manage the computers you trust.",
+        title = "Allowed computers",
+        summary = "Limit which computers Lumina connects to.",
         icon = OmarchyHomeIcons.Shield,
     ),
     App(

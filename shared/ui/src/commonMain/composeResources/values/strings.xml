@@ -95,7 +95,7 @@
     <string name="settings_anywhere">Connect from anywhere</string>
     <string name="settings_relay_desc">Lets your computers reach each other away from home, with 9-digit IDs and connection codes. Leave blank to connect only on your network.</string>
     <string name="settings_relay_url">Connection server</string>
-    <string name="settings_relay_placeholder">https://lumina.example.com</string>
+    <string name="settings_relay_placeholder">e.g. https://lumina.example.com</string>
     <string name="settings_reconnect">Reconnect after a drop</string>
     <string name="settings_reconnect_desc">Try once to resume if the connection blips during a session.</string>
     <string name="settings_transport">Session transport</string>
@@ -478,7 +478,7 @@
     <string name="ux_computer_address">Computer address</string>
     <string name="ux_computer_address_body">Already know its IP address or hostname? Enter it directly.</string>
     <string name="ux_computer_address_short">IP address or hostname</string>
-    <string name="ux_pairing_link_placeholder">lumina://host?data=…</string>
+    <string name="ux_pairing_link_placeholder">Paste a lumina:// link</string>
     <string name="ux_computer_address_help">For a computer already set up with Lumina. Use the address its owner gave you, including any port number.</string>
     <string name="ux_existing_service_help">Choose the service already set up on your computer.</string>
     <string name="ux_windows_remote_desktop">Windows Remote Desktop</string>
@@ -490,7 +490,7 @@
     <string name="ux_setup_connection_codes">Set up connection codes</string>
     <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use a code. You can also connect with an address or a pairing link.</string>
     <string name="ux_address_label">IP address or hostname</string>
-    <string name="ux_address_placeholder">192.168.1.5</string>
+    <string name="ux_address_placeholder">e.g. 192.168.1.5</string>
     <string name="ux_address_hint">Examples: desktop.local or 192.168.1.5:4433. For VNC or RDP, use More connection options.</string>
     <string name="ux_setup_help_action">Setup help</string>
     <string name="ux_address_help_action">I don’t know the computer’s address</string>

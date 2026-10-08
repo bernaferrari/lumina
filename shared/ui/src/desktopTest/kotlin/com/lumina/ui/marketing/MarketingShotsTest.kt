@@ -379,7 +379,14 @@ class MarketingShotsTest {
     @Test fun receivedFiles() {
         val files = listOf(
             com.lumina.ui.platform.ReceivedFileHistoryEntry("a", "omarchy", "omarchy", "screenshot-2026-10-08.png", 812_000),
-            com.lumina.ui.platform.ReceivedFileHistoryEntry("b", "omarchy", "omarchy", "dotfiles", 48_000, com.lumina.engine.protocol.TransferItemKind.Folder),
+            com.lumina.ui.platform.ReceivedFileHistoryEntry(
+                "b",
+                "omarchy",
+                "omarchy",
+                "dotfiles",
+                48_000,
+                com.lumina.engine.protocol.TransferItemKind.Folder,
+            ),
             com.lumina.ui.platform.ReceivedFileHistoryEntry("c", "studio", "Mac Studio", "invoice.pdf", 220_000, receiptUnavailable = true),
         )
         shot("received-error", 1100, 700, "gruvbox") {
@@ -395,7 +402,8 @@ class MarketingShotsTest {
         }
         shot("received-files", 1100, 700, "gruvbox") {
             Home(1100)
-            com.lumina.ui.components.session.ReceivedFilesHistoryDialog(files, emptySet(), {}, {}, {}, onShowReceivedFiles = {}, onClose = {})
+            com.lumina.ui.components.session.ReceivedFilesHistoryDialog(files, emptySet(), {
+            }, {}, {}, onShowReceivedFiles = {}, onClose = {})
         }
     }
 

@@ -70,7 +70,7 @@ internal fun SettingsAdvancedPage(
             SettingsTextField(
                 value = settings.turnUrl,
                 label = stringResource(Res.string.settings_turn_url),
-                placeholder = "turn:turn.example.com:3478",
+                placeholder = "e.g. turn:turn.example.com:3478",
                 shape = settingsGroupShape(index = 0, count = 3),
                 onValueChange = { value ->
                     updateSetting { it.copy(connectivity = it.connectivity.copy(turnUrl = value.trim().ifBlank { null })) }

@@ -90,7 +90,7 @@ fun LuminaRelayConnectCard(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = "Connection code",
-                    placeholder = { Text("123456789") },
+                    placeholder = { Text("9-digit ID") },
                     keyboardOptions =
                     KeyboardOptions(
                         keyboardType = KeyboardType.Number,

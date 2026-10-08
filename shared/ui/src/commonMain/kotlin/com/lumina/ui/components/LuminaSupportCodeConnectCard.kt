@@ -41,7 +41,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = "Support code",
-                placeholder = { Text("123456") },
+                placeholder = { Text("6-digit code") },
                 keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Number,

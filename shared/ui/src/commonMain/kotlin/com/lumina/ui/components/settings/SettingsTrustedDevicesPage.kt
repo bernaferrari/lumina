@@ -55,12 +55,12 @@ internal fun SettingsTrustedDevicesPage(
     }
 
     SettingsSectionHeader(
-        title = "Remote computer trust",
+        title = "Allowed computers",
         subtitle =
         if (settings.trustedHosts.isEmpty()) {
-            "This app may connect to any computer until you add one here."
+            "Lumina can connect to any computer. Add computers here to allow only those."
         } else {
-            "This app may connect only to computers in this list."
+            "Lumina connects only to the computers in this list."
         },
     )
     if (settings.trustedHosts.isEmpty()) {
@@ -76,9 +76,9 @@ internal fun SettingsTrustedDevicesPage(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("No trusted computers", style = MaterialTheme.typography.titleSmall)
+                    Text("No limit", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Connect once, then add that device here.",
+                        "Connect to a computer once, then add it here.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

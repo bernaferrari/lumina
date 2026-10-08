@@ -9,6 +9,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -33,9 +34,18 @@ internal fun SettingsSecurityPage(
 ) {
     if (supportsHostAccessPolicies) {
         val cidrError = HostAccessPolicyValidation.error(settings.allowCidrList)
+        // Ranges save themselves once they are valid and typing pauses, like every other
+        // setting; there is no separate Apply step to forget.
+        val applyRanges by androidx.compose.runtime.rememberUpdatedState(onAllowCidrListApplied)
+        androidx.compose.runtime.LaunchedEffect(settings.allowCidrList, cidrError) {
+            if (cidrError == null) {
+                kotlinx.coroutines.delay(600)
+                applyRanges()
+            }
+        }
         SettingsSectionHeader(
             title = "Access limits",
-            subtitle = "Restrict where sessions connect from and how long they stay open.",
+            subtitle = "Where viewers may connect from and how long they stay. Takes effect the next time sharing starts.",
         )
         SettingsGroup {
             SettingsTextField(
@@ -45,14 +55,14 @@ internal fun SettingsSecurityPage(
                 isError = cidrError != null,
                 errorText = cidrError.orEmpty(),
                 reserveSupportingSpace = true,
-                shape = settingsGroupShape(index = 0, count = 4),
+                shape = settingsGroupShape(index = 0, count = 3),
                 onValueChange = onAllowCidrListChanged,
             )
             SettingsDropdown(
                 label = "Session duration",
                 selected = settings.maxSessionMinutes,
                 options = sessionDurationOptions(),
-                shape = settingsGroupShape(index = 1, count = 4),
+                shape = settingsGroupShape(index = 1, count = 3),
                 onSelected = { minutes ->
                     updateSetting { it.copy(security = it.security.copy(maxSessionMinutes = minutes)) }
                 },
@@ -61,18 +71,10 @@ internal fun SettingsSecurityPage(
                 label = "Idle timeout",
                 selected = settings.idleTimeoutMinutes,
                 options = idleTimeoutOptions(),
-                shape = settingsGroupShape(index = 2, count = 4),
+                shape = settingsGroupShape(index = 2, count = 3),
                 onSelected = { minutes ->
                     updateSetting { it.copy(security = it.security.copy(idleTimeoutMinutes = minutes)) }
                 },
-            )
-            SettingsActionRow(
-                title = "Apply access limits",
-                description = "Used the next time sharing starts.",
-                onClick = onAllowCidrListApplied,
-                shape = settingsGroupShape(index = 3, count = 4),
-                actionLabel = "Apply",
-                enabled = cidrError == null,
             )
         }
     }

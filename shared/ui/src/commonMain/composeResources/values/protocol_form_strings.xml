@@ -23,9 +23,9 @@
     <string name="protocol_files_only">SSH for files only</string>
     <string name="protocol_files_only_hint">Connect VNC direct; use SSH only for SFTP and image clipboard.</string>
     <string name="protocol_wake_mac">Wake MAC (optional)</string>
-    <string name="protocol_vnc_host_example">mac.local</string>
-    <string name="protocol_rdp_host_example">pc.local</string>
-    <string name="protocol_mac_example">aa:bb:cc:dd:ee:ff</string>
+    <string name="protocol_vnc_host_example">e.g. mac.local</string>
+    <string name="protocol_rdp_host_example">e.g. pc.local</string>
+    <string name="protocol_mac_example">e.g. aa:bb:cc:dd:ee:ff</string>
     <string name="protocol_invalid_port">Use a port from 1 to 65535</string>
     <string name="protocol_hide_options">Hide connection options</string>
     <string name="protocol_options">Connection options</string>

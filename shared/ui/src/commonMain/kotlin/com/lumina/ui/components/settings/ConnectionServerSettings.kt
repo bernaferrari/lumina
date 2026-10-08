@@ -21,7 +21,7 @@ internal fun ConnectionServerSettings(
         description = if (hasSavedRelay && !relayChanged) "Connection codes use this server." else "Needed for connection codes.",
         value = address,
         onValueChange = onAddressChanged,
-        placeholder = "https://relay.example.com",
+        placeholder = "e.g. https://lumina.example.com",
         error = when {
             address.isNotBlank() && normalizedRelay == null -> "Enter an http:// or https:// address."
             hasSavedRelay && !relayChanged && relayError != null -> "Couldn’t reach this server: $relayError"

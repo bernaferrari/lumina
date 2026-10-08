@@ -174,7 +174,7 @@ fun HostOnboardingSheet(
                                 value = relayUrlDraft,
                                 onValueChange = onRelayUrlDraftChange,
                                 label = "Connection server",
-                                placeholder = { Text("https://relay.example.com") },
+                                placeholder = { Text("e.g. https://lumina.example.com") },
                                 isError = fieldError != null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                                 onSubmit = {
