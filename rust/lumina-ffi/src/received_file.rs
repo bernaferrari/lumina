@@ -178,7 +178,7 @@ fn valid_token(token: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
 }
-fn completion_token() -> Result<String, LuminaFfiError> {
+pub(crate) fn completion_token() -> Result<String, LuminaFfiError> {
     let random = lumina_crypto::random_session_salt().map_err(|_| LuminaFfiError::FileTransfer)?;
     let mut token = String::with_capacity(TOKEN_LENGTH);
     token.push_str(TOKEN_PREFIX);
@@ -351,6 +351,25 @@ pub struct ReceivedFile {
     file: Arc<LocalReceivedFile>,
     cursor: Mutex<Option<u64>>,
 }
+impl ReceivedFile {
+    /// Construct only from a genuine native completion or authenticated catalog reopen.
+    /// This performs descriptor validation outside every registry/publication gate.
+    pub(crate) fn from_authentic_receipt(
+        name: String,
+        receipt: Arc<CommittedReceivedFile>,
+    ) -> Result<Arc<Self>, LuminaFfiError> {
+        receipt.validate().map_err(|_| {
+            LuminaFfiError::InvalidInput(
+                "Received file is currently unavailable. Try again.".into(),
+            )
+        })?;
+        Ok(Arc::new(Self {
+            file: Arc::new(LocalReceivedFile { name, receipt }),
+            cursor: Mutex::new(Some(0)),
+        }))
+    }
+}
+
 #[uniffi::export]
 impl ReceivedFile {
     pub fn name(&self) -> String {

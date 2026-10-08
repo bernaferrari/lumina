@@ -22,6 +22,7 @@ mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
+mod received_catalog;
 mod received_file;
 mod received_folder;
 mod reference_chain;
@@ -56,6 +57,9 @@ pub use host::{
     host_take_keyframe_request, revoke_host_invitation, NativeHostInputAdmission,
 };
 pub use pumps::*;
+pub use received_catalog::{
+    open_local_received_catalog, LocalReceivedCatalog, LuminaReceivedCatalogFile,
+};
 pub use received_file::{forget_local_received_file, open_local_received_file, ReceivedFile};
 pub use received_folder::*;
 pub use runtime_identity::*;
