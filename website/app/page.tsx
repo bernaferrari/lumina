@@ -322,7 +322,7 @@ export default function Home() {
               </h2>
               <p className="mt-4 text-pretty text-muted-foreground">
                 Lumina is an engineering beta, so the host builds from source for now. On Omarchy that is two
-                commands, and <code className="font-mono text-foreground">--doctor</code> tells you what is missing
+                commands, and <code className="font-mono text-foreground">doctor</code> tells you what is missing
                 before anything listens on the network.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
@@ -338,7 +338,7 @@ export default function Home() {
                   "sudo pacman -S --needed base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d openssl mesa libglvnd alsa-lib",
                   "cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml",
                   "# Check prerequisites without starting anything",
-                  "./rust/target/release/lumina-host-agent --doctor",
+                  "./rust/target/release/lumina-host-agent doctor",
                 ]}
               />
             </div>

@@ -11,7 +11,7 @@ use std::{
 const UNIT: &str = "lumina-sharing.service";
 #[derive(Parser)]
 #[command(
-    name = "lumina-host-agent sharing",
+    name = "lumina-host-agent share",
     about = "Share this Linux desktop (requires a graphical session and systemd --user)"
 )]
 struct Cli {
@@ -247,12 +247,15 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
 
 pub fn dispatch() -> Result<bool> {
     let arguments: Vec<String> = std::env::args().collect();
-    if arguments.get(1).map(String::as_str) != Some("sharing") {
+    // `share` is the verb; `sharing` stays for installed services and older apps.
+    if !matches!(
+        arguments.get(1).map(String::as_str),
+        Some("share" | "sharing")
+    ) {
         return Ok(false);
     }
     let cli = Cli::parse_from(
-        std::iter::once("lumina-host-agent sharing".to_owned())
-            .chain(arguments.into_iter().skip(2)),
+        std::iter::once("lumina-host-agent share".to_owned()).chain(arguments.into_iter().skip(2)),
     );
     if !cfg!(target_os = "linux") {
         bail!("Background sharing services are supported on Linux. Use the desktop app on this platform.");

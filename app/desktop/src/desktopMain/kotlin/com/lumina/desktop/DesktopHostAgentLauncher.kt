@@ -132,7 +132,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override suspend fun refreshStatus() = withContext(Dispatchers.IO) {
         runCatching {
             if (linux) {
-                val state = Json.parseToJsonElement(runCommand(listOf("sharing", "status")).trim()).jsonObject
+                val state = Json.parseToJsonElement(runCommand(listOf("share", "status")).trim()).jsonObject
                 _port.value = state["port"]?.jsonPrimitive?.intOrNull ?: 4433
                 _isRunning.value = state["running"]?.jsonPrimitive?.booleanOrNull == true
                 _nearbyEnabled.value = state["nearbyEnabled"]?.jsonPrimitive?.booleanOrNull != false
@@ -171,7 +171,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
         mutex.withLock {
             check(!_isRunning.value && hostProcess?.isAlive != true) { "Stop sharing before changing nearby visibility." }
-            if (linux) runCommand(listOf("sharing", "nearby", if (enabled) "on" else "off"))
+            if (linux) runCommand(listOf("share", "nearby", if (enabled) "on" else "off"))
             _nearbyEnabled.value = enabled
         }
     }
@@ -202,7 +202,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
             starting = true
             if (linux) {
                 try {
-                    runCommand(listOf("sharing", "start", "--") + HostAgentLauncher.buildArguments(config))
+                    runCommand(listOf("share", "start", "--") + HostAgentLauncher.buildArguments(config))
                 } catch (failure: Throwable) {
                     starting = false
                     throw failure
@@ -237,7 +237,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override suspend fun exportPairing(address: String, output: File) = withContext(Dispatchers.IO) {
         check(_isRunning.value) { "Start sharing first." }
         if (linux) {
-            runCommand(listOf("sharing", "pair", "--address", address, "--output", output.absolutePath))
+            runCommand(listOf("share", "pair", "--address", address, "--output", output.absolutePath))
         } else {
             val app = configRepository.getConfig()
             app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let {
@@ -250,7 +250,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override suspend fun stopSharing() = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (linux) {
-                runCommand(listOf("sharing", "stop"))
+                runCommand(listOf("share", "stop"))
             } else {
                 hostProcess?.let { process ->
                     process.destroy()

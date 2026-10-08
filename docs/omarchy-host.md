@@ -16,12 +16,12 @@ sudo pacman -S --needed --noconfirm base-devel clang pkgconf nasm yasm \
   wayland libxcb libxrandr dbus pipewire libvpx opus dav1d openssl \
   mesa libglvnd alsa-lib
 cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
-./rust/target/release/lumina-host-agent --doctor
+./rust/target/release/lumina-host-agent doctor
 ```
 
 Run the inspector from a terminal inside Hyprland, as the same user who will run
 the host. It does not start capture, inject input, create certificates, or open a
-network listener. `--doctor --doctor-json` prints a versioned machine-readable
+network listener. `doctor --json` prints a versioned machine-readable
 report. Exit status 1 means a prerequisite is blocked; exit status 0 means no
 known prerequisite blocker was detected. It does **not** mean a remote session
 has been verified. `present` reports only the evidence described in that check;
@@ -62,7 +62,7 @@ The current milestone adds an authenticated **control-only** connection. On the
 host, inside the logged-in Hyprland session:
 
 ```bash
-./rust/target/release/lumina-host-agent --companion-only \
+./rust/target/release/lumina-host-agent companion \
   --bind 0.0.0.0:4433 --cert-out host-cert.der \
   --device-password 'choose-a-strong-password' --on-disconnect none
 ```
@@ -221,7 +221,7 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
 ```
 
-Log out and back in to refresh group membership, then run `--doctor` again.
+Log out and back in to refresh group membership, then run `lumina-host-agent doctor` again.
 Membership allows programs running as your user to create virtual input devices.
 The inspector checks whether the device can be opened; only a live test establishes
 that Hyprland accepts the keyboard and pointer. This follows the same Linux
@@ -355,18 +355,18 @@ systemctl --user disable --now lumina-host-agent
 `lumina-host-agent.service` used with Sunshine.
 
 ```sh
-lumina-host-agent sharing start
-lumina-host-agent sharing status
-lumina-host-agent sharing stop
-lumina-host-agent sharing nearby off
-lumina-host-agent sharing start
+lumina-host-agent share start
+lumina-host-agent share status
+lumina-host-agent share stop
+lumina-host-agent share nearby off
+lumina-host-agent share start
 ```
 
 Start runs in the background for the current graphical session. Closing the
 Lumina window keeps Linux sharing running; **Stop sharing** or `sharing stop`
 stops it. It is not enabled automatically at login. A systemd user manager and
 a supported desktop capture/input environment are required. Run
-`lumina-host-agent --doctor` for prerequisite checks and
+`lumina-host-agent doctor` for prerequisite checks and
 `journalctl --user -u lumina-sharing.service -n 50 --no-pager` for startup errors.
 
 Nearby visibility announces an endpoint using mDNS. Turning it off does not
@@ -380,7 +380,7 @@ identity under `$XDG_CONFIG_HOME/lumina/sharing` (normally `~/.config/lumina/sha
 Visibility never removes the credential requirement. To pair another device:
 
 ```sh
-lumina-host-agent sharing pair --address 192.168.1.20:4433 --output ./lumina-pairing.json
+lumina-host-agent share pair --address 192.168.1.20:4433 --output ./lumina-pairing.json
 ```
 
 Import that file on the viewer. It contains a new device credential and must be
@@ -391,7 +391,7 @@ listener `port`; `running` requires a ready host process, not only a systemd job
 Advanced streaming options can be supplied after `--`, for example:
 
 ```sh
-lumina-host-agent sharing start -- --fps 30 --max-width 1920 --max-height 1080
+lumina-host-agent share start -- --fps 30 --max-width 1920 --max-height 1080
 ```
 
 These settings persist for subsequent CLI starts. Desktop starts apply the app's
@@ -405,7 +405,7 @@ Each phone-companion capability is off until the host operator opts in through
 the managed sharing command:
 
 ```sh
-lumina-host-agent sharing start -- --allow-app-launch --allow-theme --allow-system
+lumina-host-agent share start -- --allow-app-launch --allow-theme --allow-system
 ```
 
 `--allow-app-launch` lets paired phones launch apps, `--allow-theme` lets them

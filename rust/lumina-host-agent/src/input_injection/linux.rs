@@ -61,7 +61,7 @@ impl InputInjector {
             return Ok(Self::X11(Box::new(enigo_platform::InputInjector::new()?)));
         }
         UInputBackend::new().map(Self::Wayland).map_err(|error| {
-            warn!("uinput initialization failed: {error}; run --doctor in the desktop session");
+            warn!("uinput initialization failed: {error}; run `lumina-host-agent doctor` in the desktop session");
             error
         })
     }

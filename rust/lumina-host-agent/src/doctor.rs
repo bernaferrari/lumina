@@ -261,7 +261,7 @@ pub(crate) fn inspect() -> Report {
         checks: vec![Check {
             id: "platform",
             status: Status::Blocked,
-            detail: "This prerequisite inspector targets Linux hosts. Run --doctor in the Omarchy desktop session.",
+            detail: "This prerequisite inspector targets Linux hosts. Run `lumina-host-agent doctor` in the Omarchy desktop session.",
         }, Check {
             id: "session_validation",
             status: Status::Unverified,

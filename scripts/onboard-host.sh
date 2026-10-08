@@ -62,7 +62,7 @@ PY
 if [[ "$PLATFORM" == "linux" && -n "${WAYLAND_DISPLAY:-}" ]]; then
   echo ""
   echo "Hyprland uses direct screencopy; other Wayland desktops use the capture portal."
-  echo "Run lumina-host-agent --doctor inside your desktop session to inspect capture/input prerequisites."
+  echo "Run lumina-host-agent doctor inside your desktop session to inspect capture/input prerequisites."
   echo "See docs/omarchy-host.md for virtual input setup and current limitations."
 fi
 
