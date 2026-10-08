@@ -51,26 +51,36 @@ internal fun CompanionWorkspaceStrip(
     enabled: Boolean,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Thumb-sized cells for touch screens, where the strip sits in the bottom controls. */
+    touch: Boolean = false,
 ) {
     val workspaces = snapshot?.workspaces.orEmpty().filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
     if (workspaces.isEmpty()) return
     Row(
         modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (touch) 8.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         workspaces.forEach { workspace ->
             val name = workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
             val label = "Workspace ${workspace.id}" + (name?.let { " · $it" } ?: "")
             LuminaTooltip("$label · Ctrl+Alt+${workspace.id.takeIf { it <= 9 } ?: "←/→"}") {
-                WorkspaceCell(workspace.id, workspace.active, workspace.windows > 0, enabled, label) { onSelect(workspace.id) }
+                WorkspaceCell(workspace.id, workspace.active, workspace.windows > 0, enabled, label, touch) { onSelect(workspace.id) }
             }
         }
     }
 }
 
 @Composable
-private fun WorkspaceCell(id: Int, active: Boolean, occupied: Boolean, enabled: Boolean, label: String, onClick: () -> Unit) {
+private fun WorkspaceCell(
+    id: Int,
+    active: Boolean,
+    occupied: Boolean,
+    enabled: Boolean,
+    label: String,
+    touch: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (active) colors.primary else colors.surfaceContainerHigh.copy(alpha = 0f), tween(160))
     val ink by animateColorAsState(
@@ -83,7 +93,7 @@ private fun WorkspaceCell(id: Int, active: Boolean, occupied: Boolean, enabled: 
     )
     val shape = RoundedCornerShape(3.dp)
     Box(
-        Modifier.heightIn(min = 30.dp).widthIn(min = 30.dp).clip(shape).background(fill)
+        Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape).background(fill)
             .border(1.dp, if (active) colors.primary else colors.outlineVariant.copy(alpha = if (occupied) 0.9f else 0.4f), shape)
             .selectable(selected = active, enabled = enabled && !active, role = Role.Tab, onClick = onClick)
             .semantics {
@@ -99,7 +109,11 @@ private fun WorkspaceCell(id: Int, active: Boolean, occupied: Boolean, enabled: 
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(id.toString(), color = ink, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp))
+        Text(
+            id.toString(),
+            color = ink,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = if (touch) 15.sp else 12.sp, letterSpacing = 0.sp),
+        )
     }
 }
 

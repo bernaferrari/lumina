@@ -455,6 +455,16 @@ internal fun CompanionLiveRemote(
                         fadeOut(tween(if (motionDuration == 0) 0 else 120)),
                 ) {
                     Column(Modifier.widthIn(max = 550.dp).fillMaxWidth()) {
+                        // Workspaces within thumb reach: one tap, like Super + number.
+                        CompanionWorkspaceStrip(
+                            snapshot,
+                            enabled,
+                            onSelect = { id ->
+                                companionWorkspaceTargetAction(snapshot, enabled, id)?.let { invoke(it.scopedTo(snapshot)) }
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 4.dp),
+                            touch = true,
+                        )
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
                 }

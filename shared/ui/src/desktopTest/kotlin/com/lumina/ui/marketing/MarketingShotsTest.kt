@@ -106,6 +106,8 @@ class MarketingShotsTest {
     ) {
         val dir = out ?: return
         dir.mkdirs()
+        // Phone-sized shots render the phone layout, as they would on a phone.
+        com.lumina.ui.platform.desktopTouchPreview = width < 600
         val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) {
             LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:$theme")!!.colorScheme()) { content() }
         }
@@ -116,6 +118,7 @@ class MarketingShotsTest {
             File(dir, "$name.png").writeBytes(scene.render(clock).encodeToData()!!.bytes)
         } finally {
             scene.close()
+            com.lumina.ui.platform.desktopTouchPreview = false
         }
     }
 
