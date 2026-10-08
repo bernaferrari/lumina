@@ -317,7 +317,7 @@ class SessionFeatureController(
                 postSideEffect(SessionSideEffect.ShowToast(message))
             }?.onFailure { error ->
                 postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Power action failed"),
+                    SessionSideEffect.ShowToast(error.message ?: "The other computer refused that. Power actions may be turned off there."),
                 )
             }
     }

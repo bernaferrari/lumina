@@ -3550,7 +3550,7 @@ class SessionViewModel(
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Pasted to remote clipboard"))
             }?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Clipboard failed"))
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t read the clipboard. Copy it again and retry."))
             }
     }
 
@@ -3561,7 +3561,7 @@ class SessionViewModel(
                 outcome.result
                     ?.onSuccess { postSideEffect(SessionSideEffect.ShowToast("Pasted to remote")) }
                     ?.onFailure { error ->
-                        postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Paste failed"))
+                        postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t paste on the other computer. Try again."))
                     }
             }
             is SessionRemoteIo.ClipboardSendOutcome.ImageTransfer -> {

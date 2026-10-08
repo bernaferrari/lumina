@@ -343,7 +343,7 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
         } catch (e: Exception) {
             reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
-            postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Invalid or expired code"))
+            postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "That code didn’t work. Codes expire, so ask for a new one."))
         }
     }
 

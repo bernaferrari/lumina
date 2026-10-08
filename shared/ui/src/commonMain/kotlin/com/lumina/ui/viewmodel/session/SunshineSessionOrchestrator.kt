@@ -227,7 +227,7 @@ internal class SunshineSessionOrchestrator(
                         reduce {
                             state.copy(
                                 sunshineErrorMessage =
-                                error.message ?: "Sunshine pairing failed.",
+                                error.message ?: "Pairing with Sunshine didn’t finish. Check the PIN on the other computer and try again.",
                                 sunshinePairingPin = null,
                             )
                         }

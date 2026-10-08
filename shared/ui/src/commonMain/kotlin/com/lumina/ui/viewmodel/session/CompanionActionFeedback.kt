@@ -205,7 +205,7 @@ private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: De
     return when (operation.status.lowercase()) {
         "running", "pending", "started" -> CompanionActionFeedback("$label started")
         "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback("$label completed")
-        "failed", "error" -> CompanionActionFeedback("$label failed")
+        "failed", "error" -> CompanionActionFeedback("Couldn’t run $label on the other computer")
         else -> null
     }
 }
