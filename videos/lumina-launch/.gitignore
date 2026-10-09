@@ -4,3 +4,4 @@ capture/desktops/
 node_modules/
 .hyperframes/
 assets/shots/
+assets/takes/*.mp4

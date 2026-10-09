@@ -33,3 +33,17 @@ LUMINA_MARKETING_SHOTS="$shots" LUMINA_MARKETING_DESKTOPS="$desktops" \
   ./gradlew :shared:ui:desktopTest --tests 'com.lumina.ui.marketing.MarketingShotsTest' --rerun -q
 
 ls "$shots" | wc -l | xargs echo "screenshots:"
+
+# 3. Takes: the real app being used (FilmRecorderTest), encoded for the film.
+frames="$(mktemp -d)"
+LUMINA_FILM_FRAMES="$frames" LUMINA_MARKETING_DESKTOPS="$desktops" \
+  ./gradlew :shared:ui:desktopTest --tests 'com.lumina.ui.marketing.FilmRecorderTest' --rerun -q
+takes="$project/assets/takes"
+mkdir -p "$takes"
+for pair in connected:connected-phone connected-mirror:connected-computer desk:desk; do
+  ffmpeg -loglevel error -y -framerate 30 -i "$frames/${pair%%:*}/f%05d.jpg" \
+    -c:v libx264 -pix_fmt yuv420p -crf 14 -preset slow -movflags +faststart "$takes/${pair##*:}.mp4"
+done
+cp -f "$frames"/*.marks.json "$takes/"
+rm -rf "$frames"
+echo "takes: $(ls "$takes"/*.mp4 | wc -l)"

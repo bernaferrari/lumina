@@ -1,16 +1,16 @@
 <!doctype html>
 <!--
-  Lumina launch film, v5: the reasons to switch (docs/POSITIONING.md), told on v4's
-  floating 3D stage. Made for Hyprland where others aren't; it understands the
-  desktop instead of streaming pixels; built for thumbs; one command and it's in
-  the bar; private; and it wears your theme. Every app image is a real Compose render.
+  Lumina launch film, v6: the real app, being used. The two middle acts are takes recorded
+  from the production Compose UI (FilmRecorderTest): a human-paced finger and cursor swipe,
+  drag, click and type, and a stateful fixture makes the app really respond. The phone and
+  the computer come from one shared state, so they move together. Captions land on the
+  timestamps the recorder logged (assets/takes/*.marks.json). Slogan: Omarchy, anywhere.
 -->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, height=1080" />
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-<script src="capture/themes.js"></script>
 <style>
   @font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains_mono_regular.ttf"); font-weight: 400; }
   @font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/jetbrains_mono_bold.ttf"); font-weight: 700; }
@@ -18,43 +18,38 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1920px; height: 1080px; overflow: hidden; background: #1a1b26; }
   #root {
-    --bg: #1A1B26; --fg: #C0CAF5; --accent: #9ECE6A; --muted: #8B93B8; --border: #414868; --red: #F7768E;
+    --bg: #1A1B26; --fg: #C0CAF5; --accent: #9ECE6A; --muted: #8B93B8; --red: #F7768E;
     position: relative; width: 100%; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--fg); font-family: "JetBrains Mono", monospace;
   }
   .clip { position: absolute; inset: 0; }
-  img { display: block; }
+  img, video { display: block; }
 
   #glow { position: absolute; left: 160px; top: 40px; width: 1600px; height: 1000px; border-radius: 50%;
-    background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 24%, transparent), transparent); opacity: 0; }
-  #vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.55)); z-index: 40; pointer-events: none; }
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent); opacity: 0; }
+  #vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, transparent 58%, rgba(0,0,0,.5)); z-index: 40; pointer-events: none; }
 
-  .win { position: absolute; width: 1280px; height: 800px; border-radius: 14px; overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
-    box-shadow: 0 50px 120px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.4); background: var(--bg); }
-  .win img { position: absolute; left: 0; top: 0; width: 1280px; }
-  .screen { position: absolute; overflow: hidden; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
-    box-shadow: 0 40px 100px rgba(0,0,0,.55); background: var(--bg); }
-  .screen img { position: absolute; left: 0; top: 0; }
-  .phone { position: absolute; width: 352px; height: 762px; border-radius: 46px; padding: 10px;
+  /* Devices around the recorded takes */
+  .screen { position: absolute; overflow: hidden; border-radius: 12px; border: 1px solid rgba(192,202,245,.16);
+    box-shadow: 0 40px 100px rgba(0,0,0,.55); background: #1a1b26; }
+  .phone { position: absolute; width: 414px; height: 868px; border-radius: 52px; padding: 12px;
     background: #0b0b10; border: 2px solid #2a2d3d; box-shadow: 0 40px 100px rgba(0,0,0,.6); }
-  .phone .scr { position: relative; width: 100%; height: 100%; border-radius: 36px; overflow: hidden; background: var(--bg); }
-  .phone .scr img { position: absolute; left: 0; top: 0; width: 100%; }
+  .phone .scr { position: relative; width: 390px; height: 844px; border-radius: 42px; overflow: hidden; background: #1a1b26; }
+  .bleed { position: absolute; left: 96px; top: 0; width: 1728px; height: 1080px; overflow: hidden; }
   .term { position: absolute; padding: 34px 40px; border-radius: 14px; background: #16161e;
-    border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); box-shadow: 0 50px 120px rgba(0,0,0,.6); font-size: 34px; line-height: 1.7; }
-
-  .touch { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%;
-    background: rgba(255,255,255,.55); box-shadow: 0 0 0 3px rgba(255,255,255,.9), 0 6px 18px rgba(0,0,0,.35); opacity: 0; }
-  .trail { position: absolute; height: 10px; margin-top: -5px; border-radius: 5px; background: rgba(255,255,255,.45); opacity: 0; }
+    border: 1px solid rgba(192,202,245,.14); box-shadow: 0 50px 120px rgba(0,0,0,.6); font-size: 34px; line-height: 1.7; }
+  .win { position: absolute; width: 1280px; height: 800px; border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(192,202,245,.18); box-shadow: 0 50px 120px rgba(0,0,0,.6); background: var(--bg); }
+  .win img { position: absolute; left: 0; top: 0; width: 1280px; }
 
   .kc { position: absolute; text-shadow: 0 2px 28px rgba(0,0,0,.55); font-family: "Geist", sans-serif; font-weight: 700;
-    letter-spacing: -0.035em; line-height: 1.02; color: var(--fg); z-index: 45; }
+    letter-spacing: -0.035em; line-height: 1.04; color: var(--fg); z-index: 45; }
   .kc .ln { display: block; overflow: hidden; padding-bottom: .08em; }
   .kc .ln > span { display: inline-block; }
   .acc { color: var(--accent); }
   .mut { color: var(--muted); }
+  .scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 320px; background: linear-gradient(to bottom, transparent, rgba(26,27,38,.92) 62%); z-index: 30; opacity: 0; pointer-events: none; }
 
-  /* The competitor rows */
   .row { position: absolute; left: 240px; width: 1440px; display: flex; gap: 70px; font-size: 64px; align-items: baseline; opacity: 0; }
   .row b { width: 480px; font-weight: 700; color: var(--fg); }
   .row span { color: var(--muted); white-space: nowrap; }
@@ -65,15 +60,15 @@
 </style>
 </head>
 <body>
-<div id="root" data-composition-id="main" data-start="0" data-duration="42" data-width="1920" data-height="1080">
+<div id="root" data-composition-id="main" data-start="0" data-duration="58" data-width="1920" data-height="1080">
 
-  <div id="light" class="clip" data-start="0" data-duration="42" data-track-index="0">
+  <div id="light" class="clip" data-start="0" data-duration="58" data-track-index="0">
     <div id="glow"></div>
     <div id="vignette"></div>
   </div>
 
-  <!-- 1 · Remote desktop on Hyprland, today -->
-  <section id="s1" class="clip" data-start="0" data-duration="6.2" data-track-index="1">
+  <!-- 1 · Remote desktop on Omarchy, today -->
+  <section id="s1" class="clip" data-start="0" data-duration="9.9" data-track-index="1">
     <div id="cmp">
       <div class="kc" id="k0" style="left:240px;top:170px;font-size:52px;font-weight:600"><span class="ln"><span class="mut">Remote desktop on Omarchy:</span></span></div>
       <div class="row" id="r1" style="top:320px"><b>AnyDesk</b><span>incoming needs Xorg</span><i class="strike" id="x1"></i></div>
@@ -87,66 +82,36 @@
     </div>
   </section>
 
-  <!-- 2 · Native: Hyprland's own screencopy -->
-  <section id="s2" class="clip" data-start="5.9" data-duration="5.8" data-track-index="2">
-    <div class="win" id="w2" style="left:560px;top:150px"><img src="assets/shots/deck-live.png" alt="A live Omarchy session in Lumina" /></div>
-    <div class="kc" id="k2" style="left:110px;top:360px;font-size:92px">
-      <span class="ln"><span>Hyprland’s own</span></span>
-      <span class="ln"><span>screencopy.</span></span>
+  <!-- 2 · Phone in hand, computer beside it: one recorded take, one shared state -->
+  <div id="duo" class="clip" data-layout-allow-overflow style="opacity:0">
+    <div class="screen" id="comp" style="left:80px;top:196px;width:1180px;height:664px">
+      <video id="vComp" src="assets/takes/connected-computer.mp4" muted playsinline data-start="10.2" data-duration="20.43" data-track-index="3" style="width:1180px;height:664px"></video>
     </div>
-    <div class="kc" id="k3" style="left:114px;top:580px;font-size:40px;font-weight:600">
-      <span class="ln"><span class="mut">No portal prompt.</span></span>
-      <span class="ln"><span class="mut">No XWayland.</span></span>
-      <span class="ln"><span class="mut">No monitor chooser.</span></span>
+    <div class="phone" id="phone" style="left:1400px;top:96px">
+      <div class="scr"><video id="vPhone" src="assets/takes/connected-phone.mp4" muted playsinline data-start="10.2" data-duration="20.43" data-track-index="4" style="width:390px;height:844px"></video></div>
     </div>
+  </div>
+  <section id="s2" class="clip" data-start="10.0" data-duration="20.8" data-track-index="2">
+    <div class="kc" id="c1" data-layout-allow-overlap style="left:80px;top:908px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Swipe the workspace on your phone. <span class="acc" data-layout-allow-overlap>Hyprland follows.</span></span></span></div>
+    <div class="kc" id="c2" data-layout-allow-overlap style="left:80px;top:908px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Swipe the title. <span class="acc" data-layout-allow-overlap>The next window takes focus.</span></span></span></div>
+    <div class="kc" id="c3" data-layout-allow-overlap style="left:80px;top:908px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Your Omarchy menu, <span class="acc" data-layout-allow-overlap>in your pocket.</span></span></span></div>
+    <div class="kc" id="c4" data-layout-allow-overlap style="left:80px;top:908px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Pick a theme. <span class="acc" data-layout-allow-overlap>Both screens follow.</span></span></span></div>
   </section>
 
-  <!-- 3 · It understands the desktop -->
-  <section id="s3" class="clip" data-start="11.4" data-duration="8.8" data-track-index="1">
-    <div id="cam" class="clip" data-layout-allow-overflow>
-      <div class="screen" id="lap" style="left:120px;top:230px;width:1120px;height:630px">
-        <div id="strip" data-layout-allow-overflow style="position:absolute;left:0;top:0;width:2240px;height:630px">
-          <img src="capture/desktops/desktop-tokyo-night-1.png" alt="Omarchy desktop, workspace 1" style="left:0;width:1120px" />
-          <img src="capture/desktops/desktop-tokyo-night-2.png" alt="Omarchy desktop, workspace 2" style="left:1120px;width:1120px" />
-        </div>
-      </div>
-      <div class="phone" id="ph" style="left:1430px;top:120px">
-        <div class="scr">
-          <img src="assets/shots/phone-deck.png" alt="Lumina on a phone, workspace 1" />
-          <img id="phB" src="assets/shots/phone-deck-ws2.png" alt="Lumina on a phone, workspace 2" style="opacity:0" />
-          <div class="trail" id="trail" style="left:61px;top:23px;width:0"></div>
-          <div class="touch" id="t3" style="left:61px;top:23px"></div>
-        </div>
-      </div>
-    </div>
-    <div class="kc" id="k4" data-layout-allow-overlap style="left:110px;top:70px;font-size:76px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Not a picture of your desktop.</span></span></div>
-    <div class="kc" id="k5" data-layout-allow-overlap style="left:110px;top:70px;font-size:76px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap class="acc">Your desktop.</span></span></div>
-    <div class="kc" id="k6" data-layout-allow-overlap style="left:120px;top:910px;font-size:44px;font-weight:600"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>It talks to Hyprland: <span class="mut" data-layout-allow-overlap>workspaces, windows, keybinds, the Omarchy menu.</span></span></span></div>
+  <!-- 3 · At a desk: the Lumina window, used with a mouse -->
+  <div id="deskWrap" class="clip" data-layout-allow-overflow style="opacity:0">
+    <div class="bleed"><video id="vDesk" src="assets/takes/desk.mp4" muted playsinline data-start="30.9" data-duration="15.07" data-track-index="5" style="width:1728px;height:1080px"></video></div>
+    <div class="scrim" id="deskScrim" style="opacity:1"></div>
+  </div>
+  <section id="s3" class="clip" data-start="30.7" data-duration="15.4" data-track-index="2">
+    <div class="kc" id="d1" data-layout-allow-overlap style="left:150px;top:930px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>At a desk, <span class="acc" data-layout-allow-overlap>it’s just a window.</span></span></span></div>
+    <div class="kc" id="d2" data-layout-allow-overlap style="left:150px;top:930px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Search every window, <span class="acc" data-layout-allow-overlap>the way Omarchy does.</span></span></span></div>
+    <div class="kc" id="d3" data-layout-allow-overlap style="left:150px;top:930px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Pick one. <span class="acc" data-layout-allow-overlap>Hyprland takes you there.</span></span></span></div>
+    <div class="kc" id="d4" data-layout-allow-overlap style="left:150px;top:930px;font-size:60px"><span class="ln" data-layout-allow-overlap><span data-layout-allow-overlap>Every window, <span class="acc" data-layout-allow-overlap>by workspace.</span></span></span></div>
   </section>
 
-  <!-- 4 · Built for thumbs -->
-  <section id="s4" class="clip" data-start="19.9" data-duration="5.9" data-track-index="2">
-    <div class="phone" id="ph4" style="left:330px;top:120px">
-      <div class="scr">
-        <img src="assets/shots/phone-deck.png" alt="The phone Waybar" />
-        <img id="p4b" src="assets/shots/phone-deck-spread.png" alt="Every workspace, one tap" style="opacity:0" />
-        <img id="p4c" src="assets/shots/phone-deck-windows.png" alt="Windows" style="opacity:0" />
-        <img id="p4d" src="assets/shots/phone-deck-keyboard.png" alt="The keyboard with Super, Ctrl and Alt" style="opacity:0" />
-        <div class="touch" id="t4" style="left:61px;top:23px"></div>
-      </div>
-    </div>
-    <div class="kc" id="k7" style="left:900px;top:320px;font-size:104px">
-      <span class="ln"><span>Built for thumbs,</span></span>
-      <span class="ln"><span class="acc">not for pinching.</span></span>
-    </div>
-    <div class="kc" id="k8" style="left:904px;top:580px;font-size:34px;font-weight:500;letter-spacing:-0.01em">
-      <span class="ln"><span class="mut">Tap a workspace. Tap a window.</span></span>
-      <span class="ln"><span class="mut">Super, Ctrl and Alt on the keyboard.</span></span>
-    </div>
-  </section>
-
-  <!-- 5 · One command, then it's in your bar -->
-  <section id="s5" class="clip" data-start="25.5" data-duration="5.3" data-track-index="1">
+  <!-- 4 · One command, then it's in your bar -->
+  <section id="s4" class="clip" data-start="46.0" data-duration="5.8" data-track-index="1">
     <div class="term" id="term" style="left:150px;top:250px;width:880px">
       <div><span class="acc">❯ </span><span class="type" id="tcmd">lumina-omarchy install</span></div>
       <div class="o" style="opacity:0"><span class="acc">✓</span> bar widget, next to Tailscale</div>
@@ -158,8 +123,8 @@
     <div class="kc" id="k10" style="left:154px;top:910px;font-size:34px;font-weight:500;letter-spacing:-0.01em"><span class="ln"><span class="mut">Pair by QR code. No browser, no certificate warning, no PIN to retype.</span></span></div>
   </section>
 
-  <!-- 6 · Private -->
-  <section id="s6" class="clip" data-start="30.6" data-duration="3.2" data-track-index="2">
+  <!-- 5 · Private -->
+  <section id="s5" class="clip" data-start="51.6" data-duration="3.4" data-track-index="2">
     <div class="kc" id="k11" style="left:0;width:1920px;top:300px;text-align:center;font-size:120px">
       <span class="ln"><span>No account.</span></span>
       <span class="ln"><span>No cloud.</span></span>
@@ -168,24 +133,14 @@
     <div class="kc" id="k12" style="left:0;width:1920px;top:720px;text-align:center;font-size:40px;font-weight:500"><span class="ln"><span class="mut">Open source, in Rust. Tailscale just works.</span></span></div>
   </section>
 
-  <!-- 7 · It wears your theme -->
-  <section id="s7" class="clip" data-start="33.6" data-duration="3.8" data-track-index="1">
-    <div class="win" id="w7" style="left:320px;top:110px">
-      <img src="assets/shots/deck-live.png" alt="A live Omarchy session in Lumina" />
-      <div id="floods"></div>
-    </div>
-    <div class="kc" id="k13" style="left:110px;top:950px;font-size:60px"><span class="ln"><span>And it wears <span class="acc">your Omarchy theme.</span></span></span></div>
-  </section>
-
-  <!-- 8 · Close -->
-  <section id="s8" class="clip" data-start="37.2" data-duration="4.8" data-track-index="2">
+  <!-- 6 · Close -->
+  <section id="s6" class="clip" data-start="54.8" data-duration="3.2" data-track-index="1">
     <svg class="pix" id="logo" width="1050" height="210" viewBox="0 0 35 7" shape-rendering="crispEdges" style="position:absolute;left:435px;top:240px"></svg>
     <div class="kc" id="e1" style="left:0;width:1920px;top:500px;text-align:center;font-size:96px"><span class="ln"><span>Omarchy, <span class="acc">anywhere.</span></span></span></div>
     <div id="e2" style="position:absolute;left:0;width:1920px;top:660px;text-align:center;font-size:36px;opacity:0;z-index:45">
       <span class="acc">❯ </span><span class="type" id="t8">lumina-omarchy install</span><span class="caret" id="caret"></span>
     </div>
     <div id="e3" style="position:absolute;left:0;width:1920px;top:760px;text-align:center;font-size:30px;color:var(--accent);opacity:0;z-index:45">github.com/bernaferrari/luminaflex</div>
-    <div id="e4" class="mut" style="position:absolute;left:0;width:1920px;top:826px;text-align:center;font-size:24px;opacity:0;z-index:45">Also on macOS, Windows, Android, iOS and the web</div>
   </section>
 </div>
 
@@ -199,140 +154,91 @@
   svg.innerHTML = cells.map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1"/>`).join("");
   const logo = [...svg.querySelectorAll("rect")];
 
-  const flood = ["catppuccin", "gruvbox", "osaka-jade", "tokyo-night"];
-  const byId = Object.fromEntries(window.OMARCHY_THEMES.map((t) => [t.id, t]));
-  const ORIGIN = "50% 37%";
-  document.getElementById("floods").innerHTML = flood.map((id) =>
-    `<img class="fl" src="assets/shots/deck-live-${id}.png" alt="Lumina in ${byId[id].name}" style="clip-path:circle(0% at ${ORIGIN})" />`).join("");
+  // Action times inside each take, from assets/takes/*.marks.json.
+  const TAKE_DUO = 10.2, TAKE_DESK = 30.9;
+  const duo = { workspace: 2.800, focus: 5.900, spread: 8.000, back: 9.400, menu: 11.600, theme: 15.867 };
+  const desk = { workspace: 1.767, search: 4.667, spotify: 7.633, windows: 12.567 };
 
   const tl = gsap.timeline({ paused: true });
   const soft = "power2.inOut";
-  const film = "power3.inOut";
   const P = 2000;
   const capIn = (sel, at, stagger = 0.09) =>
-    tl.fromTo(sel + " .ln > span", { yPercent: 115 }, { yPercent: 0, duration: 0.7, ease: "power4.out", stagger }, at);
+    tl.fromTo(sel + " .ln > span", { yPercent: 115 }, { yPercent: 0, duration: 0.8, ease: "power4.out", stagger }, at);
   const capOut = (sel, at) =>
-    tl.fromTo(sel + " .ln > span", { yPercent: 0 }, { yPercent: -115, duration: 0.45, ease: "power3.in", stagger: 0.05, immediateRender: false }, at);
-  const swipe = (dx, at) => {
-    tl.set("#t3", { x: 0 }, at - 0.01);
-    tl.fromTo("#t3", { opacity: 0, scale: 1.5 }, { opacity: 1, scale: 1, duration: 0.25 }, at);
-    tl.to("#t3", { x: dx, duration: 0.6, ease: soft }, at + 0.3);
-    tl.fromTo("#trail", { opacity: 0, width: 0, x: 0 }, { opacity: 1, width: Math.abs(dx), x: dx < 0 ? dx : 0, duration: 0.6, ease: soft }, at + 0.3);
-    tl.to(["#t3", "#trail"], { opacity: 0, duration: 0.3 }, at + 0.95);
-  };
-  const tap = (sel, at) => {
-    tl.fromTo(sel, { opacity: 0, scale: 1.5 }, { opacity: 1, scale: 1, duration: 0.25 }, at);
-    tl.to(sel, { scale: 0.85, duration: 0.12, yoyo: true, repeat: 1 }, at + 0.3);
-    tl.to(sel, { opacity: 0, duration: 0.3 }, at + 0.65);
-  };
-  const paint = (t, at, d) =>
-    tl.to("#root", { "--bg": t.bg, "--fg": t.fg, "--accent": t.accent, "--muted": t.muted, "--border": t.border, duration: d, ease: film }, at);
+    tl.fromTo(sel + " .ln > span", { yPercent: 0 }, { yPercent: -115, duration: 0.5, ease: "power3.in", stagger: 0.05, immediateRender: false }, at);
 
-  // ── 1 · Today, on Hyprland ─────────────────────────────────────────────
-  capIn("#k0", 0.1);
-  ["#r1", "#r2", "#r3"].forEach((r, i) => tl.fromTo(r, { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 0.45 + i * 0.4));
-  tl.to("#note", { opacity: 1, duration: 0.4 }, 1.6);
-  ["#x1", "#x2", "#x3"].forEach((x, i) => tl.to(x, { scaleX: 1, duration: 0.35, ease: "power2.inOut" }, 2.4 + i * 0.3));
-  ["#r1", "#r2", "#r3"].forEach((r) => tl.to(r, { opacity: 0.35, duration: 0.3 }, 3.4));
-  tl.to("#cmp", { opacity: 0, scale: 0.94, filter: "blur(10px)", duration: 0.6, ease: "power2.in" }, 3.7);
-  tl.to("#glow", { opacity: 0.9, duration: 1.0 }, 3.9);
-  capIn("#k1", 4.1, 0.18);
-  capOut("#k1", 5.6);
+  // ── 1 · Today, on Omarchy (unhurried: each line gets its beat) ─────────
+  capIn("#k0", 0.2);
+  ["#r1", "#r2", "#r3"].forEach((r, i) => tl.fromTo(r, { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.6, ease: "power3.out" }, 0.8 + i * 0.7));
+  tl.to("#note", { opacity: 1, duration: 0.5 }, 3.0);
+  ["#x1", "#x2", "#x3"].forEach((x, i) => tl.to(x, { scaleX: 1, duration: 0.5, ease: "power2.inOut" }, 4.0 + i * 0.6));
+  ["#r1", "#r2", "#r3"].forEach((r) => tl.to(r, { opacity: 0.35, duration: 0.4 }, 5.9));
+  tl.to("#cmp", { opacity: 0, scale: 0.95, filter: "blur(10px)", duration: 0.8, ease: "power2.in" }, 6.4);
+  tl.to("#glow", { opacity: 0.85, duration: 1.4 }, 6.8);
+  capIn("#k1", 7.1, 0.25);
+  capOut("#k1", 9.3);
 
-  // ── 2 · Native capture ──────────────────────────────────────────────────
-  tl.set("#w2", { transformPerspective: P, transformOrigin: "50% 50%" }, 5.9);
-  tl.fromTo("#w2", { opacity: 0, rotationY: -34, rotationX: 16, z: -600, x: 520, filter: "blur(18px)" },
-    { opacity: 1, rotationY: -18, rotationX: 8, z: -180, x: 470, filter: "blur(0px)", duration: 1.5, ease: "power3.out" }, 6.0);
-  tl.to("#w2", { rotationY: -12, rotationX: 5, z: -100, duration: 3.5, ease: "none" }, 7.5);
-  capIn("#k2", 6.4, 0.15);
-  capIn("#k3", 7.4, 0.15);
-  capOut("#k2", 10.6);
-  capOut("#k3", 10.6);
-  tl.to("#w2", { rotationY: 30, x: -900, z: -700, opacity: 0, filter: "blur(10px)", duration: 0.7, ease: "power3.in" }, 10.9);
+  // ── 2 · The connected take ─────────────────────────────────────────────
+  tl.set(["#comp", "#phone"], { transformPerspective: P }, 9.9);
+  tl.to("#duo", { opacity: 1, duration: 0.01 }, 9.95);
+  tl.fromTo("#comp", { opacity: 0, rotationY: 18, z: -500, x: 160 }, { opacity: 1, rotationY: 6, z: 0, x: 0, duration: 1.0, ease: "power3.out" }, 9.95);
+  tl.fromTo("#phone", { opacity: 0, rotationY: -22, z: -500, x: -120 }, { opacity: 1, rotationY: -6, z: 0, x: 0, duration: 1.0, ease: "power3.out" }, 10.05);
+  // The pair settles toward camera while it's used: alive, never static.
+  tl.to("#comp", { rotationY: 2, duration: 19, ease: "sine.inOut" }, 11.0);
+  tl.to("#phone", { rotationY: -2, duration: 19, ease: "sine.inOut" }, 11.0);
+  capIn("#c1", TAKE_DUO + duo.workspace - 0.6);
+  capOut("#c1", TAKE_DUO + duo.focus - 1.2);
+  capIn("#c2", TAKE_DUO + duo.focus - 0.5);
+  capOut("#c2", TAKE_DUO + duo.menu - 1.0);
+  capIn("#c3", TAKE_DUO + duo.menu - 0.2);
+  capOut("#c3", TAKE_DUO + duo.theme - 0.9);
+  capIn("#c4", TAKE_DUO + duo.theme - 0.2);
+  // The take repaints in Gruvbox; the film's light follows it.
+  tl.to("#root", { "--accent": "#7DAEA3", duration: 0.6 }, TAKE_DUO + duo.theme + 0.1);
+  capOut("#c4", 30.0);
+  tl.to(["#comp", "#phone"], { opacity: 0, z: -600, filter: "blur(10px)", duration: 0.6, ease: "power3.in" }, 30.1);
+  tl.to("#root", { "--accent": "#9ECE6A", duration: 0.6 }, 30.3);
 
-  // ── 3 · It understands the desktop ────────────────────────────────────────
-  tl.set("#cam", { transformOrigin: "0 0" }, 11.4);
-  tl.set("#lap", { transformPerspective: P, transformOrigin: "100% 50%" }, 11.4);
-  tl.set("#ph", { transformPerspective: P, transformOrigin: "0% 50%" }, 11.4);
-  tl.fromTo("#lap", { opacity: 0, rotationY: 40, z: -900, x: 300 }, { opacity: 1, rotationY: 14, z: 0, x: 0, duration: 1.0, ease: "power3.out" }, 11.45);
-  tl.fromTo("#ph", { opacity: 0, rotationY: -40, z: -900, x: -200, scale: 1.12 }, { opacity: 1, rotationY: -12, z: 0, x: 0, scale: 1.12, duration: 1.0, ease: "power3.out" }, 11.55);
-  capIn("#k4", 11.8);
-  tl.fromTo("#cam", { scale: 1, x: 0, y: 0 }, { scale: 1.6, x: -1266, y: 49, duration: 1.0, ease: film }, 12.4);
-  swipe(-48, 13.3);
-  tl.to("#phB", { opacity: 1, duration: 0.2 }, 14.1);
-  tl.to("#strip", { x: -1120, duration: 0.9, ease: soft }, 14.15);
-  tl.to("#cam", { scale: 1.35, x: 42, y: -196, duration: 0.55, ease: film }, 14.35);
-  tl.to("#cam", { filter: "blur(14px)", duration: 0.25, ease: "power1.in" }, 14.35);
-  tl.to("#cam", { filter: "blur(0px)", duration: 0.3, ease: "power1.out" }, 14.6);
-  capOut("#k4", 14.25);
-  capIn("#k5", 14.75);
-  capOut("#k5", 16.6);
-  tl.to("#cam", { scale: 1, x: 0, y: 0, duration: 1.0, ease: film }, 16.5);
-  capIn("#k6", 17.2);
-  capOut("#k6", 19.5);
-  tl.to(["#lap", "#ph"], { opacity: 0, z: -600, filter: "blur(10px)", duration: 0.6, ease: "power3.in" }, 19.6);
+  // ── 3 · The desk take ──────────────────────────────────────────────────
+  tl.to("#deskWrap", { opacity: 1, duration: 0.6 }, 30.8);
+  tl.fromTo("#deskWrap .bleed", { scale: 0.94 }, { scale: 1, duration: 1.2, ease: "power3.out" }, 30.8);
+  capIn("#d1", TAKE_DESK + desk.workspace - 0.4);
+  capOut("#d1", TAKE_DESK + desk.search - 0.9);
+  capIn("#d2", TAKE_DESK + desk.search - 0.2);
+  capOut("#d2", TAKE_DESK + desk.spotify - 0.6);
+  capIn("#d3", TAKE_DESK + desk.spotify);
+  capOut("#d3", TAKE_DESK + desk.windows - 0.9);
+  capIn("#d4", TAKE_DESK + desk.windows);
+  capOut("#d4", 45.6);
+  tl.to("#deskWrap", { opacity: 0, duration: 0.5 }, 45.7);
 
-  // ── 4 · Built for thumbs ─────────────────────────────────────────────────
-  tl.set("#ph4", { transformPerspective: P, transformOrigin: "50% 50%" }, 19.9);
-  tl.fromTo("#ph4", { opacity: 0, y: 260, rotationY: -36, rotationX: 14, scale: 1.08 }, { opacity: 1, y: 0, rotationY: -16, rotationX: 4, scale: 1.18, duration: 1.0, ease: "power3.out" }, 20.0);
-  tl.to("#ph4", { rotationY: -6, rotationX: 2, duration: 4.8, ease: "sine.inOut" }, 21.0);
-  capIn("#k7", 20.3, 0.15);
-  capIn("#k8", 21.0, 0.12);
-  tap("#t4", 21.4);
-  tl.to("#p4b", { opacity: 1, duration: 0.25 }, 21.75);
-  tl.set("#t4", { left: "50%" }, 22.6);
-  tap("#t4", 22.7);
-  tl.to("#p4c", { opacity: 1, duration: 0.25 }, 23.05);
-  tl.set("#t4", { left: 262 }, 23.9);
-  tap("#t4", 24.0);
-  tl.to("#p4d", { opacity: 1, duration: 0.25 }, 24.35);
-  capOut("#k7", 25.2);
-  capOut("#k8", 25.2);
-  tl.to("#ph4", { z: -800, opacity: 0, filter: "blur(10px)", duration: 0.55, ease: "power3.in" }, 25.3);
+  // ── 4 · One command ────────────────────────────────────────────────────
+  tl.set(["#term", "#qr"], { transformPerspective: P }, 46.0);
+  tl.fromTo("#term", { opacity: 0, rotationY: 18, z: -400 }, { opacity: 1, rotationY: 8, z: 0, duration: 0.8, ease: "power3.out" }, 46.1);
+  tl.fromTo("#tcmd", { width: "0ch" }, { width: "22ch", duration: 1.3, ease: "steps(22)" }, 46.5);
+  tl.to("#term .o", { opacity: 1, duration: 0.3, stagger: 0.35 }, 48.0);
+  tl.fromTo("#qr", { opacity: 0, rotationY: -24, x: 160, scale: 0.82 }, { opacity: 1, rotationY: -12, x: 120, scale: 0.82, duration: 0.9, ease: "power3.out" }, 48.6);
+  capIn("#k9", 47.0);
+  capIn("#k10", 49.0);
+  capOut("#k9", 51.1);
+  capOut("#k10", 51.1);
+  tl.to(["#term", "#qr"], { opacity: 0, z: -600, filter: "blur(10px)", duration: 0.5, ease: "power3.in" }, 51.2);
 
-  // ── 5 · One command ──────────────────────────────────────────────────────
-  tl.set(["#term", "#qr"], { transformPerspective: P }, 25.5);
-  tl.fromTo("#term", { opacity: 0, rotationY: 18, z: -400 }, { opacity: 1, rotationY: 8, z: 0, duration: 0.7, ease: "power3.out" }, 25.6);
-  tl.fromTo("#tcmd", { width: "0ch" }, { width: "22ch", duration: 0.8, ease: "steps(22)" }, 25.9);
-  tl.to("#term .o", { opacity: 1, duration: 0.25, stagger: 0.25 }, 26.8);
-  tl.fromTo("#qr", { opacity: 0, rotationY: -24, x: 160, scale: 0.82 }, { opacity: 1, rotationY: -12, x: 120, scale: 0.82, duration: 0.8, ease: "power3.out" }, 27.4);
-  tl.to("#term", { rotationY: 14, x: -40, duration: 1.2, ease: soft }, 27.4);
-  capIn("#k9", 27.0);
-  capIn("#k10", 27.9);
-  capOut("#k9", 30.1);
-  capOut("#k10", 30.1);
-  tl.to(["#term", "#qr"], { opacity: 0, z: -600, filter: "blur(10px)", duration: 0.5, ease: "power3.in" }, 30.2);
+  // ── 5 · Private ────────────────────────────────────────────────────────
+  capIn("#k11", 51.7, 0.35);
+  capIn("#k12", 53.2);
+  capOut("#k11", 54.5);
+  capOut("#k12", 54.5);
 
-  // ── 6 · Private ──────────────────────────────────────────────────────────
-  capIn("#k11", 30.7, 0.28);
-  capIn("#k12", 31.8);
-  capOut("#k11", 33.2);
-  capOut("#k12", 33.2);
-
-  // ── 7 · Theme flood ──────────────────────────────────────────────────────
-  tl.set("#w7", { transformPerspective: P, transformOrigin: "50% 50%" }, 33.6);
-  tl.fromTo("#w7", { opacity: 0, rotationY: -14, rotationX: 6, z: -300 }, { opacity: 1, rotationY: -6, rotationX: 3, z: 0, duration: 0.7, ease: "power3.out" }, 33.6);
-  tl.to("#w7", { rotationY: 6, rotationX: 2, duration: 3.4, ease: "sine.inOut" }, 34.3);
-  capIn("#k13", 33.9);
-  const fls = gsap.utils.toArray("#floods .fl");
-  flood.forEach((id, i) => {
-    const at = 34.2 + i * 0.75;
-    tl.fromTo(fls[i], { clipPath: `circle(0% at ${ORIGIN})` }, { clipPath: `circle(150% at ${ORIGIN})`, duration: 0.7, ease: film }, at);
-    paint(byId[id], at + 0.05, 0.7);
-  });
-  capOut("#k13", 36.9);
-  tl.to("#w7", { z: -800, opacity: 0, filter: "blur(10px)", duration: 0.5, ease: "power3.in" }, 36.95);
-
-  // ── 8 · Close ────────────────────────────────────────────────────────────
+  // ── 6 · Close ──────────────────────────────────────────────────────────
   const order = logo.map((r) => [rnd(), r]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-  tl.fromTo(order, { opacity: 0, y: (i) => -3 - (i % 5) }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out", stagger: 0.008 }, 37.3);
-  capIn("#e1", 38.2);
-  tl.to("#e2", { opacity: 1, duration: 0.3 }, 38.8);
-  tl.fromTo("#t8", { width: "0ch" }, { width: "22ch", duration: 0.9, ease: "steps(22)" }, 38.9);
-  tl.fromTo("#caret", { opacity: 1 }, { opacity: 0, duration: 0.01, repeat: 9, yoyo: true, repeatDelay: 0.25 }, 38.8);
-  tl.fromTo("#e3", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 39.9);
-  tl.fromTo("#e4", { opacity: 0 }, { opacity: 1, duration: 0.6 }, 40.3);
-  tl.to("#logo", { y: -10, duration: 4.8, ease: "none" }, 37.2);
+  tl.fromTo(order, { opacity: 0, y: (i) => -3 - (i % 5) }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out", stagger: 0.006 }, 54.9);
+  capIn("#e1", 55.6);
+  tl.to("#e2", { opacity: 1, duration: 0.3 }, 56.1);
+  tl.fromTo("#t8", { width: "0ch" }, { width: "22ch", duration: 0.8, ease: "steps(22)" }, 56.2);
+  tl.fromTo("#caret", { opacity: 1 }, { opacity: 0, duration: 0.01, repeat: 5, yoyo: true, repeatDelay: 0.25 }, 56.1);
+  tl.fromTo("#e3", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 56.9);
+  tl.to("#logo", { y: -8, duration: 3.2, ease: "none" }, 54.8);
 
   window.__timelines = window.__timelines || {};
   window.__timelines["main"] = tl;

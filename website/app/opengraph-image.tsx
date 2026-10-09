@@ -48,9 +48,9 @@ export default function OpengraphImage() {
             />
           ))}
         </div>
-        <div style={{ marginTop: 56, fontSize: 64, fontWeight: 700, letterSpacing: -2 }}>Your Hyprland, from anywhere.</div>
+        <div style={{ marginTop: 56, fontSize: 64, fontWeight: 700, letterSpacing: -2 }}>Omarchy, anywhere.</div>
         <div style={{ marginTop: 20, fontSize: 30, color: theme.muted }}>
-          Remote access the Omarchy way · macOS · Windows · Android · iOS · web
+          Your Omarchy desktop from your phone, another laptop or a browser.
         </div>
       </div>
     ),

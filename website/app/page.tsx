@@ -5,7 +5,9 @@ import { ArrowRightIcon, GlobeIcon } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { BarWidget } from "@/components/site/bar-widget"
 import { Command } from "@/components/site/command"
+import { ConnectedFilm, DeskFilm } from "@/components/site/film"
 import { PixelWordmark } from "@/components/site/pixel-wordmark"
 import { ThemeSwitcher } from "@/components/site/theme-switcher"
 import { ThemeWall } from "@/components/site/theme-wall"
@@ -22,79 +24,107 @@ function GitHubIcon(props: React.SVGProps<SVGSVGElement>) {
   )
 }
 
-const hyprland = [
-  {
-    kicker: "Workspaces",
-    title: "Your workspaces, one key away.",
-    body: "Lumina reads Hyprland directly, so workspaces sit in the session header. Ctrl+Alt+1–9 jumps, Ctrl+Alt+← and → step, and a three-finger swipe does it on a phone.",
-    shot: "deck-live",
-    crop: true,
-    alt: "A Lumina session with Hyprland workspaces in its header",
-  },
-  {
-    kicker: "Windows",
-    title: "Every window, on every workspace.",
-    body: "A live map of your tiling, workspace by workspace. Click a window to focus it, drag it to another workspace, or pin the panel to the side while you work.",
-    shot: "deck-windows",
-    crop: false,
-    alt: "The Windows panel pinned beside the remote desktop, showing workspace maps",
-  },
-  {
-    kicker: "Command palette",
-    title: "One palette for the whole desktop.",
-    body: "Ctrl+Alt+Space finds windows, workspaces, your keybinds and the full Omarchy menu. Type “theme” and every theme shows its own colors, with the current one marked.",
-    shot: "deck-palette-theme",
-    crop: false,
-    alt: "The command palette filtered to Omarchy themes",
-  },
-]
+const connectedBeats = [
+  { at: 0, text: "One Omarchy desktop. Your phone is driving it." },
+  { at: 2.6, text: "Swipe the workspace on your phone. Hyprland follows." },
+  { at: 5.7, text: "Swipe the window title. The next window takes focus." },
+  { at: 7.8, text: "Tap to spread every workspace, then pick one." },
+  { at: 11.4, text: "The Omarchy menu, in your pocket." },
+  { at: 15.6, text: "Pick a theme. Both screens follow." },
+] as const
+
+const deskBeats = [
+  { at: 0, text: "At a desk, Lumina is just a window." },
+  { at: 1.6, text: "Workspaces are real buttons. Click 2, you're on 2." },
+  { at: 4.5, text: "Ctrl+Alt+Space searches every window and action." },
+  { at: 7.5, text: "Pick one. Hyprland takes you there." },
+  { at: 12.4, text: "Every window, grouped by workspace." },
+] as const
+
+const competitors = [
+  ["AnyDesk", "Incoming sessions require Xorg. Wayland is outgoing only."],
+  ["RustDesk", "Wayland is experimental, and needs a portal Hyprland doesn't provide."],
+  ["TeamViewer", "Experimental, compositor by compositor."],
+  ["wayvnc", "Works, but unencrypted by default."],
+  ["Sunshine", "Works. A game streamer: browser admin, PIN pairing, no desktop controls."],
+] as const
+
+const understands = [
+  ["On a phone, usable", "Tap a workspace, tap a window, swipe to the next. No pinching to find a two-pixel target."],
+  ["Works without the picture", "Desktop control runs on its own small, authenticated channel. Video off or a weak signal, it still works."],
+  ["Actions, never commands", "The phone asks to \u201cfocus this window\u201d. The host checks it against the live desktop before anything happens."],
+] as const
+
+const thumbs = [
+  ["\u28ff", "The Omarchy menu sits top left, like it does on your desktop."],
+  ["1", "Swipe the workspace pill to step. Tap it to spread them all."],
+  ["\u21c6", "Swipe the window title to cycle focus. Tap it for every window."],
+  ["\u2328", "A keyboard with Super, Ctrl, Alt, Esc and the arrows."],
+] as const
+
+const privacy = [
+  ["No account", "Nothing to sign up for. No vendor cloud in the middle."],
+  ["Encrypted end to end", "QUIC, with each computer's identity pinned the first time you pair."],
+  ["Tailscale just works", "Away from it, a 9-digit Lumina ID goes through a connection server you run."],
+  ["Open source", "Rust and Kotlin, MIT or Apache-2.0. Read every line."],
+] as const
 
 const features = [
-  ["Rust media engine", "Capture, codecs and encryption in Rust. The UI stays native on each platform."],
-  ["Encrypted QUIC", "Direct connections first, with an identity check before you trust a computer."],
-  ["AV1 · HEVC · H.264", "VideoToolbox, Media Foundation and MediaCodec where the hardware has them."],
-  ["Files and clipboard", "Send files, browse the remote machine and paste across, in both directions."],
-  ["Audio and displays", "Remote sound, and every monitor of the other computer to choose from."],
+  ["Files and clipboard", "Send files, browse the remote machine and paste across, both ways."],
+  ["Audio and displays", "Remote sound, and every monitor of the other computer."],
+  ["AV1 \u00b7 HEVC \u00b7 H.264", "VideoToolbox, Media Foundation and MediaCodec where the hardware has them."],
+  ["Find it nearby", "Computers on your network appear on their own."],
   ["RDP and VNC", "Reach machines that aren't running Lumina from the same list."],
-  ["Find it nearby", "Computers on your network appear on their own. Tailscale works as-is."],
-  ["A 9-digit Lumina ID", "Read it to someone, they type it in. It runs through a connection server you host. No vendor cloud, no account."],
+  ["Keyboard-first", "Ctrl+Alt+Space to search, Ctrl+Alt+1\u20139 for workspaces."],
 ] as const
 
 const platforms = [
-  ["Omarchy / Hyprland", "Host and viewer", "Direct screencopy, no portal prompts"],
-  ["macOS", "Host and viewer", "ScreenCaptureKit · VideoToolbox"],
-  ["Windows", "Host and viewer", "DXGI · Media Foundation"],
-  ["Android", "Host and viewer", "MediaProjection · MediaCodec"],
-  ["iOS", "Viewer", "VideoToolbox · dav1d"],
-  ["Web", "Viewer", "WebCodecs, as an installable app"],
+  ["Omarchy / Hyprland", true, true, "Hyprland screencopy \u00b7 software AV1"],
+  ["macOS", true, true, "ScreenCaptureKit \u00b7 VideoToolbox"],
+  ["Windows", true, true, "DXGI \u00b7 Media Foundation"],
+  ["Android", true, true, "MediaProjection \u00b7 MediaCodec"],
+  ["iOS", false, true, "VideoToolbox \u00b7 dav1d"],
+  ["Web", false, true, "WebCodecs, as an installable app"],
 ] as const
 
 const faq = [
   {
     q: "What is Lumina?",
-    a: "Lumina is remote desktop software built around Omarchy and Hyprland. It shows and controls another computer, and it understands Hyprland's workspaces, windows and keybinds instead of treating the desktop as a flat picture. The same app runs on macOS, Windows, Android, iOS and in the browser.",
+    a: "Remote desktop built for Omarchy and Hyprland. It shows and controls another computer, and it understands Hyprland's workspaces, windows, keybinds and the Omarchy menu instead of treating your desktop as a flat picture. The same app runs on macOS, Windows, Android, iOS and in the browser.",
   },
   {
-    q: "Does it work with Omarchy and Hyprland on Wayland?",
-    a: "Yes. On Hyprland, Lumina captures the screen with the compositor's own screencopy protocol, so it needs no XWayland, portal session or monitor chooser. Workspace and window control use Hyprland's IPC socket.",
+    q: "Why not AnyDesk, RustDesk or TeamViewer?",
+    a: "On Hyprland, their own documentation says incoming sessions need Xorg (AnyDesk) or that Wayland support is experimental (RustDesk, TeamViewer). Lumina captures through Hyprland's own screencopy protocol, with no portal prompt, no XWayland and no monitor chooser.",
   },
   {
-    q: "Does Lumina follow my Omarchy theme?",
-    a: "Yes. All 22 Omarchy themes are built in. On an Omarchy machine the default appearance follows your current theme and changes when you run omarchy-theme-set. During a session, Lumina takes on the remote computer's theme, so you always know which machine you are on.",
+    q: "How does it get into my Omarchy bar?",
+    a: "Run omarchy/bin/lumina-omarchy install. It adds a Lumina widget next to Tailscale, Omarchy menu entries under Trigger \u203a Share \u203a Screen and Setup \u203a Lumina, and firewall rules for your own networks and Tailscale only. lumina-omarchy remove takes it all back out.",
   },
   {
     q: "Is it private? Do I need an account?",
-    a: "No account. Connections are direct and encrypted over QUIC whenever the network allows, and Lumina finds computers on your local network or over Tailscale. Away from home, a Lumina ID goes through a connection server you run yourself.",
+    a: "No account and no vendor cloud. Connections are encrypted end to end over QUIC, and each computer's identity is pinned the first time you pair. Away from your network, a Lumina ID goes through a connection server you run yourself.",
   },
   {
-    q: "Can I use it from my phone?",
-    a: "Yes. Android and iOS get the same session controls: workspaces, the Windows panel, the command palette and a keyboard with Super, Ctrl, Alt and the special keys.",
+    q: "Is it faster than the others?",
+    a: "We don't claim that yet. Our numbers so far are loopback, not glass-to-glass, and we won't say faster until a matched test shows it. The measurements and what they cover are in the repository.",
   },
   {
     q: "Is it ready to use today?",
-    a: "Lumina is an engineering beta. Everything described here is implemented in the open-source repository, but signed installers and app-store builds are not published yet. You can build it from source today.",
+    a: "Lumina is an engineering beta. Everything on this page is implemented in the open-source repository, but there are no signed installers or app-store builds yet. You build it from source.",
   },
 ] as const
+
+function Kicker({ children }: { children: React.ReactNode }) {
+  return <p className="font-mono text-xs tracking-widest text-primary uppercase">{children}</p>
+}
+
+function Heading({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <h2 className={`mt-3 font-heading text-3xl font-bold tracking-tight text-balance sm:text-5xl ${className ?? ""}`}>
+      {children}
+    </h2>
+  )
+}
 
 export default function Home() {
   const structuredData = [
@@ -128,10 +158,11 @@ export default function Home() {
             <PixelWordmark className="h-4 w-auto" />
           </Link>
           <div className="hidden items-center gap-6 font-mono text-xs text-muted-foreground md:flex">
-            <a href="#hyprland" className="hover:text-foreground">Hyprland</a>
+            <a href="#why" className="hover:text-foreground">Why</a>
+            <a href="#desktop" className="hover:text-foreground">Desktop</a>
+            <a href="#phone" className="hover:text-foreground">Phone</a>
+            <a href="#install" className="hover:text-foreground">Install</a>
             <a href="#themes" className="hover:text-foreground">Themes</a>
-            <a href="#features" className="hover:text-foreground">Features</a>
-            <a href="#host" className="hover:text-foreground">Setup</a>
             <a href="#faq" className="hover:text-foreground">FAQ</a>
           </div>
           <div className="flex items-center gap-1">
@@ -144,126 +175,150 @@ export default function Home() {
       </header>
 
       <main>
-        <section className="mx-auto max-w-6xl px-4 pt-16 sm:px-6 sm:pt-24">
-          <div className="max-w-3xl">
-            <Badge variant="outline" className="font-mono">
-              {site.status} · open source
-            </Badge>
-            <h1 className="mt-6 font-heading text-4xl font-bold tracking-tight text-balance sm:text-6xl">
-              Your Hyprland, <span className="text-primary">from anywhere.</span>
-            </h1>
-            <p className="mt-6 max-w-2xl text-lg text-pretty text-muted-foreground">
-              Lumina is remote access built the Omarchy way. Workspaces, windows and keybinds are real controls,
-              your theme comes along, and a Rust engine streams it all over encrypted QUIC to a Mac, a Windows box,
-              your phone or a browser.
-            </p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Button size="lg" nativeButton={false} render={<a href={site.repo} />}>
-                <GitHubIcon className="size-4" />
-                Get Lumina
-              </Button>
-              {site.webAppUrl ? (
-                <Button size="lg" variant="outline" nativeButton={false} render={<a href={site.webAppUrl} />}>
-                  <GlobeIcon />
-                  Open in your browser
-                </Button>
-              ) : (
-                <Button size="lg" variant="outline" nativeButton={false} render={<a href="#host" />}>
-                  Set up an Omarchy host
+        {/* Hero: the promise, then the proof, a real recording of the app. */}
+        <section className="mx-auto max-w-6xl px-4 pt-14 pb-20 sm:px-6 sm:pt-20">
+          <div className="grid items-end gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <Badge variant="outline" className="font-mono">
+                {site.status} · open source
+              </Badge>
+              <h1 className="mt-6 font-heading text-5xl font-bold tracking-tight text-balance sm:text-7xl">
+                Omarchy, <span className="text-primary">anywhere.</span>
+              </h1>
+            </div>
+            <div className="lg:col-span-5">
+              <p className="text-lg text-pretty text-muted-foreground">
+                Your Omarchy desktop from your phone, another laptop or a browser. Made for Hyprland, private by
+                default, and dressed in your theme.
+              </p>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <Button size="lg" nativeButton={false} render={<a href="#install" />}>
+                  Install on Omarchy
                   <ArrowRightIcon />
                 </Button>
-              )}
+                <Button size="lg" variant="outline" nativeButton={false} render={<a href={site.repo} />}>
+                  <GitHubIcon className="size-4" />
+                  GitHub
+                </Button>
+                {site.webAppUrl && (
+                  <Button size="lg" variant="ghost" nativeButton={false} render={<a href={site.webAppUrl} />}>
+                    <GlobeIcon />
+                    Open in your browser
+                  </Button>
+                )}
+              </div>
             </div>
-            <p className="mt-4 font-mono text-xs text-muted-foreground">
-              Press <kbd className="border border-border px-1 text-foreground">t</kbd> to try another of the{" "}
-              {themes.length} Omarchy themes. The screenshot changes with it.
-            </p>
           </div>
-          <Tile className="mt-12">
-            <ThemedShot priority />
-          </Tile>
+          <div className="mt-14">
+            <ConnectedFilm beats={connectedBeats} />
+          </div>
         </section>
 
-        <section id="hyprland" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-24 sm:px-6">
-          <p className="font-mono text-xs tracking-widest text-primary uppercase">Speaks Hyprland</p>
-          <h2 className="mt-3 max-w-2xl font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-            Not a picture of your desktop. Your desktop.
-          </h2>
-          <div className="mt-16 flex flex-col gap-24">
-            {hyprland.map((item, index) => (
-              <article key={item.kicker} className="grid items-center gap-8 lg:grid-cols-5">
-                <div className={index % 2 ? "lg:order-2 lg:col-span-2" : "lg:col-span-2"}>
-                  <p className="font-mono text-xs text-muted-foreground">0{index + 1} / {item.kicker}</p>
-                  <h3 className="mt-2 font-heading text-2xl font-bold tracking-tight">{item.title}</h3>
-                  <p className="mt-3 text-pretty text-muted-foreground">{item.body}</p>
-                </div>
-                <Tile className={index % 2 ? "lg:order-1 lg:col-span-3" : "lg:col-span-3"} focused={false}>
-                  {item.crop ? (
-                    // Close in on the session header, where the workspaces live.
-                    <div className="relative aspect-[16/7] overflow-hidden">
-                      <ThemedShot
-                        shot={item.shot}
-                        alt={item.alt}
-                        sizes="(min-width: 1024px) 1500px, 200vw"
-                        className="absolute top-0 left-0 w-[210%] max-w-none"
-                      />
-                    </div>
-                  ) : (
-                    <ThemedShot shot={item.shot} alt={item.alt} sizes="(min-width: 1024px) 700px, 100vw" />
-                  )}
-                </Tile>
-              </article>
+        {/* 1. It works on Hyprland. */}
+        <section id="why" className="scroll-mt-16 border-t border-border bg-card/40">
+          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <Kicker>Made for Hyprland</Kicker>
+              <Heading>It works on Hyprland. Most remote desktops don&apos;t.</Heading>
+              <p className="mt-5 text-pretty text-muted-foreground">
+                Lumina captures through Hyprland&apos;s own screencopy protocol. No portal prompt, no XWayland, no
+                monitor chooser. It just shares the desktop you&apos;re looking at.
+              </p>
+            </div>
+            <div className="min-w-0 lg:col-span-7">
+              <table className="w-full text-left text-sm">
+                <caption className="pb-3 text-left font-mono text-xs text-muted-foreground">
+                  Hosting a Hyprland desktop, per each tool&apos;s own documentation
+                </caption>
+                <tbody>
+                  {competitors.map(([name, note]) => (
+                    <tr key={name} className="border-t border-border">
+                      <th scope="row" className="w-32 py-3.5 pr-4 align-top font-mono font-semibold text-muted-foreground">
+                        {name}
+                      </th>
+                      <td className="py-3.5 text-muted-foreground">{note}</td>
+                    </tr>
+                  ))}
+                  <tr className="border-2 border-primary bg-primary/10">
+                    <th scope="row" className="py-4 pr-4 pl-3 align-top font-mono font-bold text-primary">
+                      Lumina
+                    </th>
+                    <td className="py-4 pr-3 text-foreground">
+                      Native Hyprland screencopy, with your workspaces, windows and menu as real controls.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <a href={site.competitorResearch} className="mt-4 inline-block font-mono text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                Sources for every row →
+              </a>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. It understands the desktop. */}
+        <section id="desktop" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-24 sm:px-6">
+          <Kicker>Speaks Hyprland</Kicker>
+          <Heading className="max-w-3xl">Not a picture of your desktop. Your desktop.</Heading>
+          <p className="mt-5 max-w-2xl text-pretty text-muted-foreground">
+            Other tools send pixels and a mouse. Lumina also talks to Hyprland, so it knows your workspaces, windows,
+            keybinds, the Omarchy menu, your theme and your notifications.
+          </p>
+          <div className="mt-12">
+            <DeskFilm
+              beats={deskBeats}
+              src="/film/desk.mp4"
+              poster="/film/desk.webp"
+              label="Lumina on a desktop: switching workspace, searching windows and focusing Spotify"
+            />
+          </div>
+          <dl className="mt-14 grid gap-px border border-border bg-border md:grid-cols-3">
+            {understands.map(([title, body]) => (
+              <div key={title} className="bg-background p-6">
+                <dt className="font-mono text-sm font-semibold">{title}</dt>
+                <dd className="mt-2 text-sm text-pretty text-muted-foreground">{body}</dd>
+              </div>
             ))}
-          </div>
+          </dl>
         </section>
 
-        <section id="themes" className="scroll-mt-16 border-y border-border bg-card/40">
-          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-5">
-            <div className="lg:col-span-2">
-              <p className="font-mono text-xs tracking-widest text-primary uppercase">Every theme</p>
-              <h2 className="mt-3 font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-                Change your theme. Lumina follows.
-              </h2>
-              <p className="mt-4 text-pretty text-muted-foreground">
-                All {themes.length} Omarchy themes ship in the app. On Omarchy, Lumina wears the theme you have
-                and changes when you run <code className="font-mono text-foreground">omarchy-theme-set</code>.
-                In a session it takes on the other computer&apos;s theme, so you always know where you are.
+        {/* 3. Built for thumbs. */}
+        <section id="phone" className="scroll-mt-16 border-y border-border bg-card/40">
+          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-24 sm:px-6 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <Kicker>Built for thumbs</Kicker>
+              <Heading>A Waybar, made for your thumb.</Heading>
+              <p className="mt-5 text-pretty text-muted-foreground">
+                Phones get their own controls, not a shrunken desktop. The top of the screen is your bar; the rest is
+                your desktop and a trackpad.
               </p>
-              <p className="mt-4 text-pretty text-muted-foreground">
-                Pick one here and this page changes too.
-              </p>
+              <ul className="mt-8 flex flex-col gap-4">
+                {thumbs.map(([glyph, text]) => (
+                  <li key={text} className="flex items-start gap-4">
+                    <span aria-hidden className="flex size-8 shrink-0 items-center justify-center border border-border font-mono text-sm text-primary">
+                      {glyph}
+                    </span>
+                    <span className="pt-1 text-pretty">{text}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <div className="lg:col-span-3">
-              <ThemeWall />
-            </div>
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
-          <div className="grid items-center gap-12 lg:grid-cols-5">
-            <div className="lg:col-span-2">
-              <p className="font-mono text-xs tracking-widest text-primary uppercase">In your pocket</p>
-              <h2 className="mt-3 font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-                Super key, on your phone.
-              </h2>
-              <p className="mt-4 text-pretty text-muted-foreground">
-                Android and iOS get the same session: the live desktop, the Windows panel, the palette and a
-                keyboard with Super, Ctrl, Alt, Esc and the arrows. Swipe three fingers to change workspace.
-              </p>
-            </div>
-            <div className="grid grid-cols-3 gap-3 sm:gap-5 lg:col-span-3">
+            <div className="grid grid-cols-3 gap-3 sm:gap-5 lg:col-span-7">
               {[
-                ["phone-deck", "The live desktop on a phone"],
-                ["phone-deck-windows", "The Windows panel on a phone"],
-                ["phone-deck-keyboard", "The remote keyboard with Super and Ctrl keys"],
-              ].map(([shot, alt]) => (
-                <div key={shot} className="overflow-hidden rounded-[1.75rem] border-2 border-border bg-black p-1.5">
+                ["phone-deck-spread", "Lumina on a phone: the Omarchy menu, every workspace and the focused window along the top"],
+                ["phone-deck-windows", "Every window on the remote computer, grouped by workspace"],
+                ["phone-deck-keyboard", "The remote keyboard with Super, Ctrl and Alt"],
+              ].map(([shot, alt], index) => (
+                <div
+                  key={shot}
+                  className={`overflow-hidden rounded-[1.75rem] border-2 border-border bg-black p-1.5 ${index === 1 ? "lg:-translate-y-6" : ""}`}
+                >
                   <Image
                     src={`/shots/${shot}.webp`}
                     alt={alt}
                     width={780}
                     height={1688}
-                    sizes="(min-width: 1024px) 220px, 33vw"
+                    sizes="(min-width: 1024px) 240px, 33vw"
                     className="h-auto w-full rounded-[1.4rem]"
                   />
                 </div>
@@ -272,77 +327,156 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="features" className="scroll-mt-16 border-t border-border">
-          <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
-            <p className="font-mono text-xs tracking-widest text-primary uppercase">Everything else</p>
-            <h2 className="mt-3 max-w-2xl font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-              The rest of remote access, done properly.
-            </h2>
-            <dl className="mt-12 grid gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-              {features.map(([title, body]) => (
-                <div key={title} className="bg-background p-6">
-                  <dt className="font-mono text-sm font-semibold">
-                    <span className="text-primary">✓</span> {title}
-                  </dt>
-                  <dd className="mt-2 text-sm text-pretty text-muted-foreground">{body}</dd>
-                </div>
-              ))}
-            </dl>
-
-            <h3 className="mt-20 font-heading text-xl font-bold tracking-tight">One app, everywhere you are</h3>
-            <div className="mt-6 overflow-x-auto border border-border">
-              <table className="w-full min-w-xl text-left text-sm">
-                <thead className="bg-card font-mono text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" className="px-4 py-3 font-medium">Platform</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Role</th>
-                    <th scope="col" className="px-4 py-3 font-medium">Media path</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {platforms.map(([name, role, path]) => (
-                    <tr key={name} className="border-t border-border">
-                      <th scope="row" className="px-4 py-3 font-mono font-semibold">{name}</th>
-                      <td className="px-4 py-3 text-muted-foreground">{role}</td>
-                      <td className="px-4 py-3 text-muted-foreground">{path}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {/* 4. One command, then it's in your bar. */}
+        <section id="install" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-24 sm:px-6">
+          <div className="grid items-start gap-12 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-6">
+              <Kicker>Lives in your bar</Kicker>
+              <Heading>One command. Then it&apos;s in your bar.</Heading>
+              <p className="mt-5 text-pretty text-muted-foreground">
+                Like Tailscale, Lumina becomes part of Omarchy. No browser admin page, no certificate warning, no PIN to
+                retype.
+              </p>
+              <div className="mt-8">
+                <Command label="On your Omarchy machine, from the repository" lines={["omarchy/bin/lumina-omarchy install"]} />
+              </div>
+              <ul className="mt-8 flex flex-col gap-3 text-sm">
+                {[
+                  ["Bar widget", "beside Tailscale: sharing on or off, who's watching, your addresses, a QR code to pair."],
+                  ["Menu entries", "Trigger › Share › Screen, and Setup › Lumina."],
+                  ["Firewall rules", "for your own networks and Tailscale only, whichever you installed first."],
+                ].map(([title, body]) => (
+                  <li key={title} className="flex gap-3">
+                    <span className="text-primary">✓</span>
+                    <span className="text-muted-foreground">
+                      <span className="font-mono font-semibold text-foreground">{title}</span> {body}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="min-w-0 lg:col-span-6 lg:pt-10">
+              <BarWidget />
             </div>
           </div>
         </section>
 
-        <section id="host" className="scroll-mt-16 border-t border-border bg-card/40">
-          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-5">
-            <div className="lg:col-span-2">
-              <p className="font-mono text-xs tracking-widest text-primary uppercase">Set up</p>
-              <h2 className="mt-3 font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
-                Share your Omarchy machine.
-              </h2>
-              <p className="mt-4 text-pretty text-muted-foreground">
-                Lumina is an engineering beta, so the host builds from source for now. After that it is check,
-                share, pair: <code className="font-mono text-foreground">doctor</code> tells you what is missing before
-                anything listens on the network, and <code className="font-mono text-foreground">share pair</code> prints
-                the link to paste into Lumina.
+        {/* 5. Private by default. */}
+        <section id="private" className="scroll-mt-16 border-t border-border bg-card/40">
+          <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+            <Kicker>Private by default</Kicker>
+            <Heading>No account. No cloud. Yours.</Heading>
+            <dl className="mt-12 grid gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+              {privacy.map(([title, body]) => (
+                <div key={title} className="bg-background p-6">
+                  <dt className="font-mono text-sm font-semibold">{title}</dt>
+                  <dd className="mt-2 text-sm text-pretty text-muted-foreground">{body}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        {/* 6. It wears your theme. */}
+        <section id="themes" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-24 sm:px-6">
+          <div className="grid items-center gap-12 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <Kicker>Wears your theme</Kicker>
+              <Heading>It looks like Omarchy, because it is.</Heading>
+              <p className="mt-5 text-pretty text-muted-foreground">
+                All {themes.length} Omarchy themes ship in the app. On Omarchy, Lumina follows{" "}
+                <code className="font-mono text-foreground">omarchy-theme-set</code> live. In a session it wears the other
+                computer&apos;s theme, so you always know where you are.
+              </p>
+              <p className="mt-4 font-mono text-xs text-muted-foreground">
+                Pick one, or press <kbd className="border border-border px-1 text-foreground">t</kbd>. This page and
+                the screenshot change with it.
+              </p>
+            </div>
+            <div className="lg:col-span-7">
+              <Tile>
+                <ThemedShot sizes="(min-width: 1024px) 680px, 100vw" />
+              </Tile>
+            </div>
+          </div>
+          <div className="mt-10">
+            <ThemeWall />
+          </div>
+        </section>
+
+        {/* Everything else. */}
+        <section id="features" className="scroll-mt-16 border-t border-border">
+          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <Kicker>Everywhere else, too</Kicker>
+              <Heading>One app, on everything you own.</Heading>
+              <dl className="mt-10 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+                {features.map(([title, body]) => (
+                  <div key={title}>
+                    <dt className="font-mono text-sm font-semibold">{title}</dt>
+                    <dd className="mt-1 text-sm text-pretty text-muted-foreground">{body}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div className="min-w-0 lg:col-span-7">
+              <div className="overflow-x-auto border border-border">
+                <table className="w-full min-w-lg text-left text-sm">
+                  <thead className="bg-card font-mono text-xs text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 font-medium">Platform</th>
+                      <th scope="col" className="px-4 py-3 text-center font-medium">Share it</th>
+                      <th scope="col" className="px-4 py-3 text-center font-medium">Connect from it</th>
+                      <th scope="col" className="px-4 py-3 font-medium">Media path</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {platforms.map(([name, share, connect, path]) => (
+                      <tr key={name} className="border-t border-border">
+                        <th scope="row" className="px-4 py-3 font-mono font-semibold">{name}</th>
+                        <td className="px-4 py-3 text-center text-primary">{share ? "✓" : <span className="text-muted-foreground">—</span>}</td>
+                        <td className="px-4 py-3 text-center text-primary">{connect ? "✓" : <span className="text-muted-foreground">—</span>}</td>
+                        <td className="px-4 py-3 text-muted-foreground">{path}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 font-mono text-xs text-muted-foreground">
+                What&apos;s implemented in the repository, not store availability.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Get started. */}
+        <section id="start" className="scroll-mt-16 border-t border-border bg-card/40">
+          <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <Kicker>Get started</Kicker>
+              <Heading>Build it, share it, pair your phone.</Heading>
+              <p className="mt-5 text-pretty text-muted-foreground">
+                Lumina is an engineering beta, so it builds from source for now.{" "}
+                <code className="font-mono text-foreground">doctor</code> tells you what&apos;s missing before anything
+                listens on the network. Then click the Lumina icon in your bar and turn sharing on.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
                 Read the Omarchy host guide
                 <ArrowRightIcon />
               </Button>
             </div>
-            <div className="flex flex-col gap-4 lg:col-span-3">
+            <div className="min-w-0 lg:col-span-7">
               <Command
-                label="On the Omarchy machine, from the repository"
+                label="On the Omarchy machine"
                 lines={[
-                  "# Build dependencies",
-                  "sudo pacman -S --needed base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d openssl mesa libglvnd alsa-lib",
-                  "cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml",
-                  "# Check prerequisites without starting anything",
-                  "./rust/target/release/lumina-host-agent doctor",
-                  "# Share, then print a link to paste into Lumina",
-                  "./rust/target/release/lumina-host-agent share start",
-                  "./rust/target/release/lumina-host-agent share pair",
+                  `git clone ${site.repo}.git`,
+                  "cd luminaflex",
+                  "./scripts/build-rust.sh release",
+                  "install -Dm755 rust/target/release/lumina-host-agent ~/.local/bin/lumina-host-agent",
+                  "# Checks capture, input and network, without starting anything",
+                  "lumina-host-agent doctor",
+                  "# Bar widget, menu entries, firewall",
+                  "omarchy/bin/lumina-omarchy install",
                 ]}
               />
             </div>
@@ -360,6 +494,24 @@ export default function Home() {
             ))}
           </Accordion>
         </section>
+
+        <section className="border-t border-border">
+          <div className="mx-auto flex max-w-6xl flex-col items-start gap-8 px-4 py-24 sm:px-6 md:flex-row md:items-end md:justify-between">
+            <p className="font-heading text-5xl font-bold tracking-tight sm:text-7xl">
+              Omarchy, <span className="text-primary">anywhere.</span>
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Button size="lg" nativeButton={false} render={<a href="#start" />}>
+                Get started
+                <ArrowRightIcon />
+              </Button>
+              <Button size="lg" variant="outline" nativeButton={false} render={<a href={site.repo} />}>
+                <GitHubIcon className="size-4" />
+                Star on GitHub
+              </Button>
+            </div>
+          </div>
+        </section>
       </main>
 
       <footer className="border-t border-border">
@@ -375,6 +527,7 @@ export default function Home() {
             <a href={site.repo} className="hover:text-foreground">GitHub</a>
             {site.webAppUrl && <a href={site.webAppUrl} className="hover:text-foreground">Web app</a>}
             <a href={site.omarchyHostGuide} className="hover:text-foreground">Host guide</a>
+            <a href={site.competitorResearch} className="hover:text-foreground">Research</a>
           </div>
         </div>
       </footer>
