@@ -341,8 +341,8 @@ class MarketingShotsTest {
     @Composable
     private fun Launcher(query: String) {
         val entries = listOf(
-            com.lumina.ui.components.home.ComputerSearchEntry("lumina:omarchy", "omarchy", "Lumina · Linux PC · On this network") {},
-            com.lumina.ui.components.home.ComputerSearchEntry("lumina:studio", "Mac Studio", "Lumina · Mac · Online") {},
+            com.lumina.ui.components.home.ComputerSearchEntry("lumina:omarchy", "omarchy", "Linux PC · On this network") {},
+            com.lumina.ui.components.home.ComputerSearchEntry("lumina:studio", "Mac Studio", "Mac · Online") {},
             com.lumina.ui.components.home.ComputerSearchEntry(
                 "action:add",
                 "Add computer",

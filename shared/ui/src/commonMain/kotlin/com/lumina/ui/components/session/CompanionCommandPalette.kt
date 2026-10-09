@@ -1,28 +1,15 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,23 +18,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaSearchField
@@ -260,79 +238,59 @@ internal fun CompanionCommandPalette(
         onDismiss()
         entry.action?.let { onInvoke(it.scopedTo(snapshot)) } ?: entry.chord?.let { onChord?.invoke(it) }
     }
-    Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
-        Box(
-            Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Surface(
-                Modifier.padding(top = 72.dp, start = 16.dp, end = 16.dp).widthIn(max = 620.dp).fillMaxWidth()
-                    .clickable(interactionSource = null, indication = null) { }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown -> {
-                                if (results.isNotEmpty()) selected = (selected + 1).coerceAtMost(results.lastIndex)
-                                true
-                            }
-                            Key.DirectionUp -> {
-                                selected = (selected - 1).coerceAtLeast(0)
-                                true
-                            }
-                            Key.Enter, Key.NumPadEnter -> {
-                                results.getOrNull(selected)?.let(::run)
-                                true
-                            }
-                            Key.Escape -> {
-                                onDismiss()
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-            ) {
-                Column {
-                    LuminaSearchField(
-                        query = query,
-                        onQueryChange = { query = it },
-                        label = "Search windows, workspaces and actions",
-                        placeholder = "Go to…",
-                        modifier = Modifier.padding(12.dp),
-                        autoFocus = true,
-                        onSubmit = { results.getOrNull(selected)?.let(::run) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    if (results.isEmpty()) {
-                        Text(
-                            "Nothing matches “${query.take(60)}”.",
-                            Modifier.padding(20.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
-                            itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
-                                val note = when {
-                                    entry.kind != PaletteKind.Keybind -> null
-                                    entry.chord == null -> "Can’t be pressed from here"
-                                    onChord == null -> "Needs screen viewing"
-                                    else -> null
-                                }
-                                PaletteRow(entry, index == selected, runnable(entry), note) { run(entry) }
-                            }
-                        }
+    com.lumina.ui.components.LuminaPaletteFrame(
+        onDismiss = onDismiss,
+        footer = "↑↓ move · Enter run · Esc close · Ctrl+Alt+1–9 workspaces · Ctrl+Alt+W windows",
+        onKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
+            when (event.key) {
+                Key.DirectionDown -> {
+                    if (results.isNotEmpty()) selected = (selected + 1).coerceAtMost(results.lastIndex)
+                    true
+                }
+                Key.DirectionUp -> {
+                    selected = (selected - 1).coerceAtLeast(0)
+                    true
+                }
+                Key.Enter, Key.NumPadEnter -> {
+                    results.getOrNull(selected)?.let(::run)
+                    true
+                }
+                Key.Escape -> {
+                    onDismiss()
+                    true
+                }
+                else -> false
+            }
+        },
+    ) {
+        LuminaSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            label = "Search windows, workspaces and actions",
+            placeholder = "Go to…",
+            modifier = Modifier.padding(12.dp),
+            autoFocus = true,
+            onSubmit = { results.getOrNull(selected)?.let(::run) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        if (results.isEmpty()) {
+            Text(
+                "Nothing matches “${query.take(60)}”.",
+                Modifier.padding(20.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
+                itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
+                    val note = when {
+                        entry.kind != PaletteKind.Keybind -> null
+                        entry.chord == null -> "Can’t be pressed from here"
+                        onChord == null -> "Needs screen viewing"
+                        else -> null
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    Text(
-                        "↑↓ move · Enter run · Esc close · Ctrl+Alt+1–9 workspaces · Ctrl+Alt+W windows",
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    PaletteRow(entry, index == selected, runnable(entry), note) { run(entry) }
                 }
             }
         }
@@ -342,25 +300,18 @@ internal fun CompanionCommandPalette(
 @Composable
 private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceContainerLow)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { this.selected = selected }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    com.lumina.ui.components.LuminaPaletteRow(
+        title = entry.title,
+        detail = entry.detail,
+        trailing = note ?: if (entry.current) "Current" else entry.kind.label,
+        trailingAccent = entry.current && note == null,
+        selected = selected,
+        enabled = enabled,
+        onClick = onClick,
     ) {
         val swatch = remember(entry) { entry.themePreview() }
         if (swatch != null) {
-            // A theme shows its own colors: the page, with its accent along the bottom.
-            Box(
-                Modifier.size(16.dp).background(swatch.background, RoundedCornerShape(2.dp))
-                    .border(Dp.Hairline, swatch.foreground.copy(alpha = 0.35f), RoundedCornerShape(2.dp)),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Box(Modifier.fillMaxWidth().height(5.dp).padding(horizontal = 3.dp).padding(bottom = 3.dp).background(swatch.accent))
-            }
+            com.lumina.ui.components.home.ThemeSwatch(swatch.background, swatch.foreground, swatch.accent)
         } else {
             Icon(
                 if (entry.kind == PaletteKind.Window) windowAppIcon(entry.keywords) else entry.kind.icon(),
@@ -369,28 +320,5 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
                 tint = if (selected) colors.primary else colors.onSurfaceVariant,
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                entry.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            entry.detail?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Text(
-            note ?: if (entry.current) "Current" else entry.kind.label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = if (entry.current && note == null) colors.primary else colors.onSurfaceVariant,
-        )
     }
 }

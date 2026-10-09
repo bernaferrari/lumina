@@ -3,8 +3,9 @@ package com.lumina.ui.components.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,18 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportType
-import com.lumina.ui.components.LuminaConnectionDialog
+import com.lumina.ui.components.LuminaPaletteFrame
+import com.lumina.ui.components.LuminaPaletteRow
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
@@ -66,7 +62,8 @@ internal fun RemoteHost.computerSearchDetail(): String {
     val service = when (capabilities.transport) {
         TransportType.VNC -> "VNC"
         TransportType.RDP -> "RDP"
-        else -> "Lumina"
+        // Lumina is the default; only other protocols are worth naming.
+        else -> null
     }
     return listOfNotNull(service, friendlyPlatformLabel(platform), address?.takeIf { it.isNotBlank() }).joinToString(" · ")
 }
@@ -89,10 +86,37 @@ internal fun ComputerSearchDialog(
         onDismiss()
         entry.onConnect()
     }
-    LuminaConnectionDialog(
-        title = searchLabel,
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIndex) { if (selectedIndex >= 0) listState.animateScrollToItem(selectedIndex) }
+    LuminaPaletteFrame(
         onDismiss = onDismiss,
-        scrollKey = query,
+        footer = "↑↓ move · Enter open · Esc close · type anywhere on Home to search",
+        onKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
+            when (event.key) {
+                Key.DirectionDown, Key.DirectionUp -> {
+                    if (results.isNotEmpty()) {
+                        val nextIndex = when {
+                            selectedIndex < 0 && event.key == Key.DirectionDown -> 0
+                            selectedIndex < 0 -> results.lastIndex
+                            event.key == Key.DirectionDown -> (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                            else -> (selectedIndex - 1).coerceAtLeast(0)
+                        }
+                        selectedId = results[nextIndex].id
+                    }
+                    true
+                }
+                Key.Enter, Key.NumPadEnter -> {
+                    results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect)
+                    true
+                }
+                Key.Escape -> {
+                    onDismiss()
+                    true
+                }
+                else -> false
+            }
+        },
     ) {
         LuminaSearchField(
             query = query,
@@ -103,132 +127,78 @@ internal fun ComputerSearchDialog(
             label = searchLabel,
             placeholder = stringResource(Res.string.home_search_placeholder),
             focusRequester = focus,
+            modifier = Modifier.padding(12.dp),
             onSubmit = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) },
-            fieldModifier = Modifier.onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionDown, Key.DirectionUp -> {
-                        if (results.isNotEmpty()) {
-                            val nextIndex = when {
-                                selectedIndex < 0 && event.key == Key.DirectionDown -> 0
-                                selectedIndex < 0 -> results.lastIndex
-                                event.key == Key.DirectionDown -> (selectedIndex + 1).coerceAtMost(results.lastIndex)
-                                else -> (selectedIndex - 1).coerceAtLeast(0)
-                            }
-                            selectedId = results[nextIndex].id
-                        }
-                        true
-                    }
-                    Key.Enter, Key.NumPadEnter -> {
-                        results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect)
-                        true
-                    }
-                    Key.Escape -> {
-                        onDismiss()
-                        true
-                    }
-                    else -> false
-                }
-            },
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         if (results.isEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(Res.string.home_search_empty), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(Res.string.home_search_empty_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(Res.string.home_search_empty), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(Res.string.home_search_empty_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OmarchyTextButton(onClick = {
                     onDismiss()
                     onAdd()
                 }) { Text(stringResource(Res.string.ux_add_computer)) }
             }
         } else {
-            Column(Modifier.fillMaxWidth()) {
-                results.forEachIndexed { index, entry ->
-                    key(entry.id) {
-                        val bringIntoView = remember { BringIntoViewRequester() }
-                        LaunchedEffect(selectedId) {
-                            if (selectedId == entry.id) bringIntoView.bringIntoView()
-                        }
-                        Surface(
-                            onClick = { connect(entry) },
-                            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).semantics {
-                                role = Role.Button
-                                selected = selectedIndex >= 0 && index == selectedIndex
-                            },
-                            shape = RectangleShape,
-                            color = if (selectedIndex >= 0 && index == selectedIndex) {
-                                MaterialTheme.colorScheme.primary.copy(
-                                    alpha = .12f,
-                                ).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ) {
-                            Row(
-                                Modifier.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                val swatch = entry.swatch
-                                if (swatch != null) {
-                                    // A theme shows its own page and accent, as in the session palette.
-                                    Box(
-                                        Modifier.size(20.dp).background(swatch.background, RoundedCornerShape(3.dp))
-                                            .border(1.dp, swatch.foreground.copy(alpha = 0.3f), RoundedCornerShape(3.dp)),
-                                        contentAlignment = Alignment.BottomCenter,
-                                    ) {
-                                        Box(
-                                            Modifier.padding(
-                                                start = 4.dp,
-                                                end = 4.dp,
-                                                bottom = 4.dp,
-                                            ).fillMaxWidth().height(5.dp).background(swatch.accent),
-                                        )
-                                    }
+            // Unselected, Enter opens the first result, so it shows as chosen.
+            val shown = selectedIndex.takeIf { it >= 0 } ?: 0
+            LazyColumn(Modifier.heightIn(max = 420.dp), state = listState) {
+                itemsIndexed(results, key = { _, entry -> entry.id }) { index, entry ->
+                    LuminaPaletteRow(
+                        title = entry.name,
+                        detail = entry.detail,
+                        trailing = when {
+                            entry.current -> "Current"
+                            entry.kind == LauncherKind.Computer -> "Computer"
+                            entry.kind == LauncherKind.Theme -> "Theme"
+                            else -> "Action"
+                        },
+                        trailingAccent = entry.current,
+                        selected = index == shown,
+                        onClick = { connect(entry) },
+                    ) {
+                        val swatch = entry.swatch
+                        if (swatch != null) {
+                            ThemeSwatch(swatch.background, swatch.foreground, swatch.accent)
+                        } else {
+                            Icon(
+                                entry.icon ?: OmarchyHomeIcons.Computer,
+                                null,
+                                Modifier.size(16.dp),
+                                tint = if (index ==
+                                    shown
+                                ) {
+                                    MaterialTheme.colorScheme.primary
                                 } else {
-                                    Icon(
-                                        entry.icon ?: OmarchyHomeIcons.Computer,
-                                        null,
-                                        Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        entry.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        entry.detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                when {
-                                    entry.current -> Text(
-                                        "Current",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    entry.kind == LauncherKind.Computer ->
-                                        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                    entry.kind == LauncherKind.Theme -> Unit
-                                    else -> Text(
-                                        "Action",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** A theme's own colors: its page, with the accent along the bottom. */
+@Composable
+internal fun ThemeSwatch(
+    background: androidx.compose.ui.graphics.Color,
+    foreground: androidx.compose.ui.graphics.Color,
+    accent: androidx.compose.ui.graphics.Color,
+) {
+    Box(
+        Modifier.size(16.dp).background(background, RoundedCornerShape(2.dp))
+            .border(androidx.compose.ui.unit.Dp.Hairline, foreground.copy(alpha = 0.35f), RoundedCornerShape(2.dp)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(Modifier.fillMaxWidth().height(5.dp).padding(horizontal = 3.dp).padding(bottom = 3.dp).background(accent))
     }
 }
