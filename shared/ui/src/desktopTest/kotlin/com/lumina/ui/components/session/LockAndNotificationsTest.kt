@@ -120,7 +120,7 @@ class LockAndNotificationsTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(10) { scene.render(100_000_000L + it * 64_000_000L) }
             assertTrue("Lunch?" in scene.texts(), "The inbox lists the host’s notifications")
-            assertTrue("Banner popups" in scene.texts(), "The one consent toggle lives in the inbox")
+            assertTrue("Pop up new ones" in scene.texts(), "The one consent toggle lives in the inbox")
         } finally {
             scene.close()
         }
@@ -194,8 +194,8 @@ class LockAndNotificationsTest {
             repeat(4) { scene.render(16_000_000L + it * 64_000_000L) }
             assertTrue("Notification content is off for this computer." in scene.texts(), "Content off is distinct from empty")
             assertFalse("No notifications" in scene.texts(), "Content off must not read as an empty inbox")
-            assertTrue("Notification content" in scene.texts(), "The consent switch sits next to the banner switch")
-            assertTrue("Banner popups" in scene.texts())
+            assertTrue("Show message text" in scene.texts(), "The consent switch sits next to the banner switch")
+            assertTrue("Pop up new ones" in scene.texts())
         } finally {
             scene.close()
         }

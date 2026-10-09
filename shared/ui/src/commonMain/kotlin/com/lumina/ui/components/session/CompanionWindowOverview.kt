@@ -384,7 +384,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            Text("Window layout", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text("Focused window", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
         if (arrangement.arranging) {
             HorizontalDivider(color = scheme.outlineVariant)
@@ -784,8 +784,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
             OmarchyTextButton(onClick = {
                 arrangement.arranging = true
                 arrangement.gestureStatus = null
-            }, enabled = true, shape = RoundedCornerShape(8.dp)) {
-                Text("Arrange windows")
+            }, enabled = true, shape = RoundedCornerShape(4.dp)) {
+                Text("Edit layout")
             }
         }
     }

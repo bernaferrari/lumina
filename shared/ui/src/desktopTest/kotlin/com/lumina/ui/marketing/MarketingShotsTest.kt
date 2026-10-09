@@ -196,7 +196,12 @@ class MarketingShotsTest {
     }
 
     @Composable
-    private fun Deck(theme: String, workspace: Int = 1, pinned: Boolean = false) {
+    private fun Deck(
+        theme: String,
+        workspace: Int = 1,
+        pinned: Boolean = false,
+        tweak: (DesktopCompanionSnapshot) -> DesktopCompanionSnapshot = { it },
+    ) {
         val picture = desktop(theme, workspace)
         val scheme = MaterialTheme.colorScheme
         SessionControlDeck(
@@ -204,7 +209,7 @@ class MarketingShotsTest {
             fullScreen = true,
             hostName = "omarchy",
             hostId = "omarchy",
-            snapshot = snapshot(theme, workspace),
+            snapshot = tweak(snapshot(theme, workspace)),
             loading = false,
             errorMessage = null,
             watchOnly = false,
@@ -336,6 +341,47 @@ class MarketingShotsTest {
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
         shot("phone-deck-windows", 390, 844, actions = { click("Windows") }) { Deck("tokyo-night") }
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
+    }
+
+    /** Every remaining session surface, for design review (not used by the video). */
+    @Test fun reviewDeck() {
+        if (System.getenv("LUMINA_REVIEW_DECK") == null) return
+        val notes: (DesktopCompanionSnapshot) -> DesktopCompanionSnapshot = {
+            it.copy(
+                notifications = listOf(
+                    com.lumina.engine.protocol.DesktopCompanionNotification(1, "Signal", "Ana", "Pushed the fix, can you look?"),
+                    com.lumina.engine.protocol.DesktopCompanionNotification(2, "Omarchy", "Update available", "omarchy-update to install"),
+                ),
+            )
+        }
+        shot("r-more-view", 1440, 900, actions = {
+            click("More")
+            click("View")
+        }) { Deck("tokyo-night") }
+        shot("r-more-capture", 1440, 900, actions = {
+            click("More")
+            click("Capture & share")
+        }) { Deck("tokyo-night") }
+        shot("r-more-pointer", 1440, 900, actions = {
+            click("More")
+            click("Pointer")
+        }) { Deck("tokyo-night") }
+        shot("r-notifications", 1440, 900, actions = { click("Notifications, 2") }) { Deck("tokyo-night", tweak = notes) }
+        shot("r-arrange", 1440, 900, actions = {
+            click("Windows")
+            click("Arrange windows…")
+        }) { Deck("tokyo-night") }
+        shot("r-keyboard", 1440, 900, actions = { click("Keyboard") }) { Deck("tokyo-night") }
+        shot("r-locked", 1440, 900) { Deck("tokyo-night", tweak = { it.copy(locked = true) }) }
+        shot("r-palette-empty", 1440, 900, actions = {
+            click("Search windows and actions")
+            type("zzzz")
+        }) { Deck("tokyo-night") }
+        shot("r-phone-menu", 390, 844, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
+        shot("r-phone-more", 390, 844, actions = { click("More") }) { Deck("tokyo-night") }
+        shot("r-phone-notifications", 390, 844, actions = { click("Notifications, 2") }) { Deck("tokyo-night", tweak = notes) }
+        shot("r-light", 1440, 900, "white") { Deck("white") }
+        shot("r-light-menu", 1440, 900, "white", actions = { click("Omarchy menu") }) { Deck("white") }
     }
 
     @Composable

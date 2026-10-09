@@ -1082,9 +1082,25 @@ internal fun SessionControlDeck(
                             if (toolPage == "arrange" && snapshot != null) {
                                 FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                        // Same header as every tool panel: back, title, close.
                                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                            Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                            OmarchyTextButton(onClick = { toolPage = "overview" }) { Text("Back") }
+                                            IconButton(onClick = { toolPage = "overview" }) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                                                    "Back to windows",
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
+                                            }
+                                            Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                            IconButton(onClick = { toolPage = null }) {
+                                                Icon(
+                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Close,
+                                                    "Close",
+                                                    Modifier.size(20.dp),
+                                                    tint = fg,
+                                                )
+                                            }
                                         }
                                         CompanionWindowOverview(snapshot, enabled, onInvokeAction)
                                     }
@@ -1242,6 +1258,12 @@ private fun ToolTab(label: String, selected: Boolean, accent: Color, fg: Color, 
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) accent else fg.copy(alpha = 0.72f), style = MaterialTheme.typography.labelLarge)
+        // Weight and full ink carry the selection, so pale accents (White, Lumon) still read.
+        Text(
+            label,
+            color = if (selected) fg else fg.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+        )
     }
 }

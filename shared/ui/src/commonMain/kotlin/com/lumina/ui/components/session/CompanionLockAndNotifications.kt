@@ -288,7 +288,7 @@ private fun CompanionNotificationInbox(
                 // Content consent off is its own state (N06), never "no notifications":
                 // the count stays on the indicator; what the host says is not shown.
                 notifications.isEmpty() && !contentEnabled -> Text(
-                    "Notification content is off for this computer.",
+                    "Message text is hidden for this computer.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -307,8 +307,8 @@ private fun CompanionNotificationInbox(
                 }
             }
             HorizontalDivider()
-            com.lumina.ui.components.settings.LuminaSwitchRow("Notification content", null, contentEnabled, onContentEnabledChange)
-            com.lumina.ui.components.settings.LuminaSwitchRow("Banner popups", null, bannersEnabled, onBannersEnabledChange)
+            com.lumina.ui.components.settings.LuminaSwitchRow("Show message text", null, contentEnabled, onContentEnabledChange)
+            com.lumina.ui.components.settings.LuminaSwitchRow("Pop up new ones", null, bannersEnabled, onBannersEnabledChange)
         }
     }
 }
@@ -319,10 +319,10 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(OmarchyHomeIcons.Bell, null, Modifier.padding(top = 2.dp).size(15.dp), tint = MaterialTheme.colorScheme.primary)
+        // Mako-style: app, summary, body. No icon; the whole inbox is notifications.
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (notification.app.isNotBlank()) {
                     Text(
@@ -379,15 +379,15 @@ internal fun CompanionNotificationBell(
                 },
             )
             if (available && count > 0) {
-                Text(
-                    if (count > 9) "9+" else count.toString(),
-                    modifier = Modifier
+                // A dot, like Waybar's: the count is in the description and the inbox.
+                Box(
+                    Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 9.dp, y = (-7).dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
-                        .padding(horizontal = 3.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 12.sp),
-                    color = MaterialTheme.colorScheme.onPrimary,
+                        .offset(x = 2.dp, y = (-1).dp)
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.surface, androidx.compose.foundation.shape.CircleShape)
+                        .padding(1.5.dp)
+                        .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape),
                 )
             }
         }

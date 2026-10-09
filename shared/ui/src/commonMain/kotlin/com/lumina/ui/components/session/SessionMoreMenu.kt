@@ -111,7 +111,7 @@ internal fun SessionMoreMenu(
                 onClick = { section = null },
             )
             HorizontalDivider()
-            group.actions.forEach { SessionMenuActionRow(it, ::dismiss) }
+            group.actions.forEach { SessionMenuActionRow(it, ::dismiss, indent = true) }
         }
     }
 }
@@ -123,6 +123,8 @@ private fun SessionMenuActionRow(
     icon: ImageVector? = null,
     /** Ends the session: the same red power mark as the session tools panel. */
     destructive: Boolean = false,
+    /** Submenu rows line their text up with the section title above them. */
+    indent: Boolean = false,
 ) {
     val tint = if (destructive) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
     OmarchyDropdownMenuItem(
@@ -135,7 +137,8 @@ private fun SessionMenuActionRow(
             }
         },
         enabled = action.enabled,
-        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp), tint = if (destructive) tint else LocalContentColor.current) } },
+        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp), tint = if (destructive) tint else LocalContentColor.current) } }
+            ?: if (indent) ({ androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp)) }) else null,
         modifier = Modifier.semantics {
             action.selected?.let { selected = it }
             action.unavailableReason?.let { stateDescription = "Unavailable: $it" }

@@ -285,7 +285,7 @@ class SessionScreenFileTransferIntegrationTest {
             fixture.tap(indicator)
             repeat(6) { fixture.draw() }
             assertTrue("Notification content is off for this computer." in fixture.texts())
-            val bannerRowBottom = fixture.textBounds("Banner popups").maxOf { it.bottom }
+            val bannerRowBottom = fixture.textBounds("Pop up new ones").maxOf { it.bottom }
             assertTrue(fixture.buttonNamed("File transfers").boundsInRoot.top >= bannerRowBottom)
             fixture.tap(fixture.buttonNamed("File transfers"))
             fixture.awaitTransferDialog()
