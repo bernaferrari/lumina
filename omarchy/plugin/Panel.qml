@@ -264,11 +264,13 @@ Panel {
               width: modules > 0 ? cell * modules + Style.space(24) : side
               height: width
               anchors.horizontalCenter: parent.horizontalCenter
-              color: modules > 0 ? "white" : "transparent"
+              // The squares wear the theme's text colour, straight on the panel; the
+              // margin around them is the code's quiet zone.
+              color: "transparent"
               border.width: modules > 0 ? 0 : 1
               border.color: root.dim
 
-              // Drawn as native squares, like Omarchy's Wi‑Fi share card.
+              // Drawn as native squares.
               Column {
                 anchors.centerIn: parent
                 Repeater {
@@ -282,7 +284,7 @@ Panel {
                         required property int index
                         width: qrCard.cell
                         height: qrCard.cell
-                        color: qrRow.modelData.charAt(index) === "1" ? "black" : "white"
+                        color: qrRow.modelData.charAt(index) === "1" ? root.foreground : "transparent"
                       }
                     }
                   }

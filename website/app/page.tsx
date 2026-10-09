@@ -1,6 +1,6 @@
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowRightIcon, GlobeIcon } from "lucide-react"
+import { ArrowLeftRightIcon, ArrowRightIcon, GlobeIcon, GripIcon, KeyboardIcon } from "lucide-react"
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
@@ -56,11 +56,11 @@ const understands = [
 ] as const
 
 const thumbs = [
-  ["\u28ff", "The Omarchy menu sits top left, like it does on your desktop."],
-  ["1", "Swipe the workspace button to step; its ticks show where you'll land. Tap it to spread them all."],
-  ["\u21c6", "Swipe the window title to cycle focus. Tap it for every window."],
-  ["\u2328", "The keyboard floats under your thumb, with Super, Ctrl, Alt, Esc and the arrows."],
-] as const
+  { icon: GripIcon, text: "The Omarchy menu sits top left, like it does on your desktop." },
+  { icon: null, text: "Swipe the workspace button to step; its ticks show where you'll land. Tap it to spread them all." },
+  { icon: ArrowLeftRightIcon, text: "Swipe the window title to cycle focus. Tap it for every window." },
+  { icon: KeyboardIcon, text: "The keyboard floats under your thumb, with Super, Ctrl, Alt, Esc and the arrows." },
+]
 
 const privacy = [
   ["No account", "Nothing to sign up for. No vendor cloud in the middle."],
@@ -293,17 +293,30 @@ export default function Home() {
                 your desktop and a trackpad.
               </p>
               <ul className="mt-8 flex flex-col gap-4">
-                {thumbs.map(([glyph, text]) => (
-                  <li key={text} className="flex items-start gap-4">
-                    <span aria-hidden className="flex size-8 shrink-0 items-center justify-center border border-border font-mono text-sm text-primary">
-                      {glyph}
+                {thumbs.map(({ icon: Icon, text }) => (
+                  <li key={text} className="flex items-center gap-4">
+                    <span aria-hidden className="flex size-11 shrink-0 items-center justify-center border border-border text-primary">
+                      {Icon ? (
+                        <Icon className="size-5" />
+                      ) : (
+                        // The workspace button itself: a number over its ticks.
+                        <span className="flex flex-col items-center gap-1">
+                          <span className="font-mono text-base leading-none font-bold">1</span>
+                          <span className="flex gap-0.5">
+                            <span className="h-0.5 w-2 bg-primary" />
+                            <span className="h-0.5 w-1 bg-primary/40" />
+                            <span className="h-0.5 w-1 bg-primary/40" />
+                          </span>
+                        </span>
+                      )}
                     </span>
-                    <span className="pt-1 text-pretty">{text}</span>
+                    <span className="text-pretty">{text}</span>
                   </li>
                 ))}
               </ul>
             </div>
-            <div className="grid grid-cols-3 gap-3 sm:gap-5 lg:col-span-7">
+            {/* On a phone, a row to swipe through at a size you can read; side by side on wider screens. */}
+            <div className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible sm:px-0 lg:col-span-7">
               {[
                 ["phone-deck-spread", "Lumina on a phone: the Omarchy menu, every workspace and the focused window along the top"],
                 ["phone-deck-windows", "Every window on the remote computer, grouped by workspace"],
@@ -311,14 +324,14 @@ export default function Home() {
               ].map(([shot, alt], index) => (
                 <div
                   key={shot}
-                  className={`overflow-hidden rounded-[1.75rem] border-2 border-border bg-black p-1.5 ${index === 1 ? "lg:-translate-y-6" : ""}`}
+                  className={`w-[68%] shrink-0 snap-center overflow-hidden rounded-[1.75rem] border-2 border-border bg-black p-1.5 sm:w-auto ${index === 1 ? "lg:-translate-y-6" : ""}`}
                 >
                   <Image
                     src={`/shots/${shot}.webp`}
                     alt={alt}
                     width={780}
                     height={1688}
-                    sizes="(min-width: 1024px) 240px, 33vw"
+                    sizes="(min-width: 640px) 240px, 70vw"
                     className="h-auto w-full rounded-[1.4rem]"
                   />
                 </div>

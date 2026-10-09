@@ -21,7 +21,7 @@ That adds:
   what you need:
   - a sharing switch, how many devices are watching, and the security code
   - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
-    like Omarchy's Wi‑Fi share card; it appears as soon as the panel opens
+    in the theme's text colour; it appears as soon as the panel opens
   - one address to type instead (Tailscale if you have it), with a Copy button
   - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
     copies the address, `l` copies the pairing link, `n` toggles nearby, `r`

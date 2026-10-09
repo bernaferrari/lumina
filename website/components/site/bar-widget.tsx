@@ -58,16 +58,16 @@ export function BarWidget() {
         <div className="flex items-center justify-between">
           <div>
             <PixelWordmark className="h-3 w-auto" />
-            <p className="mt-1.5 text-[11px] text-muted-foreground">Sharing · 1 watching</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">Sharing · 1 watching</p>
           </div>
           <span className="flex h-5 w-9 items-center justify-end bg-primary p-0.5">
             <span className="size-4 bg-primary-foreground" />
           </span>
         </div>
 
-        <svg viewBox="-2 -2 25 25" shapeRendering="crispEdges" className="mx-auto mt-5 block w-44 bg-white">
+        <svg viewBox="-2 -2 25 25" shapeRendering="crispEdges" className="mx-auto mt-5 block w-44 fill-foreground">
           {qr.flatMap((row, y) =>
-            [...row].map((bit, x) => (bit === "1" ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#111" /> : null)),
+            [...row].map((bit, x) => (bit === "1" ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} /> : null)),
           )}
         </svg>
         <p className="mt-3 text-center text-sm text-foreground">Scan with Lumina on your phone</p>
@@ -75,7 +75,7 @@ export function BarWidget() {
         <div className="mt-4 flex items-center gap-3 border-t border-border pt-4">
           <span className="min-w-0 flex-1">
             <span className="block truncate text-foreground">100.101.7.12</span>
-            <span className="block truncate text-[11px] text-muted-foreground">Or type this address · Tailscale</span>
+            <span className="block truncate text-xs text-muted-foreground">Or type this address · Tailscale</span>
           </span>
           <span className="border border-primary px-2.5 py-1 font-semibold text-primary">Copy</span>
         </div>
