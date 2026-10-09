@@ -928,11 +928,12 @@ internal fun SessionVideoRegion(
 }
 
 /**
- * A plain arrow pointer, as every desktop draws one: white with a dark edge so it reads on
- * any wallpaper, its tip exactly on the point that a tap clicks.
+ * A plain arrow pointer for when the host sends no pointer image (the host normally sends
+ * its real one): black with a white edge like most desktop cursors, sized like one, its tip
+ * exactly on the point that a tap clicks.
  */
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset) {
-    val k = 1.15.dp.toPx()
+    val k = 0.82.dp.toPx()
     val outline = androidx.compose.ui.graphics.Path().apply {
         moveTo(tip.x, tip.y)
         lineTo(tip.x, tip.y + 17f * k)
@@ -945,10 +946,10 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(t
     }
     // A soft shadow, then the white body and its dark outline.
     translate(left = 0.8f * k, top = 1.2f * k) { drawPath(outline, Color.Black.copy(alpha = 0.28f)) }
-    drawPath(outline, Color.White)
+    drawPath(outline, Color(0xFF111111))
     drawPath(
         outline,
-        Color(0xFF1A1A1A),
+        Color.White,
         style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f * k, join = androidx.compose.ui.graphics.StrokeJoin.Round),
     )
 }

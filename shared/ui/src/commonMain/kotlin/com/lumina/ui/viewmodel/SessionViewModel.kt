@@ -98,6 +98,7 @@ import com.lumina.ui.viewmodel.session.companionActionFeedback
 import com.lumina.ui.viewmodel.session.companionTextLimitReason
 import com.lumina.ui.viewmodel.session.dismissTextSubmission
 import com.lumina.ui.viewmodel.session.failTextSubmission
+import com.lumina.ui.viewmodel.session.isStaleDesktop
 import com.lumina.ui.viewmodel.session.isTransientPointerSample
 import com.lumina.ui.viewmodel.session.literalInputReferenceSize
 import com.lumina.ui.viewmodel.session.literalTextLimitReason
@@ -2617,9 +2618,12 @@ class SessionViewModel(
             // Every mutating action is scoped to the exact desktop snapshot the
             // user acted on. The host can then reject a stale target instead of
             // applying a gesture to a replacement window/workspace.
-            val request = (if (action.revisionToken != null) action else action.scopedTo(before ?: return@action)).copy(
-                actionId = action.actionId ?: "ui-action-$sequence",
-            )
+            val scoped = when {
+                action.revisionToken != null -> action
+                action.type in com.lumina.ui.viewmodel.session.ADDRESS_CHECKED_ACTIONS -> action
+                else -> action.scopedTo(before ?: return@action)
+            }
+            val request = scoped.copy(actionId = action.actionId ?: "ui-action-$sequence")
             reduce {
                 if (isCurrent()) {
                     state.copy(
@@ -2660,6 +2664,9 @@ class SessionViewModel(
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     val failure = companionActionFailure(request, error, activeEngine.isConnected)
+                    // A stale refusal means our picture of the desktop is behind: catch up now,
+                    // so the very next try works without the person having to do anything else.
+                    if (error.isStaleDesktop()) refreshDesktopCompanion()
                     reduce {
                         if (isCurrent()) {
                             state.copy(

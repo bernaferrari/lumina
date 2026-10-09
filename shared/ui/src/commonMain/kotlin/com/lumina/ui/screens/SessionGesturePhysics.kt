@@ -39,6 +39,9 @@ private const val MAX_ZOOM = 4f
 private val ZoomSnapPoints = floatArrayOf(1f, 1.5f, 2f, 3f)
 private const val SNAP_EPSILON = 0.01f
 
+/** How much of a pinch becomes zoom (1 = all of it). */
+private const val PINCH_DAMPING = 0.65f
+
 /** Fraction of the viewport, per side, the followed cursor may enter before the camera moves. */
 private const val FOLLOW_MARGIN = 0.18f
 
@@ -151,7 +154,10 @@ fun Modifier.luminaSpringViewportGestures(
                         pinching = true
                     }
                     val centroid = event.calculateCentroid(useCurrent = true)
-                    val newZoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    // Damped: fingers on glass move more than people mean to zoom, so the
+                    // picture follows about two thirds of the pinch.
+                    val damped = kotlin.math.exp(kotlin.math.ln(event.calculateZoom().coerceIn(0.5f, 2f)) * PINCH_DAMPING)
+                    val newZoom = (zoom * damped).coerceIn(MIN_ZOOM, MAX_ZOOM)
                     // Keep the content under the fingers fixed while scaling, then add the pan.
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val anchored = pan + (centroid - center) * (zoom - newZoom)

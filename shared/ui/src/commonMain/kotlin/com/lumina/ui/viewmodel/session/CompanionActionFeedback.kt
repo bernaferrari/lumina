@@ -36,12 +36,23 @@ internal fun companionActionFailure(
         operationKind in setOf(ProtocolOperationFailureKind.FAILED, ProtocolOperationFailureKind.UNAVAILABLE) &&
             RustBridgeErrorMapping.classify(error) == ConnectionFailureKind.Timeout ->
             "The computer did not finish this command. Check its state before trying again."
-        operationKind != null -> error.message?.takeIf(String::isNotBlank) ?: "This desktop action could not be completed."
+        // The host refuses an action aimed at a desktop that changed since it was shown.
+        // The session refreshes on its own, so say what happened and what to do.
+        error.isStaleDesktop() -> STALE_DESKTOP_MESSAGE
+        operationKind != null -> error.message?.takeIf(String::isNotBlank)?.replaceFirstChar(Char::uppercaseChar)
+            ?: "This desktop action could not be completed."
         action.type == "menu_action" -> "The app or command could not be completed."
         else -> "This desktop action could not be completed."
     }
     return CompanionActionFailure(CompanionActionFeedback(message, failed = true), message.takeIf { unavailable })
 }
+
+internal const val STALE_DESKTOP_MESSAGE = "The desktop changed just then. It’s up to date now, so try again."
+
+internal fun Throwable.isStaleDesktop(): Boolean = message?.contains("desktop state is stale", ignoreCase = true) == true
+
+/** Window arrangements the host re-checks by window address, so a snapshot token only adds false "stale" refusals. */
+internal val ADDRESS_CHECKED_ACTIONS = setOf("reorder_window", "move_window_to_workspace", "resize_window", "close_window")
 
 /** Only observable snapshot changes are described as applied. Key dispatch is merely accepted. */
 internal fun companionActionFeedback(
