@@ -350,7 +350,7 @@ class SessionVideoHealthWatchTest {
                 assertEquals(
                     VideoHealth.Starting,
                     harness.vm.videoHealth.value,
-                    "The host's desktop being unchanged does not prove this viewer received a usable image",
+                    "The host’s desktop being unchanged does not prove this viewer received a usable image",
                 )
             }
             // Two more heartbeat-less ticks cross the 15s grace (14s + 4s)…
@@ -413,7 +413,7 @@ class SessionVideoHealthWatchTest {
                 assertEquals(
                     expected,
                     harness.vm.videoHealth.value,
-                    "Old-generation heartbeat #${beat + 1} must not refresh the replacement session's health",
+                    "Old-generation heartbeat #${beat + 1} must not refresh the replacement session’s health",
                 )
             }
         } finally {

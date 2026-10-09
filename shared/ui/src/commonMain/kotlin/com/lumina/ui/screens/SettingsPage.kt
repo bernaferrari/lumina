@@ -42,8 +42,8 @@ internal enum class SettingsPage(val route: String, val title: String, val summa
     ),
     Advanced(
         route = "advanced",
-        title = "Advanced",
-        summary = "Diagnostics and additional connection options.",
+        title = "Developer tools",
+        summary = "Diagnostics, logs, TURN server, and experiments.",
         icon = OmarchyHomeIcons.Sliders,
     ),
     ;

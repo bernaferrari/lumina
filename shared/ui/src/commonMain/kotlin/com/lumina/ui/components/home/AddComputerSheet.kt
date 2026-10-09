@@ -47,6 +47,13 @@ import org.jetbrains.compose.resources.stringResource
 private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Code, Support }
 
 /** A pairing invitation, as opposed to a plain address; both go in the same field. */
+/** A 9-digit Lumina ID as people type or read it aloud ("482 913 076", "482-913-076"); null otherwise. */
+internal fun luminaIdDigits(value: String): String? {
+    val raw = value.trim()
+    if (raw.isEmpty() || raw.any { !it.isDigit() && it != ' ' && it != '-' }) return null
+    return raw.filter(Char::isDigit).takeIf { it.length == 9 }
+}
+
 internal fun isPairingInvitation(value: String): Boolean {
     val raw = value.trim()
     return raw.startsWith("lumina://", true) ||
@@ -114,9 +121,17 @@ internal fun OmarchySetupSheet(
     var address by remember(initialAddress) { mutableStateOf(initialAddress) }
     var clipboardEmpty by remember { mutableStateOf(false) }
     var addressValidationAttempted by remember(initialAddress) { mutableStateOf(false) }
+    // Codes are typed like AnyDesk: the ID goes in the same field as an address, and the
+    // password field appears as soon as the field holds one.
+    var idPassword by remember { mutableStateOf("") }
+    val typedId = luminaIdDigits(address)
     fun submitAddress() {
         val value = address.trim()
         if (busy || value.isEmpty()) return
+        if (typedId != null) {
+            if (relayEnabled && idPassword.isNotBlank()) onCode(typedId, idPassword.trim())
+            return
+        }
         if (isPairingInvitation(value)) {
             pairingErrorDismissed = false
             onPreview(value)
@@ -130,6 +145,7 @@ internal fun OmarchySetupSheet(
     val addressInvalid = addressValidationAttempted &&
         !busy &&
         !isPairingInvitation(address) &&
+        typedId == null &&
         HomeConnectValidation.validateManualAddress(address) == null
     val visibleError = error.takeUnless {
         pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
@@ -178,7 +194,7 @@ internal fun OmarchySetupSheet(
                         ) { Text(stringResource(Res.string.add_paste)) }
                         OmarchyButton(
                             onClick = ::submitAddress,
-                            enabled = address.isNotBlank() && !busy,
+                            enabled = address.isNotBlank() && !busy && (typedId == null || (relayEnabled && idPassword.isNotBlank())),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(
@@ -260,23 +276,39 @@ internal fun OmarchySetupSheet(
                     onSelectHost,
                     onAddress = { go(AddComputerPage.Connect) },
                 )
-                AddComputerPage.Connect -> AddressOrInvitation(
-                    value = address,
-                    onValueChange = {
-                        address = it
-                        clipboardEmpty = false
-                        pairingErrorDismissed = true
-                    },
-                    busy = busy,
-                    clipboardEmpty = clipboardEmpty,
-                    addressInvalid = addressInvalid,
-                    onSubmit = ::submitAddress,
-                    prefillNote = when {
-                        initialAddress.isBlank() -> null
-                        initialName.isNotBlank() -> stringResource(Res.string.add_address_prefill_from, initialName)
-                        else -> stringResource(Res.string.add_address_prefill)
-                    },
-                )
+                AddComputerPage.Connect -> {
+                    AddressOrInvitation(
+                        value = address,
+                        onValueChange = {
+                            address = it
+                            clipboardEmpty = false
+                            pairingErrorDismissed = true
+                        },
+                        busy = busy,
+                        clipboardEmpty = clipboardEmpty,
+                        addressInvalid = addressInvalid,
+                        onSubmit = ::submitAddress,
+                        prefillNote = when {
+                            initialAddress.isBlank() -> null
+                            initialName.isNotBlank() -> stringResource(Res.string.add_address_prefill_from, initialName)
+                            else -> stringResource(Res.string.add_address_prefill)
+                        },
+                        isId = typedId != null,
+                        idAvailable = relayEnabled,
+                    )
+                    if (typedId != null && relayEnabled) {
+                        ConnectionFormField(
+                            value = idPassword,
+                            onValueChange = { idPassword = it.take(32) },
+                            label = "Password",
+                            placeholder = { Text("Shown under the ID") },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                            onSubmit = ::submitAddress,
+                        )
+                    }
+                }
                 AddComputerPage.Setup -> SetupOtherComputer()
                 AddComputerPage.Other -> {
                     LuminaDialogText(stringResource(Res.string.ux_existing_service_help))
@@ -356,6 +388,8 @@ private fun AddressOrInvitation(
     onSubmit: () -> Unit,
     /** Where a prefilled address came from, so the prefill is legible and checkable. */
     prefillNote: String? = null,
+    isId: Boolean = false,
+    idAvailable: Boolean = true,
 ) {
     val focus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
@@ -389,10 +423,12 @@ private fun AddressOrInvitation(
                     when {
                         clipboardEmpty -> Res.string.ux_clipboard_empty
                         addressInvalid -> Res.string.protocol_invalid_address
+                        isId && !idAvailable -> Res.string.add_id_needs_server
+                        isId -> Res.string.add_id_hint
                         else -> Res.string.add_address_hint
                     },
                 ),
-                isError = clipboardEmpty || addressInvalid,
+                isError = clipboardEmpty || addressInvalid || (isId && !idAvailable),
             )
         },
     )
@@ -505,7 +541,7 @@ private fun ConfirmComputer(preview: PairingPreview) {
         }
     }
     if (preview.authority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN) {
-        LuminaDialogText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable.")
+        LuminaDialogText("View this browser’s shared screen. Keyboard, mouse, clipboard, sound and files are unavailable.")
         LuminaDialogText("Opens in: ${preview.applicationOrigin}\nConnection server: ${preview.relayOrigin}")
         return
     }

@@ -1,13 +1,10 @@
 package com.lumina.ui.components.settings
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.FrameRateCap
 import com.lumina.domain.model.LuminaConfig
@@ -103,33 +100,20 @@ internal fun SettingsStreamingPage(
     )
     SettingsToggle(
         title = stringResource(Res.string.settings_smooth),
-        description = "Smooth resized sessions. Turn off for pixel-sharp output. Applies immediately.",
+        description = "Soften a resized picture. Turn off for pixel-sharp text.",
         checked = settings.smoothScaling,
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
     )
-    SettingsSectionHeader(title = "Performance comparison", subtitle = "Try the available encoders on your computer.")
+    // Comparing modes needs a live session, so it only appears during one.
     if (onComparePerformance != null) {
+        SettingsSectionHeader(title = "Performance", subtitle = "Try each encoder on this connection.")
         SettingsActionRow(
             title = "Compare modes",
-            description = performanceUnavailableReason ?: "Try each mode for a few seconds, then choose your favorite.",
+            description = performanceUnavailableReason ?: "Try each mode for a few seconds, then keep your favorite.",
             enabled = performanceUnavailableReason == null,
             onClick = onComparePerformance,
         )
-    } else if (onOpenSavedComputers != null) {
-        SettingsActionRow(
-            title = "Choose a computer",
-            description = "Connect, then open Settings → Picture & sound to compare modes.",
-            onClick = onOpenSavedComputers,
-        )
-    } else {
-        SettingsGroupItem {
-            SettingsRowText(
-                title = "Run it during a session",
-                description = "Connect to a computer, then open Settings → Picture & sound to compare modes.",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        }
     }
 }
 
@@ -147,9 +131,9 @@ private fun PictureQualitySettingsGroup(
     SettingsGroup {
         SettingsSegmentedRow(
             title = "Resolution",
-            description = "Smart adapts to the connection.",
+            description = "Auto follows the connection.",
             options = listOf(
-                StreamQualityPreset.AUTO to "Smart",
+                StreamQualityPreset.AUTO to "Auto",
                 StreamQualityPreset.BALANCED_1080P to "1080p",
                 StreamQualityPreset.SHARP_4K to "4K",
                 StreamQualityPreset.RETINA_5K to "5K",

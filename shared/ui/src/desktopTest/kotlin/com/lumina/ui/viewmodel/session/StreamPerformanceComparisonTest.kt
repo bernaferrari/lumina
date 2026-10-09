@@ -98,7 +98,7 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         val failed = comparison.state.value.results.last()
-        assertEquals("This mode couldn't be tested.", failed.error)
+        assertEquals("This mode couldn’t be tested.", failed.error)
         assertEquals("GPU unavailable", failed.errorDetails)
         assertEquals(null, failed.encodeMs)
         assertEquals(null, failed.videoBytes)
@@ -115,7 +115,7 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn't finish. Try again.", comparison.state.value.error)
+        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
         assertTrue(comparison.state.value.errorDetails.orEmpty().contains("Host offline"))
         assertEquals("gpu", backend.current.mode)
         val count = backend.configurations.size
@@ -140,7 +140,7 @@ class StreamPerformanceComparisonTest {
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
         assertNotNull(comparison.state.value.error)
-        assertEquals("The test couldn't finish. Try again.", comparison.state.value.error)
+        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
         assertTrue(!comparison.state.value.error.orEmpty().contains("5000"))
         assertTrue(comparison.state.value.errorDetails.orEmpty().contains("timed out", ignoreCase = true))
     }
@@ -152,7 +152,7 @@ class StreamPerformanceComparisonTest {
         advanceUntilIdle()
         assertEquals(backend.original, backend.current)
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn't finish. Try again.", comparison.state.value.error)
+        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
         assertTrue(comparison.state.value.errorDetails.orEmpty().contains("Activity cleanup refused"))
     }
 
@@ -169,7 +169,7 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn't finish. Try again.", comparison.state.value.error)
+        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
         assertEquals("Activity start refused\nRestore previous mode: Restore refused", comparison.state.value.errorDetails)
         assertEquals(listOf("start", "stop"), backend.activity)
         assertTrue(comparison.state.value.results.isEmpty())

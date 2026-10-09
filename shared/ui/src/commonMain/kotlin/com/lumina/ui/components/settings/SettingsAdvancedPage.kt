@@ -23,19 +23,18 @@ internal fun SettingsAdvancedPage(
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
     onExportConfigYaml: () -> Unit,
 ) {
-    SettingsSectionHeader(
-        title = "Developer tools",
-        subtitle = "Diagnostics and experimental features.",
-    )
-    SettingsToggle(
-        title = stringResource(Res.string.settings_dev_mode),
-        description = "Show tools intended for development and troubleshooting.",
-        checked = settings.developerMode,
-        onCheckedChange = { enabled ->
-            updateSetting { it.copy(features = it.features.copy(developerMode = enabled)) }
-        },
-        shape = settingsGroupShape(index = 0, count = 1),
-    )
+    if (!settings.developerMode) {
+        // Reached by a link while developer mode is off: offer the switch rather than an empty page.
+        SettingsToggle(
+            title = stringResource(Res.string.settings_dev_mode),
+            description = "Show diagnostics, logs, and experimental features.",
+            checked = false,
+            onCheckedChange = { enabled ->
+                updateSetting { it.copy(features = it.features.copy(developerMode = enabled)) }
+            },
+            shape = settingsGroupShape(index = 0, count = 1),
+        )
+    }
     if (settings.developerMode) {
         SettingsSectionHeader(
             title = "Diagnostics",

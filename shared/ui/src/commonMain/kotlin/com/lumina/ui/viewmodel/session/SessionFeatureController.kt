@@ -81,7 +81,7 @@ class SessionFeatureController(
     fun toggleCollaboration() = host.intent {
         if (state.browserScreenViewOnly) return@intent
         if (!state.collaborationSupported) {
-            postSideEffect(SessionSideEffect.ShowToast("Together mode isn't available for this session"))
+            postSideEffect(SessionSideEffect.ShowToast("Together mode isn’t available for this session"))
             return@intent
         }
         val enabled = !state.collaborationEnabled
@@ -185,7 +185,7 @@ class SessionFeatureController(
                 ) {
                     "Screenshot copied"
                 } else {
-                    saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"
+                    saved?.let { "Saved screenshot to $it" } ?: "Couldn’t capture screenshot"
                 },
             ),
         )
@@ -287,7 +287,7 @@ class SessionFeatureController(
             }
         }
         if (watchOnly) {
-            postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))
+            postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won’t move the remote mouse"))
         }
     }
 

@@ -43,12 +43,14 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     value = targetDeviceId,
                     onValueChange = { targetDeviceId = it },
                     label = stringResource(Res.string.ux_transfer_device),
+                    placeholder = { Text("9-digit ID") },
                     supportingText = { FormFieldHint(stringResource(Res.string.ux_transfer_helper)) },
                 )
                 ConnectionFormField(
                     value = message,
                     onValueChange = { message = it },
-                    label = "Message (optional)",
+                    label = "Note (optional)",
+                    placeholder = { Text("e.g. Picking this up on the laptop") },
                     singleLine = false,
                     maxLines = 3,
                 )

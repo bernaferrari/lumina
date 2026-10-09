@@ -88,7 +88,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             openSession = { hostId, companionMode -> backStack.add(LuminaSessionRoute(hostId, companionMode)) },
             onPreflightFailed = {
                 homeViewModel.cancelSessionLaunch()
-                snackbarHostState.showSnackbar("Could not read this computer's sign-in details. Try again.")
+                snackbarHostState.showSnackbar("Could not read this computer’s sign-in details. Try again.")
             },
         )
     }

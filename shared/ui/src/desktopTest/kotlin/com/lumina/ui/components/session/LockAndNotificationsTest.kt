@@ -119,7 +119,7 @@ class LockAndNotificationsTest {
             scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(10) { scene.render(100_000_000L + it * 64_000_000L) }
-            assertTrue("Lunch?" in scene.texts(), "The inbox lists the host's notifications")
+            assertTrue("Lunch?" in scene.texts(), "The inbox lists the host’s notifications")
             assertTrue("Banner popups" in scene.texts(), "The one consent toggle lives in the inbox")
         } finally {
             scene.close()

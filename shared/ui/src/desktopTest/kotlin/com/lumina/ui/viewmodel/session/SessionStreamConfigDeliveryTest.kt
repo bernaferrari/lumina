@@ -154,7 +154,7 @@ class SessionStreamConfigDeliveryTest {
             delivery.request(small)
             engine.generation++
             runCurrent()
-            assertTrue(engine.calls.isEmpty(), "A reused adapter's new generation does not own the old request")
+            assertTrue(engine.calls.isEmpty(), "A reused adapter’s new generation does not own the old request")
         } finally {
             delivery.retire()
         }

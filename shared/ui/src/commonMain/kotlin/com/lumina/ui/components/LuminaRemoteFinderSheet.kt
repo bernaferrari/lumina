@@ -115,8 +115,8 @@ fun LuminaRemoteFinderSheet(
                 }
                 listing?.error != null -> {
                     LuminaErrorCard(
-                        message = listing.error ?: "Couldn't open folder",
-                        title = "Couldn't open folder",
+                        message = listing.error ?: "Couldn’t open folder",
+                        title = "Couldn’t open folder",
                         supportingText = null,
                         retryEnabled = !loading,
                         onRetry = onRefresh,

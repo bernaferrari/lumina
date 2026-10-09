@@ -227,7 +227,7 @@ class ReceivedFilesHistoryTest {
         assertEquals(setOf("token-0", "token-1"), history.exportingTokens.value, "At most two Save jobs including parked native handoff")
         history.dismiss("token-0").join()
         restart.join()
-        assertFalse(second.isCompleted, "Dismiss does not cancel another receipt's Save")
+        assertFalse(second.isCompleted, "Dismiss does not cancel another receipt’s Save")
         assertEquals(listOf("token-0"), receipts.forgotten.toList())
         finish.getValue("file-1").complete(ReceivedFileExportOutcome.Cancelled)
         second.join()
@@ -343,7 +343,7 @@ class ReceivedFilesHistoryTest {
         history.dismiss("a").join()
         assertEquals(3, calls.get(), "Local retirement retries are bounded")
         assertEquals(listOf("a"), history.entries.value.map { it.token }, "Failed revocation remains available for explicit retry")
-        assertEquals(listOf("Couldn't remove this received file. Try again."), messages)
+        assertEquals(listOf("Couldn’t remove this received file. Try again."), messages)
         fail = false
         history.dismiss("a").join()
         assertEquals(4, calls.get())
@@ -385,14 +385,14 @@ class ReceivedFilesHistoryTest {
                 assertTrue(receipts.forgotten.isEmpty(), "Unavailable $code cannot trigger Forget")
                 assertEquals(0, exports.get(), "A failed reopen cannot authorize an export")
                 assertTrue(history.exportingTokens.value.isEmpty())
-                assertEquals(listOf("Couldn't save this file. Try again."), messages)
+                assertEquals(listOf("Couldn’t save this file. Try again."), messages)
                 reopenFailure = null
                 // Restore access to this same receipt; no second add/completion
                 // token and no replacement transfer can make the retry pass.
                 history.save("a").join()
                 assertEquals(1, exports.get())
                 assertContentEquals(bytes, copied ?: error("Retry did not stage actual bytes"))
-                assertEquals(listOf("Couldn't save this file. Try again.", "File saved."), messages)
+                assertEquals(listOf("Couldn’t save this file. Try again.", "File saved."), messages)
                 assertEquals(listOf(admitted), history.entries.value)
                 assertEquals(listOf("a", "a"), receipts.opened.toList(), "Admission and retry open the same capability")
                 assertTrue(receipts.forgotten.isEmpty())
@@ -431,7 +431,7 @@ class ReceivedFilesHistoryTest {
                 assertEquals(listOf(admitted), history.entries.value, "$code is not proof of absence")
                 assertTrue(receipts.forgotten.isEmpty())
                 heldReader.validate()
-                assertEquals(listOf("Couldn't remove this received file. Try again."), messages)
+                assertEquals(listOf("Couldn’t remove this received file. Try again."), messages)
                 failure = null
                 history.dismiss("a").join()
                 assertEquals(4, calls.get())

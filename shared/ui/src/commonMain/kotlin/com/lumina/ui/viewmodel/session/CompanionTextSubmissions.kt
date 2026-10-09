@@ -96,7 +96,7 @@ internal const val CAPACITY_FULL_MAP_REASON =
  * window exists as its own explicit opt-in action.
  */
 internal const val COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON =
-    "The original window can't be verified right now. Send it to the focused window instead, or wait and retry."
+    "The original window can’t be verified right now. Send it to the focused window instead, or wait and retry."
 
 /** One atomic admission step: [Reserved] carries the new records; [Refused] the actionable reason. */
 internal sealed interface TextSubmissionReservation {

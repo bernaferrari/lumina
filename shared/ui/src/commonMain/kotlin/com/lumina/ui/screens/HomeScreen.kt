@@ -138,7 +138,7 @@ fun HomeScreen(
                 {
                     scope.launch {
                         showReceivedFiles().onFailure {
-                            onShowMessage("Couldn't open received files. Check your file manager and try again.")
+                            onShowMessage("Couldn’t open received files. Check your file manager and try again.")
                         }
                     }
                 }
@@ -352,9 +352,21 @@ fun HomeScreen(
         isLoading = state.isGeneratingInvitation,
         onCopy = { link ->
             writeClipboardText(link)
-            scope.launch { onShowMessage("Invitation link copied") }
+            scope.launch {
+                onShowMessage(
+                    if (link.startsWith("Lumina ID") ||
+                        link.first().isDigit()
+                    ) {
+                        "Copied"
+                    } else {
+                        "Invitation link copied"
+                    },
+                )
+            }
         },
         onDismiss = { viewModel.closeInvitationDialog() },
+        deviceId = state.relayDeviceId,
+        password = state.relayDevicePassword,
     )
 
     if (showOmarchySetup || state.pairingPreview != null) {

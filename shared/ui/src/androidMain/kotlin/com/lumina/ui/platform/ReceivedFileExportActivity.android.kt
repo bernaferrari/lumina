@@ -119,7 +119,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                 } catch (failure: Exception) {
                     pending.complete(
                         Result.failure(
-                            ReceivedFileExportFailure("Couldn't finish Save. Check the chosen location before trying again.", failure),
+                            ReceivedFileExportFailure("Couldn’t finish Save. Check the chosen location before trying again.", failure),
                         ),
                     )
                 }
@@ -215,7 +215,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                         if (failure is ReceivedFileExportFailure) {
                             failure
                         } else {
-                            ReceivedFileExportFailure("Couldn't prepare Save. Check device storage and try again.", failure)
+                            ReceivedFileExportFailure("Couldn’t prepare Save. Check device storage and try again.", failure)
                         },
                     ),
                 )
@@ -259,13 +259,13 @@ class ReceivedFileExportActivity : ComponentActivity() {
                                 }
                             }
                         },
-                        failureMessage = if (recoveryFailed) "Couldn't dismiss this notice. Try again." else null,
+                        failureMessage = if (recoveryFailed) "Couldn’t dismiss this notice. Try again." else null,
                     )
                 } else if (recoveryFailed) {
                     OmarchyAlertDialog(
                         onDismissRequest = { finish() },
                         title = { Text("Check this Save") },
-                        text = { Text("Couldn't check this Save. If you chose a location, check for the file there.") },
+                        text = { Text("Couldn’t check this Save. If you chose a location, check for the file there.") },
                         dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text("Later") } },
                         confirmButton = {
                             OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) { Text("Retry") }
@@ -368,7 +368,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                 pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
                 throw cancelled
             } catch (failure: Exception) {
-                pending.complete(Result.failure(ReceivedFileExportFailure("Couldn't open Share. Try again.", failure)))
+                pending.complete(Result.failure(ReceivedFileExportFailure("Couldn’t open Share. Try again.", failure)))
             }
         }
     }

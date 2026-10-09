@@ -107,7 +107,7 @@ internal class StreamPerformanceComparison(
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
-                        StreamPerformanceResult(mode, error = "This mode couldn't be tested.", errorDetails = error.message)
+                        StreamPerformanceResult(mode, error = "This mode couldn’t be tested.", errorDetails = error.message)
                     }
                     mutableState.value = mutableState.value.copy(
                         completed = mutableState.value.completed + 1,
@@ -126,7 +126,7 @@ internal class StreamPerformanceComparison(
                 phase = StreamPerformancePhase.Cancelled
             } catch (error: Exception) {
                 phase = StreamPerformancePhase.Failed
-                failure = "The test couldn't finish. Try again."
+                failure = "The test couldn’t finish. Try again."
                 failureDetails = error.message
             } finally {
                 if (original != null) {
@@ -134,7 +134,7 @@ internal class StreamPerformanceComparison(
                     val restoreFailure = restore(original)
                     if (restoreFailure != null) {
                         phase = StreamPerformancePhase.Failed
-                        failure = "The test couldn't finish. Try again."
+                        failure = "The test couldn’t finish. Try again."
                         failureDetails = listOfNotNull(failureDetails, "Restore previous mode: $restoreFailure").joinToString("\n")
                     }
                 }
@@ -149,7 +149,7 @@ internal class StreamPerformanceComparison(
                     }
                     if (activityFailure != null) {
                         phase = StreamPerformancePhase.Failed
-                        failure = "The test couldn't finish. Try again."
+                        failure = "The test couldn’t finish. Try again."
                         failureDetails = listOfNotNull(failureDetails, "Stop test animation: $activityFailure").joinToString("\n")
                     }
                 }
@@ -190,11 +190,11 @@ internal class StreamPerformanceComparison(
                         StreamPerformancePhase.Failed
                     },
                     error = if (restoreFailure != null) {
-                        "The test couldn't finish. Try again."
+                        "The test couldn’t finish. Try again."
                     } else if (error is CancellationException && error !is TimeoutCancellationException) {
                         null
                     } else {
-                        "Couldn't apply the selected mode. Try again."
+                        "Couldn’t apply the selected mode. Try again."
                     },
                     errorDetails = restoreFailure?.let { "Restore previous mode: $it" } ?: error.message,
                 )

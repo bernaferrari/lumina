@@ -83,7 +83,7 @@ class WindowArrangeTest {
         assertNull(resolveWindowDropTarget(snapshot, all, "0xa", Offset(10f, 400f), regions), "Outside every workspace cancels")
         assertNull(
             resolveWindowDropTarget(snapshot, all.copy(reorder = false), "0xa", Offset(10f, 110f), regions),
-            "No swap without the host's reorder capability",
+            "No swap without the host’s reorder capability",
         )
         assertEquals(
             WindowDropTarget.Move(1),

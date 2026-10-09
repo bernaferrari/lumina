@@ -54,7 +54,7 @@ class ReceivedFilesHistoryDialogTest {
                 fixture.actions,
                 "Each actual pointer hit reaches only its intended receipt action",
             )
-            assertEquals(0, fixture.dismissals, "Receipt actions must not hit the modal's header close button")
+            assertEquals(0, fixture.dismissals, "Receipt actions must not hit the modal’s header close button")
         }
     }
 

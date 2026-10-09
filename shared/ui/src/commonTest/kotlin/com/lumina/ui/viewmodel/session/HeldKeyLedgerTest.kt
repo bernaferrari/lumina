@@ -80,7 +80,7 @@ class HeldKeyLedgerTest {
         ledger.commit(ledger.plan(engineA, listOf(SunshineInputEvent.Key(0x41, true)), 1))
         ledger.markHandoffReleased(sunshineB)
 
-        assertEquals(1, ledger.heldForHandoff(engineA).size, "another identity's handoff survives untouched")
+        assertEquals(1, ledger.heldForHandoff(engineA).size, "another identity’s handoff survives untouched")
         assertEquals(1L, ledger.heldForHandoff(engineA).single().generation)
     }
 

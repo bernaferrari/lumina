@@ -77,7 +77,7 @@ class LuminaDialogFrameFocusTest {
             fixture.draw()
             assertTrue(
                 fixture.field().config.getOrNull(SemanticsProperties.Focused) == true,
-                "Status recomposition must not steal the child's focus",
+                "Status recomposition must not steal the child’s focus",
             )
             fixture.typeCharacter(Key.B, 'b')
             assertEquals("ab", fixture.field().config[SemanticsProperties.EditableText].text)

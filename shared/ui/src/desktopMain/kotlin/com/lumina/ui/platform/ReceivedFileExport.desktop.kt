@@ -66,7 +66,7 @@ internal suspend fun presentDesktopReceivedFileExport(
                 failure
             } else {
                 ReceivedFileExportFailure(
-                    "Couldn't save this file. Check the location and free space, then try again.",
+                    "Couldn’t save this file. Check the location and free space, then try again.",
                     failure,
                 )
             },

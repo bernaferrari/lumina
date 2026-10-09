@@ -26,7 +26,7 @@ class NotificationContentConsentTest {
 
     @Test fun consentOffStripsBodiesAndSummariesButKeepsCountAppsAndIds() {
         val stripped = snapshot.withNotificationContentConsent(contentEnabled = false)
-        assertEquals(2, stripped.notifications.size, "The indicator's count must survive")
+        assertEquals(2, stripped.notifications.size, "The indicator’s count must survive")
         assertEquals(listOf(1L, 2L), stripped.notifications.map { it.id }, "Toast dedup keys must survive")
         assertEquals(listOf("Ghostty", "Signal"), stripped.notifications.map { it.app }, "App names are kept")
         assertTrue(stripped.notifications.all { it.summary.isBlank() && it.body.isBlank() }, "No content may cross")

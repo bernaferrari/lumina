@@ -164,7 +164,7 @@ class SessionFileTransfersTest {
         assertEquals(0, downloadRetries)
         assertEquals(FileTransferState.Failed, state.fileTransfers.single().state)
         assertTrue(dismissals.isEmpty())
-        assertTrue(texts().any { it.contains("Couldn't read this file") })
+        assertTrue(texts().any { it.contains("Couldn’t read this file") })
         assertTrue(buttons("Cancel").isEmpty())
     }
 

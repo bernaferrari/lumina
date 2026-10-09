@@ -132,7 +132,7 @@ internal fun CompanionWindowPicker(
     fun commit(address: String, target: WindowDropTarget) {
         val action = windowArrangeAction(latestSnapshot, latestEnabled, address, target)
         if (action == null) {
-            arrangeFeedback = "The computer can't do that right now"
+            arrangeFeedback = "The computer can’t do that right now"
             return
         }
         val source = latestSnapshot.windows.firstOrNull { it.address == address }
@@ -163,7 +163,7 @@ internal fun CompanionWindowPicker(
         delay(PENDING_ARRANGEMENT_TIMEOUT_MILLIS)
         if (arrange.pending != null) {
             arrange.pending = null
-            arrangeFeedback = "The computer didn't apply that change"
+            arrangeFeedback = "The computer didn’t apply that change"
         }
     }
     // Hold a dragged window near the list's edge and the list scrolls to reach the rest.
@@ -236,7 +236,7 @@ internal fun CompanionWindowPicker(
                     if (window.workspaceId != number && latestSnapshot.workspaces.any { it.id == number }) {
                         commit(window.address, target)
                     } else if (window.workspaceId != number) {
-                        arrangeFeedback = "There's no workspace $number"
+                        arrangeFeedback = "There’s no workspace $number"
                     }
                 }
                 true

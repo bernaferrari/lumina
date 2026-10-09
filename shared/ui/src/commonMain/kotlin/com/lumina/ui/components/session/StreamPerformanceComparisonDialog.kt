@@ -83,7 +83,7 @@ internal fun StreamPerformanceComparisonDialog(
                     }
                         ?: "Preparing the test…"
                     StreamPerformancePhase.Restoring -> "Finishing the test…"
-                    StreamPerformancePhase.Ready -> "Choose the mode you'd like to use."
+                    StreamPerformancePhase.Ready -> "Choose the mode you’d like to use."
                     StreamPerformancePhase.Applying -> "Applying selected mode…"
                     StreamPerformancePhase.Applied -> "${state.appliedMode?.uppercase()} mode applied."
                     StreamPerformancePhase.Cancelled -> "Test cancelled."

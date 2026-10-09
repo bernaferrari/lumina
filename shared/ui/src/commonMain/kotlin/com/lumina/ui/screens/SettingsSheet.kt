@@ -4,10 +4,13 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -18,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,15 +67,16 @@ fun SettingsScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = page.title,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, letterSpacing = (-0.3).sp),
-                            fontWeight = FontWeight.Medium,
-                        )
-                    },
-                    navigationIcon = {
+                // The header shares the content column, so the back arrow and title line up
+                // with the rows below instead of hugging the window edge.
+                Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+                    Row(
+                        modifier = Modifier.widthIn(
+                            max = 680.dp,
+                        ).fillMaxWidth().padding(start = 6.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = OmarchyHomeIcons.Back,
@@ -79,12 +84,14 @@ fun SettingsScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
-                    },
-                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                )
+                        Text(
+                            text = page.title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, letterSpacing = (-0.3).sp),
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                    }
+                }
             },
         ) { padding ->
             Box(
@@ -214,6 +221,12 @@ internal fun SettingsBody(
 
             SettingsPage.TrustedDevices -> SettingsTrustedDevicesPage(
                 settings = settings,
+                hostNames = remember(state.hosts, state.savedHosts, state.addressBook) {
+                    (
+                        state.addressBook.associate { it.hostId to it.displayName } +
+                            (state.hosts + state.savedHosts).associate { it.id to it.displayName }
+                        )
+                },
                 onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
                 onRemoveTrustedHost = viewModel::removeTrustedHost,
             )

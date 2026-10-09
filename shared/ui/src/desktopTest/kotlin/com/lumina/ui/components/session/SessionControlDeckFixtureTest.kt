@@ -328,7 +328,7 @@ class SessionControlDeckFixtureTest {
         }
         try {
             scene.draw()
-            assertTrue("Code" in scene.texts(), "The narrow header's workspace chip names the active workspace")
+            assertTrue("Code" in scene.texts(), "The narrow header’s workspace chip names the active workspace")
             assertTrue("Notifications" in scene.descriptions(), "The bell renders for a companion host")
         } finally {
             scene.close()

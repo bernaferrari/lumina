@@ -421,9 +421,9 @@ class SessionScreenFileTransferIntegrationTest {
                     val composedHistory: ReceivedFilesHistory = koinInject()
                     val composedCoordinator: SessionConnectCoordinator = koinInject()
                     SideEffect {
-                        assertSame(this@Fixture.vm, composedVm, "NavHost must resolve this scene's session owner")
-                        assertSame(history, composedHistory, "Local history must belong to this scene's injected app owner")
-                        assertSame(coordinator, composedCoordinator, "Deep-link preflight must use this scene's coordinator")
+                        assertSame(this@Fixture.vm, composedVm, "NavHost must resolve this scene’s session owner")
+                        assertSame(history, composedHistory, "Local history must belong to this scene’s injected app owner")
+                        assertSame(coordinator, composedCoordinator, "Deep-link preflight must use this scene’s coordinator")
                     }
                     LuminaTheme {
                         if (navigation) {

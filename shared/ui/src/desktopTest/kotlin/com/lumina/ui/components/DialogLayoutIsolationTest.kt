@@ -62,7 +62,7 @@ class DialogLayoutIsolationTest {
                 val body = scene.semanticsOwners.flatMap { descendants(it.unmergedRootSemanticsNode) }.single {
                     it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Dialog body" } == true
                 }.boundsInRoot
-                assertTrue(body.width > 0, "Dialog uses window bounds, not the short caller's bounds: $body")
+                assertTrue(body.width > 0, "Dialog uses window bounds, not the short caller’s bounds: $body")
                 assertTrue(body.top >= 0 && body.bottom <= 600)
                 visible = false
                 repeat(3) { draw() }

@@ -107,7 +107,7 @@ internal fun SettingsSecurityPage(
             )
             SettingsToggle(
                 title = stringResource(Res.string.settings_biometric),
-                description = "Unlock with this device's biometric check.",
+                description = "Unlock with this device’s biometric check.",
                 checked = settings.biometricUnlock,
                 enabled = settings.requirePin,
                 onCheckedChange = { enabled ->

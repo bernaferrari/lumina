@@ -1,24 +1,17 @@
 package com.lumina.ui.platform
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,14 +23,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.FormFieldHint
+import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaLoadingIndicator
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import kotlinx.coroutines.launch
@@ -95,7 +89,7 @@ fun HostOnboardingSheet(
                 // Applying the URL removes RelayUrlSetup from the dynamic list.
                 // Advance by step identity so that recomposition cannot skip Relay.
                 onSuccess = { currentStep = HostOnboardingStep.Relay },
-                onFailure = { relayApplyError = it.message ?: "Couldn't connect to this relay." },
+                onFailure = { relayApplyError = it.message ?: "Couldn’t reach that connection server." },
             )
             relayApplyBusy = false
         }
@@ -122,199 +116,169 @@ fun HostOnboardingSheet(
         if (resolved != currentStep) currentStep = resolved
     }
 
-    ModalBottomSheet(
-        shape = RoundedCornerShape(4.dp),
-        tonalElevation = 0.dp,
-        dragHandle = null,
-        onDismissRequest = { if (!relayApplyBusy && !startBusy) onDismiss() },
-    ) {
-        Box(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(
-                modifier =
-                Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    val locked = relayApplyBusy || startBusy
+    LuminaConnectionDialog(
+        title = "Share this computer",
+        onDismiss = { if (!locked) onDismiss() },
+        onBack = if (stepIndex > 0 && !locked && !isRegisteringRelay) {
+            { currentStep = HostOnboardingPolicy.previousBefore(step, steps) }
+        } else {
+            null
+        },
+        busy = locked,
+        scrollKey = step,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                OmarchyTextButton(onClick = onDismiss, enabled = !relayApplyBusy && !startBusy) { Text("Close") }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(Res.string.onb_step_of, stepIndex + 1, steps.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                when (step) {
-                    HostOnboardingStep.RelayUrlSetup -> {
-                        val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
-                        val relayIsInvalid = relayUrlDraft.isNotBlank() && normalizedRelay == null
-                        val focusManager = LocalFocusManager.current
-                        Text(stringResource(Res.string.onb_relay_title), style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            text = stringResource(Res.string.onb_relay_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-                            val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
-                            ConnectionFormField(
-                                autoFocus = true,
-                                value = relayUrlDraft,
-                                onValueChange = onRelayUrlDraftChange,
-                                label = "Connection server",
-                                placeholder = { Text("e.g. https://lumina.example.com") },
-                                isError = fieldError != null,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                                onSubmit = {
-                                    if (normalizedRelay != null) {
-                                        focusManager.clearFocus()
-                                        submitRelay(normalizedRelay)
-                                    }
-                                },
-                                supportingText = fieldError?.let { { FormFieldHint(it, isError = true) } },
-                            )
-                        }
-                    }
-                    HostOnboardingStep.PinSetup -> {
-                        Text(stringResource(Res.string.onb_pin_title), style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            text = stringResource(Res.string.onb_pin_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    HostOnboardingStep.Relay ->
-                        RelayStepContent(
+                if (step != HostOnboardingStep.Ready) {
+                    val continueEnabled =
+                        HostOnboardingPolicy.continueEnabled(
+                            step = step,
+                            relayBusy = isRegisteringRelay || relayApplyBusy,
                             relayDeviceId = relayDeviceId,
-                            relayDevicePassword = relayDevicePassword,
-                            isRegisteringRelay = isRegisteringRelay,
+                            relayUrlValid = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft) != null,
+                            canSetPin = onSetPinRequested != null,
+                            permissionSatisfied = remoteControlPermissionSatisfied,
+                            canRequestPermission = onOpenRemoteControlSettings != null,
                         )
-                    HostOnboardingStep.Permissions ->
-                        PermissionStepContent(
-                            step = permissionStep,
-                            remoteControlHint = remoteControlHint,
-                        )
-                    HostOnboardingStep.Ready -> {
-                        Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            text =
-                            "Start sharing, then copy a private invitation for the other device. " +
-                                "You can revoke access or stop sharing anytime from the home screen.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Box(modifier = Modifier.height(20.dp)) {
-                            startError?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                    OmarchyButton(
+                        onClick = {
+                            when (step) {
+                                HostOnboardingStep.RelayUrlSetup -> {
+                                    val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
+                                    if (normalizedRelay != null) submitRelay(normalizedRelay)
+                                }
+                                HostOnboardingStep.PinSetup -> onSetPinRequested?.invoke()
+                                HostOnboardingStep.Relay -> {
+                                    if (!relayDeviceId.isNullOrBlank()) {
+                                        currentStep = HostOnboardingPolicy.nextAfter(step, steps)
+                                    }
+                                }
+                                HostOnboardingStep.Permissions -> {
+                                    if (remoteControlPermissionSatisfied) {
+                                        currentStep = HostOnboardingPolicy.nextAfter(step, steps)
+                                    } else {
+                                        onOpenRemoteControlSettings?.invoke()
+                                    }
+                                }
+                                HostOnboardingStep.Ready -> Unit
                             }
+                        },
+                        enabled = continueEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            when (step) {
+                                HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
+                                HostOnboardingStep.Relay -> stringResource(Res.string.continue_label)
+                                HostOnboardingStep.Permissions ->
+                                    permissionStep?.actionLabel
+                                        ?: if (onOpenRemoteControlSettings != null) {
+                                            stringResource(Res.string.onb_open_accessibility)
+                                        } else {
+                                            stringResource(Res.string.continue_label)
+                                        }
+                                HostOnboardingStep.RelayUrlSetup,
+                                HostOnboardingStep.Ready,
+                                -> stringResource(Res.string.continue_label)
+                            },
+                        )
+                    }
+                } else {
+                    OmarchyButton(
+                        onClick = {
+                            scope.launch {
+                                startBusy = true
+                                startError = null
+                                onStartSharing().fold(
+                                    onSuccess = { onSharingStarted() },
+                                    onFailure = { startError = it.message ?: "Couldn’t start sharing." },
+                                )
+                                startBusy = false
+                            }
+                        },
+                        enabled = !isRegisteringRelay && !startBusy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        if (startBusy) {
+                            LuminaLoadingIndicator(size = 20.dp)
+                        } else {
+                            Text(stringResource(Res.string.onb_start_sharing))
                         }
                     }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (stepIndex > 0) {
-                        OmarchyTextButton(
-                            onClick = { currentStep = HostOnboardingPolicy.previousBefore(step, steps) },
-                            enabled = !relayApplyBusy && !startBusy && !isRegisteringRelay,
-                        ) {
-                            Text(stringResource(Res.string.back))
-                        }
-                    }
-                    if (step != HostOnboardingStep.Ready) {
-                        val continueEnabled =
-                            HostOnboardingPolicy.continueEnabled(
-                                step = step,
-                                relayBusy = isRegisteringRelay || relayApplyBusy,
-                                relayDeviceId = relayDeviceId,
-                                relayUrlValid = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft) != null,
-                                canSetPin = onSetPinRequested != null,
-                                permissionSatisfied = remoteControlPermissionSatisfied,
-                                canRequestPermission = onOpenRemoteControlSettings != null,
-                            )
-                        OmarchyButton(
-                            onClick = {
-                                when (step) {
-                                    HostOnboardingStep.RelayUrlSetup -> {
-                                        val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
-                                        if (normalizedRelay != null) submitRelay(normalizedRelay)
-                                    }
-                                    HostOnboardingStep.PinSetup -> onSetPinRequested?.invoke()
-                                    HostOnboardingStep.Relay -> {
-                                        if (!relayDeviceId.isNullOrBlank()) {
-                                            currentStep = HostOnboardingPolicy.nextAfter(step, steps)
-                                        }
-                                    }
-                                    HostOnboardingStep.Permissions -> {
-                                        if (remoteControlPermissionSatisfied) {
-                                            currentStep = HostOnboardingPolicy.nextAfter(step, steps)
-                                        } else {
-                                            onOpenRemoteControlSettings?.invoke()
-                                        }
-                                    }
-                                    HostOnboardingStep.Ready -> Unit
-                                }
-                            },
-                            enabled = continueEnabled,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                when (step) {
-                                    HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
-                                    HostOnboardingStep.Relay -> stringResource(Res.string.continue_label)
-                                    HostOnboardingStep.Permissions ->
-                                        permissionStep?.actionLabel
-                                            ?: if (onOpenRemoteControlSettings != null) {
-                                                stringResource(Res.string.onb_open_accessibility)
-                                            } else {
-                                                stringResource(Res.string.continue_label)
-                                            }
-                                    HostOnboardingStep.RelayUrlSetup,
-                                    HostOnboardingStep.Ready,
-                                    -> stringResource(Res.string.continue_label)
-                                },
-                            )
-                        }
-                    } else {
-                        OmarchyButton(
-                            onClick = {
-                                scope.launch {
-                                    startBusy = true
-                                    startError = null
-                                    onStartSharing().fold(
-                                        onSuccess = { onSharingStarted() },
-                                        onFailure = { startError = it.message ?: "Couldn't start sharing." },
-                                    )
-                                    startBusy = false
-                                }
-                            },
-                            enabled = !isRegisteringRelay && !startBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (startBusy) {
-                                LuminaLoadingIndicator(size = 20.dp)
-                            } else {
-                                Text(stringResource(Res.string.onb_start_sharing))
+            }
+        },
+    ) {
+        StepMeter(index = stepIndex, count = steps.size)
+        when (step) {
+            HostOnboardingStep.RelayUrlSetup -> {
+                val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
+                val relayIsInvalid = relayUrlDraft.isNotBlank() && normalizedRelay == null
+                val focusManager = LocalFocusManager.current
+                Text(stringResource(Res.string.onb_relay_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = stringResource(Res.string.onb_relay_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
+                    val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
+                    ConnectionFormField(
+                        autoFocus = true,
+                        value = relayUrlDraft,
+                        onValueChange = onRelayUrlDraftChange,
+                        label = "Connection server",
+                        placeholder = { Text("e.g. https://lumina.example.com") },
+                        isError = fieldError != null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                        onSubmit = {
+                            if (normalizedRelay != null) {
+                                focusManager.clearFocus()
+                                submitRelay(normalizedRelay)
                             }
-                        }
+                        },
+                        supportingText = fieldError?.let { { FormFieldHint(it, isError = true) } },
+                    )
+                }
+            }
+            HostOnboardingStep.PinSetup -> {
+                Text(stringResource(Res.string.onb_pin_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = stringResource(Res.string.onb_pin_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            HostOnboardingStep.Relay ->
+                RelayStepContent(
+                    relayDeviceId = relayDeviceId,
+                    relayDevicePassword = relayDevicePassword,
+                    isRegisteringRelay = isRegisteringRelay,
+                )
+            HostOnboardingStep.Permissions ->
+                PermissionStepContent(
+                    step = permissionStep,
+                    remoteControlHint = remoteControlHint,
+                )
+            HostOnboardingStep.Ready -> {
+                Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text =
+                    "Start sharing, then copy a private invitation for the other device. " +
+                        "You can revoke access or stop sharing anytime from the home screen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(modifier = Modifier.height(20.dp)) {
+                    startError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -322,9 +286,37 @@ fun HostOnboardingSheet(
     }
 }
 
+/** Omarchy-style segmented progress: one bar per step, filled up to the current one. */
+@Composable
+private fun StepMeter(index: Int, count: Int) {
+    if (count < 2) return
+    Row(
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { step ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(3.dp)
+                    .background(
+                        if (step <= index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+            )
+        }
+        Text(
+            text = stringResource(Res.string.onb_step_of, index + 1, count),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+    }
+}
+
 @Composable
 private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String?, isRegisteringRelay: Boolean) {
-    Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
+    Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.titleMedium)
     Text(
         text = "The connection server helps your devices find each other. It can’t see your screen; only people you invite get in.",
         style = MaterialTheme.typography.bodySmall,
@@ -360,7 +352,7 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
 
 @Composable
 private fun PermissionStepContent(step: HostOnboardingPermissionStep?, remoteControlHint: String?) {
-    Text(step?.title ?: "Device permissions", style = MaterialTheme.typography.headlineSmall)
+    Text(step?.title ?: "Device permissions", style = MaterialTheme.typography.titleMedium)
     Text(
         text = listOfNotNull(step?.body, remoteControlHint).distinct().joinToString("\n\n"),
         style = MaterialTheme.typography.bodySmall,

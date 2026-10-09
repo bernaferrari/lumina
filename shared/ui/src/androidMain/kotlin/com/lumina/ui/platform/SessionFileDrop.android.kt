@@ -89,7 +89,7 @@ internal suspend fun stageAndroidContentUri(context: android.content.Context, ur
                     output.write(buffer, 0, count)
                 }
             }
-        } ?: error("Couldn't read dropped file")
+        } ?: error("Couldn’t read dropped file")
     }
 } catch (cancelled: CancellationException) {
     throw cancelled

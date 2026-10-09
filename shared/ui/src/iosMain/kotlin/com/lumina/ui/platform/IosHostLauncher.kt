@@ -50,13 +50,13 @@ object IosHostLauncher : KoinComponent {
                 error = error.ptr,
             )
             if (!ok) {
-                failureMessage = error.value?.localizedDescription ?: "Couldn't start screen sharing"
+                failureMessage = error.value?.localizedDescription ?: "Couldn’t start screen sharing"
             }
             ok
         }
         _isRunning.value = started || bridge.iosHostIsRunning()
         if (!_isRunning.value) {
-            _lastError.value = failureMessage ?: "Couldn't start screen sharing"
+            _lastError.value = failureMessage ?: "Couldn’t start screen sharing"
             return
         }
         CoroutineScope(Dispatchers.Default).launch {

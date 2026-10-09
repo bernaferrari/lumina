@@ -548,7 +548,7 @@ internal class SessionLiteralInputDispatcher(
                     generations = held.map { it.generation },
                     confirmed = false,
                     reason = "held-input cleanup retried $attempts times without confirmation; " +
-                        "releases abandoned to the route's own teardown",
+                        "releases abandoned to the route’s own teardown",
                 ),
             )
         } else {

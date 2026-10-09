@@ -36,7 +36,7 @@ fun IosHostSharingOverlay() {
                 homeViewModel.ensureHostReady().getOrThrow()
                 IosHostLauncher.startFromSettings(appConfig.streaming)
                 check(IosHostLauncher.isRunning.value) {
-                    IosHostLauncher.lastError.value ?: "Couldn't start screen sharing"
+                    IosHostLauncher.lastError.value ?: "Couldn’t start screen sharing"
                 }
             }
         },

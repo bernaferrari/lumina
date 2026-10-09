@@ -261,7 +261,7 @@ class SessionLiteralInputDispatcherTest {
         assertEquals(
             listOf<InputEvent>(InputEvent.Key(0x41, true), InputEvent.Key(0x41, false)),
             fixture.engine.sent,
-            "the engine's ledger is balanced: its own press plus the synthesized release",
+            "the engine’s ledger is balanced: its own press plus the synthesized release",
         )
         assertTrue(fixture.sunshine.flatten().isEmpty(), "the Sunshine ledger never sees an unpaired release")
         assertEquals(
@@ -299,7 +299,7 @@ class SessionLiteralInputDispatcherTest {
         val lost = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Button(0, false)))
 
         assertEquals(LiteralInputDispatch.Failed(NO_LITERAL_INPUT_ROUTE_REASON), lost)
-        assertEquals(1, fixture.engineButtonPresses(0), "the drag's press landed on the engine")
+        assertEquals(1, fixture.engineButtonPresses(0), "the drag’s press landed on the engine")
         assertEquals(0, fixture.engineButtonReleases(0), "no release is invented on a dead route")
         assertEquals(0, fixture.sunshineButtonReleases(0), "the Sunshine ledger is untouched")
         assertEquals(
@@ -314,7 +314,7 @@ class SessionLiteralInputDispatcherTest {
                 ),
             ),
             fixture.handoffs,
-            "the dead route's release attempt is kept in the ledger, never claimed as confirmed",
+            "the dead route’s release attempt is kept in the ledger, never claimed as confirmed",
         )
 
         // The route revives: a fresh pair starts clean on its own identity.

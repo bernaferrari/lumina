@@ -131,7 +131,7 @@ class SessionLiteralInputMapperTest {
         assertEquals(
             InputEvent.MouseMove(1280, 720, 2560, 1440),
             mapper.apply(SunshineInputEvent.MoveRelative(0f, 0f)),
-            "the tracked cursor re-initializes at the new frame's center",
+            "the tracked cursor re-initializes at the new frame’s center",
         )
         assertFalse(mapper.updateReference(2560, 1440), "an unchanged geometry resets nothing")
         assertFalse(mapper.updateReference(0, 1440), "degenerate geometry is ignored")
@@ -143,7 +143,7 @@ class SessionLiteralInputMapperTest {
         assertTrue(mapper.updateReference(1280, 720))
         assertNull(
             mapper.apply(SunshineInputEvent.Scroll(0f, 0.5f)),
-            "the old frame's remainder died with it",
+            "the old frame’s remainder died with it",
         )
         assertEquals(InputEvent.MouseScroll(0, 1), mapper.apply(SunshineInputEvent.Scroll(0f, 0.5f)))
     }

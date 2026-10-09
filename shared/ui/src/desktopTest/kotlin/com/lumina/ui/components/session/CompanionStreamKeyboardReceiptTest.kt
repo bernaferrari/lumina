@@ -184,7 +184,7 @@ class CompanionStreamKeyboardReceiptTest {
 
             scene.nodes().single { it.hasText("Activity (1)") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
-            assertTrue(scene.nodes().any { it.hasText("the only message") }, "the single record's row is in Details")
+            assertTrue(scene.nodes().any { it.hasText("the only message") }, "the single record’s row is in Details")
 
             // The overflow affordance expands full-width action rows on request.
             assertFalse(scene.nodes().any { it.hasText("Copy") }, "actions stay behind the overflow affordance")
@@ -209,7 +209,7 @@ class CompanionStreamKeyboardReceiptTest {
             record("op-failed", text = "the failed text", state = SessionTextDeliveryState.Failed("host busy")),
             record("op-latest", text = "the quiet text"),
         )
-        val refusal = "The original window can't be verified right now. Send it to the focused window instead, or wait and retry."
+        val refusal = "The original window can’t be verified right now. Send it to the focused window instead, or wait and retry."
         var retryReported: String? = null
         val scene = ImageComposeScene(500, 700, Density(1f)) {
             LuminaTheme(darkTheme = true) {

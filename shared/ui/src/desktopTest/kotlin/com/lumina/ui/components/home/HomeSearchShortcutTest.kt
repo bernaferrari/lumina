@@ -92,7 +92,7 @@ class HomeSearchShortcutTest {
             assertEquals(5, openings, "A pointer click must open the real search dialog")
             assertTrue(
                 nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsProperties.Focused],
-                "Home shortcut recovery must not steal the new search field's focus",
+                "Home shortcut recovery must not steal the new search field’s focus",
             )
             key(Key.Escape)
             assertFalse(searchVisible)

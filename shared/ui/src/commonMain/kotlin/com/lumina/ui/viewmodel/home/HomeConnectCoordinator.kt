@@ -250,7 +250,7 @@ class HomeConnectCoordinator(
         }
         return wakeOnLan(address, broadcastHost).fold(
             onSuccess = { "Wake packet sent to $machineName" },
-            onFailure = { error -> error.message ?: "Couldn't wake $machineName" },
+            onFailure = { error -> error.message ?: "Couldn’t wake $machineName" },
         )
     }
 

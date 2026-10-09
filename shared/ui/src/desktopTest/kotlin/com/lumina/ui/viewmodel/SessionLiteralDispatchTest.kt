@@ -576,7 +576,7 @@ class SessionLiteralDispatchTest {
             val notice = state.literalInputInterruption
             assertNotNull(notice, "three interrupted batches surface ONE consolidated state")
             assertEquals(3, notice.failures)
-            assertEquals(3, notice.details.size, "every batch's per-event detail stays reachable")
+            assertEquals(3, notice.details.size, "every batch’s per-event detail stays reachable")
             assertTrue(notice.lastReason.startsWith("Input couldn’t reach the computer: broken pipe"), notice.lastReason)
             assertTrue(
                 harness.sideEffects().none { it is SessionSideEffect.ShowToast },
@@ -921,7 +921,7 @@ class SessionLiteralDispatchTest {
             val refusal = harness.retryText("0xabc", record.opId)
 
             assertTrue(
-                refusal != null && refusal.contains("The original window can't be verified right now"),
+                refusal != null && refusal.contains("The original window can’t be verified right now"),
                 "retry refuses with a clear reason: $refusal",
             )
             val after = harness.vm.container.stateFlow.value
@@ -1032,7 +1032,7 @@ class SessionLiteralDispatchTest {
                 it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
             val record = state.companionTextSubmissions["0xabc"]!!.single()
-            assertEquals("hello", record.text, "the user's text survives")
+            assertEquals("hello", record.text, "the user’s text survives")
             assertTrue(
                 (record.state as SessionTextDeliveryState.Failed).reason.contains("may have applied"),
                 "the failure names the uncertainty",
@@ -1073,7 +1073,7 @@ class SessionLiteralDispatchTest {
             assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, texts.size)
             assertTrue(
                 ("racer-a" in texts) xor ("racer-b" in texts),
-                "exactly one racer's text was recorded: $texts",
+                "exactly one racer’s text was recorded: $texts",
             )
         } finally {
             harness.close()

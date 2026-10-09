@@ -90,7 +90,7 @@ class SessionFramePublicationRaceTest {
             releaseOld.countDown()
             assertTrue(oldFinished.await(5, TimeUnit.SECONDS))
             if (replace) {
-                assertEquals(2L, sink.value?.timestampUs, "An old callback must not replace the new owner's first picture")
+                assertEquals(2L, sink.value?.timestampUs, "An old callback must not replace the new owner’s first picture")
                 assertEquals(2L, lastFrameAt.get())
             } else {
                 assertNull(sink.value, "An old callback must not repopulate a cleared session")

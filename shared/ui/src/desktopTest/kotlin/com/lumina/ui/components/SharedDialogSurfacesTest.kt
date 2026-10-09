@@ -64,14 +64,13 @@ class SharedDialogSurfacesTest {
         }
         try {
             scene.draw()
-            scene.button("Copy App link").config[SemanticsActions.OnClick].action!!.invoke()
-            scene.button("Copy Web link").config[SemanticsActions.OnClick].action!!.invoke()
+            scene.button("Copy app link").config[SemanticsActions.OnClick].action!!.invoke()
+            val copy = scene.button("Copy link")
+            assertTrue(copy.boundsInRoot.height >= 48f)
+            assertTrue(copy.boundsInRoot.bottom <= 520f)
+            copy.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(listOf("lumina://connect?example", "https://example.test/share"), copied)
-            val done = scene.button("Done")
-            assertTrue(done.boundsInRoot.height >= 48f)
-            assertTrue(done.boundsInRoot.bottom <= 520f)
-            done.config[SemanticsActions.OnClick].action!!.invoke()
-            assertEquals(1, dismissals)
+            assertEquals(0, dismissals, "Copying keeps the invitation open; the close button dismisses it")
         } finally {
             scene.close()
         }

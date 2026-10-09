@@ -224,7 +224,7 @@ class HomeViewModel(
                 state.copy(
                     isDiscovering = false,
                     discoveryError = e.message ?: "Nearby search is unavailable. Try again.",
-                    statusMessage = "Couldn't find devices. Try again in a moment.",
+                    statusMessage = "Couldn’t find devices. Try again in a moment.",
                 )
             }
             if (showErrors) {
@@ -260,7 +260,7 @@ class HomeViewModel(
                         settings = config.toHomeSettingsState(),
                     )
                 }
-                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn't available on this device."))
+                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn’t available on this device."))
             }
     }
 
@@ -457,7 +457,7 @@ class HomeViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn't rotate password.")) }
+            intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn’t rotate password.")) }
             null
         }
     }
@@ -596,7 +596,7 @@ class HomeViewModel(
                 reduce { state.copy(pairingPreview = null, pairingBusy = false) }
                 connectToHost(host.id)
             },
-            onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn't import pairing", pairingBusy = false) } },
+            onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn’t import pairing", pairingBusy = false) } },
         )
     }
 

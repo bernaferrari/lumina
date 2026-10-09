@@ -372,7 +372,7 @@ class ReceivedFilesHistory internal constructor(
                             if (absent) {
                                 "Received file is no longer available. Download it again."
                             } else {
-                                "Couldn't save this file. Try again."
+                                "Couldn’t save this file. Try again."
                             },
                         )
                     }
@@ -425,7 +425,7 @@ class ReceivedFilesHistory internal constructor(
                                     ReceivedFolderExportOutcome.Cancelled -> Unit
                                 }
                             },
-                            onFailure = { if (job.isActive) _messages.tryEmit(it.message ?: "Couldn't save this folder. Try again.") },
+                            onFailure = { if (job.isActive) _messages.tryEmit(it.message ?: "Couldn’t save this folder. Try again.") },
                         )
                     }
                 }
@@ -435,7 +435,7 @@ class ReceivedFilesHistory internal constructor(
                     outcome.fold(
                         onSuccess = { if (it == ReceivedFileExportOutcome.Saved) _messages.tryEmit("File saved.") },
                         onFailure = {
-                            _messages.tryEmit((it as? ReceivedFileExportFailure)?.message ?: "Couldn't save this file. Try again.")
+                            _messages.tryEmit((it as? ReceivedFileExportFailure)?.message ?: "Couldn’t save this file. Try again.")
                         },
                     )
                 }
@@ -443,7 +443,7 @@ class ReceivedFilesHistory internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (owner.isActive && job.isActive) _messages.tryEmit("Couldn't save this file. Try again.")
+            if (owner.isActive && job.isActive) _messages.tryEmit("Couldn’t save this file. Try again.")
         } finally {
             withContext(NonCancellable) {
                 untransferred?.let { withContext(Dispatchers.IO) { runCatching { it.close() } } }
@@ -509,7 +509,7 @@ class ReceivedFilesHistory internal constructor(
                 }
                 if (attempt < 2) delay(50L shl attempt)
             }
-            if (owner.isActive) _messages.tryEmit("Couldn't remove this received file. Try again.")
+            if (owner.isActive) _messages.tryEmit("Couldn’t remove this received file. Try again.")
             false
         } finally {
             lock.withLock { retiring.remove(token) }
@@ -543,7 +543,7 @@ class ReceivedFilesHistory internal constructor(
                 catalogOwnedTokens.clear()
             }
             shutdown.getOrThrow()
-            check(retired) { "Couldn't retire an owned received-file token" }
+            check(retired) { "Couldn’t retire an owned received-file token" }
         }
         if (closeTask.compareAndSet(null, cleanup)) {
             cleanup.invokeOnCompletion { cleanupOwner.cancel() }

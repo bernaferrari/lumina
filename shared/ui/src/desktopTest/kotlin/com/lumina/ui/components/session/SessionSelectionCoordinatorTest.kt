@@ -76,7 +76,7 @@ class SessionSelectionCoordinatorTest {
         runCurrent()
 
         assertEquals("0x2", selection.requested, "The replacement request is pending")
-        assertNull(selection.failure, "The first request's timer was cancelled, not fired")
+        assertNull(selection.failure, "The first request’s timer was cancelled, not fired")
         advanceTimeBy(SessionSelectionCoordinator.SELECTION_TIMEOUT_MILLIS)
         runCurrent()
         assertNull(selection.requested)

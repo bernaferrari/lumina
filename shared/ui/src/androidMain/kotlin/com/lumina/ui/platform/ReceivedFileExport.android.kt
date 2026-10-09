@@ -11,7 +11,7 @@ internal actual fun canExportReceivedFile(): Boolean = true
 internal actual fun receivedExportDirectory(): String = File(HostPreviewAndroid.context.cacheDir, "received-exports").absolutePath
 
 internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
-    receivedFileExportPresentation("Couldn't open Save or share. Try again.") {
+    receivedFileExportPresentation("Couldn’t open Save or share. Try again.") {
         validateReceivedExport(file)
         withContext(Dispatchers.Main) {
             requireReceivedExportPresentationAvailable(ReceivedFileExportActivity.requests.isEmpty())
@@ -34,7 +34,7 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                         )
                     }
                 } catch (failure: Exception) {
-                    request.complete(Result.failure(ReceivedFileExportFailure("Couldn't open Save or share. Try again.", failure)))
+                    request.complete(Result.failure(ReceivedFileExportFailure("Couldn’t open Save or share. Try again.", failure)))
                 }
             }
         }

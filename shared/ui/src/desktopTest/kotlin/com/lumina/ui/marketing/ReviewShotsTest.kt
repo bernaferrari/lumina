@@ -1,0 +1,269 @@
+package com.lumina.ui.marketing
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.repository.ConfigRepository
+import com.lumina.eventlog.InteractionLogger
+import com.lumina.eventlog.JsonlEventLogWriter
+import com.lumina.eventlog.RuntimeHealthRecorder
+import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.screens.SettingsPage
+import com.lumina.ui.screens.SettingsScreen
+import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.theme.omarchyWebsiteTheme
+import com.lumina.ui.viewmodel.HomeViewModel
+import com.lumina.ui.viewmodel.home.HomeNativeSessionRoutingTest
+import com.lumina.ui.viewmodel.session.FakeConfigRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+
+/**
+ * Renders every screen and dialog Lumina has, desktop and phone, for design review.
+ * Does nothing unless `LUMINA_REVIEW_SHOTS` names an output directory.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class ReviewShotsTest {
+    private val out = System.getenv("LUMINA_REVIEW_SHOTS")?.let(::File)
+    private val scale = 2f
+    private val failures = mutableListOf<String>()
+
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+    private fun SemanticsNode.hasLabel(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true ||
+        config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
+
+    private fun ImageComposeScene.click(label: String) {
+        val node = nodes().firstOrNull { it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            ?: nodes().first { n -> n.config.getOrNull(SemanticsActions.OnClick) != null && descendants(n).any { it.hasLabel(label) } }
+        node.config[SemanticsActions.OnClick].action!!.invoke()
+        settle()
+    }
+
+    private fun ImageComposeScene.type(text: String) {
+        nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text))
+        settle()
+    }
+
+    private var clock = 0L
+    private fun ImageComposeScene.settle() {
+        repeat(40) {
+            Snapshot.sendApplyNotifications()
+            clock += 50_000_000L
+            render(clock).close()
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val config: ConfigRepository = FakeConfigRepository(LuminaConfig())
+    private val logger = InteractionLogger(
+        JsonlEventLogWriter(Files.createTempFile("review", ".jsonl").toString()),
+        config,
+        DefaultPluginEventBus(),
+        scope,
+    )
+
+    private fun shot(
+        name: String,
+        width: Int,
+        height: Int,
+        theme: String = "tokyo-night",
+        vm: HomeViewModel? = null,
+        actions: ImageComposeScene.() -> Unit = {},
+        content: @Composable () -> Unit,
+    ) {
+        val dir = out ?: return
+        dir.mkdirs()
+        com.lumina.ui.platform.desktopTouchPreview = width < 600
+        val koin = koinApplication {
+            modules(
+                module {
+                    single<ConfigRepository> { this@ReviewShotsTest.config }
+                    single<InteractionLogger> { this@ReviewShotsTest.logger }
+                    single { RuntimeHealthRecorder(Files.createTempFile("health", ".json").toString()) }
+                    if (vm != null) single<HomeViewModel> { vm }
+                },
+            )
+        }
+        val scene = ImageComposeScene((width * scale).toInt(), (height * scale).toInt(), Density(scale)) {
+            KoinIsolatedContext(koin) {
+                LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:$theme")!!.colorScheme()) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
+                }
+            }
+        }
+        try {
+            scene.settle()
+            scene.actions()
+            clock += 1_000_000_000L
+            File(dir, "$name.png").writeBytes(scene.render(clock).encodeToData()!!.bytes)
+        } catch (error: Throwable) {
+            failures += "$name: $error"
+        } finally {
+            scene.close()
+            com.lumina.ui.platform.desktopTouchPreview = false
+        }
+    }
+
+    private fun sizes(name: String, block: (String, Int, Int) -> Unit) {
+        block("$name-desktop", 1100, 760)
+        block("$name-phone", 390, 844)
+    }
+
+    @Test fun settings() {
+        if (out == null) return
+        val (vm, close) = runBlocking { HomeNativeSessionRoutingTest().navigationFixture() }
+        try {
+            for (page in SettingsPage.entries) {
+                sizes("settings-${page.route}") { name, w, h ->
+                    shot(name, w, h, vm = vm) { SettingsScreen(onBack = {}, section = page.route, viewModel = vm) }
+                }
+            }
+        } finally {
+            runBlocking { close() }
+        }
+        report()
+    }
+
+    @Composable
+    private fun Setup(startWithNearby: Boolean = false, startWithAddress: Boolean = false, startWithServices: Boolean = false) {
+        com.lumina.ui.components.home.OmarchySetupSheet(
+            preview = null,
+            error = null,
+            busy = false,
+            onPreview = {},
+            onConfirm = {},
+            onDismiss = {},
+            onVnc = {},
+            onRdp = {},
+            onDiscover = {},
+            onAddress = {},
+            onCode = { _, _ -> },
+            onSupportCode = {},
+            relayEnabled = true,
+            startWithNearby = startWithNearby,
+            startWithServices = startWithServices,
+            startWithAddress = startWithAddress,
+        )
+    }
+
+    @Test fun addComputer() {
+        if (out == null) return
+        sizes("add") { n, w, h -> shot(n, w, h) { Setup() } }
+        sizes("add-nearby") { n, w, h -> shot(n, w, h) { Setup(startWithNearby = true) } }
+        sizes("add-address") { n, w, h -> shot(n, w, h) { Setup(startWithAddress = true) } }
+        sizes("add-services") { n, w, h -> shot(n, w, h) { Setup(startWithServices = true) } }
+        sizes("add-setup") { n, w, h -> shot(n, w, h, actions = { click("It isn’t set up yet") }) { Setup() } }
+        sizes("add-setup-terminal") { n, w, h ->
+            shot(n, w, h, actions = {
+                click("It isn’t set up yet")
+                click("Set up from a terminal")
+            }) { Setup() }
+        }
+        sizes("vnc") { n, w, h ->
+            shot(n, w, h) { com.lumina.ui.components.LuminaAddVncMachineSheet(visible = true, onDismiss = {}, onSave = {}) }
+        }
+        sizes("rename") { n, w, h ->
+            shot(n, w, h) { com.lumina.ui.components.LuminaRenameHostDialog(true, "omarchy", {}, {}) }
+        }
+        for ((name, qr) in listOf("invite" to false, "invite-qr" to true)) {
+            sizes(name) { n, w, h ->
+                shot(n, w, h, actions = { if (qr) click("QR code") }) {
+                    com.lumina.ui.components.LuminaInvitationSheet(
+                        visible = true,
+                        url = "lumina://host?data=eyJ2ZXJzaW9uIjoxLCJuYW1lIjoib21hcmNoeSJ9",
+                        webUrl = "https://lumina.app/connect#eyJ2ZXJzaW9uIjoxfQ",
+                        isLoading = false,
+                        onCopy = {},
+                        onDismiss = {},
+                        deviceId = "482913076",
+                        password = "k7f-29x",
+                    )
+                }
+            }
+        }
+        sizes("add-id") { n, w, h -> shot(n, w, h, actions = { type("482 913 076") }) { Setup(startWithAddress = true) } }
+        sizes("share-onboarding") { n, w, h ->
+            shot(n, w, h) {
+                com.lumina.ui.platform.HostOnboardingSheet(visible = true, onDismiss = {}, onStartSharing = { Result.success(Unit) })
+            }
+        }
+        report()
+    }
+
+    @Test fun session() {
+        if (out == null) return
+        for ((label, status, error) in listOf(
+            Triple("connecting", ConnectionStatus.CONNECTING, null),
+            Triple("failed", ConnectionStatus.ERROR, "The other computer didn’t answer. Make sure Lumina is sharing there and try again."),
+        )) {
+            sizes("session-$label") { n, w, h ->
+                shot(n, w, h) {
+                    com.lumina.ui.components.session.SessionConnectDialog(
+                        title = "omarchy",
+                        pathLabel = "On this network",
+                        status = status,
+                        errorMessage = error,
+                        onCancel = {},
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+        sizes("session-stage") { n, w, h ->
+            shot(n, w, h) {
+                com.lumina.ui.components.session.SessionConnectionStage(ConnectionStatus.CONNECTING, false, {}, Modifier.fillMaxSize())
+            }
+        }
+        sizes("session-chat") { n, w, h ->
+            shot(n, w, h) {
+                com.lumina.ui.components.session.SessionChatSheet(
+                    true,
+                    listOf(
+                        com.lumina.engine.protocol.ChatMessage("Can you see the build log?", fromHost = true, timestampMs = 0),
+                        com.lumina.engine.protocol.ChatMessage("Yep, opening it now", fromHost = false, timestampMs = 0),
+                    ),
+                    { true },
+                    {},
+                )
+            }
+        }
+        sizes("session-transfer") { n, w, h ->
+            shot(n, w, h) { com.lumina.ui.components.session.SessionTransferDialog({}, { _, _ -> }) }
+        }
+        sizes("error-card") { n, w, h ->
+            shot(n, w, h) { com.lumina.ui.components.LuminaErrorCard("No computers answered on this network.", {}, {}) }
+        }
+        report()
+    }
+
+    private fun report() {
+        if (failures.isNotEmpty()) {
+            File(out, "failures.txt").appendText(failures.joinToString("\n", postfix = "\n"))
+            failures.clear()
+        }
+    }
+}

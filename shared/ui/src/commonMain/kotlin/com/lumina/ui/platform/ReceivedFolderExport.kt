@@ -49,7 +49,7 @@ internal suspend fun exportReceivedFolder(
                     } catch (failure: Exception) {
                         Result.failure(
                             ReceivedFileExportFailure(
-                                "Couldn't save this folder. Choose another location and check free space, then try again.",
+                                "Couldn’t save this folder. Choose another location and check free space, then try again.",
                                 failure,
                             ),
                         )
@@ -66,7 +66,7 @@ internal suspend fun exportReceivedFolder(
         return settled ?: Result.success(ReceivedFolderExportOutcome.Cancelled)
     } catch (failure: Exception) {
         return Result.failure(
-            ReceivedFileExportFailure("Couldn't save this folder. Choose another location and check free space, then try again.", failure),
+            ReceivedFileExportFailure("Couldn’t save this folder. Choose another location and check free space, then try again.", failure),
         )
     } finally {
         // Keep the cleanup's dispatcher return inside a non-cancelled job too;

@@ -939,9 +939,9 @@ class SessionViewModelCharacterizationTest {
         }
     }
 
-    private val signedOutTailnetGuidance = "Tailscale is signed out on this device — sign in and connect to this computer's network."
+    private val signedOutTailnetGuidance = "Tailscale is signed out on this device — sign in and connect to this computer’s network."
     private val wrongTailnetGuidance =
-        "This computer isn't in the Tailscale network this device is connected to — " +
+        "This computer isn’t in the Tailscale network this device is connected to — " +
             "switch to the right tailnet and try again."
 
     private fun routeFailure(failure: com.lumina.connectivity.resolver.RouteResolutionFailure, detail: String? = null) =
@@ -1147,7 +1147,7 @@ class SessionViewModelCharacterizationTest {
             val connected = harness.awaitFinalState {
                 it.hostId == vncHost && it.connectionStatus == ConnectionStatus.CONNECTED
             }
-            assertEquals(false, connected.sunshineOnly, "The previous computer must not hide this session's controls")
+            assertEquals(false, connected.sunshineOnly, "The previous computer must not hide this session’s controls")
             assertEquals(1, harness.engine.connectCalls.get())
         } finally {
             harness.close()
@@ -1634,16 +1634,16 @@ class SessionViewModelCharacterizationTest {
             val final =
                 harness.awaitFinalState {
                     it.connectionStatus == ConnectionStatus.ERROR &&
-                        it.errorMessage == "Couldn't reconnect after 5 tries. Tap Retry." &&
+                        it.errorMessage == "Couldn’t reconnect after 5 tries. Tap Retry." &&
                         harness.sideEffects().any { effect ->
-                            effect is SessionSideEffect.ShowToast && effect.message == "Couldn't reconnect after 5 tries"
+                            effect is SessionSideEffect.ShowToast && effect.message == "Couldn’t reconnect after 5 tries"
                         }
                 }
             assertEquals(ConnectionStatus.ERROR, final.connectionStatus)
             assertEquals(6, harness.engine.connectCalls.get(), "Initial connect + 5 policy attempts")
             assertEquals(
                 1,
-                harness.sideEffects().count { it is SessionSideEffect.ShowToast && it.message == "Couldn't reconnect after 5 tries" },
+                harness.sideEffects().count { it is SessionSideEffect.ShowToast && it.message == "Couldn’t reconnect after 5 tries" },
                 "The exhausted-budget toast is posted exactly once",
             )
         } finally {
@@ -1719,7 +1719,7 @@ class SessionViewModelCharacterizationTest {
         // A resolver that knows WHY (wrong tailnet) must not be flattened into
         // "Network timeout" or "Couldn't connect" by the kind classifier.
         val diagnosis =
-            "This computer isn't in the Tailscale network this device is connected to — switch to the right tailnet and try again."
+            "This computer isn’t in the Tailscale network this device is connected to — switch to the right tailnet and try again."
         val error = com.lumina.connectivity.resolver.RouteResolutionException(
             hostId = "omarchy",
             failure = com.lumina.connectivity.resolver.RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,

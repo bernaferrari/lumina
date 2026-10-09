@@ -115,7 +115,7 @@ class StreamPerformanceComparisonDialogTest {
                 StreamPerformanceComparisonDialog(
                     StreamPerformanceState(
                         phase = StreamPerformancePhase.Failed,
-                        error = "The test couldn't finish. Try again.",
+                        error = "The test couldn’t finish. Try again.",
                         errorDetails = "Restore previous mode: Timed out waiting for 5000 ms",
                     ),
                     listOf("cpu", "gpu"),
@@ -128,7 +128,7 @@ class StreamPerformanceComparisonDialogTest {
         }
         try {
             scene.draw()
-            assertTrue(scene.text().contains("The test couldn't finish. Try again."))
+            assertTrue(scene.text().contains("The test couldn’t finish. Try again."))
             assertTrue(!scene.text().contains("5000"))
             assertTrue(!scene.text().contains("Use selected mode"))
             scene.activate("Details")

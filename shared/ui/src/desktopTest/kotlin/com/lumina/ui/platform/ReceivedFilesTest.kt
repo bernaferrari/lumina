@@ -68,7 +68,7 @@ class ReceivedFilesTest {
         try {
             val result = revealConfiguredReceivedFiles({ directory.toString() }) { throw IOException("OS opener fixture") }
             assertFalse(result.isSuccess)
-            assertEquals("Couldn't open received files. Check your file manager and try again.", result.exceptionOrNull()?.message)
+            assertEquals("Couldn’t open received files. Check your file manager and try again.", result.exceptionOrNull()?.message)
             assertTrue(result.exceptionOrNull()?.cause is IOException)
         } finally {
             Files.deleteIfExists(directory)

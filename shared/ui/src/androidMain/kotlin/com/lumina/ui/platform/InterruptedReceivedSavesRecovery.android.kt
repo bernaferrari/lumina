@@ -80,13 +80,13 @@ private fun InterruptedReceivedSavesRecoveryContent() {
                     }
                 }
             },
-            failureMessage = if (failed) "Couldn't dismiss this notice. Try again." else null,
+            failureMessage = if (failed) "Couldn’t dismiss this notice. Try again." else null,
         )
     } else if (failed && !AndroidReceivedSaveRecoverySession.deferReadFailure) {
         OmarchyAlertDialog(
             onDismissRequest = { AndroidReceivedSaveRecoverySession.deferReadFailure = true },
             title = { Text("Save recovery unavailable") },
-            text = { Text("Couldn't check interrupted saves. Try again.") },
+            text = { Text("Couldn’t check interrupted saves. Try again.") },
             dismissButton = {
                 OmarchyTextButton(onClick = { AndroidReceivedSaveRecoverySession.deferReadFailure = true }) { Text("Later") }
             },

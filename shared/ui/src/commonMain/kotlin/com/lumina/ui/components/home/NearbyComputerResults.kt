@@ -89,8 +89,13 @@ internal fun NearbyComputerResults(
             }
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        OmarchyTextButton(onClick = onRetry, enabled = !discovering, modifier = Modifier.heightIn(min = 44.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.lumina.ui.components.OmarchyOutlinedButton(
+            onClick = onRetry,
+            enabled = !discovering,
+            modifier = Modifier.heightIn(min = 44.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+        ) {
             Text(
                 stringResource(Res.string.nearby_search_again),
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),

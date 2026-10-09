@@ -250,7 +250,7 @@ class ReceivedFoldersHistoryTest {
             assertTrue(forgotten.isEmpty(), "A validation failure cannot claim that genuine local access was absent")
             assertTrue(folder.active)
             assertEquals(0, exports)
-            assertTrue(messages.single().startsWith("Couldn't save"))
+            assertTrue(messages.single().startsWith("Couldn’t save"))
             validationFails = false
             history.save("folder").join()
             assertEquals(1, exports)

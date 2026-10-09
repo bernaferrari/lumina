@@ -41,7 +41,11 @@ internal fun SettingsOverviewPage(
     onAutoFindDevicesChanged: (Boolean) -> Unit,
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
 ) {
-    SettingsDirectory(onOpenPage = onPageChanged, onOpenSavedComputers = onOpenSavedComputers)
+    SettingsDirectory(
+        onOpenPage = onPageChanged,
+        onOpenSavedComputers = onOpenSavedComputers,
+        developerMode = settings.developerMode,
+    )
     SettingsSectionHeader(
         title = "When Lumina opens",
         subtitle = null,
@@ -71,17 +75,32 @@ internal fun SettingsOverviewPage(
             shape = settingsGroupShape(index = 1, count = 2),
         )
     }
+    // Developer tools stay out of the directory until someone asks for them.
+    SettingsSectionHeader(title = "Troubleshooting", subtitle = null)
+    SettingsToggle(
+        title = stringResource(Res.string.settings_dev_mode),
+        description = if (settings.developerMode) {
+            "Developer tools are listed above."
+        } else {
+            "Show diagnostics, logs, and experimental features."
+        },
+        checked = settings.developerMode,
+        onCheckedChange = { enabled ->
+            updateSetting { it.copy(features = it.features.copy(developerMode = enabled)) }
+        },
+        shape = settingsGroupShape(index = 0, count = 1),
+    )
 }
 
 @Composable
-private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedComputers: (() -> Unit)?) {
-    val destinations = listOf(
+private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedComputers: (() -> Unit)?, developerMode: Boolean) {
+    val destinations = listOfNotNull(
         SettingsPage.App,
         SettingsPage.Network,
         SettingsPage.Streaming,
         SettingsPage.Security,
         SettingsPage.TrustedDevices,
-        SettingsPage.Advanced,
+        SettingsPage.Advanced.takeIf { developerMode },
     )
     Column(
         Modifier.fillMaxWidth()

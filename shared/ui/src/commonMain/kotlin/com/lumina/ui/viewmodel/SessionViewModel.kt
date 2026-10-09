@@ -1470,7 +1470,7 @@ class SessionViewModel(
                 credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
             }.onFailure { error ->
                 postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn't save the RDP password on this device."),
+                    SessionSideEffect.ShowToast(error.message ?: "Couldn’t save the RDP password on this device."),
                 )
             }
         }
@@ -1667,7 +1667,7 @@ class SessionViewModel(
                                 if (error is kotlinx.coroutines.CancellationException) throw error
                                 postSideEffect(
                                     SessionSideEffect.ShowToast(
-                                        error.message ?: "Couldn't save the VNC password on this device.",
+                                        error.message ?: "Couldn’t save the VNC password on this device.",
                                     ),
                                 )
                             }
@@ -2043,7 +2043,7 @@ class SessionViewModel(
                             }
                             postSideEffect(
                                 SessionSideEffect.ShowToast(
-                                    "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                                    "Couldn’t reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
                                 ),
                             )
                         }
@@ -2067,7 +2067,7 @@ class SessionViewModel(
             }
     }
 
-    private fun exhaustedReconnectMessage(): String = "Couldn't reconnect after " +
+    private fun exhaustedReconnectMessage(): String = "Couldn’t reconnect after " +
         "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
 
     /** Runs inside an intent — single-writer alongside the other connection intents. */
@@ -3492,7 +3492,7 @@ class SessionViewModel(
                     ),
                 )
             }?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send text"))
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t send text"))
             }
     }
 
@@ -3570,13 +3570,13 @@ class SessionViewModel(
                         postSideEffect(SessionSideEffect.ShowToast("Sending ${outcome.fileName}…"))
                     }?.onFailure { error ->
                         postSideEffect(
-                            SessionSideEffect.ShowToast(error.message ?: "Couldn't send photo"),
+                            SessionSideEffect.ShowToast(error.message ?: "Couldn’t send photo"),
                         )
                     }
             }
             SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
                 postSideEffect(
-                    SessionSideEffect.ShowToast("Couldn't prepare that photo for sending"),
+                    SessionSideEffect.ShowToast("Couldn’t prepare that photo for sending"),
                 )
             }
         }
@@ -3591,11 +3591,11 @@ class SessionViewModel(
     }
 
     fun notifyFilePickerUnavailable() = intent {
-        postSideEffect(SessionSideEffect.ShowToast("File transfer isn't available on this device yet"))
+        postSideEffect(SessionSideEffect.ShowToast("File transfer isn’t available on this device yet"))
     }
 
     fun notifyFileStagingFailed() = intent {
-        postSideEffect(SessionSideEffect.ShowToast("Couldn't prepare that file for sending"))
+        postSideEffect(SessionSideEffect.ShowToast("Couldn’t prepare that file for sending"))
     }
 
     fun openRemoteFinder() = finderController.openRemoteFinder()
@@ -3642,7 +3642,7 @@ class SessionViewModel(
                 .onSuccess {
                     postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
                 }.onFailure { error ->
-                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
+                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t send file"))
                 }
         }
     }
@@ -3683,7 +3683,7 @@ class SessionViewModel(
                             },
                         )
                     }
-                    postSideEffect(SessionSideEffect.ShowToast("Couldn't stop this transfer. Try again."))
+                    postSideEffect(SessionSideEffect.ShowToast("Couldn’t stop this transfer. Try again."))
                 }
             }
         }
@@ -3719,7 +3719,7 @@ class SessionViewModel(
             com.lumina.ui.platform.showReceivedFiles().onFailure { error ->
                 intent {
                     if (closed) return@intent
-                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't open received files. Try again."))
+                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t open received files. Try again."))
                 }
             }
         }
@@ -3780,7 +3780,7 @@ internal object ConnectionErrorMessages {
     const val AUTH_FAILED = "Authentication failed — check your password"
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
     const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
-    const val GENERIC = "Couldn't connect. Check that the other device is online."
+    const val GENERIC = "Couldn’t connect. Check that the other device is online."
 }
 
 /**

@@ -1,36 +1,50 @@
 package com.lumina.ui.components
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** "482913076" → "482 913 076", the way the ID is read aloud. */
+internal fun groupedLuminaId(id: String): String = id.filter(Char::isDigit).chunked(3).joinToString(" ")
 
 /**
- * Share-this-computer sheet: shows the generated invitation link (and web fallback)
- * with copy buttons so another Lumina install can auto-fill its connect form.
+ * Invite a device: leads with the 9-digit ID and password, the AnyDesk way of reading a
+ * computer to someone, with the QR code and link one tab away for a device in reach.
  *
- * @param url      App deep link (`lumina://connect?…`); null while loading or unavailable.
- * @param webUrl   Optional `https://relay/#…` fallback for viewers without the app installed.
- * @param isLoading True while the relay invitation is being generated.
- * @param onCopy   Invoked with the selected link; the caller owns clipboard + toast.
- * @param onDismiss Closes the sheet.
+ * @param deviceId  This computer's Lumina ID on the connection server; null when not registered.
+ * @param password  Its password, when this device still knows it.
+ * @param url       App deep link (`lumina://…`); null while loading or unavailable.
+ * @param webUrl    Web link that opens the app when installed and the browser otherwise.
+ * @param onCopy    Invoked with the text to copy; the caller owns the clipboard and toast.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LuminaInvitationSheet(
     visible: Boolean,
@@ -39,82 +53,136 @@ fun LuminaInvitationSheet(
     isLoading: Boolean,
     onCopy: (String) -> Unit,
     onDismiss: () -> Unit,
+    deviceId: String? = null,
+    password: String? = null,
 ) {
     if (!visible) return
+    val link = webUrl ?: url
+    val hasId = !deviceId.isNullOrBlank()
+    var showLink by rememberSaveable { mutableStateOf(!hasId) }
+    val idText = deviceId?.let(::groupedLuminaId)
     LuminaConnectionDialog(
-        title = "Share invitation",
+        title = "Invite a device",
         onDismiss = onDismiss,
         footer = {
-            OmarchyButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
-                Text("Done")
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when {
+                    !showLink && idText != null -> OmarchyButton(
+                        onClick = { onCopy(if (password.isNullOrBlank()) idText else "Lumina ID: $idText\nPassword: $password") },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(4.dp),
+                    ) { Text(if (password.isNullOrBlank()) "Copy ID" else "Copy ID and password") }
+                    showLink && link != null -> {
+                        if (webUrl != null && url != null) {
+                            OmarchyTextButton(onClick = { onCopy(url) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Copy app link")
+                            }
+                        }
+                        OmarchyButton(
+                            onClick = { onCopy(link) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(4.dp),
+                        ) { Text("Copy link") }
+                    }
+                    else -> OmarchyButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(4.dp),
+                    ) {
+                        Text("Done")
+                    }
+                }
             }
         },
     ) {
-        Column(
-            modifier =
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text =
-                "Scan the code or share a link to connect to this device.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (isLoading && url == null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        if (hasId) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                InviteTab("ID", selected = !showLink) { showLink = false }
+                InviteTab("QR code", selected = showLink) { showLink = true }
+            }
+        }
+        if (!showLink && idText != null) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                InviteValue(label = "Lumina ID", value = idText, large = true)
+                if (!password.isNullOrBlank()) {
+                    InviteValue(label = "Password", value = password, large = false)
+                } else {
+                    LuminaDialogText("The password is the one you saved when this computer was first registered.")
+                }
+                LuminaDialogText(
+                    "On the other device, choose Add computer and type this ID. Share it only with people you trust.",
+                )
+            }
+        } else {
+            when {
+                isLoading && link == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     LuminaLoadingIndicator(size = 20.dp)
                     Spacer(Modifier.width(12.dp))
+                    Text("Making an invitation…", style = MaterialTheme.typography.bodyMedium)
+                }
+                link != null -> {
+                    LuminaDialogText("Scan it with the other device’s camera, or send it the link privately.")
+                    LuminaQrCode(content = link, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Text(
-                        "Generating invitation…",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = link,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
-            } else if (url != null) {
-                // QR for the app deep link so a phone can scan instead of type.
-                // The web link is a superset that also works without the app, so
-                // prefer it for the scannable code when both are available.
-                LuminaQrCode(
-                    content = webUrl ?: url,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-                InvitationLinkRow(label = "App link", value = url, onCopy = onCopy)
-                webUrl?.let { InvitationLinkRow(label = "Web link", value = it, onCopy = onCopy) }
-            } else {
-                Text(
-                    "Invitation links need a connection server. Add one in Settings › Connections.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                else -> LuminaDialogText("Invitations need a connection server. Add one in Settings › Connections.")
             }
         }
     }
 }
 
 @Composable
-private fun InvitationLinkRow(label: String, value: String, onCopy: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun InviteTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .heightIn(min = 40.dp)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.sp),
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier =
+        Box(
             Modifier
-                .horizontalScroll(rememberScrollState())
-                .widthIn(max = 480.dp),
+                .width(28.dp)
+                .height(2.dp)
+                .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0f)),
         )
-        OmarchyOutlinedButton(
-            onClick = { onCopy(value) },
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text("Copy $label")
+    }
+}
+
+@Composable
+private fun InviteValue(label: String, value: String, large: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SelectionContainer {
+            Text(
+                value,
+                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                fontWeight = if (large) FontWeight.Bold else FontWeight.Medium,
+                fontSize = if (large) 34.sp else 20.sp,
+                letterSpacing = if (large) 1.sp else 0.5.sp,
+                color = if (large) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

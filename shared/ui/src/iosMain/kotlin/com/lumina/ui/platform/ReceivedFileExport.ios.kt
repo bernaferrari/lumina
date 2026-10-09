@@ -27,7 +27,7 @@ private class ExportPresentation(val picker: UIDocumentPickerViewController, val
 private var activePresentation: ExportPresentation? = null
 
 internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
-    receivedFileExportPresentation("Couldn't open Save. Return to Lumina and try again.") {
+    receivedFileExportPresentation("Couldn’t open Save. Return to Lumina and try again.") {
         validateReceivedExport(file)
         withContext(Dispatchers.Main) {
             requireReceivedExportPresentationAvailable(activePresentation == null)
@@ -89,7 +89,7 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                         finishReceivedExportReading(file)
                         if (continuation.isActive) {
                             continuation.resume(
-                                Result.failure(ReceivedFileExportFailure("Couldn't open Save. Return to Lumina and try again.", failure)),
+                                Result.failure(ReceivedFileExportFailure("Couldn’t open Save. Return to Lumina and try again.", failure)),
                             )
                         }
                     }

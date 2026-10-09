@@ -423,7 +423,7 @@
     <string name="ux_setup_beta_body">Public installers are not available yet. This build needs a matching host binary or a source build. Ask the person managing the computer to complete setup.</string>
     <string name="ux_host_guide">Open host setup guide</string>
     <string name="ux_setup_omarchy">On an Omarchy computer</string>
-    <string name="ux_setup_omarchy_body">On the computer you want to share, with the Lumina host installed (see the setup guide), run:</string>
+    <string name="ux_setup_omarchy_body">Run these on the computer you want to share:</string>
     <string name="ux_setup_command">lumina-host-agent doctor
 lumina-host-agent share start
 lumina-host-agent share pair</string>
@@ -467,10 +467,10 @@ lumina-host-agent share pair</string>
     <string name="ux_advanced_video">Advanced video options</string>
     <string name="ux_advanced_transport">Advanced connection options</string>
     <string name="ux_transfer_title">Continue on another device</string>
-    <string name="ux_transfer_body">Enter the other device’s 9-digit ID. It must use the same connection server, and it asks before taking over.</string>
-    <string name="ux_transfer_device">Receiving device ID</string>
-    <string name="ux_transfer_helper">Use the ID shown in Lumina on the receiving device.</string>
-    <string name="ux_transfer_action">Request transfer</string>
+    <string name="ux_transfer_body">Hand this session to another of your devices. It asks there before taking over.</string>
+    <string name="ux_transfer_device">Device ID</string>
+    <string name="ux_transfer_helper">The 9-digit ID shown in Lumina on that device.</string>
+    <string name="ux_transfer_action">Send session</string>
     <string name="ux_connect_by_address">Connect by address</string>
     <string name="ux_more_ways_to_connect">More ways to connect</string>
     <string name="ux_connection_code_title">Connection code</string>

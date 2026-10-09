@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.OmarchyTextButton
@@ -23,22 +25,26 @@ import com.lumina.ui.security.TrustedDeviceRemovalPolicy
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 
-/** Trusted computers page: the allow-list of hosts this app may connect to. */
+/** Allowed computers: an optional allow-list. Empty means Lumina connects to any computer you add. */
 @Composable
 internal fun SettingsTrustedDevicesPage(
     settings: HomeSettingsState,
+    hostNames: Map<String, String> = emptyMap(),
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
 ) {
     var pendingRemoval by remember { mutableStateOf<String?>(null) }
     val lastHost = settings.lastConnectedHostId?.trim()?.takeIf { it.isNotEmpty() }
     val lastHostIsTrusted = lastHost != null && settings.trustedHosts.any { it.equals(lastHost, ignoreCase = true) }
+    fun nameOf(hostId: String) = hostNames[hostId]
+        ?: settings.lastConnectedHostName?.takeIf { hostId.equals(lastHost, ignoreCase = true) }
+        ?: hostId
 
     pendingRemoval?.let { hostId ->
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingRemoval = null },
-            title = "Remove $hostId?",
+            title = "Remove ${nameOf(hostId)}?",
             confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
@@ -54,57 +60,41 @@ internal fun SettingsTrustedDevicesPage(
         }
     }
 
+    val restricted = settings.trustedHosts.isNotEmpty()
     SettingsSectionHeader(
-        title = "Allowed computers",
-        subtitle =
-        if (settings.trustedHosts.isEmpty()) {
-            "Lumina can connect to any computer. Add computers here to allow only those."
+        title = if (restricted) "Only these computers" else "Any computer",
+        subtitle = if (restricted) {
+            "Lumina refuses to connect to computers that aren’t on this list."
         } else {
-            "Lumina connects only to the computers in this list."
+            "Lumina connects to any computer you add. Allow one here and it connects only to the computers on this list."
         },
     )
-    if (settings.trustedHosts.isEmpty()) {
-        SettingsGroupItem {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = OmarchyHomeIcons.Computer,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("No limit", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Connect to a computer once, then add it here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    } else {
+    if (restricted) {
         SettingsGroup {
             settings.trustedHosts.forEachIndexed { index, hostId ->
-                SettingsGroupItem {
+                SettingsGroupItem(shape = settingsGroupShape(index, settings.trustedHosts.size)) {
                     Row(
                         modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = OmarchyHomeIcons.Computer,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(hostId, style = MaterialTheme.typography.bodyLarge)
+                        Icon(
+                            imageVector = OmarchyHomeIcons.Computer,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(nameOf(hostId), style = MaterialTheme.typography.titleSmall)
+                            if (nameOf(hostId) != hostId) {
+                                Text(
+                                    hostId,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         OmarchyTextButton(shape = MaterialTheme.shapes.small, onClick = { pendingRemoval = hostId }) {
                             Text(stringResource(Res.string.remove))
@@ -115,35 +105,25 @@ internal fun SettingsTrustedDevicesPage(
         }
     }
 
-    when {
-        lastHost == null -> Unit
-        lastHostIsTrusted ->
-            SettingsGroupItem {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "$lastHost is trusted",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-        else ->
-            SettingsActionRow(
-                title = "Trust $lastHost",
-                description = "Allow this app to connect to this computer.",
-                onClick = onTrustLastConnectedHost,
-                shape = settingsGroupShape(index = 0, count = 1),
-                actionLabel = "Trust",
+    if (lastHost != null && !lastHostIsTrusted) {
+        SettingsActionRow(
+            title = "Allow ${nameOf(lastHost)}",
+            description = if (restricted) {
+                "The computer you connected to last."
+            } else {
+                "The computer you connected to last. Others will be refused."
+            },
+            onClick = onTrustLastConnectedHost,
+            shape = settingsGroupShape(index = 0, count = 1),
+            actionLabel = "Allow",
+        )
+    } else if (lastHost == null && !restricted) {
+        SettingsGroupItem {
+            SettingsRowText(
+                title = "Nothing to allow yet",
+                description = "Connect to a computer once, then come back to allow it.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
+        }
     }
 }

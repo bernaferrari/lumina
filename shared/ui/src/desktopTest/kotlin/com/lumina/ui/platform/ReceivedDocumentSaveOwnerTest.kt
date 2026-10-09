@@ -63,7 +63,7 @@ class ReceivedDocumentSaveOwnerTest {
                 viewB = launch { owner.progress.collect { if (it > 0f) reboundBinding.complete(it) } }
                 val rebound = withTimeout(5_000) { reboundBinding.await() }
                 assertTrue(rebound > 0f && rebound < 1f)
-                assertTrue(writer.isActive, "detaching the view cannot retire the pending request's writer")
+                assertTrue(writer.isActive, "detaching the view cannot retire the pending request’s writer")
                 resume.complete(Unit)
                 withTimeout(5_000) { owner.joinAndRetire() }
             } finally {

@@ -44,7 +44,7 @@ class OmarchyPixelFieldTest {
             scene.sendPointerEvent(PointerEventType.Release, center)
             frame(100_000_000)
             val after = frame(400_000_000)
-            assertEquals(1, clicks, "The field observes the press without consuming the button's click")
+            assertEquals(1, clicks, "The field observes the press without consuming the button’s click")
             assertFalse(before.contentEquals(after), "A press sends a visible ripple through the field")
         } finally {
             scene.close()

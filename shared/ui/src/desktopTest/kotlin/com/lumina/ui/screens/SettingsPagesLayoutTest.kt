@@ -69,7 +69,7 @@ class SettingsPagesLayoutTest {
             val expandedTexts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
             assertTrue("Optional ceiling for slower connections. Applies to your next connection." in expandedTexts)
-            assertTrue("Smooth resized sessions. Turn off for pixel-sharp output. Applies immediately." in texts)
+            assertTrue("Soften a resized picture. Turn off for pixel-sharp text." in texts)
         } finally {
             scene.close()
         }

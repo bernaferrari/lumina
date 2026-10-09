@@ -15,13 +15,13 @@
     <string name="ux_path_saved">Saved address</string>
     <string name="ux_status_online">Online</string>
     <string name="ux_recordings">Recordings</string>
-    <string name="add_address_or_invite">Address or invitation</string>
-    <string name="add_address_or_invite_detail">An address, tailnet name, or pairing link</string>
+    <string name="add_address_or_invite">ID or address</string>
+    <string name="add_address_or_invite_detail">A Lumina ID, an address, or an invitation link</string>
     <string name="add_setup">It isn’t set up yet</string>
     <string name="add_setup_detail">Install Lumina on it first, then come back</string>
     <string name="add_other">Use VNC, RDP, or a code</string>
-    <string name="add_address_help">Type the computer’s address, or paste the invitation link from its sharing panel.</string>
-    <string name="add_address_placeholder">e.g. studio.local or a lumina:// link</string>
+    <string name="add_address_help">Type the other computer’s Lumina ID or address, or paste an invitation link.</string>
+    <string name="add_address_placeholder">e.g. 482 913 076 or studio.local</string>
     <string name="add_address_hint">Lumina uses port 4433 unless you add one, like studio.local:4433.</string>
     <string name="add_address_prefill_from">From the tailnet peer “%1$s” — check the address before connecting.</string>
     <string name="add_address_prefill">From a tailnet peer — check the address before connecting.</string>
@@ -35,13 +35,15 @@
     <string name="add_other_title">More ways to connect</string>
     <string name="ux_details_short">Details</string>
     <string name="add_setup_step1_title">Get Lumina there</string>
-    <string name="add_setup_step1_body">On a Mac, Windows PC or phone, open Lumina. On Omarchy, install the Lumina host from the setup guide.</string>
+    <string name="add_setup_step1_body">Open Lumina on the Mac, PC or phone. On Omarchy, install the host from the setup guide.</string>
     <string name="add_setup_step2_title">Turn on sharing</string>
-    <string name="add_setup_step2_body">In Lumina there, choose Share this computer. On Omarchy, use Set up from a terminal below. Keep the computer awake.</string>
+    <string name="add_setup_step2_body">Choose Share this computer there and keep it awake. On Omarchy, use the terminal commands below.</string>
     <string name="add_setup_step3_title">Pair this device</string>
-    <string name="add_setup_step3_body">Choose Pair a device there, send yourself the link privately, and paste it here. You’ll check its security code before it’s added.</string>
+    <string name="add_setup_step3_body">Choose Pair a device there and paste the link here. You’ll confirm its security code first.</string>
     <string name="add_setup_ready">It’s ready</string>
     <string name="add_setup_guide">Open setup guide</string>
     <string name="add_setup_terminal">Set up from a terminal</string>
     <string name="add_setup_terminal_hide">Hide terminal setup</string>
+    <string name="add_id_hint">A Lumina ID. Enter the password shown under it.</string>
+    <string name="add_id_needs_server">Lumina IDs need a connection server. Add one in Settings › Connections.</string>
 </resources>

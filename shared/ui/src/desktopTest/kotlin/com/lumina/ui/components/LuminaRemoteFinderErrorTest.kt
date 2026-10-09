@@ -33,7 +33,7 @@ class LuminaRemoteFinderErrorTest {
                     listing = RemoteDirectoryListing(
                         currentPath = "/current",
                         parentPath = "/",
-                        error = "Couldn't open this folder. Try again or choose another folder.",
+                        error = "Couldn’t open this folder. Try again or choose another folder.",
                     ),
                     onDismiss = {},
                     onRefresh = {
@@ -66,7 +66,7 @@ class LuminaRemoteFinderErrorTest {
         }
         fun bounds() = mapOf(
             "panel_title" to text("Remote files").boundsInRoot,
-            "error_title" to text("Couldn't open folder").boundsInRoot,
+            "error_title" to text("Couldn’t open folder").boundsInRoot,
             "retry" to button("Try again").boundsInRoot,
             "dismiss" to button("Dismiss").boundsInRoot,
         )

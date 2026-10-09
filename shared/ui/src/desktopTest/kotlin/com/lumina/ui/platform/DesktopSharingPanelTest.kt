@@ -122,7 +122,7 @@ class DesktopSharingPanelTest {
                         }
                             .config[SemanticsActions.OnClick].action!!.invoke()
                         scene.render(System.nanoTime())
-                        assertTrue(texts().any { it.startsWith("9F2C 41AA") }, "Shown in the trust prompt's format")
+                        assertTrue(texts().any { it.startsWith("9F2C 41AA") }, "Shown in the trust prompt’s format")
                     }
                     System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                         File(path, "gruvbox-sharing-options-$width-$height-$running.png")

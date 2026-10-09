@@ -34,5 +34,5 @@ internal fun revealConfiguredReceivedFiles(
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (error: Exception) {
-    Result.failure(IllegalStateException("Couldn't open received files. Check your file manager and try again.", error))
+    Result.failure(IllegalStateException("Couldn’t open received files. Check your file manager and try again.", error))
 }

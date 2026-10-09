@@ -67,8 +67,9 @@ class PictureFrameRateSelectionTest {
         try {
             Snapshot.sendApplyNotifications()
             scene.render().close()
+            // Resolution also offers "Auto"; the frame-rate row is the later one.
             val choice = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .single { node ->
+                .last { node ->
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text in setOf(label, "$label fps") } &&
                         node.config.getOrNull(SemanticsActions.OnClick) != null
                 }

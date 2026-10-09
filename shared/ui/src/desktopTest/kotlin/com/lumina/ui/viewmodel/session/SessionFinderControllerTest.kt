@@ -191,8 +191,8 @@ class SessionFinderControllerTest {
             val failed = host.container.stateFlow.value
             assertFalse(failed.finderLoading)
             assertEquals("/current", failed.finderListing?.currentPath)
-            assertEquals("Couldn't open this folder. Try again or choose another folder.", failed.finderListing?.error)
-            assertEquals(ConnectionStatus.DISCONNECTED, failed.connectionStatus, "A file failure cannot relabel the session's connection")
+            assertEquals("Couldn’t open this folder. Try again or choose another folder.", failed.finderListing?.error)
+            assertEquals(ConnectionStatus.DISCONNECTED, failed.connectionStatus, "A file failure cannot relabel the session’s connection")
             val recovered = RemoteDirectoryListing(currentPath = "/current")
             engine.reads["/current"] = CompletableDeferred(Result.success(recovered))
             controller.refreshRemoteFinder().join()
@@ -220,7 +220,7 @@ class SessionFinderControllerTest {
             download.complete(Result.failure(error))
             downloading.join()
             assertEquals(
-                SessionSideEffect.ShowToast("Couldn't download this file. Try again."),
+                SessionSideEffect.ShowToast("Couldn’t download this file. Try again."),
                 host.container.sideEffectFlow.first(),
             )
             val upload = CompletableDeferred<Result<FileTransferHandle>>()
@@ -230,7 +230,7 @@ class SessionFinderControllerTest {
             upload.complete(Result.failure(error))
             uploading.join()
             assertEquals(
-                SessionSideEffect.ShowToast("Couldn't upload this file. Select it again and try again."),
+                SessionSideEffect.ShowToast("Couldn’t upload this file. Select it again and try again."),
                 host.container.sideEffectFlow.first(),
             )
             assertEquals(before, host.container.stateFlow.value)
@@ -257,7 +257,7 @@ class SessionFinderControllerTest {
         reply.complete(Result.success(raw))
         pending.join()
         assertEquals(
-            raw.copy(error = "Couldn't open this folder. Try again or choose another folder."),
+            raw.copy(error = "Couldn’t open this folder. Try again or choose another folder."),
             host.container.stateFlow.value.finderListing,
         )
         assertFalse(host.container.stateFlow.value.finderLoading)
@@ -384,7 +384,7 @@ class SessionFinderControllerTest {
             assertEquals(if (upload) emptyList() else listOf("/current/notes.txt"), original.downloads)
             assertTrue(replacement.uploads.isEmpty())
             assertTrue(replacement.downloads.isEmpty(), "A late reply cannot start a replacement-owner transfer")
-            assertTrue(replacement.directoryCalls.isEmpty(), "A late reply cannot navigate the replacement owner's files")
+            assertTrue(replacement.directoryCalls.isEmpty(), "A late reply cannot navigate the replacement owner’s files")
         } finally {
             io.retireEngine(original)
             io.retireEngine(replacement)
@@ -545,9 +545,9 @@ class SessionFinderControllerTest {
                     listOf<SessionSideEffect>(
                         SessionSideEffect.ShowToast(
                             if (upload) {
-                                "Couldn't upload this folder. Select it again and try again."
+                                "Couldn’t upload this folder. Select it again and try again."
                             } else {
-                                "Couldn't download this folder. Try again."
+                                "Couldn’t download this folder. Try again."
                             },
                         ),
                     ),

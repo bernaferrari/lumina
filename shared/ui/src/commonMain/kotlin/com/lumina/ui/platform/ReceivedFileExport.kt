@@ -70,7 +70,7 @@ internal suspend fun stageReceivedFileForExport(
                         if (!isAvailable()) throw ReceivedFileExportFailure("This received file is no longer available. Download it again.")
                         val chunk = source.readChunk(EXPORT_CHUNK_BYTES)
                         check(chunk.size <= EXPORT_CHUNK_BYTES && chunk.size.toLong() <= source.size - copied) {
-                            "Couldn't prepare this received file."
+                            "Couldn’t prepare this received file."
                         }
                         if (chunk.isEmpty()) break
                         output.write(chunk)
@@ -110,7 +110,7 @@ internal suspend fun stageReceivedFileForExport(
                 failure
             } else {
                 ReceivedFileExportFailure(
-                    "Couldn't prepare this received file. Download it again.",
+                    "Couldn’t prepare this received file. Download it again.",
                     failure,
                 )
             },

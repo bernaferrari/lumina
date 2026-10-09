@@ -101,7 +101,7 @@ class AddComputerFlowTest {
     }
 
     @Test fun pairingErrorClearsDuringCorrectionAndDoesNotLeakToAddressEntry() = Sheet().use { sheet ->
-        sheet.click("Address or invitation")
+        sheet.click("ID or address")
         sheet.input("lumina://not-a-pairing-link")
         sheet.click("Review computer")
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
@@ -121,7 +121,7 @@ class AddComputerFlowTest {
     }
 
     @Test fun busyPairingAndTrustConfirmationDoNotDispatchTwice() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click("Address or invitation")
+        sheet.click("ID or address")
         sheet.input("lumina://host?data=test")
         sheet.pointerClick("Review computer")
         assertEquals(1, sheet.calls.size)
@@ -140,7 +140,7 @@ class AddComputerFlowTest {
     @Test fun browserInvitationIsReviewedAndConfirmedAsViewOnlyWithoutInventingACertificate() = Sheet().use { sheet ->
         val invitation = "https://viewer.example.test/screen#code=123456&device=123456789&key=" +
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D&relay=https%3A%2F%2Frelay.example.test"
-        sheet.click("Address or invitation")
+        sheet.click("ID or address")
         sheet.input(invitation)
         sheet.pointerClick("Review computer")
         assertEquals(listOf("preview:$invitation"), sheet.calls)
@@ -155,7 +155,7 @@ class AddComputerFlowTest {
             relayOrigin = "https://relay.example.test",
         )
         sheet.draw()
-        assertTrue(sheet.hasText("View this browser's shared screen. Keyboard, mouse, clipboard, sound and files are unavailable."))
+        assertTrue(sheet.hasText("View this browser’s shared screen. Keyboard, mouse, clipboard, sound and files are unavailable."))
         assertTrue(sheet.hasText("Opens in: https://viewer.example.test\nConnection server: https://relay.example.test"))
         assertFalse(sheet.hasText("Identity details"))
         assertEquals(1, sheet.calls.size, "A browser invitation still needs explicit owner and role confirmation")
@@ -197,7 +197,7 @@ class AddComputerFlowTest {
         assertTrue(sheet.hasText("Set up connection codes"))
         assertTrue(sheet.calls.isEmpty())
         sheet.click("Use a computer address")
-        assertTrue(sheet.hasText("Address or invitation"))
+        assertTrue(sheet.hasText("ID or address"))
         assertTrue(sheet.calls.isEmpty())
     }
 
@@ -221,10 +221,10 @@ class AddComputerFlowTest {
         sheet.click("Hide terminal setup")
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
 
-        assertFalse(sheet.hasText("Use its pairing link"), "The guide doesn't repeat the ways to add a computer")
+        assertFalse(sheet.hasText("Use its pairing link"), "The guide doesn’t repeat the ways to add a computer")
         sheet.click("It’s ready")
         assertTrue(sheet.hasText("It isn’t set up yet"), "Ready returns to the ways to add it")
-        sheet.click("Address or invitation")
+        sheet.click("ID or address")
         assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
         assertTrue(sheet.button("Connect").config.contains(SemanticsProperties.Disabled))
         sheet.input("lumina://host?data=abc")
@@ -233,8 +233,8 @@ class AddComputerFlowTest {
 
         sheet.back()
         assertTrue(sheet.hasText("It isn’t set up yet"), "After the guide, Back goes to the choices, not through the guide again")
-        sheet.click("Address or invitation")
-        sheet.click("Address or invitation")
+        sheet.click("ID or address")
+        sheet.click("ID or address")
         sheet.input(" studio.local ")
         sheet.click("Connect")
         assertEquals(listOf("address:studio.local"), sheet.calls, "Experts keep a direct address path")
@@ -264,8 +264,8 @@ class AddComputerFlowTest {
         sheet.capture("nearby-results")
         sheet.click("Studio computer")
         assertEquals("host:studio", sheet.calls.last())
-        sheet.click("Enter an address instead")
-        assertTrue(sheet.hasText("Address or invitation"))
+        sheet.click("Use an address")
+        assertTrue(sheet.hasText("ID or address"))
         assertFalse(sheet.calls.contains("dismiss"))
     }
 

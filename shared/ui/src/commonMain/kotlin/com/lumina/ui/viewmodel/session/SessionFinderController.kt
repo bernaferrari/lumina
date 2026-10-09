@@ -88,7 +88,7 @@ class SessionFinderController(
                 recordFailure("upload_folder", error::class.simpleName ?: "Unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(
-                        folderTransferErrorMessage(error, "Couldn't upload this folder. Select it again and try again."),
+                        folderTransferErrorMessage(error, "Couldn’t upload this folder. Select it again and try again."),
                     ),
                 )
             }
@@ -114,7 +114,7 @@ class SessionFinderController(
             .onFailure { error ->
                 recordFailure("download_folder", error::class.simpleName ?: "Unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(folderTransferErrorMessage(error, "Couldn't download this folder. Try again.")),
+                    SessionSideEffect.ShowToast(folderTransferErrorMessage(error, "Couldn’t download this folder. Try again.")),
                 )
             }
     }
@@ -181,7 +181,7 @@ class SessionFinderController(
             }?.onFailure { error ->
                 recordFailure("download", error::class.simpleName ?: "Unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn't download this file. Try again.")),
+                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn’t download this file. Try again.")),
                 )
             }
     }
@@ -209,7 +209,7 @@ class SessionFinderController(
                 recordFailure("upload", error::class.simpleName ?: "Unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(
-                        fileTransferErrorMessage(error, "Couldn't upload this file. Select it again and try again."),
+                        fileTransferErrorMessage(error, "Couldn’t upload this file. Select it again and try again."),
                     ),
                 )
             }
@@ -244,7 +244,7 @@ class SessionFinderController(
                                 listing.copy(
                                     error = when (listing.error) {
                                         "File transfer is disabled", "Connect to a computer first" -> listing.error
-                                        else -> "Couldn't open this folder. Try again or choose another folder."
+                                        else -> "Couldn’t open this folder. Try again or choose another folder."
                                     },
                                 )
                             } else {
@@ -258,7 +258,7 @@ class SessionFinderController(
                             finderLoading = false,
                             finderListing = RemoteDirectoryListing(
                                 currentPath = path,
-                                error = "Couldn't open this folder. Try again or choose another folder.",
+                                error = "Couldn’t open this folder. Try again or choose another folder.",
                             ),
                         )
                     },
