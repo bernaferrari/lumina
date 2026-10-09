@@ -47,3 +47,12 @@ Notes on v3: no light themes; the transitions were plain crossfades and slides; 
   Everforest, home to Tokyo Night. Dark themes only.
 - **Phone (25.8–32):** the phone rises and turns toward camera through spread, Windows, keyboard.
 - **Close (32–38):** pixel wordmark, the line, `lumina-omarchy install`, the repo.
+
+## v5, 2026-10-09 (42 s): the reasons to switch
+
+Built on docs/POSITIONING.md, slogan "Omarchy, anywhere." Hook: "Remote desktop on Omarchy:"
+AnyDesk / RustDesk / TeamViewer limits from their own docs, struck through, then
+"Lumina. Omarchy, anywhere." Then Hyprland's own screencopy; not a picture of your desktop
+(swipe + whip pan); built for thumbs; one command, then it's in your bar (QR pairing, no
+browser); no account, no cloud, end-to-end encrypted; it wears your theme; close on the
+slogan, the command and the repo.

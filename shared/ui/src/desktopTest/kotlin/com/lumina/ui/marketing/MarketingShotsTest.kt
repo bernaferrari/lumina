@@ -436,6 +436,19 @@ class MarketingShotsTest {
                 password = "k7f-29x",
             )
         }
+        shot("invite-qr", 1440, 900, actions = { click("QR code") }) {
+            Home(1440)
+            com.lumina.ui.components.LuminaInvitationSheet(
+                visible = true,
+                url = "lumina://host?data=eyJ2ZXJzaW9uIjoxLCJuYW1lIjoib21hcmNoeSIsImFkZHJlc3MiOiIxMDAuNzQuMTIuNTo0NDMzIn0",
+                webUrl = "https://lumina.app/connect#eyJ2ZXJzaW9uIjoxLCJuYW1lIjoib21hcmNoeSJ9",
+                isLoading = false,
+                onCopy = {},
+                onDismiss = {},
+                deviceId = "482913076",
+                password = "k7f-29x",
+            )
+        }
         for ((name, typed) in listOf("phone-add-id-empty" to null, "phone-add-id" to "482 913 076")) {
             shot(name, 390, 844, actions = { typed?.let { type(it) } }) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
