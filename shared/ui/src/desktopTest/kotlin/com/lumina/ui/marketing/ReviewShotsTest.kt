@@ -105,6 +105,15 @@ class ReviewShotsTest {
                     single<InteractionLogger> { this@ReviewShotsTest.logger }
                     single { RuntimeHealthRecorder(Files.createTempFile("health", ".json").toString()) }
                     if (vm != null) single<HomeViewModel> { vm }
+                    single { com.lumina.ui.preview.HostPreviewStore() }
+                    single {
+                        com.lumina.ui.platform.ReceivedFilesHistory(
+                            scope,
+                            { Result.failure(IllegalStateException("none")) },
+                            { Result.success(Unit) },
+                            { _, _ -> Result.failure(IllegalStateException("none")) },
+                        )
+                    }
                 },
             )
         }
@@ -141,6 +150,19 @@ class ReviewShotsTest {
                 sizes("settings-${page.route}") { name, w, h ->
                     shot(name, w, h, vm = vm) { SettingsScreen(onBack = {}, section = page.route, viewModel = vm) }
                 }
+            }
+        } finally {
+            runBlocking { close() }
+        }
+        report()
+    }
+
+    @Test fun firstRunHome() {
+        if (out == null) return
+        val (vm, close) = runBlocking { HomeNativeSessionRoutingTest().navigationFixture() }
+        try {
+            sizes("home-first-run") { name, w, h ->
+                shot(name, w, h, vm = vm) { com.lumina.ui.screens.HomeScreen(viewModel = vm) }
             }
         } finally {
             runBlocking { close() }

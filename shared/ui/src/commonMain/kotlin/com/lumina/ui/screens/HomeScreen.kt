@@ -523,6 +523,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         OmarchyHome(
+                            onEnterId = { openAddComputer(address = true) },
                             // The user's own order (hosts, then saved hosts by last seen):
                             // availability flaps change a row's status, never its position.
                             hosts = computers,

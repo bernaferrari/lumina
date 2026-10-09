@@ -39,6 +39,7 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.userLabel
 import com.lumina.ui.components.OmarchyButton
+import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import com.lumina.ui.viewmodel.isTailnetCandidate
@@ -187,6 +188,8 @@ internal fun OmarchyHome(
     transportOverrides: Map<String, TransportPreference> = emptyMap(),
     defaultTransport: TransportPreference = TransportPreference.AUTO,
     desktopLayout: Boolean = false,
+    /** Opens Add computer on its ID-or-address page: the AnyDesk path, one click from first run. */
+    onEnterId: (() -> Unit)? = null,
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
@@ -202,7 +205,7 @@ internal fun OmarchyHome(
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (isEmpty) {
-            item(key = "empty") { EmptyHome(onAdd = onAdd) }
+            item(key = "empty") { EmptyHome(onAdd = onAdd, onEnterId = onEnterId) }
             return@LazyColumn
         }
         item(key = "heading") {
@@ -344,7 +347,7 @@ private fun AddComputerButton(onAdd: () -> Unit, label: String) {
 
 /** First run: one clear action. Add computer covers nearby, an address, and setting one up. */
 @Composable
-private fun EmptyHome(onAdd: () -> Unit) {
+private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
     Column(
         Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 40.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -378,6 +381,15 @@ private fun EmptyHome(onAdd: () -> Unit) {
         )
         Spacer(Modifier.height(28.dp))
         AddComputerButton(onAdd, label = stringResource(Res.string.ux_add_computer))
+        if (onEnterId != null) {
+            Spacer(Modifier.height(4.dp))
+            OmarchyTextButton(onClick = onEnterId, modifier = Modifier.heightIn(min = 44.dp)) {
+                Text(
+                    "Have a Lumina ID? Type it in",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                )
+            }
+        }
     }
 }
 
