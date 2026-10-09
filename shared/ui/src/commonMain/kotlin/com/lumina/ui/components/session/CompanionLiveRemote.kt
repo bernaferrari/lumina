@@ -679,23 +679,8 @@ internal fun CompanionLiveRemote(
                     Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
-                                if (trackpad) {
-                                    CompanionTrackpadPanel(
-                                        videoSize = videoSize,
-                                        enabled = !interactionsBlocked,
-                                        onInput = sendLiteral,
-                                        onWorkspaceSwipe = { direction ->
-                                            adjacentWorkspace(snapshot, direction)
-                                                ?.let { companionWorkspaceTargetAction(snapshot, enabled, it) }
-                                                ?.let { invoke(it.scopedTo(snapshot)) }
-                                        },
-                                        onDismiss = { trackpad = false },
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        onKeyboard = if (phoneKeyboardEnabled) ::openKeyboard else null,
-                                    )
-                                } else {
-                                    keyboardPanel()
-                                }
+                                // On a phone, typing and the trackpad dock under the picture instead.
+                                if (!phoneBar) keyboardPanel()
                             }
                         }
                         if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
@@ -705,11 +690,39 @@ internal fun CompanionLiveRemote(
                 }
             }
         }
-        // A single composition slot keeps the native presenter mounted.
-        // Controls float above it and never take space from the picture.
-        Box(Modifier.fillMaxSize()) {
-            video(Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.BottomCenter)) { panel() }
+        // A single composition slot keeps the native presenter mounted. Floating controls sit
+        // over the picture; on a phone, the keyboard strip and the trackpad dock below it and
+        // the picture makes room, so nothing you need to see is covered.
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                video(Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.BottomCenter)) { panel() }
+            }
+            if (phoneBar && !pictureOnly && !modalToolsOpen) {
+                when {
+                    trackpad -> CompanionTrackpadPanel(
+                        videoSize = videoSize,
+                        enabled = !interactionsBlocked,
+                        onInput = sendLiteral,
+                        onWorkspaceSwipe = { direction ->
+                            adjacentWorkspace(snapshot, direction)
+                                ?.let { companionWorkspaceTargetAction(snapshot, enabled, it) }
+                                ?.let { invoke(it.scopedTo(snapshot)) }
+                        },
+                        onDismiss = { trackpad = false },
+                        onKeyboard = if (phoneKeyboardEnabled) ::openKeyboard else null,
+                    )
+                    keyboard && keyboardGate.enabled -> CompanionTypingStrip(
+                        enabled = !interactionsBlocked,
+                        onInput = sendLiteral,
+                        onTrackpad = ::openTrackpad,
+                        onClose = {
+                            keyboardPanelState.closeComposer()
+                            keyboard = false
+                        },
+                    )
+                }
+            }
         }
         if (stream.audioHealth.error != null || inputInterruption != null) {
             Box(Modifier.align(Alignment.TopCenter)) {

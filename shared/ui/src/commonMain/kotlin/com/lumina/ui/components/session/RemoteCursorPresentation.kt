@@ -39,7 +39,13 @@ internal fun Modifier.remoteCursorPresentation(
     frameWidth: Int,
     frameHeight: Int,
     inputEnabled: Boolean,
+    /** Trackpad on a touch screen: the one pointer is drawn here, wherever the host's is. */
+    pinnedPosition: androidx.compose.ui.geometry.Offset? = null,
+    /** The picture's zoom; the pointer keeps one size on screen however far you zoom in. */
+    zoom: Float = 1f,
 ): Modifier = composed {
+    val pinned by rememberUpdatedState(pinnedPosition)
+    val currentZoom by rememberUpdatedState(zoom.coerceAtLeast(1f))
     val cursorState = remember(flow) { mutableStateOf<RemoteCursor?>(null) }
     LaunchedEffect(flow) { flow.collect { cursorState.value = it } }
     // Position changes invalidate drawing only, never the native cursor cache or composition.
@@ -84,7 +90,8 @@ internal fun Modifier.remoteCursorPresentation(
                     // buffer over 32px is drawn at its true 24-32px desktop size.
                     val bufferScale = cursorBufferScale(cursor.shape.height)
                     val scale = min(size.width / frameWidth, size.height / frameHeight)
-                    val pointerScale = scale / bufferScale
+                    val pointerScale = scale / bufferScale / currentZoom
+                    val at = pinned ?: androidx.compose.ui.geometry.Offset(cursor.x, cursor.y)
                     val left = (size.width - frameWidth * scale) / 2f
                     val top = (size.height - frameHeight * scale) / 2f
                     // Host cursor remains visible to touch, watch-only and other viewers.
@@ -92,8 +99,8 @@ internal fun Modifier.remoteCursorPresentation(
                         drawImage(
                             image,
                             dstOffset = IntOffset(
-                                (left + cursor.x * frameWidth * scale - cursor.shape.hotspotX * pointerScale).roundToInt(),
-                                (top + cursor.y * frameHeight * scale - cursor.shape.hotspotY * pointerScale).roundToInt(),
+                                (left + at.x * frameWidth * scale - cursor.shape.hotspotX * pointerScale).roundToInt(),
+                                (top + at.y * frameHeight * scale - cursor.shape.hotspotY * pointerScale).roundToInt(),
                             ),
                             dstSize = IntSize(
                                 (cursor.shape.width * pointerScale).roundToInt().coerceAtLeast(1),

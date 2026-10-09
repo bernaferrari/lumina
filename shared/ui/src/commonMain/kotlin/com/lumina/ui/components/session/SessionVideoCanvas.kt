@@ -463,7 +463,18 @@ private fun VideoFrameCanvas(
     Canvas(
         modifier =
         modifier
-            .remoteCursorPresentation(remoteCursorFlow, frameWidth, frameHeight, remoteInputEnabled)
+            .remoteCursorPresentation(
+                remoteCursorFlow,
+                frameWidth,
+                frameHeight,
+                remoteInputEnabled,
+                pinnedPosition = if (pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard) {
+                    Offset(trackpadCursorX, trackpadCursorY)
+                } else {
+                    null
+                },
+                zoom = viewportZoom,
+            )
             // The native pointer arbiter must see one-finger movement before the
             // viewport transform detector consumes it as a pan. It cancels
             // without consuming when a second pointer arrives, leaving pinch
@@ -511,7 +522,7 @@ private fun VideoFrameCanvas(
         ) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
-            drawPointerArrow(Offset(cx, cy))
+            drawPointerArrow(Offset(cx, cy), 1f / viewportZoom.coerceAtLeast(1f))
         }
         collaboratorCursorFlow.value.filter { it.active }.forEach { cursor ->
             val cx = offsetX + cursor.x * drawWidth
@@ -932,8 +943,8 @@ internal fun SessionVideoRegion(
  * its real one): black with a white edge like most desktop cursors, sized like one, its tip
  * exactly on the point that a tap clicks.
  */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset) {
-    val k = 0.82.dp.toPx()
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset, scale: Float = 1f) {
+    val k = 0.82.dp.toPx() * scale
     val outline = androidx.compose.ui.graphics.Path().apply {
         moveTo(tip.x, tip.y)
         lineTo(tip.x, tip.y + 17f * k)

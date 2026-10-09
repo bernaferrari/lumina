@@ -742,7 +742,10 @@ class SessionViewModel(
         SessionEngineObserver(
             scope = scope,
             framePublication = framePublication,
-            onRemoteCursor = { remoteCursorSink.value = it },
+            onRemoteCursor = {
+                remoteCursorSink.value = it
+                it?.let(::followRealPointer)
+            },
             onFrameCaptured = pluginCoordinator::onFrameCaptured,
             onMetrics = { metrics ->
                 // Idle heartbeats (statement flag set, zeroed measurements)
@@ -3437,6 +3440,7 @@ class SessionViewModel(
                 frame = frame,
             ) ?: return@intent
         val (point, norm) = drag
+        lastTrackpadMoveMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
         reduce {
             state.copy(
                 trackpadCursorX = norm.first,
@@ -3447,6 +3451,23 @@ class SessionViewModel(
     }
 
     fun togglePointerMode() = viewportController.togglePointerMode()
+
+    private var lastTrackpadMoveMs = 0L
+
+    /**
+     * One pointer, whoever moves it (as in Chrome Remote Desktop): when the computer's own
+     * mouse moves and the phone's trackpad is idle, the phone's pointer jumps there, and the
+     * next trackpad drag carries on from that spot.
+     */
+    private fun followRealPointer(cursor: com.lumina.engine.protocol.RemoteCursor) = intent {
+        println("LUMINADEBUG cursor ${cursor.visible} ${cursor.x} ${cursor.y} local=${state.trackpadCursorX},${state.trackpadCursorY}")
+        if (!cursor.visible || cursor.x !in 0f..1f || cursor.y !in 0f..1f) return@intent
+        if (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastTrackpadMoveMs < 400) return@intent
+        if (kotlin.math.abs(cursor.x - state.trackpadCursorX) < 0.002f && kotlin.math.abs(cursor.y - state.trackpadCursorY) < 0.002f) {
+            return@intent
+        }
+        reduce { state.copy(trackpadCursorX = cursor.x, trackpadCursorY = cursor.y) }
+    }
 
     fun toggleKeyboardSheet() = intent {
         if (state.browserScreenViewOnly) return@intent
