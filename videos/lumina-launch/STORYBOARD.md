@@ -28,3 +28,22 @@ fake outer desktop (a Waybar around Lumina showing a desktop) made no sense.
 | 4 | 22.4–29 | Five themes, 1.25 s each, crossfading; the film's own colors glide with them. "Change your Omarchy theme. Lumina follows." |
 | 5 | 29–35 | "A Waybar for your thumb." The phone bar: spread, Windows, keyboard. |
 | 6 | 35–41 | The wordmark, "Remote desktop, the Omarchy way.", `lumina-omarchy install`, the repo. |
+
+## v4, 2026-10-09 (38 s): a floating 3D stage
+
+Notes on v3: no light themes; the transitions were plain crossfades and slides; not impressive.
+
+- **Stage:** the Lumina window and the phone hang in perspective over a dark ground, lit by a
+  glow in the theme's accent, with a vignette. The camera moves; nothing cuts.
+- **Hook (0–3.6):** the session window rises out of depth and blur, tilted.
+  "Your Hyprland, / from anywhere." in mask reveals; the window swings away.
+- **Phone → computer (3.2–11.6):** both devices arrive angled toward each other. A push-in on
+  the phone's bar makes the swipe huge, then a whip pan with motion blur lands on the computer
+  mid-slide. Pull back, swipe back, connect quietly, then fly into the computer's screen.
+- **Inside (10.8–19.6):** the screen becomes the floating Lumina window. The camera leans into
+  the header chips, turns to the sidebar, then centers on the palette with the Gruvbox row lit.
+- **Theme flood (19.6–25.8):** Enter, and each theme floods out in a circle from that row
+  across the window, the glow and the ground: Catppuccin, Gruvbox, Retro 82, Osaka Jade,
+  Everforest, home to Tokyo Night. Dark themes only.
+- **Phone (25.8–32):** the phone rises and turns toward camera through spread, Windows, keyboard.
+- **Close (32–38):** pixel wordmark, the line, `lumina-omarchy install`, the repo.
