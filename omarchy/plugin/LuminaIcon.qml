@@ -1,0 +1,70 @@
+import QtQuick
+import qs.Commons
+import qs.Commons as Commons
+
+// A pixel monitor drawn natively, like the Tailscale mark: hollow when sharing is
+// off, lit when it's on, and a dot in the corner while someone is watching.
+Item {
+  id: root
+
+  property real iconSize: Style.font.icon
+  property color color: Commons.Color.foreground
+  property color badgeColor: Commons.Color.accent
+  property bool sharing: false
+  property bool watched: false
+
+  width: iconSize
+  height: iconSize
+  implicitWidth: iconSize
+  implicitHeight: iconSize
+
+  readonly property real stroke: Math.max(1, Math.round(iconSize * 0.11))
+
+  // Screen
+  Rectangle {
+    id: screen
+    x: 0
+    y: Math.round(root.iconSize * 0.08)
+    width: root.iconSize
+    height: Math.round(root.iconSize * 0.64)
+    color: "transparent"
+    border.width: root.stroke
+    border.color: root.color
+    radius: Style.cornerRadius > 0 ? 1 : 0
+
+    Rectangle {
+      visible: root.sharing
+      anchors.fill: parent
+      anchors.margins: root.stroke * 2
+      color: root.color
+      opacity: 0.85
+    }
+  }
+
+  // Stand
+  Rectangle {
+    x: Math.round((root.iconSize - width) / 2)
+    y: screen.y + screen.height
+    width: root.stroke
+    height: Math.round(root.iconSize * 0.14)
+    color: root.color
+  }
+  Rectangle {
+    x: Math.round(root.iconSize * 0.25)
+    y: root.iconSize - root.stroke
+    width: Math.round(root.iconSize * 0.5)
+    height: root.stroke
+    color: root.color
+  }
+
+  // Someone is watching
+  Rectangle {
+    visible: root.watched
+    width: Math.max(3, Math.round(root.iconSize * 0.34))
+    height: width
+    radius: width / 2
+    x: root.iconSize - width * 0.7
+    y: -width * 0.3
+    color: root.badgeColor
+  }
+}

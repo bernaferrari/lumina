@@ -1,0 +1,196 @@
+#!/bin/bash
+
+# Lumina for Omarchy: the bar widget, menu entries, firewall rules, and the small
+# verbs those call. Mirrors Omarchy's own service scripts (install/remove are a
+# symmetric pair; rules are tagged and removed by tag; menu rows live in the
+# user's menu extension between markers and are removed the same way).
+#
+#   lumina-omarchy install     add the bar widget, menu entries and firewall rules
+#   lumina-omarchy remove      undo everything install did (sharing identity is kept)
+#   lumina-omarchy pair        show a pairing QR and link in this terminal
+#   lumina-omarchy toggle      start or stop sharing
+#   lumina-omarchy sharing     exit 0 while sharing (menu guard)
+#   lumina-omarchy nearby [on|off|toggle]   with no argument, exit 0 while visible
+
+set -o pipefail
+
+PLUGIN_ID="lumina"
+PLUGIN_DIR="$HOME/.config/omarchy/plugins/$PLUGIN_ID"
+MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+MENU_BEGIN="  // lumina:begin (managed by lumina-omarchy; edits here are replaced)"
+MENU_END="  // lumina:end"
+UFW_COMMENT="lumina"
+PRIVATE_CIDRS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
+SELF="$HOME/.local/bin/lumina-omarchy"
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+AGENT="${LUMINA_AGENT:-lumina-host-agent}"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'lumina-omarchy: %s\n' "$*" >&2; exit 1; }
+
+status_json() { "$AGENT" share status 2>/dev/null; }
+is_sharing() { status_json | grep -q '"running":true'; }
+is_nearby() { status_json | grep -q '"nearbyEnabled":true'; }
+sharing_port() { status_json | sed -n 's/.*"port":\([0-9]*\).*/\1/p' | grep . || echo 4433; }
+
+menu_block() {
+  cat <<'JSONC'
+  "trigger.share.screen": {"icon":"󰍹","label":"Screen","description":"Share this computer with Lumina","action":"omarchy-shell lumina toggle"},
+  "setup.lumina": {"icon":"󰍹","label":"Lumina","title":"Lumina"},
+  "setup.lumina.sharing": {"icon":"󰍹","label":"Share this computer","checked":"lumina-omarchy sharing","action":"lumina-omarchy toggle"},
+  "setup.lumina.pair": {"icon":"󰐲","label":"Pair a device","when":"lumina-omarchy sharing","action":"omarchy-launch-floating-terminal-with-presentation 'lumina-omarchy pair'"},
+  "setup.lumina.nearby": {"icon":"󰀂","label":"Visible nearby","checked":"lumina-omarchy nearby","action":"lumina-omarchy nearby toggle"},
+  "setup.lumina.panel": {"icon":"󰕮","label":"Open panel","action":"omarchy-shell lumina open"},
+  "remove.service.lumina": {"icon":"󰍹","label":"Lumina","action":"omarchy-launch-floating-terminal-with-presentation 'lumina-omarchy remove'"},
+JSONC
+}
+
+strip_menu_block() {
+  [[ -f $MENU_FILE ]] || return 0
+  sed -i.lumina-bak '/\/\/ lumina:begin/,/\/\/ lumina:end/d' "$MENU_FILE" && rm -f "$MENU_FILE.lumina-bak"
+}
+
+install_menu() {
+  mkdir -p "$(dirname "$MENU_FILE")"
+  [[ -f $MENU_FILE ]] || printf '{\n}\n' >"$MENU_FILE"
+  strip_menu_block
+  # The extension is a JSONC object: the block goes right before its last brace.
+  # Whole-line comments only, since the shell's parser strips nothing else.
+  local block tmp
+  block="$(mktemp)"
+  tmp="$(mktemp)"
+  { printf '%s\n' "$MENU_BEGIN"; menu_block; printf '%s\n' "$MENU_END"; } >"$block"
+  awk -v blockfile="$block" '
+    { lines[NR] = $0 }
+    END {
+      last = 0
+      for (i = NR; i > 0; i--) if (lines[i] ~ /^[[:space:]]*}[[:space:]]*$/) { last = i; break }
+      for (i = 1; i <= NR; i++) {
+        if (i == last) while ((getline row < blockfile) > 0) print row
+        print lines[i]
+      }
+    }' "$MENU_FILE" >"$tmp" && mv -f "$tmp" "$MENU_FILE"
+  rm -f "$block"
+  omarchy menu refresh >/dev/null 2>&1 || true
+}
+
+open_firewall() {
+  if ! command -v ufw >/dev/null 2>&1; then
+    say "UFW isn't installed; skipping firewall rules."
+    return
+  fi
+  local port cidr
+  port="$(sharing_port)"
+  say "Opening port $port (QUIC) and mDNS for private networks and Tailscale…"
+  for cidr in "${PRIVATE_CIDRS[@]}"; do
+    sudo ufw allow in proto udp from "$cidr" to any port "$port" comment "$UFW_COMMENT" >/dev/null
+    sudo ufw allow in proto udp from "$cidr" to any port 5353 comment "$UFW_COMMENT" >/dev/null
+  done
+  # Added whether or not Tailscale is up yet, so install order never matters.
+  sudo ufw allow in on tailscale0 to any port "$port" proto udp comment "$UFW_COMMENT" >/dev/null
+  sudo ufw reload >/dev/null
+}
+
+close_firewall() {
+  command -v ufw >/dev/null 2>&1 || return 0
+  local numbers
+  numbers="$(sudo ufw status numbered | sed -n "s/^\[ *\([0-9]*\)\].*# $UFW_COMMENT\$/\1/p" | sort -rn)"
+  for n in $numbers; do sudo ufw --force delete "$n" >/dev/null; done
+  sudo ufw reload >/dev/null
+}
+
+install_plugin() {
+  [[ -f $SOURCE_DIR/plugin/manifest.json ]] || fail "plugin files not found next to this script ($SOURCE_DIR/plugin)"
+  mkdir -p "$PLUGIN_DIR"
+  rsync -a --delete "$SOURCE_DIR/plugin/" "$PLUGIN_DIR/" 2>/dev/null || cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/"
+  chmod +x "$PLUGIN_DIR"/bin/*
+  omarchy-shell -q shell rescanPlugins || true
+  omarchy plugin enable "$PLUGIN_ID" --yes >/dev/null 2>&1 || true
+  # Beside Tailscale when it's in the bar: both answer "how do I reach this machine?"
+  omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale >/dev/null 2>&1 || true
+}
+
+cmd_install() {
+  command -v omarchy >/dev/null 2>&1 || fail "this is for Omarchy (omarchy.org); the omarchy command wasn't found"
+  command -v "$AGENT" >/dev/null 2>&1 || fail "$AGENT isn't on PATH. Install Lumina's host first (see docs/omarchy-host.md)."
+  mkdir -p "$(dirname "$SELF")"
+  install -m 0755 "${BASH_SOURCE[0]}" "$SELF"
+  mkdir -p "$HOME/.local/share/lumina-omarchy"
+  rsync -a --delete "$SOURCE_DIR/plugin/" "$HOME/.local/share/lumina-omarchy/plugin/" 2>/dev/null || true
+
+  say "Adding Lumina to the bar…"
+  install_plugin
+  say "Adding Lumina to the Omarchy menu…"
+  install_menu
+  open_firewall
+  say ""
+  say "Lumina is in your bar. Click it to share this computer; right-click turns sharing on or off."
+  say "Or: Super+Alt+Space › Trigger › Share › Screen."
+}
+
+cmd_remove() {
+  if is_sharing; then
+    say "Stopping sharing…"
+    "$AGENT" share stop || true
+  fi
+  say "Removing the bar widget…"
+  omarchy plugin disable "$PLUGIN_ID" --yes >/dev/null 2>&1 || true
+  rm -rf "$PLUGIN_DIR" "$HOME/.local/share/lumina-omarchy"
+  omarchy-shell -q shell rescanPlugins || true
+  say "Removing menu entries…"
+  strip_menu_block
+  omarchy menu refresh >/dev/null 2>&1 || true
+  say "Closing firewall rules…"
+  close_firewall
+  rm -f "$SELF"
+  say ""
+  say "Lumina is gone from Omarchy. This computer's identity and paired devices are kept"
+  say "in ~/.local/share/lumina; delete that folder to forget them too."
+}
+
+cmd_pair() {
+  if ! is_sharing; then
+    say "Sharing is off. Starting it…"
+    "$AGENT" share start || fail "couldn't start sharing"
+    sleep 1
+  fi
+  local link
+  link="$("$AGENT" share pair --plain)" || fail "couldn't make a pairing link"
+  clear 2>/dev/null
+  say "Scan with Lumina on your phone, or paste the link into Add computer."
+  say ""
+  if command -v qrencode >/dev/null 2>&1; then
+    printf '%s' "$link" | qrencode --level L --type ANSIUTF8 --margin 2
+  fi
+  say ""
+  say "$link"
+  say ""
+  say "Anyone with this link can ask to connect, so send it privately."
+  printf '%s' "$link" | wl-copy 2>/dev/null && say "(Copied to the clipboard.)"
+  read -rsn1 -p "Press any key to close." _
+}
+
+case "${1:-}" in
+  install) cmd_install ;;
+  remove) cmd_remove ;;
+  pair) cmd_pair ;;
+  toggle) if is_sharing; then "$AGENT" share stop; else "$AGENT" share start; fi ;;
+  sharing) is_sharing ;;
+  nearby)
+    case "${2:-}" in
+      "") is_nearby ;;
+      on|off)
+        restart=false
+        if is_sharing; then "$AGENT" share stop && restart=true; fi
+        "$AGENT" share nearby "$2"
+        $restart && "$AGENT" share start
+        ;;
+      toggle) if is_nearby; then "$0" nearby off; else "$0" nearby on; fi ;;
+      *) fail "nearby takes on, off or toggle" ;;
+    esac
+    ;;
+  *)
+    sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    [[ -n ${1:-} ]] && exit 1
+    ;;
+esac

@@ -6,6 +6,23 @@ access setup. Capture, input, and encoding are separate capabilities. Linux
 backend selection depends on the session and available APIs, not the distribution
 name, so Ubuntu and Debian can reuse the same implementations later.
 
+## In the Omarchy bar and menu
+
+Once `lumina-host-agent` is built and on `PATH`, one command puts Lumina where
+Omarchy users look for things:
+
+```bash
+omarchy/bin/lumina-omarchy install
+```
+
+- **Bar:** a widget beside Tailscale. Click it to share this computer, see who is
+  watching, copy its address, or show a pairing QR for your phone.
+- **Menu:** Trigger › Share › Screen, and Setup › Lumina.
+- **Firewall:** UFW rules for your own networks and Tailscale.
+
+[`omarchy/README.md`](../omarchy/README.md) has the details.
+`lumina-omarchy remove` undoes it.
+
 ## Build and inspect
 
 Build the headless Rust host; the Compose app does not need to stay open on the

@@ -43,6 +43,9 @@ enum Action {
         /// Write the pairing link to this file instead of printing it.
         #[arg(long)]
         output: Option<PathBuf>,
+        /// Print only the link, for scripts and the Omarchy bar panel.
+        #[arg(long)]
+        plain: bool,
     },
 }
 #[derive(Serialize, Deserialize)]
@@ -292,7 +295,15 @@ pub fn dispatch() -> Result<bool> {
                     .unwrap_or(false);
             println!(
                 "{}",
-                serde_json::json!({"running": running, "nearbyEnabled": config.nearby, "nearbyReady": ready, "port": state.as_ref().and_then(|v| v["port"].as_u64()), "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str())})
+                serde_json::json!({
+                    "running": running,
+                    "nearbyEnabled": config.nearby,
+                    "nearbyReady": ready,
+                    "port": state.as_ref().and_then(|v| v["port"].as_u64()),
+                    "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str()),
+                    "viewers": state.as_ref().filter(|_| running).and_then(|v| v["viewers"].as_u64()).unwrap_or(0),
+                    "videoState": state.as_ref().filter(|_| running).and_then(|v| v["videoState"].as_str()),
+                })
             );
         }
         Action::Stop => {
@@ -352,7 +363,7 @@ pub fn dispatch() -> Result<bool> {
                 bail!("Sharing did not start. Run journalctl --user -u lumina-sharing.service -n 50 --no-pager for details.");
             }
         }
-        Action::Pair { address, output } => {
+        Action::Pair { address, output, plain } => {
             let address = match address {
                 Some(address) => address,
                 None => detect_pairing_address(sharing_port(&config.arguments)).ok_or_else(|| {
@@ -394,6 +405,10 @@ pub fn dispatch() -> Result<bool> {
                 // The link is the credential: show it once and keep no copy on disk.
                 let link = fs::read_to_string(&output)?;
                 let _ = fs::remove_file(&output);
+                if plain {
+                    println!("{}", link.trim());
+                    return Ok(true);
+                }
                 println!(
                     "Paste this into Lumina on the other device (Add computer › Address or invitation):\n\n{}\n\nIt reaches {address}. Anyone with this link can connect, so send it privately.",
                     link.trim()

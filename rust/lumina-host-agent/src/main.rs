@@ -166,6 +166,18 @@ struct SharingStateInner {
     base: serde_json::Value,
     video: Mutex<VideoServiceStatus>,
     parent: Option<SharingState>,
+    /// Viewers watching right now; only the root state's count is published.
+    viewers: std::sync::atomic::AtomicUsize,
+}
+
+/// Holds one viewer in the published count; dropping it releases the seat.
+pub(crate) struct ViewerPresence(SharingState);
+
+impl Drop for ViewerPresence {
+    fn drop(&mut self) {
+        self.0.inner.viewers.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0.publish();
+    }
 }
 
 impl SharingState {
@@ -176,6 +188,7 @@ impl SharingState {
                 base,
                 video: Mutex::new(VideoServiceStatus::initializing()),
                 parent: None,
+                viewers: std::sync::atomic::AtomicUsize::new(0),
             }),
         };
         state.publish();
@@ -199,8 +212,18 @@ impl SharingState {
                 base: serde_json::json!({}),
                 video: Mutex::new(VideoServiceStatus::initializing()),
                 parent: Some(self.clone()),
+                viewers: std::sync::atomic::AtomicUsize::new(0),
             }),
         }
+    }
+
+    /// Counts a watching viewer until the returned guard drops; `omarchy` and the
+    /// desktop app read the count from state.json to show who is connected.
+    pub(crate) fn presence(&self) -> ViewerPresence {
+        let root = self.inner.parent.clone().unwrap_or_else(|| self.clone());
+        root.inner.viewers.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        root.publish();
+        ViewerPresence(root)
     }
 
     /// Current video status snapshot (test- and rule-facing).
@@ -248,6 +271,7 @@ impl SharingState {
             document["serviceRunning"] = serde_json::Value::Bool(true);
             document["controlReady"] = serde_json::Value::Bool(true);
             document["videoState"] = serde_json::Value::String(video.state.as_str().to_owned());
+            document["viewers"] = serde_json::json!(self.inner.viewers.load(std::sync::atomic::Ordering::Acquire));
             if let Some(reason) = &video.reason {
                 document["videoFailReason"] = serde_json::Value::String(reason.clone());
             }
@@ -3435,6 +3459,26 @@ mod tests {
             opaque.reason.as_deref(),
             Some("capture worker panicked: unknown panic payload")
         );
+    }
+
+    #[test]
+    fn sharing_state_counts_watching_viewers() {
+        let root = std::env::temp_dir().join(format!("lumina-viewers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("state.json");
+        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+        let state = SharingState::new(Some(path.clone()), serde_json::json!({"pid": 1}));
+        assert_eq!(read()["viewers"], serde_json::json!(0));
+        // A viewer's own encoder state counts against the root, never itself.
+        let phone = state.viewer().presence();
+        let laptop = state.presence();
+        assert_eq!(read()["viewers"], serde_json::json!(2));
+        drop(phone);
+        assert_eq!(read()["viewers"], serde_json::json!(1));
+        drop(laptop);
+        assert_eq!(read()["viewers"], serde_json::json!(0));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

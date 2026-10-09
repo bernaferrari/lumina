@@ -1,0 +1,21 @@
+#!/bin/bash
+# Prints a fresh pairing link and its QR matrix for the Lumina bar panel:
+#   link<TAB><link>
+#   0110…   one row of modules per line (1 = dark), like omarchy-network-qr.
+# The link is a credential: it is printed once and never written to disk.
+set -o pipefail
+
+agent=${1:-lumina-host-agent}
+link=$("$agent" share pair --plain) || exit 1
+printf 'link\t%s\n' "$link"
+
+command -v qrencode >/dev/null 2>&1 || exit 0
+# Low error correction keeps a long invitation scannable on a laptop screen.
+ascii=$(printf '%s' "$link" | qrencode --level L --type ASCII --margin 2 --output -) || exit 0
+while IFS= read -r line; do
+  row=
+  for ((column = 0; column < ${#line}; column += 2)); do
+    [[ ${line:column:2} == *#* ]] && row+=1 || row+=0
+  done
+  printf '%s\n' "$row"
+done <<<"$ascii"

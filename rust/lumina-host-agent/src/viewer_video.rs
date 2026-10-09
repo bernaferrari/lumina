@@ -36,6 +36,7 @@ impl ViewerVideoFactory {
         let registration = crate::encoder_runtime::register_session(session_id, runtime.clone());
         let mut video = self.start(settings, packets, runtime, self.state.viewer())?;
         video.registration = Some(registration);
+        video.presence = Some(self.state.presence());
         Ok(video)
     }
     pub fn start(
@@ -53,6 +54,7 @@ impl ViewerVideoFactory {
             idle: idle.clone(),
             stop: stop.clone(),
             registration: None,
+            presence: None,
         };
         let display = self.display.clone();
         let capture = self.capture.clone();
@@ -86,6 +88,8 @@ pub(crate) struct ViewerVideo {
     pub idle: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     registration: Option<crate::encoder_runtime::SessionEncoderRegistration>,
+    /// Counts this viewer in state.json for as long as it watches.
+    presence: Option<crate::ViewerPresence>,
 }
 impl Drop for ViewerVideo {
     fn drop(&mut self) {

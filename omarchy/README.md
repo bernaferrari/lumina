@@ -1,0 +1,77 @@
+# Lumina for Omarchy
+
+Lumina lives in Omarchy the way Tailscale does: a widget in the bar, rows in the
+Omarchy menu, and firewall rules that open only to your own networks.
+
+```bash
+omarchy/bin/lumina-omarchy install
+```
+
+That adds:
+
+- **The bar widget** (`lumina`, an Omarchy shell plugin), placed beside Tailscale.
+  - Left click opens the panel; right click turns sharing on or off.
+  - The monitor is hollow while sharing is off and lit while it's on. A dot in its
+    corner means someone is watching right now.
+- **The panel**, built from the same parts as Omarchy's Tailscale panel:
+  - a sharing switch, and how many devices are watching
+  - this computer's Tailscale and local addresses (Enter copies)
+  - **Visible nearby**
+  - **Pair a device**: a QR code to scan with Lumina on a phone, drawn natively
+    like Omarchy's Wi‑Fi share card, plus Copy link
+  - the security code other devices see on first contact
+  - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` pairs, `c` copies the
+    address, `n` toggles nearby, `r` refreshes, Esc closes.
+- **Menu entries** in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between
+  `lumina:begin` / `lumina:end` markers:
+  - **Trigger › Share › Screen**, beside Clipboard, File and Folder
+  - **Setup › Lumina**: Share this computer ✓, Pair a device, Visible nearby, Open panel
+  - **Remove › Services › Lumina**
+- **Firewall rules** (`ufw`, tagged `lumina`): Lumina's QUIC port and mDNS, from
+  private networks (10/8, 172.16/12, 192.168/16) and `tailscale0` only.
+  - Never the internet.
+  - The Tailscale rule is added even before Tailscale is up, so install order
+    doesn't matter.
+
+Sharing itself is the same per-user service the Lumina desktop app and the terminal
+control (`lumina-host-agent share …`). The bar, the app and the CLI can't disagree.
+
+## Remove
+
+```bash
+lumina-omarchy remove
+```
+
+Or use **Remove › Services › Lumina**. This stops sharing and removes the widget,
+the menu block and the tagged firewall rules. This computer's identity and paired
+devices stay in `~/.local/share/lumina`; delete that folder to forget them.
+
+## From a terminal or a keybinding
+
+```bash
+omarchy-shell lumina toggle          # open or close the panel
+omarchy-shell lumina toggleSharing   # start or stop sharing
+omarchy-shell lumina pair            # open the panel on a fresh pairing code
+lumina-omarchy pair                  # pairing QR and link right in the terminal
+```
+
+## Requirements
+
+- Omarchy with the Quickshell shell (`omarchy-shell`), and `lumina-host-agent` on
+  `PATH`. See [docs/omarchy-host.md](../docs/omarchy-host.md).
+- `qrencode` and `wl-copy`, both part of Omarchy's base install.
+
+## Files
+
+| Path | What |
+|---|---|
+| `plugin/manifest.json` | Omarchy plugin manifest (`id: lumina`, a `bar-widget`) |
+| `plugin/Panel.qml` | Bar button and keyboard panel |
+| `plugin/Service.qml` | State, from `lumina-host-agent share status` |
+| `plugin/LuminaIcon.qml` | The pixel monitor, drawn natively |
+| `plugin/bin/lumina-pair-qr` | Pairing link plus its QR matrix, for the panel |
+| `plugin/bin/lumina-addresses` | Tailscale and local addresses |
+| `bin/lumina-omarchy` | install / remove / pair, and the menu's guards |
+
+Check the manifest against Omarchy's own validator before publishing:
+`omarchy plugin validate omarchy/plugin`.

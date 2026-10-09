@@ -1,0 +1,271 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+
+// Lumina sharing state for the bar: everything comes from `lumina-host-agent share`,
+// the same per-user service the Lumina desktop app controls, so the bar, the app and
+// the terminal can never disagree about whether this computer is being shared.
+Item {
+  id: root
+
+  property var settings: ({})
+
+  property bool installed: false
+  property bool running: false
+  property bool nearbyEnabled: true
+  property int viewers: 0
+  property string videoState: ""
+  property int port: 4433
+  property string fingerprint: ""
+  property string tailscaleIp: ""
+  property string lanIp: ""
+  property string lastError: ""
+  property string actionStatus: ""
+
+  // Pairing is on demand and forgotten on close: the link is a credential.
+  property string pairLink: ""
+  property var pairRows: []
+  property bool pairing: false
+
+  // Optimistic switch, like Tailscale's: -1 follows the service, 0/1 while a
+  // start or stop is still catching up.
+  property int _desired: -1
+  readonly property bool active: _desired === -1 ? running : (_desired === 1)
+  readonly property bool busy: whichProcess.running || statusProcess.running || actionProcess.running || pairProcess.running
+
+  readonly property string agent: String(setting("agent", "lumina-host-agent") || "lumina-host-agent")
+  readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 10, 2, 600)
+  readonly property string pluginBin: String(Qt.resolvedUrl("bin")).replace(/^file:\/\//, "")
+  readonly property string tailscaleAddress: tailscaleIp !== "" ? tailscaleIp + ":" + port : ""
+  readonly property string lanAddress: lanIp !== "" ? lanIp + ":" + port : ""
+  readonly property string shortFingerprint: {
+    var hex = String(fingerprint || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase()
+    if (hex.length < 16) return ""
+    return hex.substr(0, 4) + " " + hex.substr(4, 4) + " " + hex.substr(8, 4) + " " + hex.substr(12, 4)
+  }
+  readonly property string summary: {
+    if (!installed) return "Not installed"
+    if (!active) return "Sharing is off"
+    if (viewers === 1) return "1 device is watching"
+    if (viewers > 1) return viewers + " devices are watching"
+    if (videoState === "failed") return "Sharing, but the screen can't be captured"
+    return "Sharing · waiting for a device"
+  }
+
+  property string _statusOutput: ""
+  property string _actionError: ""
+  property string _pairOutput: ""
+  property string _pairError: ""
+  property string _addressOutput: ""
+
+  function setting(name, fallback) {
+    var value = settings ? settings[name] : undefined
+    return value === undefined || value === null || value === "" ? fallback : value
+  }
+
+  function intSetting(name, fallback, min, max) {
+    var n = parseInt(String(setting(name, fallback)), 10)
+    if (!isFinite(n)) n = fallback
+    return Math.max(min, Math.min(max, n))
+  }
+
+  function refresh() {
+    if (!installed) {
+      if (!whichProcess.running) {
+        whichProcess.command = ["bash", "-c", "command -v " + Util.shellQuote(agent)]
+        whichProcess.running = true
+      }
+      return
+    }
+    if (!statusProcess.running) {
+      _statusOutput = ""
+      statusProcess.command = [agent, "share", "status"]
+      statusProcess.running = true
+    }
+    if (!addressProcess.running) {
+      _addressOutput = ""
+      addressProcess.command = [pluginBin + "/lumina-addresses"]
+      addressProcess.running = true
+    }
+  }
+
+  function parseStatus(text) {
+    try {
+      var status = JSON.parse(String(text || "").trim() || "{}")
+      running = status.running === true
+      nearbyEnabled = status.nearbyEnabled !== false
+      viewers = Number(status.viewers || 0)
+      videoState = String(status.videoState || "")
+      if (status.port) port = Number(status.port)
+      fingerprint = String(status.fingerprint || "")
+      lastError = ""
+    } catch (e) {
+      lastError = "Couldn’t read Lumina’s status"
+    }
+    if (_desired !== -1 && (_desired === 1) === running) _desired = -1
+    if (!running) clearPairing()
+  }
+
+  function parseAddresses(text) {
+    var ts = ""
+    var lan = ""
+    var lines = String(text || "").split("\n")
+    for (var i = 0; i < lines.length; i++) {
+      var parts = lines[i].split("\t")
+      if (parts[0] === "tailscale") ts = parts[1] || ""
+      else if (parts[0] === "lan") lan = parts[1] || ""
+    }
+    tailscaleIp = ts
+    lanIp = lan
+  }
+
+  function runAction(args, status) {
+    if (actionProcess.running) return
+    _actionError = ""
+    actionStatus = status || ""
+    actionProcess.command = args
+    actionProcess.running = true
+  }
+
+  function start() {
+    if (!installed) return
+    _desired = 1
+    runAction([agent, "share", "start"], "Starting…")
+  }
+
+  function stop() {
+    if (!installed) return
+    _desired = 0
+    clearPairing()
+    runAction([agent, "share", "stop"], "")
+  }
+
+  function toggleSharing() {
+    if (active) stop()
+    else start()
+  }
+
+  // Nearby can only change while stopped, so a running share restarts around it.
+  function setNearby(on) {
+    if (!installed) return
+    var value = on ? "on" : "off"
+    nearbyEnabled = on
+    if (running) {
+      var a = Util.shellQuote(agent)
+      runAction(["bash", "-c", a + " share stop && " + a + " share nearby " + value + " && " + a + " share start"], "Restarting sharing…")
+    } else {
+      runAction([agent, "share", "nearby", value], "")
+    }
+  }
+
+  function pair() {
+    if (!running || pairProcess.running) return
+    _pairOutput = ""
+    _pairError = ""
+    pairing = true
+    pairProcess.command = [pluginBin + "/lumina-pair-qr", agent]
+    pairProcess.running = true
+  }
+
+  function parsePair(text) {
+    var lines = String(text || "").split("\n")
+    var rows = []
+    var link = ""
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i]
+      if (line.indexOf("link\t") === 0) link = line.substr(5)
+      else if (/^[01]+$/.test(line)) rows.push(line)
+    }
+    pairLink = link
+    pairRows = rows
+  }
+
+  function clearPairing() {
+    pairLink = ""
+    pairRows = []
+    pairing = false
+  }
+
+  function copy(value) {
+    var text = String(value || "")
+    if (text === "") return
+    Quickshell.execDetached(["bash", "-c", "printf %s " + Util.shellQuote(text) + " | wl-copy"])
+  }
+
+  function openApp() {
+    Quickshell.execDetached(["bash", "-c", "command -v lumina >/dev/null && exec uwsm-app -- lumina"])
+  }
+
+  Component.onCompleted: refresh()
+
+  Timer {
+    interval: root.refreshIntervalSec * 1000
+    running: true
+    repeat: true
+    onTriggered: root.refresh()
+  }
+
+  Process {
+    id: whichProcess
+    running: false
+    command: []
+    onExited: function(exitCode) {
+      root.installed = exitCode === 0
+      if (root.installed) root.refresh()
+      else root.running = false
+    }
+  }
+
+  Process {
+    id: statusProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: statusStdout; waitForEnd: true; onStreamFinished: root._statusOutput = text }
+    onExited: function(exitCode) {
+      if (exitCode === 0) root.parseStatus(String(statusStdout.text || root._statusOutput || ""))
+      else root.lastError = "Couldn’t reach Lumina’s sharing service"
+    }
+  }
+
+  Process {
+    id: addressProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: addressStdout; waitForEnd: true; onStreamFinished: root._addressOutput = text }
+    onExited: root.parseAddresses(String(addressStdout.text || root._addressOutput || ""))
+  }
+
+  Process {
+    id: actionProcess
+    running: false
+    command: []
+    stderr: StdioCollector { id: actionStderr; waitForEnd: true; onStreamFinished: root._actionError = text }
+    onExited: function(exitCode) {
+      root.actionStatus = ""
+      if (exitCode !== 0) {
+        root._desired = -1
+        var message = String(actionStderr.text || root._actionError || "").trim().split("\n").pop()
+        root.lastError = message.replace(/^Error:\s*/, "") || "That didn’t work. Try again."
+      }
+      root.refresh()
+    }
+  }
+
+  Process {
+    id: pairProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: pairStdout; waitForEnd: true; onStreamFinished: root._pairOutput = text }
+    stderr: StdioCollector { id: pairStderr; waitForEnd: true; onStreamFinished: root._pairError = text }
+    onExited: function(exitCode) {
+      root.pairing = false
+      if (exitCode === 0) root.parsePair(String(pairStdout.text || root._pairOutput || ""))
+      else {
+        root.clearPairing()
+        var message = String(pairStderr.text || root._pairError || "").trim().split("\n").pop()
+        root.lastError = message.replace(/^Error:\s*/, "") || "Couldn’t make a pairing code"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "lumina",
+  "name": "Lumina",
+  "version": "1.0.0",
+  "author": "Lumina",
+  "license": "MIT",
+  "description": "Share this computer with Lumina from the Omarchy bar: sharing on/off, who is watching, addresses to copy, and a pairing QR for your phone.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Lumina",
+    "description": "Turn screen sharing on or off, see who is watching, copy this computer's address, and pair a phone with a QR code.",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 10,
+      "agent": "lumina-host-agent"
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 2,
+        "max": 600,
+        "step": 1,
+        "defaultValue": 10
+      },
+      {
+        "key": "agent",
+        "type": "string",
+        "label": "lumina-host-agent command",
+        "defaultValue": "lumina-host-agent"
+      }
+    ]
+  }
+}
