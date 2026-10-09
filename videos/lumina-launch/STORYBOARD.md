@@ -13,3 +13,18 @@ that slides in (the bar's workspace number follows).
 | 4 | 14.2–20.2 | It wears your theme. All 22. | Twelve real session renders in 0.42 s steps. The film's own colors, the Waybar and a mako `omarchy-theme-set` toast repaint with each one. |
 | 5 | 20.2–25.8 | A Waybar for your thumb. | The phone bar going through its states: spread workspaces, Windows, keyboard. Four short lines. |
 | 6 | 25.8–32 | Remote desktop, the Omarchy way. | `lumina-omarchy install`. The Lumina icon lands in the Waybar, the pixel wordmark resolves, then the repo address. The pixel field keeps drifting to the last frame. |
+
+## v3, 2026-10-09 (41 s): no fake frames, one idea per beat
+
+Notes on v2: the swipe was too small to read, "nine digits" was sold as a headline when it's
+table stakes, the session beat didn't say what it showed, the theme cascade strobed, and the
+fake outer desktop (a Waybar around Lumina showing a desktop) made no sense.
+
+| # | Time | Beat |
+|---|------|------|
+| 1 | 0–7.9 | Open close on the phone's bar: "Hyprland, on your phone." Ease to a medium shot (phone large, the computer beside it). A finger you can see swipes the workspace pill; the computer slides to workspace 2; "Swipe on your phone. Hyprland follows." Then back. |
+| 2 | 7.9–11.7 | Pull back to both machines. Quietly connect: the computer shows its Lumina ID, the phone has it typed. One small line: "Connect with a Lumina ID or a QR code. No account, no cloud." The camera flies into the computer's screen. |
+| 3 | 11.6–22.4 | The Lumina window is the frame. Three pushes, each named: workspaces in the header (the picture changes), every window in the sidebar, the Omarchy menu search. |
+| 4 | 22.4–29 | Five themes, 1.25 s each, crossfading; the film's own colors glide with them. "Change your Omarchy theme. Lumina follows." |
+| 5 | 29–35 | "A Waybar for your thumb." The phone bar: spread, Windows, keyboard. |
+| 6 | 35–41 | The wordmark, "Remote desktop, the Omarchy way.", `lumina-omarchy install`, the repo. |
