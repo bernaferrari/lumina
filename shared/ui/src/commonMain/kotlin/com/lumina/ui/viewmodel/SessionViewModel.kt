@@ -2561,7 +2561,8 @@ class SessionViewModel(
                             scheduleAutoReconnect(connectionMessage)
                         }
                     } else {
-                        reduce { if (isCurrent()) state.copy(companionErrorMessage = message) else state }
+                        val shown = com.lumina.ui.viewmodel.session.friendlyCompanionError(message)
+                        reduce { if (isCurrent()) state.copy(companionErrorMessage = shown) else state }
                     }
                 }
             } finally {

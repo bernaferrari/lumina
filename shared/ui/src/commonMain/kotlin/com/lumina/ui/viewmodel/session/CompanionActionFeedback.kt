@@ -39,8 +39,7 @@ internal fun companionActionFailure(
         // The host refuses an action aimed at a desktop that changed since it was shown.
         // The session refreshes on its own, so say what happened and what to do.
         error.isStaleDesktop() -> STALE_DESKTOP_MESSAGE
-        operationKind != null -> error.message?.takeIf(String::isNotBlank)?.replaceFirstChar(Char::uppercaseChar)
-            ?: "This desktop action could not be completed."
+        operationKind != null -> friendlyCompanionError(error.message)
         action.type == "menu_action" -> "The app or command could not be completed."
         else -> "This desktop action could not be completed."
     }
@@ -48,6 +47,27 @@ internal fun companionActionFailure(
 }
 
 internal const val STALE_DESKTOP_MESSAGE = "The desktop changed just then. It’s up to date now, so try again."
+
+/**
+ * What a desktop-controls failure means, in words a person can act on. The host's own
+ * messages are written for logs ("companion request timed out; timed out waiting on
+ * channel"), so they never reach the screen as they are.
+ */
+internal fun friendlyCompanionError(raw: String?): String {
+    val text = raw.orEmpty().lowercase()
+    return when {
+        text.isBlank() -> "That didn’t work. Try again."
+        "stale" in text -> STALE_DESKTOP_MESSAGE
+        "timed out" in text || "timeout" in text -> "Your computer took too long to answer. Lumina keeps trying; check that it’s awake."
+        "permission" in text || "not allowed" in text || "denied" in text ->
+            "This device isn’t allowed to do that. You can change what it may do on the computer."
+        "hyprland" in text || "unsupported" in text || "not supported" in text ->
+            "Desktop controls aren’t available on this computer right now."
+        "unavailable" in text || "closed" in text || "disconnected" in text ->
+            "Desktop controls are unavailable. Reconnect to continue."
+        else -> "That didn’t work on your computer. Try again."
+    }
+}
 
 internal fun Throwable.isStaleDesktop(): Boolean = message?.contains("desktop state is stale", ignoreCase = true) == true
 

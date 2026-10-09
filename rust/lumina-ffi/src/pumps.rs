@@ -686,6 +686,23 @@ pub(crate) fn start_control_pump_for(
                             if sender.send_async(ControlMessage::file_transfer_response(&response)).await.is_err() { break; }
                         }
                     }
+                    // The host's own pointer (cursor-mode local): its image and where it is, so
+                    // the viewer draws the real pointer and follows the computer's own mouse.
+                    lumina_core::control::MSG_REMOTE_CURSOR => {
+                        let callback = {
+                            let engine = crate::engine::ENGINE.lock();
+                            engine
+                                .with_session(&pump_session, |state| state.cursor_callback.clone())
+                                .flatten()
+                                .or_else(|| engine.cursor_callback.clone())
+                        };
+                        if let (Some(callback), Ok(update)) = (
+                            callback,
+                            lumina_core::remote_cursor::RemoteCursorUpdate::parse(&message),
+                        ) {
+                            callback.on_remote_cursor(update.into());
+                        }
+                    }
                     MSG_COLLAB_CURSOR => {
                         if let (Some(callback), Ok(payload)) =
                             (collab.clone(), message.parse_collab_cursor())

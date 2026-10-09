@@ -4,10 +4,10 @@ use std::sync::{atomic::AtomicUsize, Arc, OnceLock};
 use tokio::sync::watch;
 static CURSOR: OnceLock<watch::Sender<Option<RemoteCursorUpdate>>> = OnceLock::new();
 pub fn receiver() -> Option<watch::Receiver<Option<RemoteCursorUpdate>>> {
-    CURSOR
-        .get()
-        .filter(|sender| sender.borrow().is_some())
-        .map(watch::Sender::subscribe)
+    // Offered whenever pointer streaming runs, not only if an image happens to be ready at
+    // the moment a viewer connects: an idle mouse has no image yet, and the session would
+    // otherwise never receive the pointer. Until one arrives, viewers get a reset.
+    CURSOR.get().map(watch::Sender::subscribe)
 }
 pub fn start(display: Arc<AtomicUsize>) {
     #[cfg(target_os = "linux")]
@@ -24,6 +24,13 @@ pub fn start(display: Arc<AtomicUsize>) {
                     while display.load(std::sync::atomic::Ordering::Acquire) == index {
                         match capture.poll() {
                             Ok(Some(update)) => {
+                                if sender.borrow().is_none() {
+                                    tracing::info!(
+                                        width = update.shape.as_ref().map(|shape| shape.width),
+                                        height = update.shape.as_ref().map(|shape| shape.height),
+                                        "cursor metadata: first pointer image"
+                                    );
+                                }
                                 sender.send_replace(Some(update));
                             }
                             Ok(None) => (),
@@ -35,7 +42,7 @@ pub fn start(display: Arc<AtomicUsize>) {
                         std::thread::sleep(std::time::Duration::from_millis(16));
                     }
                 }
-                Err(error) => tracing::debug!("cursor metadata unavailable: {error}"),
+                Err(error) => tracing::info!("cursor metadata unavailable: {error}"),
             }
             sender.send_replace(None);
             std::thread::sleep(std::time::Duration::from_secs(2));

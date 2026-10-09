@@ -37,7 +37,7 @@ anyhow = { workspace = true }
 parking_lot = "0.12"
 rusqlite = { version = "0.40", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-arboard = "3.6"
+arboard = { version = "3.6", features = ["wayland-data-control"] }
 image = { workspace = true }
 base64 = "0.23"
 dirs = "7.0"

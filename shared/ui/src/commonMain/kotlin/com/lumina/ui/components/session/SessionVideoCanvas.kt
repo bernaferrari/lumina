@@ -166,6 +166,7 @@ internal fun RemoteDesktopCanvas(
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
     val viewportHaptics = rememberLuminaHaptics()
+    val areaTrackpad = pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard
     val transformModifier =
         if (supportsPinchZoomViewport && viewportZoom > 1f) {
             Modifier.graphicsLayer {
@@ -195,6 +196,27 @@ internal fun RemoteDesktopCanvas(
             // Letterboxing belongs to the active host/app theme, rather than a
             // fixed black canvas that fights Omarchy's background color.
             .background(MaterialTheme.colorScheme.background)
+            // Trackpad on a touch screen: the whole video area is the trackpad, letterbox
+            // included, since a drag moves the pointer relative to where it is.
+            .then(
+                if (areaTrackpad) {
+                    Modifier.sessionVideoCanvasGestures(
+                        frameSize.value?.first ?: 0,
+                        frameSize.value?.second ?: 0,
+                        remoteInputEnabled,
+                        collaborationPointerEnabled,
+                        pointerMode,
+                        haptics = viewportHaptics,
+                        onPointerMove = onPointerMove,
+                        onTrackpadTap = onTrackpadTap,
+                        onTrackpadDrag = onTrackpadDrag,
+                        onRightClick = onRightClick,
+                        onMouseScroll = onMouseScroll,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             // Pinch and two-finger pan work anywhere in the video area, letterbox included,
             // and read the fingers outside the zoom so the picture stays under them.
             .luminaSpringViewportGestures(
@@ -482,8 +504,9 @@ private fun VideoFrameCanvas(
             .sessionVideoCanvasGestures(
                 frameWidth,
                 frameHeight,
-                remoteInputEnabled,
-                collaborationPointerEnabled,
+                // On a touch screen in trackpad mode the whole video area takes these instead.
+                remoteInputEnabled && !(pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard),
+                collaborationPointerEnabled && !(pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard),
                 pointerMode,
                 haptics = haptics,
                 supportsTabletGestures = supportsTabletViewportGestures,
@@ -522,7 +545,13 @@ private fun VideoFrameCanvas(
         ) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
-            drawPointerArrow(Offset(cx, cy), 1f / viewportZoom.coerceAtLeast(1f))
+            // Desktop-sized: a real pointer is about 23 desktop pixels tall, so the arrow
+            // scales with the picture rather than being a fixed size on the phone.
+            drawPointerArrow(
+                Offset(cx, cy),
+                pixelsPerDesktopPixel =
+                drawWidth / frameWidth.coerceAtLeast(1) / viewportZoom.coerceAtLeast(1f),
+            )
         }
         collaboratorCursorFlow.value.filter { it.active }.forEach { cursor ->
             val cx = offsetX + cursor.x * drawWidth
@@ -943,8 +972,9 @@ internal fun SessionVideoRegion(
  * its real one): black with a white edge like most desktop cursors, sized like one, its tip
  * exactly on the point that a tap clicks.
  */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset, scale: Float = 1f) {
-    val k = 0.82.dp.toPx() * scale
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset, pixelsPerDesktopPixel: Float) {
+    // The path is 20 units tall; 1.15 desktop pixels per unit makes a 23px pointer.
+    val k = (1.15f * pixelsPerDesktopPixel).coerceAtLeast(0.45.dp.toPx())
     val outline = androidx.compose.ui.graphics.Path().apply {
         moveTo(tip.x, tip.y)
         lineTo(tip.x, tip.y + 17f * k)

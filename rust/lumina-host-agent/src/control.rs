@@ -367,6 +367,7 @@ async fn run_control_loop_with_file_session(
     let mut cursor_tick = time::interval(Duration::from_millis(16));
     cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut cursor_initial = true;
+    let mut cursor_logged = false;
     loop {
         tokio::select! {
                 result = files.wait_finished() => { result?; break; }
@@ -384,6 +385,10 @@ async fn run_control_loop_with_file_session(
                     cursor_initial = false;
                     let update = rx.borrow_and_update().clone();
                     let video_subscribed = media_watch.as_ref().is_some_and(|media| *media.borrow());
+                    if !cursor_logged {
+                        cursor_logged = true;
+                        tracing::info!(video_subscribed, has_watch = media_watch.is_some(), "cursor stream: first tick");
+                    }
                     if !video_subscribed { cursor_initial = true; continue; }
                     let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.load(Ordering::Relaxed) as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
                     companion_outbound.update_cursor(update);
