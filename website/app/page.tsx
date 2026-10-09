@@ -57,7 +57,7 @@ const features = [
   ["Audio and displays", "Remote sound, and every monitor of the other computer to choose from."],
   ["RDP and VNC", "Reach machines that aren't running Lumina from the same list."],
   ["Find it nearby", "Computers on your network appear on their own. Tailscale works as-is."],
-  ["Self-hosted relay", "Run your own relay and device registry. No vendor cloud, no account."],
+  ["A 9-digit Lumina ID", "Read it to someone, they type it in. It runs through a connection server you host. No vendor cloud, no account."],
 ] as const
 
 const platforms = [
@@ -84,7 +84,7 @@ const faq = [
   },
   {
     q: "Is it private? Do I need an account?",
-    a: "No account. Connections are direct and encrypted over QUIC whenever the network allows, and Lumina finds computers on your local network or over Tailscale. When you need a relay, you can run your own.",
+    a: "No account. Connections are direct and encrypted over QUIC whenever the network allows, and Lumina finds computers on your local network or over Tailscale. Away from home, a Lumina ID goes through a connection server you run yourself.",
   },
   {
     q: "Can I use it from my phone?",
