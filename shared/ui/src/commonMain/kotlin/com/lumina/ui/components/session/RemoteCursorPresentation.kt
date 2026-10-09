@@ -79,7 +79,12 @@ internal fun Modifier.remoteCursorPresentation(
             val cursor = cursorState.value
             if (cursor != null && cursor.visible && !local && frameWidth > 0 && frameHeight > 0) {
                 cache.bitmapFor(cursor.shape)?.let { image ->
+                    // Compositors hand over high-resolution pointer buffers without saying so
+                    // (Hyprland: ~96px for a 24px pointer). Pointer sizes are standard, so a
+                    // buffer over 32px is drawn at its true 24-32px desktop size.
+                    val bufferScale = cursorBufferScale(cursor.shape.height)
                     val scale = min(size.width / frameWidth, size.height / frameHeight)
+                    val pointerScale = scale / bufferScale
                     val left = (size.width - frameWidth * scale) / 2f
                     val top = (size.height - frameHeight * scale) / 2f
                     // Host cursor remains visible to touch, watch-only and other viewers.
@@ -87,12 +92,12 @@ internal fun Modifier.remoteCursorPresentation(
                         drawImage(
                             image,
                             dstOffset = IntOffset(
-                                (left + cursor.x * frameWidth * scale - cursor.shape.hotspotX * scale).roundToInt(),
-                                (top + cursor.y * frameHeight * scale - cursor.shape.hotspotY * scale).roundToInt(),
+                                (left + cursor.x * frameWidth * scale - cursor.shape.hotspotX * pointerScale).roundToInt(),
+                                (top + cursor.y * frameHeight * scale - cursor.shape.hotspotY * pointerScale).roundToInt(),
                             ),
                             dstSize = IntSize(
-                                (cursor.shape.width * scale).roundToInt().coerceAtLeast(1),
-                                (cursor.shape.height * scale).roundToInt().coerceAtLeast(1),
+                                (cursor.shape.width * pointerScale).roundToInt().coerceAtLeast(1),
+                                (cursor.shape.height * pointerScale).roundToInt().coerceAtLeast(1),
                             ),
                         )
                     }
@@ -100,6 +105,9 @@ internal fun Modifier.remoteCursorPresentation(
             }
         }
 }
+
+/** How many buffer pixels make one desktop pixel of pointer: 1 up to 32px, then whole steps. */
+internal fun cursorBufferScale(height: Int): Float = if (height <= 32) 1f else kotlin.math.ceil(height / 32f)
 
 internal fun cursorInsideImage(x: Float, y: Float, width: Int, height: Int, frameWidth: Int, frameHeight: Int): Boolean {
     if (frameWidth <= 0 || frameHeight <= 0 || width <= 0 || height <= 0 || !x.isFinite() || !y.isFinite()) return false

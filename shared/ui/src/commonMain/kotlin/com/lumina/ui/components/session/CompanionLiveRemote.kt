@@ -234,7 +234,8 @@ internal fun CompanionLiveRemote(
         val liftZones = with(density) { LiftZones.of(viewport, 40.dp.toPx(), 168.dp.toPx(), 48.dp.toPx(), 28.dp.toPx()) }
         val latestLift by rememberUpdatedState(Triple(snapshot, liftFrame, liftZones))
         val latestEnabled by rememberUpdatedState(enabled)
-        val liftAvailable = !pictureOnly && prefersOnScreenKeyboard &&
+        val liftAvailable = !pictureOnly &&
+            prefersOnScreenKeyboard &&
             inputEnabled &&
             enabled &&
             !modalToolsOpen &&
