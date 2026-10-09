@@ -5,107 +5,145 @@
 <h1 align="center">Lumina</h1>
 
 <p align="center">
-  <strong>Fast, private remote access from one focused app.</strong><br>
-  Connect to another computer, share this one, or use an existing RDP or VNC host.
+  <strong>Omarchy, anywhere.</strong><br>
+  Your Omarchy desktop from your phone, another laptop or a browser.<br>
+  Made for Hyprland, private by default, and dressed in your theme.
 </p>
 
 <p align="center">
   <a href="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml"><img src="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-1.99-000000?logo=rust" alt="Rust 1.99"></a>
   <a href="https://kotlinlang.org/docs/multiplatform.html"><img src="https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin Multiplatform"></a>
-  <a href="#project-status"><img src="https://img.shields.io/badge/status-engineering%20beta-F4B400" alt="Engineering beta"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-engineering%20beta-F4B400" alt="Engineering beta"></a>
+</p>
+
+<p align="center">
+  <img src="website/public/shots/deck-live-tokyo-night.webp" width="720" alt="A live Omarchy session in Lumina, in the Tokyo Night theme">
 </p>
 
 > [!IMPORTANT]
-> Lumina is an engineering beta, not a published consumer release. The
-> product is implemented in source, but signed installers, app-store builds,
-> and a hosted public relay are not available yet. See
-> [Project status](#project-status) and [Distribution](docs/DISTRIBUTION.md).
+> Lumina is an engineering beta. Everything below is implemented in this
+> repository, but there are no signed installers or app-store builds yet:
+> you build it from source. See [Status](#status).
 
 ## Why Lumina
 
-Remote desktop software should feel immediate without asking users to trade
-away privacy or control. Lumina is built around four ideas:
+### It works on Hyprland. Most remote desktops don't.
 
-- **A native media path.** Rust handles capture, codecs, encryption, and
-  transport; the UI stays responsive and platform-aware.
-- **One clear interaction model.** The same product can connect outward or
-  share the current computer, with common settings and session controls.
-- **Self-hosting is first-class.** Direct QUIC, local discovery, private
-  networks, and an operator-owned relay are supported without a mandatory
-  vendor cloud.
-- **Claims require evidence.** Latency and efficiency are measured with
-  repeatable gates; a successful build is never presented as proof that the
-  product beats a competitor.
-
-## What works today
-
-| Use case | Included capabilities |
+| Tool | Hosting a Hyprland / Wayland desktop, per its own documentation |
 |---|---|
-| **Connect to a computer** | Nearby discovery, direct address, 9-digit relay ID, adaptive quality, multiple displays, clipboard, files, audio, and session recording |
-| **Share this computer** | Permission-guided host setup, authenticated access, access policies, privacy controls, and reconnect handling |
-| **Use existing machines** | RDP and VNC connections from the desktop client |
-| **Connect from a browser** | PWA/browser viewer with WebCodecs and a Chrome extension source tree |
-| **Operate your own service** | Self-hosted relay, device registry, TURN bootstrap, OIDC/SSO foundations, TOTP, support codes, and session handoff |
+| AnyDesk | Incoming sessions require Xorg. |
+| RustDesk | Wayland support is experimental, and it needs a portal Hyprland doesn't provide. |
+| TeamViewer | Experimental, compositor by compositor. |
+| **Lumina** | Captures through Hyprland's own screencopy: no portal prompt, no XWayland, no monitor chooser. |
 
-### Platform matrix
+Sources are linked in the [competitor research](docs/research/remote-desktop-competitors.md).
 
-The table describes implementations in this repository—not store availability
-or signed release status.
+### It understands your desktop, not just its pixels.
 
-| Platform | Host | Viewer | Main media path | Client |
-|---|:---:|:---:|---|---|
-| **macOS** | ✓ | ✓ | ScreenCaptureKit · VideoToolbox | Compose Desktop |
-| **Windows** | ✓ | ✓ | DXGI · Media Foundation | Compose Desktop |
-| **Linux** | Preview | ✓ | Hyprland screencopy / portal / X11 · software AV1 | Compose Desktop |
-| **Android** | ✓ | ✓ | MediaProjection · MediaCodec | Native, minSdk 26 |
-| **iOS** | — | ✓ | VideoToolbox / dav1d decode | Native, iOS 15+ |
-| **Web** | — | ✓ | WebCodecs | Browser / PWA |
+Other tools send a picture and a mouse. Lumina also talks to Hyprland, so it knows your
+workspaces, windows, keybinds, the Omarchy menu, your theme and your notifications.
 
-RDP and VNC are available on the Compose/JVM desktop targets. The full codec
-and transport breakdown lives in the
+- **On a phone, that's the difference between usable and not.** Tap a workspace, tap a
+  window, swipe to the next one. No pinching to find a 2-pixel target.
+- **Desktop control works without the picture.** It runs on its own small, authenticated
+  channel, so it keeps working with video off or on a weak connection.
+- **The phone sends actions, never commands.** "Focus this window" is checked against the
+  live desktop by the host before anything happens.
+
+<p align="center">
+  <img src="website/public/shots/phone-deck.webp" width="230" alt="Lumina on a phone: the phone Waybar with the Omarchy menu, workspace and focused window">
+  &nbsp;
+  <img src="website/public/shots/phone-deck-windows.webp" width="230" alt="Every window, grouped by workspace">
+  &nbsp;
+  <img src="website/public/shots/phone-deck-keyboard.webp" width="230" alt="The keyboard with Super, Ctrl and Alt">
+</p>
+
+### One command, then it's in your bar.
+
+```bash
+omarchy/bin/lumina-omarchy install
+```
+
+- A Lumina widget in Omarchy's bar, beside Tailscale: sharing on or off, who is
+  watching, this computer's addresses, and a QR code to pair your phone.
+- Omarchy menu entries: **Trigger › Share › Screen** and **Setup › Lumina**.
+- Firewall rules for your own networks and Tailscale only, whichever you install first.
+
+No browser admin page, no certificate warning, no PIN to retype. Details in
+[omarchy/README.md](omarchy/README.md).
+
+### Private by default.
+
+- No account and no vendor cloud.
+- End-to-end encrypted over QUIC, with each computer's identity pinned when you pair.
+- Tailscale works as-is. Away from it, a 9-digit Lumina ID goes through a connection
+  server you run yourself.
+- Open source, in Rust and Kotlin.
+
+### It looks like Omarchy, because it is.
+
+All 22 Omarchy themes, and on an Omarchy machine Lumina follows the current theme live.
+It's keyboard-first: Ctrl+Alt+Space searches windows and actions, and Ctrl+Alt+1–9
+switches workspaces.
+
+## Everywhere else, too
+
+One app on every platform. The table describes what's implemented in this repository,
+not store availability.
+
+| Platform | Share it | Connect from it | Media path |
+|---|:---:|:---:|---|
+| **Omarchy / Hyprland** | ✓ | ✓ | Hyprland screencopy · software AV1 |
+| **macOS** | ✓ | ✓ | ScreenCaptureKit · VideoToolbox |
+| **Windows** | ✓ | ✓ | DXGI · Media Foundation |
+| **Android** | ✓ | ✓ | MediaProjection · MediaCodec |
+| **iOS** | — | ✓ | VideoToolbox / dav1d |
+| **Web** | — | ✓ | WebCodecs, as an installable app |
+
+Other Linux compositors use a portal/PipeWire backend that is not yet validated. The
+desktop app also connects to existing **RDP** and **VNC** machines, and works next to
+**Sunshine** if you already run it. The full breakdown is in the
 [architecture platform matrix](ARCHITECTURE.md#6-platform-matrix).
 
-The first Linux host target is **Omarchy / Hyprland**. See the
-[host setup and validation guide](docs/omarchy-host.md) for prerequisites,
-`--doctor` diagnostics, virtual input access, and current limitations.
-
-## Try it from source
+## Get started
 
 ### Prerequisites
 
 - JDK 17
 - Rust 1.99, pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
-- The checked-in Gradle wrapper—no system Gradle installation is needed
-- Platform SDKs only for the targets you build: Android SDK/NDK or Xcode
-- Docker only if you run the relay
+- The checked-in Gradle wrapper; no system Gradle needed
+- Android SDK/NDK or Xcode only for those targets; Docker only for the connection server
 
 Linux capture and codec packages are listed in the
 [development environment guide](CONTRIBUTING.md#development-environment).
 
-### Run the desktop app
+### Share an Omarchy computer
 
 ```bash
 git clone https://github.com/bernaferrari/luminaflex.git
-cd lumina
-
-./scripts/build-rust.sh
-./gradlew :app:desktop:run
+cd luminaflex
+./scripts/build-rust.sh release        # builds lumina-host-agent
+install -Dm755 rust/target/release/lumina-host-agent ~/.local/bin/lumina-host-agent
+lumina-host-agent doctor               # checks capture, input and network
+omarchy/bin/lumina-omarchy install     # bar widget, menu, firewall
 ```
 
-The first command builds the Rust core and generates the UniFFI Kotlin
-bindings. Android native libraries are built when `cargo-ndk` is installed and
-otherwise skipped.
+Then click the Lumina icon in the bar and turn sharing on. The
+[Omarchy host guide](docs/omarchy-host.md) covers diagnostics, virtual input and
+current limits.
 
-To connect two machines:
+### Connect to it
 
-1. Open **Share this computer** on the host and complete its permission setup.
-2. On the viewer, choose **Find nearby devices** or enter the host address or
-   relay ID.
-3. Approve the connection and control the remote desktop.
+```bash
+./gradlew :app:desktop:run             # the desktop app (macOS, Windows, Linux)
+make android                           # the Android app
+./scripts/demo-web.sh                  # the browser app
+```
 
-For access beyond the local network, follow the
-[self-hosted relay guide](docs/DISTRIBUTION.md#self-host-relay-operators).
+In Lumina, choose **Add computer**. Pick it from **nearby**, type its address or
+Lumina ID, or scan the QR code from the bar widget. You confirm its security code
+the first time; after that it's one click.
 
 ### Common commands
 
@@ -113,23 +151,20 @@ For access beyond the local network, follow the
 |---|---|
 | Run the desktop app | `make desktop` |
 | Build the Android debug app | `make android` |
-| Start the development relay | `make relay` |
-| Run the browser viewer | `./scripts/demo-web.sh` |
+| Run the browser app | `./scripts/demo-web.sh` |
+| Start a development connection server | `make relay` |
 | Build a desktop installer | `make package-desktop` |
 | Build Android and iOS native libraries | `./scripts/build-rust-mobile.sh` |
-| Check documentation contracts | `make docs-check` |
+| Check documentation links | `make docs-check` |
 | Run the complete local test gate | `make test` |
-| Reclaim Rust build disk while keeping release artifacts | `make rust-prune` |
+| Reclaim Rust build disk | `make rust-prune` |
 
-Android JNI libraries, iOS XCFrameworks, and app packages are generated build
-outputs and are not committed. `make android` builds native inputs and Kotlin
-bindings before packaging locally. CI builds both Android ABIs from source
-before assembling the app; distribute packages through release artifacts.
+Android JNI libraries, iOS XCFrameworks and app packages are build outputs and are not
+committed. The development connection server listens on HTTP `:8080` and QUIC `:4433`;
+production needs HTTPS, TURN and your own secrets
+([self-hosting guide](docs/DISTRIBUTION.md#self-host-relay-operators)).
 
-The development relay listens on HTTP `:8080` and QUIC `:4433`. Production
-deployment requires HTTPS, TURN configuration, and operator-owned secrets.
-
-## How it is built
+## How it's built
 
 ```mermaid
 flowchart LR
@@ -139,82 +174,67 @@ flowchart LR
     Engine --> FFI["UniFFI bridge"]
     FFI --> Native["Rust capture · codecs · crypto · transport"]
     Engine --> Protocols["QUIC · WebRTC · VNC · RDP · MoQ"]
-    Native <--> Relay["Self-hosted relay"]
+    Native <--> Relay["Self-hosted connection server"]
 ```
 
-- [`app/`](app) contains the desktop, Android, iOS, and web entry points, plus
-  `app/eventlog` (shared session-event logging, wired as the Gradle module
-  `:shared:eventlog`).
-- [`host-agent/`](host-agent) — Kotlin launcher for the headless Rust host agent.
-- [`shared/`](shared) contains the KMP domain, engine, connectivity, eventlog,
-  plugins, and Compose UI modules.
-- [`rust/`](rust) contains native capture, codecs, crypto, transports, relay,
-  and FFI crates.
+- [`app/`](app): desktop, Android, iOS and web entry points.
+- [`shared/`](shared): Kotlin Multiplatform domain, engine, connectivity and Compose UI.
+- [`rust/`](rust): capture, codecs, crypto, transports, the host agent and the
+  connection server.
+- [`omarchy/`](omarchy): the Omarchy bar widget and installer.
+- [`website/`](website): the landing page. [`videos/`](videos): the launch film, built
+  from real app renders.
 
-Read the concise [repository map](docs/REPOSITORY_MAP.md) for module/build/
-deployment boundaries, then [Architecture](ARCHITECTURE.md) for the session
-lifecycle, protocol flow, and platform implementations.
+Start with the [repository map](docs/REPOSITORY_MAP.md), then
+[Architecture](ARCHITECTURE.md) for the session lifecycle and protocol flow.
 
-## Security model
+## Security
 
-Native Lumina sessions use authenticated ephemeral X25519 key exchange,
-HKDF-SHA256 key derivation, and independent ChaCha20-Poly1305 keys for control,
-video, and audio. Credentials are sealed at rest with platform-backed key
-custody where available.
-
-Browser paths have different forward-secrecy properties depending on the
-gateway and fallback in use. Review [Security](docs/SECURITY.md) before
-deploying a public relay or web viewer.
+Native sessions use authenticated ephemeral X25519 key exchange, HKDF-SHA256 and
+separate ChaCha20-Poly1305 keys for control, video and audio. Credentials are sealed at
+rest with platform-backed key storage where available. Browser paths have different
+forward-secrecy properties depending on the gateway; read [Security](docs/SECURITY.md)
+before running a public connection server or web viewer.
 
 Report vulnerabilities through GitHub's private
 [security advisory form](https://github.com/bernaferrari/luminaflex/security/advisories/new),
 not a public issue.
 
-## Quality bar
+## Honest claims
+
+Lumina doesn't say it's faster than RustDesk, AnyDesk or anything else until a matched
+test shows it. Claims need evidence, and the gates are in the repository:
 
 ```bash
-make test       # formatting, dependency policy, and Rust/Kotlin/web tests
+make test       # formatting, dependency policy, Rust/Kotlin/web tests
 make quality-9  # engineering gate plus runtime and evidence checks
 ```
 
-These are local gates. A local pass does not establish that the current CI run
-passed, and neither a compile nor an emulator/simulator observation substitutes
-for physical-device, off-site-network, packaged-iOS, or signed-distribution
-evidence. The status badge above is a link to the CI service, not a retained
-release-evidence record. Use the [contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md)
-for the exact local evidence commands and their limits.
+A local pass isn't physical-device or off-site evidence. The
+[quality scorecard](docs/QUALITY_SCORECARD.md),
+[capability manifest](docs/CAPABILITY_EVIDENCE.md),
+[latency bakeoff](docs/LATENCY_BAKEOFF.md) and [WAN soak](docs/WAN_SOAK.md) say exactly
+what has and hasn't been measured. The [positioning notes](docs/POSITIONING.md) list every
+public claim with its source.
 
-| Evidence | Guide |
-|---|---|
-| Release-quality scorecard | [Quality scorecard](docs/QUALITY_SCORECARD.md) |
-| Platform capability and evidence status | [Capability/evidence manifest](docs/CAPABILITY_EVIDENCE.md) |
-| Controlled latency comparison | [Latency bakeoff](docs/LATENCY_BAKEOFF.md) |
-| Loss, recovery, and long-session behavior | [WAN soak testing](docs/WAN_SOAK.md) |
-| Media over QUIC verification | [MoQ smoke testing](docs/MOQ_SMOKE.md) |
+## Status
 
-## Project status
-
-The native clients, host and viewer flows, self-hosted relay, browser viewer,
-and major session capabilities exist in source and are actively developed.
-The supported workflow in this repository is a source build plus local,
-unsigned packaging. Remaining release work includes signing and notarization,
-store delivery, a packaged iOS app shell, hosted infrastructure, and broader
-physical/off-site validation.
-
-This repository deliberately does not claim that Lumina is faster than
-RustDesk, AnyDesk, or another product until controlled results support that
-statement. The [quality scorecard](docs/QUALITY_SCORECARD.md) defines the bar.
+Native clients, host and viewer flows, the connection server, the browser app and the
+Omarchy integration all exist in source and are under active development. The supported
+path today is building from source, plus local unsigned packaging. Still to do: signing
+and notarization, store builds, a packaged iOS app, hosted infrastructure, login-screen
+and headless hosting, and wider physical and off-site validation.
 
 ## Contributing
 
-Start with [Contributing](CONTRIBUTING.md) for exact setup commands, the test
-matrix, UniFFI regeneration, style rules, and the pull-request checklist. The
-[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) documents
-module boundaries, safe host operation, diagnostics privacy, and evidence rules.
-Protocol, crypto, credential, and relay changes should also begin with
+Start with [Contributing](CONTRIBUTING.md) for setup, the test matrix, UniFFI
+regeneration, style rules and the pull-request checklist. The
+[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) covers module
+boundaries, safe host operation, diagnostics privacy and evidence rules. Protocol,
+crypto, credential and connection-server changes should begin with
 [Architecture](ARCHITECTURE.md) and [Security](docs/SECURITY.md).
 
 ## License
 
-Licensed, at your option, under the [Apache License 2.0](LICENSE-APACHE) or the
-[MIT License](LICENSE-MIT). Contributions are accepted under the same terms.
+Your choice of the [Apache License 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT).
+Contributions are accepted under the same terms.

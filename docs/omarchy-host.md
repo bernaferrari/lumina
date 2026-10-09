@@ -259,7 +259,7 @@ during device registration.
 
 ## Validate a session
 
-Use the existing [source launch instructions](../README.md#try-it-from-source) to
+Use the existing [source launch instructions](../README.md#get-started) to
 connect a viewer on LAN, then repeat using the host's Tailscale address. Start with
 one monitor and a conservative stream size/frame rate. Verify:
 
