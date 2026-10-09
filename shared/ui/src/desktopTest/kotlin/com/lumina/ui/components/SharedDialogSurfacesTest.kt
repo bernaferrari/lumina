@@ -54,7 +54,7 @@ class SharedDialogSurfacesTest {
         }
     }
 
-    @Test fun invitationPreservesAppAndWebCopyCallbacksWithFixedDismissal() {
+    @Test fun invitationCopiesOneShareableLinkWithFixedDismissal() {
         val copied = mutableListOf<String>()
         var dismissals = 0
         val scene = ImageComposeScene(390, 520, Density(1f, 1.5f)) {
@@ -64,12 +64,15 @@ class SharedDialogSurfacesTest {
         }
         try {
             scene.draw()
-            scene.button("Copy app link").config[SemanticsActions.OnClick].action!!.invoke()
+            assertTrue(
+                scene.nodes().none { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Copy app link" } == true },
+                "One link, not two to choose between",
+            )
             val copy = scene.button("Copy link")
             assertTrue(copy.boundsInRoot.height >= 48f)
             assertTrue(copy.boundsInRoot.bottom <= 520f)
             copy.config[SemanticsActions.OnClick].action!!.invoke()
-            assertEquals(listOf("lumina://connect?example", "https://example.test/share"), copied)
+            assertEquals(listOf("https://example.test/share"), copied)
             assertEquals(0, dismissals, "Copying keeps the invitation open; the close button dismisses it")
         } finally {
             scene.close()

@@ -26,11 +26,11 @@ function GitHubIcon(props: React.SVGProps<SVGSVGElement>) {
 
 const connectedBeats = [
   { at: 0, text: "One Omarchy desktop. Your phone is driving it." },
-  { at: 2.6, text: "Swipe the workspace on your phone. Hyprland follows." },
-  { at: 5.7, text: "Swipe the window title. The next window takes focus." },
-  { at: 7.8, text: "Tap to spread every workspace, then pick one." },
-  { at: 11.4, text: "The Omarchy menu, in your pocket." },
-  { at: 15.6, text: "Pick a theme. Both screens follow." },
+  { at: 3.0, text: "Swipe the workspace on your phone. Hyprland follows." },
+  { at: 6.1, text: "Swipe the window title. The next window takes focus." },
+  { at: 8.2, text: "Tap to spread every workspace, then pick one." },
+  { at: 11.8, text: "The Omarchy menu, in your pocket." },
+  { at: 16.0, text: "Pick a theme. Both screens follow." },
 ] as const
 
 const deskBeats = [
@@ -57,9 +57,9 @@ const understands = [
 
 const thumbs = [
   ["\u28ff", "The Omarchy menu sits top left, like it does on your desktop."],
-  ["1", "Swipe the workspace pill to step. Tap it to spread them all."],
+  ["1", "Swipe the workspace button to step; its ticks show where you'll land. Tap it to spread them all."],
   ["\u21c6", "Swipe the window title to cycle focus. Tap it for every window."],
-  ["\u2328", "A keyboard with Super, Ctrl, Alt, Esc and the arrows."],
+  ["\u2328", "The keyboard floats under your thumb, with Super, Ctrl, Alt, Esc and the arrows."],
 ] as const
 
 const privacy = [

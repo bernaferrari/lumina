@@ -326,13 +326,7 @@ internal fun OmarchySetupSheet(
                             icon = OmarchyHomeIcons.ScreenShare,
                             detail = stringResource(Res.string.ux_vnc_body),
                         )
-                        LuminaChoiceDivider()
-                        LuminaChoiceRow(
-                            stringResource(Res.string.ux_connection_code_title),
-                            { go(AddComputerPage.Code) },
-                            icon = OmarchyHomeIcons.Key,
-                            detail = stringResource(Res.string.ux_connection_code_body),
-                        )
+                        // Lumina IDs live in "ID or address"; only other services belong here.
                         if (relayEnabled) {
                             LuminaChoiceDivider()
                             LuminaChoiceRow(
@@ -417,19 +411,24 @@ private fun AddressOrInvitation(
         isError = addressInvalid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
         onSubmit = onSubmit,
-        supportingText = {
-            FormFieldHint(
-                stringResource(
-                    when {
-                        clipboardEmpty -> Res.string.ux_clipboard_empty
-                        addressInvalid -> Res.string.protocol_invalid_address
-                        isId && !idAvailable -> Res.string.add_id_needs_server
-                        isId -> Res.string.add_id_hint
-                        else -> Res.string.add_address_hint
-                    },
-                ),
-                isError = clipboardEmpty || addressInvalid || (isId && !idAvailable),
-            )
+        // Quiet until there's something to say about what was typed.
+        supportingText = if (value.isBlank() && !clipboardEmpty) {
+            null
+        } else {
+            {
+                FormFieldHint(
+                    stringResource(
+                        when {
+                            clipboardEmpty -> Res.string.ux_clipboard_empty
+                            addressInvalid -> Res.string.protocol_invalid_address
+                            isId && !idAvailable -> Res.string.add_id_needs_server
+                            isId -> Res.string.add_id_hint
+                            else -> Res.string.add_address_hint
+                        },
+                    ),
+                    isError = clipboardEmpty || addressInvalid || (isId && !idAvailable),
+                )
+            }
         },
     )
 }

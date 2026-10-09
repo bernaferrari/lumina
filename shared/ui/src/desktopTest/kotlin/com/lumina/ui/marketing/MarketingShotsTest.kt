@@ -340,7 +340,7 @@ class MarketingShotsTest {
         }
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
         shot("phone-deck-windows", 390, 844, actions = { click("hyprland.rs — nvim, open windows") }) { Deck("tokyo-night") }
-        shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1") }) { Deck("tokyo-night") }
+        shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1 of 4") }) { Deck("tokyo-night") }
         shot("phone-deck-ws2", 390, 844) { Deck("tokyo-night", workspace = 2) }
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
     }

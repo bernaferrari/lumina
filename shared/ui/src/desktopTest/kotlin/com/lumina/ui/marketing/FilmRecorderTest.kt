@@ -12,10 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +24,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -96,9 +93,13 @@ class FilmRecorderTest {
         Triple("0x07", "Obsidian", "obsidian") to 4,
     )
     private val geometry = mapOf(
-        "0x01" to listOf(10, 40, 1010, 1030), "0x02" to listOf(1030, 40, 880, 510), "0x03" to listOf(1030, 560, 880, 510),
-        "0x04" to listOf(10, 40, 1260, 1030), "0x05" to listOf(1280, 40, 630, 1030),
-        "0x06" to listOf(10, 40, 1900, 1030), "0x07" to listOf(10, 40, 1900, 1030),
+        "0x01" to listOf(10, 40, 1010, 1030),
+        "0x02" to listOf(1030, 40, 880, 510),
+        "0x03" to listOf(1030, 560, 880, 510),
+        "0x04" to listOf(10, 40, 1260, 1030),
+        "0x05" to listOf(1280, 40, 630, 1030),
+        "0x06" to listOf(10, 40, 1900, 1030),
+        "0x07" to listOf(10, 40, 1900, 1030),
     )
 
     private fun invoke(action: DesktopCompanionAction) {
@@ -124,8 +125,23 @@ class FilmRecorderTest {
             schema = 1,
             supported = true,
             message = "${t.name} · Hyprland",
-            theme = DesktopCompanionTheme(name = t.name, background = hex(t.background), foreground = hex(t.foreground), accent = hex(t.accent)),
-            workspaces = (1..4).map { id -> DesktopCompanionWorkspace(id, "$id", active = id == workspace, windows = windows.count { it.second == id }) },
+            theme = DesktopCompanionTheme(
+                name = t.name,
+                background = hex(t.background),
+                foreground = hex(t.foreground),
+                accent = hex(t.accent),
+            ),
+            workspaces = (1..4).map { id ->
+                DesktopCompanionWorkspace(
+                    id,
+                    "$id",
+                    active = id == workspace,
+                    windows = windows.count {
+                        it.second ==
+                            id
+                    },
+                )
+            },
             windows = windows.map { (w, ws) ->
                 val g = geometry.getValue(w.first)
                 DesktopCompanionWindow(w.first, w.second, w.third, ws, w.first == focused, x = g[0], y = g[1], width = g[2], height = g[3])
@@ -142,7 +158,12 @@ class FilmRecorderTest {
                 DesktopCompanionMenuItem("omarchy:style", label = "Style"),
                 DesktopCompanionMenuItem("omarchy:style:theme", "omarchy:style", "Theme"),
             ) + omarchyWebsiteThemes.filter { it.dark }.take(12).map {
-                DesktopCompanionMenuItem("omarchy:style:theme:${it.id}", "omarchy:style:theme", it.name, action = DesktopCompanionAction("theme", it.id))
+                DesktopCompanionMenuItem(
+                    "omarchy:style:theme:${it.id}",
+                    "omarchy:style:theme",
+                    it.name,
+                    action = DesktopCompanionAction("theme", it.id),
+                )
             } + listOf(
                 DesktopCompanionMenuItem("omarchy:trigger", label = "Trigger"),
                 DesktopCompanionMenuItem("omarchy:trigger:toggle", "omarchy:trigger", "Toggle"),
@@ -219,7 +240,10 @@ class FilmRecorderTest {
         mirror: Pair<androidx.compose.ui.unit.IntSize, @Composable () -> Unit>? = null,
         content: @Composable () -> Unit,
     ) : AutoCloseable {
-        private val dir = File(out, name).apply { deleteRecursively(); mkdirs() }
+        private val dir = File(out, name).apply {
+            deleteRecursively()
+            mkdirs()
+        }
         private val marks = linkedMapOf<String, Double>()
         private val markFile = File(out, "$name.marks.json")
 
@@ -228,7 +252,12 @@ class FilmRecorderTest {
             marks[label] = frame / fps.toDouble()
             markFile.writeText(marks.entries.joinToString(",\n", "{\n", "\n}\n") { "  \"${it.key}\": ${"%.3f".format(it.value)}" })
         }
-        private val mirrorDir = mirror?.let { File(out, "$name-mirror").apply { deleteRecursively(); mkdirs() } }
+        private val mirrorDir = mirror?.let {
+            File(out, "$name-mirror").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+        }
         private val mirrorScene = mirror?.let { (size, body) ->
             ImageComposeScene(size.width, size.height, Density(1f)) {
                 LuminaTheme(colorSchemeOverride = omarchyWebsiteTheme("omarchy:$theme")!!.colorScheme()) { body() }
@@ -263,8 +292,14 @@ class FilmRecorderTest {
                 Canvas(Modifier.offset { dp }.size(28.dp)) {
                     val s = size.width / 24f
                     val arrow = Path().apply {
-                        moveTo(3 * s, 2 * s); lineTo(3 * s, 20 * s); lineTo(8 * s, 15 * s); lineTo(11.5f * s, 22 * s)
-                        lineTo(14.5f * s, 20.6f * s); lineTo(11 * s, 14 * s); lineTo(18 * s, 14 * s); close()
+                        moveTo(3 * s, 2 * s)
+                        lineTo(3 * s, 20 * s)
+                        lineTo(8 * s, 15 * s)
+                        lineTo(11.5f * s, 22 * s)
+                        lineTo(14.5f * s, 20.6f * s)
+                        lineTo(11 * s, 14 * s)
+                        lineTo(18 * s, 14 * s)
+                        close()
                     }
                     drawPath(arrow, Color.White)
                     drawPath(arrow, Color.Black, style = Stroke(width = 1.4f * s))
@@ -277,13 +312,15 @@ class FilmRecorderTest {
             return scene.semanticsOwners.flatMap { all(it.rootSemanticsNode) }
         }
 
-        private fun SemanticsNode.has(label: String) =
-            config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true ||
-                config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+        private fun SemanticsNode.has(label: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true ||
+            config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
 
         /** Center of the clickable element showing [label], in scene pixels. */
         fun target(label: String, last: Boolean = false): Offset {
-            val hits = nodes().filter { n -> n.config.getOrNull(SemanticsActions.OnClick) != null && (n.has(label) || n.children.any { it.has(label) }) }
+            val hits = nodes().filter { n ->
+                n.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    (n.has(label) || n.children.any { it.has(label) })
+            }
             val node = (if (last) hits.lastOrNull() else hits.firstOrNull()) ?: error("Nothing clickable labelled \"$label\"")
             return node.boundsInRoot.center
         }
@@ -334,25 +371,39 @@ class FilmRecorderTest {
                 val e = t * t * t * (10 - 15 * t + 6 * t * t)
                 val u = 1 - e
                 val p = from * (u * u * u) + c1 * (3 * u * u * e) + c2 * (3 * u * e * e) + to * (e * e * e)
-                tick { pointer = p; send(PointerEventType.Move, p) }
+                tick {
+                    pointer = p
+                    send(PointerEventType.Move, p)
+                }
             }
         }
 
-        fun press() { pressed = true; send(PointerEventType.Press, pointer!!) }
-        fun release() { pressed = false; send(PointerEventType.Release, pointer!!) }
+        fun press() {
+            pressed = true
+            send(PointerEventType.Press, pointer!!)
+        }
+        fun release() {
+            pressed = false
+            send(PointerEventType.Release, pointer!!)
+        }
 
         fun click(label: String, last: Boolean = false) {
             moveTo(target(label, last))
             hold(0.18)
-            press(); tick(); tick(); release()
+            press()
+            tick()
+            tick()
+            release()
             hold(0.1)
         }
 
         /** A finger or mouse drag from where the pointer is, [dx]/[dy] in scene pixels. */
         fun drag(dx: Float, dy: Float = 0f, seconds: Double = 0.55) {
-            press(); hold(0.08)
+            press()
+            hold(0.08)
             moveTo(pointer!! + Offset(dx, dy), seconds)
-            hold(0.04); release()
+            hold(0.04)
+            release()
         }
 
         /** Type into the focused field one character at a time, at a person's pace. */
@@ -364,16 +415,28 @@ class FilmRecorderTest {
             }
         }
 
-        fun leave() { pointer = null }
+        fun leave() {
+            pointer = null
+        }
 
-        init { repeat(20) { Snapshot.sendApplyNotifications(); clock += 50_000_000L; scene.render(clock).close() } }
+        init {
+            repeat(20) {
+                Snapshot.sendApplyNotifications()
+                clock += 50_000_000L
+                scene.render(clock).close()
+            }
+        }
         override fun close() {
             scene.close()
             mirrorScene?.close()
         }
     }
 
-    private fun reset() { theme = "tokyo-night"; workspace = 1; focused = "0x01" }
+    private fun reset() {
+        theme = "tokyo-night"
+        workspace = 1
+        focused = "0x01"
+    }
 
     /** Phone in hand, the computer beside it: one state, both screens. */
     @Test fun connected() {
@@ -382,16 +445,20 @@ class FilmRecorderTest {
         com.lumina.ui.platform.desktopTouchPreview = true
         try {
             Take(
-                "connected", 390, 844, 2f, touch = true,
+                "connected",
+                390,
+                844,
+                2f,
+                touch = true,
                 mirror = androidx.compose.ui.unit.IntSize(1920, 1080) to { RemoteScreen(Modifier.fillMaxSize()) },
             ) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { Deck() }
             }.use { take ->
                 take.hold(1.0)
                 // Swipe the workspace pill: the computer slides to workspace 2.
-                take.moveTo(take.target("Workspace 1"), 0.9)
+                take.moveTo(take.target("Workspace 1 of 4"), 0.9)
                 take.hold(0.3)
-                take.drag(-130f, seconds = 0.5)
+                take.drag(-130f, seconds = 0.9)
                 take.mark("workspace")
                 take.hold(1.6)
                 // Swipe the focused window: the next window on the workspace takes focus.
@@ -401,7 +468,7 @@ class FilmRecorderTest {
                 take.mark("focus")
                 take.hold(1.3)
                 // Spread the workspaces and tap back to 1.
-                take.click("Workspace 2")
+                take.click("Workspace 2 of 4")
                 take.mark("spread")
                 take.hold(0.6)
                 take.click("1")

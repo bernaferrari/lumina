@@ -167,19 +167,11 @@ class AddComputerFlowTest {
         sheet.click("Find nearby computers")
         assertEquals(listOf("discover"), sheet.calls)
         sheet.back()
-        sheet.click("Use VNC, RDP, or a code")
+        sheet.click("Use VNC, RDP or a support code")
         sheet.click("Windows Remote Desktop")
         sheet.click("VNC")
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
-        sheet.click("Lumina ID")
-        assertEquals(3, sheet.calls.size, "Opening a form is local navigation")
-        assertTrue(sheet.button("Connect").config.contains(SemanticsProperties.Disabled))
-        sheet.input("123 456 789")
-        sheet.input(" test-password ", index = 1)
-        sheet.click("Connect")
-        assertEquals("code:123456789:test-password", sheet.calls.last())
-        sheet.back()
-        assertTrue(sheet.hasText("More ways to connect"))
+        assertFalse(sheet.hasText("Lumina ID"), "Lumina IDs belong to ID or address, not other services")
         sheet.click("Support code")
         sheet.input("12 34 56")
         sheet.click("Connect")
@@ -191,13 +183,8 @@ class AddComputerFlowTest {
     }
 
     @Test fun missingRelayShowsRecoveryWithoutPretendingToConnect() = Sheet(relayEnabled = false).use { sheet ->
-        sheet.click("Use VNC, RDP, or a code")
+        sheet.click("Use VNC, RDP or a support code")
         assertFalse(sheet.hasText("Support code"))
-        sheet.click("Lumina ID")
-        assertTrue(sheet.hasText("Set up Lumina IDs"))
-        assertTrue(sheet.calls.isEmpty())
-        sheet.click("Use a computer address")
-        assertTrue(sheet.hasText("ID or address"))
         assertTrue(sheet.calls.isEmpty())
     }
 

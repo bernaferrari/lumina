@@ -12,11 +12,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -106,8 +109,10 @@ internal fun CompanionLiveRemote(
     onMenu: (() -> Unit)? = null,
     /** The header is the phone Waybar: no bottom strip, carousel or dock. */
     phoneBar: Boolean = false,
-    /** Bumped by the phone bar's keyboard button. */
+    /** Bumped by the header's ⋯ menu to toggle the keyboard. */
     keyboardRequest: Int = 0,
+    /** With [phoneBar]: a floating keyboard button sits at the bottom, under your thumb. */
+    phoneKeyboardEnabled: Boolean = true,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
     /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
@@ -278,11 +283,32 @@ internal fun CompanionLiveRemote(
                 if (phoneBar && mode == SunshinePointerMode.Trackpad && !keyboard && viewport.height > viewport.width * 1.3f) {
                     Text(
                         "Drag to move · tap to click · three fingers to switch workspace",
-                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 20.dp),
+                        Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 88.dp, bottom = 20.dp),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = colors.onSurfaceVariant.copy(alpha = 0.55f),
                         textAlign = TextAlign.Center,
                     )
+                }
+                // The keyboard floats in the thumb's corner rather than taking a bar of its own.
+                if (phoneBar && !keyboard && !modalToolsOpen) {
+                    Surface(
+                        onClick = ::openKeyboard,
+                        enabled = phoneKeyboardEnabled && !interactionsBlocked,
+                        shape = RoundedCornerShape(6.dp),
+                        color = colors.surfaceContainerHigh.copy(alpha = 0.94f),
+                        contentColor = colors.onSurface,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp)
+                            .size(56.dp)
+                            .semantics { contentDescription = "Keyboard" },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(24.dp))
+                        }
+                    }
                 }
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
                     Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {

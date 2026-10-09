@@ -31,7 +31,7 @@ fun LuminaErrorCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Couldn’t find devices",
-    supportingText: String? = "Make sure Lumina is open on the other computer and you’re on the same Wi‑Fi — or use a 9-digit code.",
+    supportingText: String? = "Make sure Lumina is open on the other computer and you’re on the same Wi‑Fi, or add it by its Lumina ID.",
     retryEnabled: Boolean = true,
 ) {
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()

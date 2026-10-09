@@ -1,9 +1,13 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,9 +17,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,7 +59,7 @@ import kotlinx.coroutines.delay
  * The phone's Waybar: one row that holds the whole Hyprland session, the way Omarchy's
  * bar does on the desktop. Menu at the left like Omarchy's start button, then the
  * workspace (tap to spread 1–n, swipe to step), then the focused window (tap for the
- * Windows panel, swipe to cycle), then the keyboard. The picture keeps the rest.
+ * Windows panel, swipe to cycle). The keyboard floats at the bottom; the picture keeps the rest.
  */
 @Composable
 internal fun CompanionPhoneBar(
@@ -64,8 +71,6 @@ internal fun CompanionPhoneBar(
     onWorkspace: (Int) -> Unit,
     onWindows: () -> Unit,
     onCycleWindow: (Int) -> Unit,
-    keyboardEnabled: Boolean,
-    onKeyboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val workspaces = snapshot.workspaces.filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
@@ -99,11 +104,14 @@ internal fun CompanionPhoneBar(
                 }
             } else {
                 val step = rememberUpdatedState { delta: Int -> adjacentWorkspace(snapshot, delta)?.let(onWorkspace) }
-                WorkspaceCell(
-                    label = active?.id?.toString() ?: "–",
-                    active = true,
+                val latestSnapshot = rememberUpdatedState(snapshot)
+                // Where a swipe in progress would land, so the pill shows it before you let go.
+                var preview by remember { mutableStateOf<Int?>(null) }
+                WorkspacePill(
+                    workspaces = workspaces.map { it.id },
+                    shown = preview ?: active?.id,
+                    previewing = preview != null,
                     accent = accent,
-                    fg = fg,
                     enabled = enabled,
                     modifier = Modifier
                         .pointerInput(enabled) {
@@ -111,13 +119,22 @@ internal fun CompanionPhoneBar(
                             var travel = 0f
                             detectHorizontalDragGestures(
                                 onDragStart = { travel = 0f },
+                                onDragCancel = { preview = null },
                                 onDragEnd = {
+                                    preview = null
                                     if (kotlin.math.abs(travel) > swipeThreshold) step.value(if (travel < 0) 1 else -1)
                                 },
-                            ) { _, dx -> travel += dx }
+                            ) { _, dx ->
+                                travel += dx
+                                preview = if (kotlin.math.abs(travel) > swipeThreshold) {
+                                    adjacentWorkspace(latestSnapshot.value, if (travel < 0) 1 else -1)
+                                } else {
+                                    null
+                                }
+                            }
                         }
                         .semantics {
-                            contentDescription = "Workspace ${active?.id ?: ""}"
+                            contentDescription = "Workspace ${active?.id ?: ""} of ${workspaces.size}"
                             stateDescription = "Tap for all workspaces, swipe to switch"
                             customActions = listOf(
                                 CustomAccessibilityAction("Next workspace") {
@@ -182,8 +199,60 @@ internal fun CompanionPhoneBar(
                 }
             }
         }
-        IconButton(onClick = onKeyboard, enabled = keyboardEnabled) {
-            Icon(OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(20.dp), tint = fg)
+        Spacer(Modifier.width(12.dp))
+    }
+}
+
+/**
+ * The folded workspace switcher: the current number over one tick per workspace, so a
+ * swipe shows where you are and where you're going, like the bar's workspace row.
+ */
+@Composable
+private fun WorkspacePill(
+    workspaces: List<Int>,
+    shown: Int?,
+    previewing: Boolean,
+    accent: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val ink = MaterialTheme.colorScheme.onPrimary
+    val ticks = workspaces.take(10)
+    Column(
+        modifier
+            .heightIn(min = 40.dp)
+            .widthIn(min = 40.dp)
+            .background(accent, RoundedCornerShape(4.dp))
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AnimatedContent(
+            targetState = shown,
+            transitionSpec = {
+                val forward = (targetState ?: 0) > (initialState ?: 0)
+                (slideInHorizontally { if (forward) it else -it } + fadeIn()) togetherWith
+                    (slideOutHorizontally { if (forward) -it else it } + fadeOut())
+            },
+            label = "workspace-number",
+        ) { id ->
+            Text(
+                id?.toString() ?: "–",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 16.sp),
+                color = ink.copy(alpha = if (previewing) 0.75f else 1f),
+            )
+        }
+        if (ticks.size > 1) {
+            Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                ticks.forEach { id ->
+                    val on = id == shown
+                    val tick by animateColorAsState(ink.copy(alpha = if (on) 1f else 0.3f), label = "workspace-tick")
+                    val width by animateDpAsState(if (on) 10.dp else 5.dp, label = "workspace-tick-width")
+                    Box(Modifier.size(width = width, height = 3.dp).background(tick, RoundedCornerShape(1.dp)))
+                }
+            }
         }
     }
 }

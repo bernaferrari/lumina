@@ -76,18 +76,12 @@ fun LuminaInvitationSheet(
                         modifier = Modifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(4.dp),
                     ) { Text(if (password.isNullOrBlank()) "Copy ID" else "Copy ID and password") }
-                    showLink && link != null -> {
-                        if (webUrl != null && url != null) {
-                            OmarchyTextButton(onClick = { onCopy(url) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Copy app link")
-                            }
-                        }
-                        OmarchyButton(
-                            onClick = { onCopy(link) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(4.dp),
-                        ) { Text("Copy link") }
-                    }
+                    // One link: the web link opens Lumina where it's installed and the browser app where it isn't.
+                    showLink && link != null -> OmarchyButton(
+                        onClick = { onCopy(link) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(4.dp),
+                    ) { Text("Copy link") }
                     else -> OmarchyButton(
                         onClick = onDismiss,
                         modifier = Modifier.heightIn(min = 48.dp),

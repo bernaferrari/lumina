@@ -506,7 +506,13 @@ private fun WorkspaceHeader(
         if (moveTarget) colors.primary.copy(alpha = 0.10f) else colors.onSurface.copy(alpha = 0.025f),
         tween(if (reducedMotion) 0 else 140),
     )
-    val name = if (group.name == group.workspaceId.toString()) "Workspace" else group.name
+    // An unnamed workspace reads by what's on it ("nvim · Alacritty"), not "Workspace" again.
+    val name = if (group.name == group.workspaceId.toString()) {
+        group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            .ifBlank { "Empty" }
+    } else {
+        group.name
+    }
     Column(modifier.fillMaxWidth().padding(top = if (first) 0.dp else 12.dp).background(fill).border(1.dp, border)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp)
@@ -519,7 +525,7 @@ private fun WorkspaceHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // "01 Code": the workspace number in the accent, as Hyprland's bar shows it; the
+            // "1 Code": the workspace number in the accent, as Hyprland's bar shows it; the
             // current workspace's number is filled, like the bar's active square.
             Box(
                 Modifier.background(
@@ -529,7 +535,7 @@ private fun WorkspaceHeader(
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 Text(
-                    group.workspaceId.toString().padStart(2, '0'),
+                    group.workspaceId.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) colors.onPrimary else colors.primary,
                 )

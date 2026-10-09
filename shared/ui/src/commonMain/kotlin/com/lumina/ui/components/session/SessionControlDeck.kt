@@ -455,8 +455,6 @@ internal fun SessionControlDeck(
                                                         )
                                                     }
                                                 },
-                                                keyboardEnabled = literalInputEnabled,
-                                                onKeyboard = { keyboardRequest++ },
                                                 modifier = Modifier.weight(1f),
                                             )
                                         } else {
@@ -882,6 +880,7 @@ internal fun SessionControlDeck(
                                                 onMenu = { openToolSection("menu") },
                                                 phoneBar = phoneBar,
                                                 keyboardRequest = keyboardRequest,
+                                                phoneKeyboardEnabled = literalInputEnabled,
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,

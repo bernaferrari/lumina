@@ -52,7 +52,7 @@
     <string name="quick_step1_title">Share from the host</string>
     <string name="quick_step1_body">Open Lumina on that computer and finish the sharing setup.</string>
     <string name="quick_step2_title">Find on this device</string>
-    <string name="quick_step2_body">Tap Find my devices on your network, or enter the 9-digit code from the host.</string>
+    <string name="quick_step2_body">Tap Find my devices on your network, or type the Lumina ID shown on the host.</string>
     <string name="quick_step3_title">Open and control</string>
     <string name="quick_step3_body">Tap Open on the right card. Use ≡ for files, audio, and display options.</string>
 
