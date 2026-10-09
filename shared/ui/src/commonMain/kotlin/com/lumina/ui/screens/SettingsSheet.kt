@@ -154,7 +154,7 @@ internal fun SettingsBody(
             confirmRelayRemoval = false
         },
     ) {
-        Text("Connection codes using this server will stop working. Nearby and Tailscale connections remain available.")
+        Text("Lumina IDs on this server will stop working. Nearby and Tailscale connections remain available.")
     }
 
     val pageScrollState = remember(page) { ScrollState(0) }

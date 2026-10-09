@@ -102,7 +102,6 @@ internal fun CompanionLiveRemote(
     videoSurface: (@Composable () -> Unit)? = null,
     nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
-    onTools: () -> Unit = {},
     /** Opens the host's Omarchy menu (Tools › Omarchy menu). */
     onMenu: (() -> Unit)? = null,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
@@ -501,15 +500,8 @@ internal fun CompanionLiveRemote(
                             compact = compactDock,
                             enabled = keyboardGate.enabled,
                         )
-                        if (!videoOnly) {
-                            FineControlDockButton(
-                                "Tools",
-                                com.lumina.ui.components.home.OmarchyHomeIcons.Sliders,
-                                onTools,
-                                Modifier.weight(1f),
-                                compact = compactDock,
-                            )
-                        }
+                        // The Omarchy menu and pinned buttons open from the ⣿ button beside the
+                        // workspaces, exactly where Omarchy keeps its menu, so the dock doesn't repeat it.
                         // Closing the overlaid controls returns to the same full-screen view (RVW-T).
                         if (immersive) {
                             FineControlDockButton(

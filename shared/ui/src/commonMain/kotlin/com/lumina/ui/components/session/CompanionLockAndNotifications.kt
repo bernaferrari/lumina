@@ -7,12 +7,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -186,15 +189,20 @@ internal fun CompanionNotifications(
     contentEnabled: Boolean = false,
     onContentEnabledChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
+    /** When the header owns the bell, it passes the open state and no indicator is drawn here. */
+    openFromHeader: Boolean? = null,
 ) {
     if (notifications == null) return
-    var open by remember { mutableStateOf(false) }
+    var localOpen by remember { mutableStateOf(false) }
+    val open = openFromHeader ?: localOpen
     Column(modifier, horizontalAlignment = Alignment.End) {
-        CompanionNotificationIndicator(
-            count = notifications.size,
-            available = available,
-            onToggle = { open = !open },
-        )
+        if (openFromHeader == null) {
+            CompanionNotificationIndicator(
+                count = notifications.size,
+                available = available,
+                onToggle = { localOpen = !localOpen },
+            )
+        }
         AnimatedVisibility(
             open,
             enter = expandVertically() + fadeIn(),
@@ -340,6 +348,47 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** The header's bell: quiet when the inbox is empty, a count when it isn't, a warning when unreadable. */
+@Composable
+internal fun CompanionNotificationBell(
+    count: Int,
+    available: Boolean,
+    open: Boolean,
+    onToggle: () -> Unit,
+    tint: androidx.compose.ui.graphics.Color,
+) {
+    androidx.compose.material3.IconButton(onClick = onToggle) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
+                when {
+                    !available -> "Notifications unavailable"
+                    count > 0 -> "Notifications, $count"
+                    else -> "Notifications"
+                },
+                Modifier.size(20.dp),
+                tint = when {
+                    !available -> MaterialTheme.colorScheme.error
+                    open || count > 0 -> MaterialTheme.colorScheme.primary
+                    else -> tint
+                },
+            )
+            if (available && count > 0) {
+                Text(
+                    if (count > 9) "9+" else count.toString(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 9.dp, y = (-7).dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                        .padding(horizontal = 3.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 12.sp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
             }
         }
     }

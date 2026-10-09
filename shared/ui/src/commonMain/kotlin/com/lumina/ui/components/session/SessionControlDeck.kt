@@ -200,6 +200,7 @@ internal fun SessionControlDeck(
     val selection = remember(selectionScope, hostId, snapshot?.generation) { SessionSelectionCoordinator(selectionScope) }
     var immersive by rememberSaveable { mutableStateOf(false) }
     var paletteOpen by remember { mutableStateOf(false) }
+    var notificationsOpen by remember { mutableStateOf(false) }
     // Super held on this keyboard is held on the remote too; show it, as Hyprland users rely on it.
     var superHeld by remember { mutableStateOf(false) }
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
@@ -370,13 +371,14 @@ internal fun SessionControlDeck(
                             },
                         ) {
                             Column(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 64.dp, end = 12.dp).zIndex(3f),
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.dp, end = 12.dp).zIndex(3f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 horizontalAlignment = Alignment.End,
                             ) {
                                 // Quiet by default: indicator and inbox only for a readable companion daemon.
                                 if (snapshot?.supported == true && snapshot.notificationsAvailable) {
                                     CompanionNotifications(
+                                        openFromHeader = notificationsOpen,
                                         notifications = snapshot.notifications,
                                         available = snapshot.notificationsAvailable,
                                         bannersEnabled = notificationBanners,
@@ -439,13 +441,17 @@ internal fun SessionControlDeck(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            Text(
-                                                hostName ?: "Computer",
-                                                Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            // The workspace strip says where you are; the name only titles
+                                            // headers that have nothing else on the left.
+                                            if (compactHeader || snapshot == null) {
+                                                Text(
+                                                    hostName ?: "Computer",
+                                                    Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                             when {
                                                 // One chip instead of a cell per workspace (RVW-R): the
                                                 // overview is where narrow headers manage workspaces. The chip
@@ -460,6 +466,14 @@ internal fun SessionControlDeck(
                                                         workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
                                                             ?: "Workspace ${workspace.id}"
                                                     } ?: "Workspaces"
+                                                    IconButton(onClick = { openToolSection("menu") }) {
+                                                        Icon(
+                                                            com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
+                                                            "Omarchy menu",
+                                                            Modifier.size(18.dp),
+                                                            tint = accent,
+                                                        )
+                                                    }
                                                     com.lumina.ui.components.LuminaTooltip("Open windows overview") {
                                                         OmarchyTextButton(
                                                             onClick = { toolPage = "overview" },
@@ -516,6 +530,19 @@ internal fun SessionControlDeck(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
+                                        }
+                                        // The bell lives in Lumina's own header, never over the remote's Waybar.
+                                        if (snapshot?.supported == true &&
+                                            snapshot.notificationsAvailable &&
+                                            snapshot.notifications != null
+                                        ) {
+                                            CompanionNotificationBell(
+                                                count = snapshot.notifications.size,
+                                                available = snapshot.notificationsAvailable,
+                                                open = notificationsOpen,
+                                                onToggle = { notificationsOpen = !notificationsOpen },
+                                                tint = fg,
+                                            )
                                         }
                                         if (snapshot?.supported == true) {
                                             com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
@@ -801,7 +828,6 @@ internal fun SessionControlDeck(
                                                 onOverview = ::openWindows,
                                                 hideWindowStrip = showSidebar || pinnedWindows || videoOnly,
                                                 videoOnly = videoOnly,
-                                                onTools = { toolPage = lastToolPage },
                                                 onMenu = { openToolSection("menu") },
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
@@ -948,16 +974,16 @@ internal fun SessionControlDeck(
                                             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            ToolTab("Omarchy menu", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
+                                            ToolTab("Menu", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
                                                 openToolSection("menu")
                                             }
-                                            ToolTab("Computer controls", toolPage == "deck", accent, fg, Modifier.weight(1f)) {
+                                            ToolTab("Pinned", toolPage == "deck", accent, fg, Modifier.weight(1f)) {
                                                 openToolSection("deck")
                                             }
                                             IconButton(onClick = { toolPage = null }, Modifier.size(40.dp)) {
                                                 Icon(
                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Close,
-                                                    "Close tools",
+                                                    "Close menu",
                                                     Modifier.size(20.dp),
                                                     tint = fg,
                                                 )

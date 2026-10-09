@@ -128,9 +128,11 @@ internal fun CompanionActionDeck(
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
+                // The tab already says "Pinned"; the header just explains the pads.
                 Text(
-                    stringResource(Res.string.companion_deck_title),
-                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
+                    "Run on the computer in one tap.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             OmarchyTextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {

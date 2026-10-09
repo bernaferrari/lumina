@@ -18,7 +18,7 @@ internal fun ConnectionServerSettings(
     val relayChanged = normalizedRelay != null && normalizedRelay != savedAddress.trimEnd('/')
     SettingsInputRow(
         label = "Connection server",
-        description = if (hasSavedRelay && !relayChanged) "Connection codes use this server." else "Needed for connection codes.",
+        description = if (hasSavedRelay && !relayChanged) "Lumina IDs use this server." else "Needed for Lumina IDs.",
         value = address,
         onValueChange = onAddressChanged,
         placeholder = "e.g. https://lumina.example.com",

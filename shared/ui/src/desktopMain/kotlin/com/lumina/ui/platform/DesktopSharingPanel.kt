@@ -1,8 +1,10 @@
 package com.lumina.ui.platform
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,6 +53,7 @@ internal fun DesktopSharingPanel(
     tailscaleConnected: Boolean = tailscaleAddress != null,
     connectionCode: String?,
     busy: Boolean,
+    connectionPassword: String? = null,
     error: String?,
     fingerprint: String? = null,
     onPairDevice: (() -> Unit)? = null,
@@ -94,6 +97,14 @@ internal fun DesktopSharingPanel(
         },
     ) {
         SharingStatus(running)
+        // The ID is what people read to each other, AnyDesk-style, so it leads.
+        if (running && connectionCode != null) {
+            LuminaIdHero(
+                id = connectionCode.filterNot(Char::isWhitespace).chunked(3).joinToString(" "),
+                password = connectionPassword,
+                onCopy = onCopyCode,
+            )
+        }
         // Short labels and values, like a settings list: no sentences to read.
         LuminaChoiceGroup {
             if (!running) {
@@ -122,11 +133,6 @@ internal fun DesktopSharingPanel(
                 onSetupTailscale != null -> ValueRow("Tailscale", "Off") { SmallAction("Set up", onSetupTailscale) }
                 else -> ValueRow("Tailscale", "Off")
             }
-            if (running && connectionCode != null) {
-                LuminaChoiceDivider()
-                val grouped = connectionCode.filterNot(Char::isWhitespace).chunked(3).joinToString(" ")
-                ValueRow("Connection code", grouped, mono = true) { SmallAction("Copy", onCopyCode) }
-            }
         }
         if (running && fingerprint != null) {
             if (showFingerprint) {
@@ -146,6 +152,49 @@ internal fun DesktopSharingPanel(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            .padding(start = 16.dp, top = 14.dp, end = 6.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionLabel("Lumina ID")
+                SelectionContainer {
+                    Text(
+                        id,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 30.sp,
+                        letterSpacing = 1.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            SmallAction("Copy", onCopy)
+        }
+        if (password != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Password")
+                SelectionContainer {
+                    Text(
+                        password,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        Note("Type this ID in Add computer on the other device.")
     }
 }
 
@@ -193,7 +242,6 @@ private fun ValueRow(label: String, value: String, mono: Boolean = false, action
 private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
-        Modifier.padding(top = 4.dp),
         style = MaterialTheme.typography.labelSmall.copy(
             fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
             fontSize = 10.sp,

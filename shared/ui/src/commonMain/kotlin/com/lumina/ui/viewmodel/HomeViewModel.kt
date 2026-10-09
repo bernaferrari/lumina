@@ -608,7 +608,7 @@ class HomeViewModel(
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
         val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
         if (trimmedId == null) {
-            postSideEffect(HomeSideEffect.ShowMessage("Enter a 9-digit device ID."))
+            postSideEffect(HomeSideEffect.ShowMessage("Enter a 9-digit Lumina ID."))
             return@intent
         }
         val trimmedPassword = password.trim()

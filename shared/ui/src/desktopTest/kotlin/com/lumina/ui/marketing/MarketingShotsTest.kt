@@ -313,16 +313,16 @@ class MarketingShotsTest {
             click("Search windows and actions")
             type("theme")
         }) { Deck("tokyo-night") }
-        shot("deck-tools", 1440, 900, actions = { click("Tools") }) { Deck("tokyo-night") }
+        shot("deck-tools", 1440, 900, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
         shot("deck-more", 1440, 900, actions = { click("More") }) { Deck("tokyo-night") }
         shot("deck-omarchy-menu", 1440, 900, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
         shot("deck-tools-folder", 1440, 900, actions = {
-            click("Tools")
+            click("Omarchy menu")
             click("Style")
         }) { Deck("tokyo-night") }
         shot("deck-tools-controls", 1440, 900, actions = {
-            click("Tools")
-            click("Computer controls")
+            click("Omarchy menu")
+            click("Pinned")
         }) { Deck("tokyo-night") }
         // Every theme, so the website can show the session in whichever one a visitor picks.
         for (theme in omarchyWebsiteThemes.map { it.id }) {

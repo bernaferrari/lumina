@@ -93,7 +93,7 @@
     <string name="settings_lock_fps">Lock frame rate</string>
     <string name="settings_lock_fps_desc">Keeps a steady %1$d fps. Adaptive quality only changes resolution and bitrate.</string>
     <string name="settings_anywhere">Connect from anywhere</string>
-    <string name="settings_relay_desc">Lets your computers reach each other away from home, with 9-digit IDs and connection codes. Leave blank to connect only on your network.</string>
+    <string name="settings_relay_desc">Lets your computers reach each other away from home, with 9-digit Lumina IDs. Leave blank to connect only on your network.</string>
     <string name="settings_relay_url">Connection server</string>
     <string name="settings_relay_placeholder">e.g. https://lumina.example.com</string>
     <string name="settings_reconnect">Reconnect after a drop</string>
@@ -304,7 +304,7 @@
     <string name="status_not_connected">Not connected</string>
     <string name="connecting_decoding">Almost there — bringing your screen in…</string>
     <string name="connecting_reconnecting">Connection dropped — restoring your session…</string>
-    <string name="connecting_error">Check that the other computer is awake, Lumina is open there, and you’re on the same network or using a connection code.</string>
+    <string name="connecting_error">Check that the other computer is awake, Lumina is open there, and you’re on the same network or using a Lumina ID.</string>
     <string name="connecting_setup">Setting up a secure connection…</string>
 
     <!-- Host mode / sharing -->
@@ -325,7 +325,7 @@
     <string name="onb_copy_id">Copy ID</string>
     <string name="onb_copy_password">Copy password</string>
     <string name="onb_create_help_code">Create one-time help code</string>
-    <string name="onb_id_copied">Device ID copied</string>
+    <string name="onb_id_copied">Lumina ID copied</string>
     <string name="onb_password_copied">Password copied</string>
     <string name="onb_support_copied">Support code copied</string>
     <string name="onb_trust_title">Trust certificate</string>
@@ -408,7 +408,7 @@
     <string name="ux_setup_computer">Set up a computer</string>
     <string name="ux_setup_body">Start here if Lumina is not installed yet.</string>
     <string name="ux_more_options">More connection options</string>
-    <string name="ux_other_body">Use an address, connection code, or an existing remote desktop service.</string>
+    <string name="ux_other_body">Use an address, a Lumina ID, or an existing remote desktop service.</string>
     <string name="ux_pairing_help">Paste the Lumina pairing link shared by the person who set up the computer. If they sent a text file, open it and copy the complete link inside. You can review the computer before adding it.</string>
     <string name="ux_review_computer">Review computer</string>
     <string name="ux_confirm_computer">Confirm computer</string>
@@ -431,8 +431,8 @@ lumina-host-agent share pair</string>
     <string name="ux_copied">Copied</string>
     <string name="ux_setup_after">The last command prints a link. Send it to yourself privately and paste it here.</string>
     <string name="ux_have_link">I have a pairing link</string>
-    <string name="ux_connection_code">Use a connection code</string>
-    <string name="ux_code_unavailable">Connection codes need a connection server. Add its address in Settings › Connections. Nearby computers and pairing links work without one.</string>
+    <string name="ux_connection_code">Use a Lumina ID</string>
+    <string name="ux_code_unavailable">Lumina IDs need a connection server. Add its address in Settings › Connections. Nearby computers and pairing links work without one.</string>
     <string name="ux_manual_address">Use a computer address</string>
     <string name="ux_existing_service">Existing remote desktop services</string>
     <string name="ux_available">Available</string>
@@ -468,12 +468,12 @@ lumina-host-agent share pair</string>
     <string name="ux_advanced_transport">Advanced connection options</string>
     <string name="ux_transfer_title">Continue on another device</string>
     <string name="ux_transfer_body">Hand this session to another of your devices. It asks there before taking over.</string>
-    <string name="ux_transfer_device">Device ID</string>
+    <string name="ux_transfer_device">Lumina ID</string>
     <string name="ux_transfer_helper">The 9-digit ID shown in Lumina on that device.</string>
     <string name="ux_transfer_action">Send session</string>
     <string name="ux_connect_by_address">Connect by address</string>
     <string name="ux_more_ways_to_connect">More ways to connect</string>
-    <string name="ux_connection_code_title">Connection code</string>
+    <string name="ux_connection_code_title">Lumina ID</string>
     <string name="ux_support_code_title">Support code</string>
     <string name="ux_setup_computer_title">Set up your computer</string>
     <string name="ux_add_computer_intro">Find a computer nearby, use a link you received, or enter its address.</string>
@@ -487,10 +487,10 @@ lumina-host-agent share pair</string>
     <string name="ux_windows_remote_desktop_body">Connect to a PC using RDP.</string>
     <string name="ux_vnc">VNC</string>
     <string name="ux_vnc_body">Connect to an existing VNC server.</string>
-    <string name="ux_connection_code_body">Enter a 9-digit device ID and its password.</string>
+    <string name="ux_connection_code_body">Enter a 9-digit Lumina ID and its password.</string>
     <string name="ux_support_code_body">Enter a temporary 6-digit support code.</string>
-    <string name="ux_setup_connection_codes">Set up connection codes</string>
-    <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use a code. You can also connect with an address or a pairing link.</string>
+    <string name="ux_setup_connection_codes">Set up Lumina IDs</string>
+    <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use Lumina IDs. You can also connect with an address or a pairing link.</string>
     <string name="ux_address_label">IP address or hostname</string>
     <string name="ux_address_placeholder">e.g. 192.168.1.5</string>
     <string name="ux_address_hint">Examples: desktop.local or 192.168.1.5:4433. For VNC or RDP, use More connection options.</string>

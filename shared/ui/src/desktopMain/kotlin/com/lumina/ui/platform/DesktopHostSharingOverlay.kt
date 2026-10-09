@@ -67,6 +67,7 @@ fun DesktopHostSharingOverlay() {
         tailscaleAddress = tailscale?.localIp?.takeIf { tailscale?.available == true },
         tailscaleConnected = tailscale?.setupState == TailscaleSetupState.CONNECTED,
         connectionCode = connectivity.relayDeviceId?.takeIf { !connectivity.relayUrl.isNullOrBlank() && it.isNotBlank() },
+        connectionPassword = connectivity.relayDevicePassword?.takeIf { it.isNotBlank() },
         busy = busy,
         error = error ?: hostStatus,
         fingerprint = fingerprint,
@@ -125,7 +126,7 @@ fun DesktopHostSharingOverlay() {
         onCopyCode = {
             writeClipboardText(
                 buildString {
-                    append("Device ID: ").append(connectivity.relayDeviceId.orEmpty())
+                    append("Lumina ID: ").append(connectivity.relayDeviceId.orEmpty())
                     connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { append("\nPassword: ").append(it) }
                 },
             )

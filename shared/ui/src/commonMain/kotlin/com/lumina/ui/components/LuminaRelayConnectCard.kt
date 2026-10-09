@@ -47,7 +47,7 @@ fun LuminaRelayConnectCard(
             if (isHosting && !myDeviceId.isNullOrBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Your device ID",
+                        text = "Your Lumina ID",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -89,7 +89,7 @@ fun LuminaRelayConnectCard(
                     onValueChange = { deviceId = it.filter { character -> character in '0'..'9' }.take(9) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = "Connection code",
+                    label = "Lumina ID",
                     placeholder = { Text("9-digit ID") },
                     keyboardOptions =
                     KeyboardOptions(
