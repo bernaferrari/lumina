@@ -3,14 +3,31 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-tracked="$(git -C "$ROOT" ls-files -- \
+patterns=(
   '*.apk' '*.aab' '*.ipa' '*.a' '*.so' '*.so.*' '*.dylib' '*.dll' '*.exe' \
   '*.jar' '*.dmg' '*.deb' '*.rpm' '*.msi' '*.zip' \
   'dist/**' 'rust/target/**' 'shared/engine/src/androidMain/jniLibs/**' \
   'shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/**' \
-  ':!gradle/wrapper/gradle-wrapper.jar')"
+  ':!gradle/wrapper/gradle-wrapper.jar'
+)
+tracked="$(git -C "$ROOT" ls-files -- "${patterns[@]}")"
 if [[ -n "$tracked" ]]; then
   printf 'error: compiled artifacts are tracked in Git:\n%s\n' "$tracked" >&2
   exit 1
 fi
+case "${1:-}" in
+  "") ;;
+  --history)
+    if [[ "$(git -C "$ROOT" rev-parse --is-shallow-repository)" == true ]]; then
+      echo "error: full history is required; fetch with --unshallow first" >&2
+      exit 1
+    fi
+    historical="$(git -C "$ROOT" rev-list --objects HEAD -- "${patterns[@]}")"
+    if [[ -n "$historical" ]]; then
+      printf 'error: compiled artifacts remain in branch history:\n%s\n' "$historical" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "usage: $0 [--history]" >&2; exit 2 ;;
+esac
 echo "verified: no compiled artifacts tracked (Gradle wrapper allowed)"
