@@ -202,7 +202,10 @@ fn install(base: &Path, config: &Config) -> Result<()> {
         .context("Missing config directory")?
         .join("systemd/user");
     fs::create_dir_all(&unit_dir)?;
-    fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart={command}\nRestart=on-failure\nWorkingDirectory={}\n", quote(&base.to_string_lossy())?))?;
+    // WorkingDirectory is a path directive, not an ExecStart argument. systemd
+    // treats surrounding quotes as part of the path and rejects it as relative.
+    let working_directory = base.to_string_lossy().replace('%', "%%");
+    fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart={command}\nRestart=on-failure\nWorkingDirectory={working_directory}\n"))?;
     systemctl(&["daemon-reload"])
 }
 
