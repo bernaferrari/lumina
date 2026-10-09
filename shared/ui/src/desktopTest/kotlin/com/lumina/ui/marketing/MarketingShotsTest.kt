@@ -339,7 +339,8 @@ class MarketingShotsTest {
             }) { Deck(theme) }
         }
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
-        shot("phone-deck-windows", 390, 844, actions = { click("Windows") }) { Deck("tokyo-night") }
+        shot("phone-deck-windows", 390, 844, actions = { click("hyprland.rs — nvim, open windows") }) { Deck("tokyo-night") }
+        shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1") }) { Deck("tokyo-night") }
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
     }
 
@@ -379,7 +380,10 @@ class MarketingShotsTest {
         }) { Deck("tokyo-night") }
         shot("r-phone-menu", 390, 844, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
         shot("r-phone-more", 390, 844, actions = { click("More") }) { Deck("tokyo-night") }
-        shot("r-phone-notifications", 390, 844, actions = { click("Notifications, 2") }) { Deck("tokyo-night", tweak = notes) }
+        shot("r-phone-notifications", 390, 844, actions = {
+            click("More")
+            click("Notifications · 2")
+        }) { Deck("tokyo-night", tweak = notes) }
         shot("r-light", 1440, 900, "white") { Deck("white") }
         shot("r-light-menu", 1440, 900, "white", actions = { click("Omarchy menu") }) { Deck("white") }
     }

@@ -46,6 +46,8 @@ internal data class SessionMenuGroup(val title: String, val icon: ImageVector, v
 internal fun SessionMoreMenu(
     groups: List<SessionMenuGroup>,
     undo: SessionMenuAction?,
+    /** Rows above the sections, with their icons (the phone bar puts Search here). */
+    leading: List<Pair<SessionMenuAction, ImageVector>> = emptyList(),
     onSettings: () -> Unit,
     onReconnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -84,6 +86,10 @@ internal fun SessionMoreMenu(
         },
     ) {
         if (group == null) {
+            if (leading.isNotEmpty()) {
+                leading.forEach { (action, icon) -> SessionMenuActionRow(action, ::dismiss, icon) }
+                HorizontalDivider()
+            }
             groups.filter { it.actions.isNotEmpty() }.forEach { item ->
                 OmarchyDropdownMenuItem(
                     text = { Text(item.title) },

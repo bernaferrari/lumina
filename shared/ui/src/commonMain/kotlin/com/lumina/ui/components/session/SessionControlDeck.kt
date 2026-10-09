@@ -201,6 +201,7 @@ internal fun SessionControlDeck(
     var immersive by rememberSaveable { mutableStateOf(false) }
     var paletteOpen by remember { mutableStateOf(false) }
     var notificationsOpen by remember { mutableStateOf(false) }
+    var keyboardRequest by remember { mutableStateOf(0) }
     // Super held on this keyboard is held on the remote too; show it, as Hyprland users rely on it.
     var superHeld by remember { mutableStateOf(false) }
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
@@ -305,6 +306,8 @@ internal fun SessionControlDeck(
                     androidx.compose.runtime.CompositionLocalProvider(LocalClientDisplayTarget provides displayTarget) {
                         val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                         val compactHeader = compactSessionHeader(maxWidth)
+                        // Phones get one Waybar-style row instead of a header plus a bottom stack.
+                        val phoneBar = compactHeader && prefersOnScreenKeyboard && snapshot?.supported == true && !videoOnly
                         val pinnedWindows = windowsPinned && snapshot?.supported == true
                         val pinnedWidth = minOf(300.dp, maxWidth / 2)
                         val dockingFraction by animateFloatAsState(
@@ -436,103 +439,126 @@ internal fun SessionControlDeck(
                                         Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            Modifier.weight(1f).padding(start = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            // The workspace strip says where you are; the name only titles
-                                            // headers that have nothing else on the left.
-                                            if (compactHeader || snapshot == null) {
-                                                Text(
-                                                    hostName ?: "Computer",
-                                                    Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            when {
-                                                // One chip instead of a cell per workspace (RVW-R): the
-                                                // overview is where narrow headers manage workspaces. The chip
-                                                // needs the semantic-action capability (N08), not just any
-                                                // snapshot — a Sunshine-only placeholder has nothing to manage.
-                                                // Phones switch workspaces from the row in their bottom
-                                                // controls; the chip would only repeat it.
-                                                compactHeader && enabled && prefersOnScreenKeyboard -> Unit
-                                                compactHeader && enabled -> {
-                                                    val activeWorkspace = snapshot?.workspaces?.firstOrNull { it.active && it.id > 0 }
-                                                    val workspaceLabel = activeWorkspace?.let { workspace ->
-                                                        workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
-                                                            ?: "Workspace ${workspace.id}"
-                                                    } ?: "Workspaces"
-                                                    IconButton(onClick = { openToolSection("menu") }) {
-                                                        Icon(
-                                                            com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
-                                                            "Omarchy menu",
-                                                            Modifier.size(18.dp),
-                                                            tint = accent,
+                                        if (phoneBar && snapshot != null) {
+                                            CompanionPhoneBar(
+                                                snapshot = snapshot,
+                                                enabled = enabled,
+                                                accent = accent,
+                                                fg = fg,
+                                                onMenu = { openToolSection("menu") },
+                                                onWorkspace = ::goToWorkspace,
+                                                onWindows = ::openWindows,
+                                                onCycleWindow = { step ->
+                                                    companionWindowNeighbor(snapshot, step)?.let {
+                                                        onInvokeAction(
+                                                            DesktopCompanionAction("focus_window", it.address).scopedTo(snapshot),
                                                         )
                                                     }
-                                                    com.lumina.ui.components.LuminaTooltip("Open windows overview") {
-                                                        OmarchyTextButton(
-                                                            onClick = { toolPage = "overview" },
-                                                            modifier = Modifier.heightIn(min = 48.dp),
-                                                            contentPadding = PaddingValues(horizontal = 10.dp),
-                                                        ) {
-                                                            Icon(
-                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
-                                                                null,
-                                                                Modifier.size(16.dp),
-                                                                tint = fg,
-                                                            )
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text(
-                                                                workspaceLabel,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                // Wide headers keep the strip; a narrow header without the
-                                                // capability shows nothing between the name and the substate.
-                                                !compactHeader || snapshot == null -> CompanionWorkspaceStrip(
-                                                    snapshot,
-                                                    enabled,
-                                                    onSelect = ::goToWorkspace,
-                                                    onMenu = { openToolSection("menu") },
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                )
-                                            }
-                                            // A Sunshine-only session is CONNECTED before its video exists;
-                                            // the header must not claim more than the stream knows.
-                                            (
-                                                if (nativeVideo != null) {
-                                                    nativeVideo.status
-                                                } else {
-                                                    sunshineDeckSubstate(
-                                                        videoOnly = videoOnly,
-                                                        companionControls = snapshot?.supported == true,
-                                                        videoEnabled = sunshineVideoEnabled,
-                                                        identityAvailable = sunshineIdentityAvailable,
-                                                        phase = sunshineState.phase,
-                                                        error = sunshineError,
-                                                        videoStalled = videoStalled,
+                                                },
+                                                keyboardEnabled = literalInputEnabled,
+                                                onKeyboard = { keyboardRequest++ },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            Row(
+                                                Modifier.weight(1f).padding(start = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            ) {
+                                                // The workspace strip says where you are; the name only titles
+                                                // headers that have nothing else on the left.
+                                                if (compactHeader || snapshot == null) {
+                                                    Text(
+                                                        hostName ?: "Computer",
+                                                        Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
-                                                )?.let { substate ->
-                                                Text(
-                                                    substate,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = scheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                                when {
+                                                    // One chip instead of a cell per workspace (RVW-R): the
+                                                    // overview is where narrow headers manage workspaces. The chip
+                                                    // needs the semantic-action capability (N08), not just any
+                                                    // snapshot — a Sunshine-only placeholder has nothing to manage.
+                                                    // Phones switch workspaces from the row in their bottom
+                                                    // controls; the chip would only repeat it.
+                                                    compactHeader && enabled && prefersOnScreenKeyboard -> Unit
+                                                    compactHeader && enabled -> {
+                                                        val activeWorkspace = snapshot?.workspaces?.firstOrNull { it.active && it.id > 0 }
+                                                        val workspaceLabel = activeWorkspace?.let { workspace ->
+                                                            workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
+                                                                ?: "Workspace ${workspace.id}"
+                                                        } ?: "Workspaces"
+                                                        IconButton(onClick = { openToolSection("menu") }) {
+                                                            Icon(
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
+                                                                "Omarchy menu",
+                                                                Modifier.size(18.dp),
+                                                                tint = accent,
+                                                            )
+                                                        }
+                                                        com.lumina.ui.components.LuminaTooltip("Open windows overview") {
+                                                            OmarchyTextButton(
+                                                                onClick = { toolPage = "overview" },
+                                                                modifier = Modifier.heightIn(min = 48.dp),
+                                                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
+                                                                    null,
+                                                                    Modifier.size(16.dp),
+                                                                    tint = fg,
+                                                                )
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text(
+                                                                    workspaceLabel,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    // Wide headers keep the strip; a narrow header without the
+                                                    // capability shows nothing between the name and the substate.
+                                                    !compactHeader || snapshot == null -> CompanionWorkspaceStrip(
+                                                        snapshot,
+                                                        enabled,
+                                                        onSelect = ::goToWorkspace,
+                                                        onMenu = { openToolSection("menu") },
+                                                        modifier = Modifier.weight(1f, fill = false),
+                                                    )
+                                                }
+                                                // A Sunshine-only session is CONNECTED before its video exists;
+                                                // the header must not claim more than the stream knows.
+                                                (
+                                                    if (nativeVideo != null) {
+                                                        nativeVideo.status
+                                                    } else {
+                                                        sunshineDeckSubstate(
+                                                            videoOnly = videoOnly,
+                                                            companionControls = snapshot?.supported == true,
+                                                            videoEnabled = sunshineVideoEnabled,
+                                                            identityAvailable = sunshineIdentityAvailable,
+                                                            phase = sunshineState.phase,
+                                                            error = sunshineError,
+                                                            videoStalled = videoStalled,
+                                                        )
+                                                    }
+                                                    )?.let { substate ->
+                                                    Text(
+                                                        substate,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = scheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
                                             }
                                         }
                                         // The bell lives in Lumina's own header, never over the remote's Waybar.
-                                        if (snapshot?.supported == true &&
+                                        if (!phoneBar &&
+                                            snapshot?.supported == true &&
                                             snapshot.notificationsAvailable &&
                                             snapshot.notifications != null
                                         ) {
@@ -544,7 +570,7 @@ internal fun SessionControlDeck(
                                                 tint = fg,
                                             )
                                         }
-                                        if (snapshot?.supported == true) {
+                                        if (!phoneBar && snapshot?.supported == true) {
                                             com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
                                                 IconButton(onClick = { paletteOpen = true }) {
                                                     Icon(
@@ -730,6 +756,23 @@ internal fun SessionControlDeck(
                                                             )
                                                         }
                                                     },
+                                                    // On the phone bar, search and notifications ride the ⋯ menu.
+                                                    leading = if (phoneBar) {
+                                                        listOfNotNull(
+                                                            SessionMenuAction("Search") { paletteOpen = true } to
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.Search,
+                                                            snapshot?.notifications?.takeIf {
+                                                                snapshot.notificationsAvailable
+                                                            }?.let { notes ->
+                                                                SessionMenuAction(
+                                                                    if (notes.isEmpty()) "Notifications" else "Notifications · ${notes.size}",
+                                                                ) { notificationsOpen = true } to
+                                                                    com.lumina.ui.components.home.OmarchyHomeIcons.Bell
+                                                            },
+                                                        )
+                                                    } else {
+                                                        emptyList()
+                                                    },
                                                     undo = if (canUndo && enabled) SessionMenuAction("Undo", onClick = onUndo) else null,
                                                     onSettings = onOpenSettings,
                                                     onReconnect = onReconnect,
@@ -739,12 +782,20 @@ internal fun SessionControlDeck(
                                                     },
                                                 ) { open ->
                                                     IconButton(onClick = open) {
-                                                        Icon(
-                                                            com.lumina.ui.components.home.OmarchyHomeIcons.More,
-                                                            stringResource(Res.string.ux_more),
-                                                            Modifier.size(20.dp),
-                                                            tint = fg,
-                                                        )
+                                                        Box {
+                                                            Icon(
+                                                                com.lumina.ui.components.home.OmarchyHomeIcons.More,
+                                                                stringResource(Res.string.ux_more),
+                                                                Modifier.size(20.dp),
+                                                                tint = fg,
+                                                            )
+                                                            if (phoneBar && snapshot?.notifications?.isNotEmpty() == true) {
+                                                                Box(
+                                                                    Modifier.align(Alignment.TopEnd).size(7.dp)
+                                                                        .background(accent, androidx.compose.foundation.shape.CircleShape),
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -829,6 +880,8 @@ internal fun SessionControlDeck(
                                                 hideWindowStrip = showSidebar || pinnedWindows || videoOnly,
                                                 videoOnly = videoOnly,
                                                 onMenu = { openToolSection("menu") },
+                                                phoneBar = phoneBar,
+                                                keyboardRequest = keyboardRequest,
                                                 immersive = immersive,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,

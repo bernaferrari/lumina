@@ -104,6 +104,10 @@ internal fun CompanionLiveRemote(
     onEnableVideo: () -> Unit = onRetry,
     /** Opens the host's Omarchy menu (Tools › Omarchy menu). */
     onMenu: (() -> Unit)? = null,
+    /** The header is the phone Waybar: no bottom strip, carousel or dock. */
+    phoneBar: Boolean = false,
+    /** Bumped by the phone bar's keyboard button. */
+    keyboardRequest: Int = 0,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
     /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
@@ -122,6 +126,11 @@ internal fun CompanionLiveRemote(
     fun openKeyboard() {
         keyboardPanelState.closeComposer()
         keyboard = true
+    }
+    LaunchedEffect(keyboardRequest) {
+        if (keyboardRequest > 0) {
+            if (keyboard) keyboard = false else openKeyboard()
+        }
     }
     fun hideKeyboardForPhysicalTyping() {
         if (keyboard && !prefersOnScreenKeyboard) {
@@ -265,6 +274,16 @@ internal fun CompanionLiveRemote(
                 }
                 videoSurface?.invoke()
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
+                // In portrait the space under the picture is the trackpad; say so, quietly.
+                if (phoneBar && mode == SunshinePointerMode.Trackpad && !keyboard && viewport.height > viewport.width * 1.3f) {
+                    Text(
+                        "Drag to move · tap to click · three fingers to switch workspace",
+                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp, vertical = 20.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
                     Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
                         Column(
@@ -383,7 +402,7 @@ internal fun CompanionLiveRemote(
                         }
                     }
                 }
-                if (!controlsExpanded && !keyboard && !modalToolsOpen) {
+                if (!phoneBar && !controlsExpanded && !keyboard && !modalToolsOpen) {
                     Surface(
                         onClick = ::openKeyboard,
                         enabled = keyboardGate.enabled,
@@ -449,7 +468,7 @@ internal fun CompanionLiveRemote(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedVisibility(
-                    visible = prefersOnScreenKeyboard && controlsExpanded && !keyboard && !hideWindowStrip,
+                    visible = !phoneBar && prefersOnScreenKeyboard && controlsExpanded && !keyboard && !hideWindowStrip,
                     enter = slideInVertically(tween(motionDuration)) { it / 4 } + fadeIn(tween(motionDuration)),
                     exit =
                     slideOutVertically(tween(if (motionDuration == 0) 0 else 120)) { it / 4 } +
@@ -470,7 +489,7 @@ internal fun CompanionLiveRemote(
                         CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason, onOverview)
                     }
                 }
-                if (!videoOnly || live) {
+                if ((!videoOnly || live) && !phoneBar) {
                     Row(
                         Modifier.widthIn(max = 550.dp).fillMaxWidth()
                             .padding(

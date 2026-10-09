@@ -1,0 +1,216 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.ui.components.home.OmarchyHomeIcons
+import kotlinx.coroutines.delay
+
+/**
+ * The phone's Waybar: one row that holds the whole Hyprland session, the way Omarchy's
+ * bar does on the desktop. Menu at the left like Omarchy's start button, then the
+ * workspace (tap to spread 1–n, swipe to step), then the focused window (tap for the
+ * Windows panel, swipe to cycle), then the keyboard. The picture keeps the rest.
+ */
+@Composable
+internal fun CompanionPhoneBar(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    accent: Color,
+    fg: Color,
+    onMenu: () -> Unit,
+    onWorkspace: (Int) -> Unit,
+    onWindows: () -> Unit,
+    onCycleWindow: (Int) -> Unit,
+    keyboardEnabled: Boolean,
+    onKeyboard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val workspaces = snapshot.workspaces.filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
+    val active = workspaces.firstOrNull { it.active }
+    val focused = snapshot.windows.firstOrNull { it.focused }
+    var spread by remember { mutableStateOf(false) }
+    // A spread row folds itself back once it has done its job or been ignored.
+    LaunchedEffect(spread, active?.id) {
+        if (spread) {
+            delay(4_000)
+            spread = false
+        }
+    }
+    val swipeThreshold = with(LocalDensity.current) { 36.dp.toPx() }
+    Row(
+        modifier.heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onMenu, enabled = enabled) {
+            Icon(OmarchyHomeIcons.Apps, "Omarchy menu", Modifier.size(20.dp), tint = accent)
+        }
+        Box(Modifier.animateContentSize()) {
+            if (spread) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    workspaces.forEach { workspace ->
+                        WorkspaceCell(workspace.id.toString(), workspace.active, accent, fg, enabled) {
+                            spread = false
+                            if (!workspace.active) onWorkspace(workspace.id)
+                        }
+                    }
+                }
+            } else {
+                val step = rememberUpdatedState { delta: Int -> adjacentWorkspace(snapshot, delta)?.let(onWorkspace) }
+                WorkspaceCell(
+                    label = active?.id?.toString() ?: "–",
+                    active = true,
+                    accent = accent,
+                    fg = fg,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .pointerInput(enabled) {
+                            if (!enabled) return@pointerInput
+                            var travel = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { travel = 0f },
+                                onDragEnd = {
+                                    if (kotlin.math.abs(travel) > swipeThreshold) step.value(if (travel < 0) 1 else -1)
+                                },
+                            ) { _, dx -> travel += dx }
+                        }
+                        .semantics {
+                            contentDescription = "Workspace ${active?.id ?: ""}"
+                            stateDescription = "Tap for all workspaces, swipe to switch"
+                            customActions = listOf(
+                                CustomAccessibilityAction("Next workspace") {
+                                    step.value(1)
+                                    true
+                                },
+                                CustomAccessibilityAction("Previous workspace") {
+                                    step.value(-1)
+                                    true
+                                },
+                            )
+                        },
+                ) { spread = true }
+            }
+        }
+        // The focused window, as Waybar's window module shows it.
+        val cycle = rememberUpdatedState(onCycleWindow)
+        Column(
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .padding(start = 8.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onWindows)
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    var travel = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { travel = 0f },
+                        onDragEnd = {
+                            if (kotlin.math.abs(travel) > swipeThreshold) cycle.value(if (travel < 0) 1 else -1)
+                        },
+                    ) { _, dx -> travel += dx }
+                }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = focused?.let { "${it.title}, open windows" } ?: "Windows"
+                },
+            verticalArrangement = Arrangement.Center,
+        ) {
+            AnimatedContent(
+                targetState = focused?.address,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "focused-window",
+            ) { _ ->
+                Column {
+                    Text(
+                        focused?.title?.ifBlank { focused.app } ?: "No window",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val count = snapshot.windows.count { it.workspaceId == active?.id }
+                    Text(
+                        listOfNotNull(focused?.app?.takeIf { it.isNotBlank() }, "$count on this workspace".takeIf { count > 1 })
+                            .joinToString(" · ")
+                            .ifBlank { "Tap for windows" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = fg.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        IconButton(onClick = onKeyboard, enabled = keyboardEnabled) {
+            Icon(OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(20.dp), tint = fg)
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceCell(
+    label: String,
+    active: Boolean,
+    accent: Color,
+    fg: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .size(40.dp)
+            .semantics { selected = active }
+            .background(if (active) accent else Color.Transparent, RoundedCornerShape(4.dp))
+            .border(1.dp, if (active) accent else fg.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = if (active) MaterialTheme.colorScheme.onPrimary else fg,
+        )
+    }
+}
