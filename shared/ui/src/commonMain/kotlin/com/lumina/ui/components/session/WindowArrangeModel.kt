@@ -13,7 +13,7 @@ internal sealed interface WindowDropTarget {
     /** Send the window to another workspace. */
     data class Move(val workspaceId: Int) : WindowDropTarget
 
-    /** Swap tiles with another window in the current workspace. */
+    /** Swap tiles with another window on the same workspace. */
     data class Swap(val targetAddress: String, val placement: CompanionWindowReorderPlacement) : WindowDropTarget
 }
 
@@ -38,7 +38,7 @@ internal data class WindowArrangeRegion(val workspaceId: Int, val address: Strin
 
 /**
  * Resolve a pointer position against the measured list. Releasing over another workspace moves
- * the window there; over another row in the current workspace it swaps tiles (the upper half
+ * the window there; over another row on its own workspace it swaps tiles (the upper half
  * places it before, the lower half after). Anywhere else is no target, which cancels.
  */
 internal fun resolveWindowDropTarget(
@@ -219,9 +219,9 @@ private fun canSwapWindows(
     targetAddress: String,
 ): Boolean {
     if (!abilities.reorder) return false
-    val active = snapshot.workspaces.firstOrNull { it.active }?.id ?: return false
+    // Any workspace: the host focuses the source first, which brings its workspace forward.
     val target = snapshot.windows.firstOrNull { it.address == targetAddress } ?: return false
-    return source.workspaceId == active && target.workspaceId == active && source.address != target.address
+    return target.workspaceId == source.workspaceId && source.address != target.address
 }
 
 private fun moveTargetOrNull(

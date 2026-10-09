@@ -41,6 +41,14 @@ const deskBeats = [
   { at: 12.4, text: "Every window, grouped by workspace." },
 ] as const
 
+const liftBeats = [
+  { at: 0, text: "Rest a finger on a window, right in the picture." },
+  { at: 2.2, text: "It lifts. Everywhere it can go lights up." },
+  { at: 4.2, text: "Drop it on another window: they swap." },
+  { at: 6.4, text: "Carry it to the edge: it moves to the next workspace." },
+  { at: 11.4, text: "Or drop it on Close." },
+] as const
+
 const competitors = [
   ["AnyDesk", "Incoming sessions require Xorg. Wayland is outgoing only."],
   ["RustDesk", "Wayland is experimental, and needs a portal Hyprland doesn't provide."],
@@ -160,6 +168,7 @@ export default function Home() {
           <div className="hidden items-center gap-6 font-mono text-xs text-muted-foreground md:flex">
             <a href="#why" className="hover:text-foreground">Why</a>
             <a href="#desktop" className="hover:text-foreground">Desktop</a>
+            <a href="#touch" className="hover:text-foreground">Touch</a>
             <a href="#phone" className="hover:text-foreground">Phone</a>
             <a href="#install" className="hover:text-foreground">Install</a>
             <a href="#themes" className="hover:text-foreground">Themes</a>
@@ -280,6 +289,30 @@ export default function Home() {
               </div>
             ))}
           </dl>
+        </section>
+
+        {/* 2b. Windows you can touch. */}
+        <section id="touch" className="scroll-mt-16 border-t border-border">
+          <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+            <div className="grid items-end gap-8 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <Kicker>Windows you can touch</Kicker>
+                <Heading>Pick up a window. Put it anywhere.</Heading>
+              </div>
+              <p className="text-pretty text-muted-foreground lg:col-span-5">
+                Remote desktops send you pixels. Lumina knows where every window is, so the windows in the picture are
+                real things: lift one, drop it on another to swap, carry it to the edge to change workspace, pinch it to
+                resize. You see where it lands before you let go.
+              </p>
+            </div>
+            <div className="mt-12">
+              <ConnectedFilm
+                beats={liftBeats}
+                name="lift"
+                label="Windows lifted and rearranged from the phone, and the computer following"
+              />
+            </div>
+          </div>
         </section>
 
         {/* 3. Built for thumbs. */}

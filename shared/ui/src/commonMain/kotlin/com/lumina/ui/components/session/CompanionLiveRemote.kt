@@ -21,17 +21,21 @@ import androidx.compose.material3.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -216,9 +220,37 @@ internal fun CompanionLiveRemote(
         val floatingControls = !prefersOnScreenKeyboard
         // A live picture is letterboxed in the page color so it sits flush with
         // the header; placeholders keep the raised surface.
+        // Windows you can pick up: rest a finger on one in the picture (CompanionWindowLift.kt).
+        val liftState = remember { WindowLiftState() }
+        val (onLiftHaptic, onTargetHaptic) = rememberLiftHaptics()
+        val density = LocalDensity.current
+        val liftFrame = LiveWindowFrame(
+            viewport,
+            videoSize,
+            nativeVideo?.let { SunshineViewportTransform(it.zoom, Offset(it.panX, it.panY)) } ?: transform,
+        )
+        val liftZones = with(density) { LiftZones.of(viewport, 40.dp.toPx(), 168.dp.toPx(), 48.dp.toPx(), 28.dp.toPx()) }
+        val latestLift by rememberUpdatedState(Triple(snapshot, liftFrame, liftZones))
+        val latestEnabled by rememberUpdatedState(enabled)
+        val liftAvailable = prefersOnScreenKeyboard &&
+            inputEnabled &&
+            enabled &&
+            !modalToolsOpen &&
+            !interactionsBlocked &&
+            snapshot.workspaceViewport != null
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
+                videoModifier.windowLift(
+                    state = liftState,
+                    active = liftAvailable,
+                    snapshot = { latestLift.first },
+                    enabled = { latestEnabled },
+                    frame = { latestLift.second },
+                    zones = { latestLift.third },
+                    onLift = onLiftHaptic,
+                    onTargetChange = onTargetHaptic,
+                    onCommit = { invoke(it) },
+                ).pointerInput(keyboard, keyboardPanelState.composing) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         if (keyboard && keyboardPanelState.composing) keyboardPanelState.closeComposer()
@@ -292,8 +324,9 @@ internal fun CompanionLiveRemote(
                 }
                 videoSurface?.invoke()
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
+                WindowLiftOverlay(liftState, snapshot, liftFrame, liftZones)
                 // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
-                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen) {
+                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting) {
                     Row(
                         Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

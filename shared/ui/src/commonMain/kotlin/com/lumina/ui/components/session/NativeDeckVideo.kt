@@ -19,6 +19,10 @@ internal class NativeDeckVideo(
     val onFit: () -> Unit,
     val onToggleAudio: () -> Unit,
     val surface: @Composable (onPhysicalKeyDown: () -> Unit) -> Unit,
+    /** The picture's pinch-zoom camera, so overlays line up with what's on screen. */
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
 ) {
     val status: String?
         get() = when {

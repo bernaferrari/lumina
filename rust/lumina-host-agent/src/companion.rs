@@ -450,6 +450,9 @@ fn handle_sync_with_runtime(
         CompanionActionKind::FloatingWindow => {
             dispatch_window_state(request.action.target.as_deref(), "floating")
         }
+        CompanionActionKind::CloseWindow => {
+            dispatch_window_state(request.action.target.as_deref(), "close")
+        }
         CompanionActionKind::PasteText => dispatch_paste_text(request.action.target.as_deref()),
         CompanionActionKind::RemoteKey => {
             dispatch_remote_key(request.action.target.as_deref(), input)
@@ -931,6 +934,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             capabilities.push("reorder_window".to_owned());
             capabilities.push("resize_window".to_owned());
             capabilities.push("window_state".to_owned());
+            capabilities.push("close_window".to_owned());
         }
         let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
@@ -1193,6 +1197,11 @@ fn dispatch_window_state(
         "floating" => (
             "dispatch togglefloating".to_owned(),
             lua_window_floating_command(&address),
+        ),
+        // The address is the one just validated against the live client list.
+        "close" => (
+            format!("dispatch closewindow address:{address}"),
+            format!(r##"dispatch hl.dsp.window.close({{ window = "address:{address}" }})"##),
         ),
         _ => return Err("unsupported window state action".to_owned()),
     };

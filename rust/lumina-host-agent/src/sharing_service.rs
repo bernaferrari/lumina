@@ -363,7 +363,11 @@ pub fn dispatch() -> Result<bool> {
                 bail!("Sharing did not start. Run journalctl --user -u lumina-sharing.service -n 50 --no-pager for details.");
             }
         }
-        Action::Pair { address, output, plain } => {
+        Action::Pair {
+            address,
+            output,
+            plain,
+        } => {
             let address = match address {
                 Some(address) => address,
                 None => detect_pairing_address(sharing_port(&config.arguments)).ok_or_else(|| {

@@ -235,14 +235,12 @@ impl ReorderWindowTarget {
             .ok_or_else(|| "reorder source workspace is unavailable".to_owned())?;
         let target_workspace = workspace_id(target)
             .ok_or_else(|| "reorder target workspace is unavailable".to_owned())?;
-        let active_workspace = active_workspace
-            .get("id")
-            .and_then(Value::as_i64)
-            .and_then(|id| i32::try_from(id).ok())
-            .filter(|id| *id > 0)
-            .ok_or_else(|| "active workspace is unavailable".to_owned())?;
-        if source_workspace != target_workspace || source_workspace != active_workspace {
-            return Err("reorder target must be on the current workspace".to_owned());
+        // Any workspace will do: the dispatch focuses the source first, which
+        // brings its workspace forward, so a swap from another workspace's map
+        // lands where the person is looking. Both windows must share it.
+        let _ = active_workspace;
+        if source_workspace != target_workspace {
+            return Err("reorder windows must share a workspace".to_owned());
         }
         Ok(())
     }
@@ -428,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn reorder_target_requires_two_current_mapped_windows_and_a_drop_side() {
+    fn reorder_target_requires_two_mapped_windows_sharing_a_workspace_and_a_drop_side() {
         for raw in [
             "",
             "0xabc@0xdef",
@@ -448,7 +446,17 @@ mod tests {
             {"address":"0xdef", "workspace":{"id":2}, "mapped":true}
         ]);
         assert!(target.validate_current(&clients, &json!({"id":2})).is_ok());
-        assert!(target.validate_current(&clients, &json!({"id":3})).is_err());
+        // Another workspace is fine: the dispatch focuses the source first.
+        assert!(target.validate_current(&clients, &json!({"id":3})).is_ok());
+        assert!(target
+            .validate_current(
+                &json!([
+                    {"address":"0xabc", "workspace":{"id":2}, "mapped":true},
+                    {"address":"0xdef", "workspace":{"id":3}, "mapped":true}
+                ]),
+                &json!({"id":2})
+            )
+            .is_err());
         assert!(target
             .validate_current(&json!([]), &json!({"id":2}))
             .is_err());

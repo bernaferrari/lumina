@@ -6,7 +6,7 @@ import { PauseIcon, PlayIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /** Bump when the recordings are re-encoded, so no browser keeps a stale range cache. */
-const FILM_VERSION = 3
+const FILM_VERSION = 4
 
 /** A line of narration that starts at `at` seconds into the recording. */
 export type Beat = { at: number; text: string }
@@ -143,7 +143,16 @@ function Narration({
  * One session, two screens: the computer and the phone driving it, recorded from the
  * same desktop state, so every swipe on the phone lands on the computer.
  */
-export function ConnectedFilm({ beats }: { beats: readonly Beat[] }) {
+export function ConnectedFilm({
+  beats,
+  name = "connected",
+  label = "The Omarchy computer, following every action from the phone",
+}: {
+  beats: readonly Beat[]
+  /** The take: `/film/<name>-computer.mp4` and `/film/<name>-phone.mp4`. */
+  name?: string
+  label?: string
+}) {
   const { lead, playing, toggle, seek, current } = useFilm(beats)
   const phone = React.useRef<HTMLVideoElement>(null)
 
@@ -175,21 +184,21 @@ export function ConnectedFilm({ beats }: { beats: readonly Beat[] }) {
         <div className="overflow-hidden border-2 border-primary bg-black transition-colors duration-300">
           <video
             ref={lead}
-            src={`/film/connected-computer.mp4?v=${FILM_VERSION}`}
-            poster="/film/connected-computer.webp"
+            src={`/film/${name}-computer.mp4?v=${FILM_VERSION}`}
+            poster={`/film/${name}-computer.webp`}
             muted
             loop
             playsInline
             preload="auto"
-            aria-label="The Omarchy computer, following every action from the phone"
+            aria-label={label}
             className="block aspect-video w-full"
           />
         </div>
         <div className="absolute right-0 bottom-0 w-[24%] max-w-72 overflow-hidden rounded-[1.4rem] border-2 border-border bg-black p-1 shadow-2xl shadow-black/60 sm:rounded-[2rem] sm:p-1.5">
           <video
             ref={phone}
-            src={`/film/connected-phone.mp4?v=${FILM_VERSION}`}
-            poster="/film/connected-phone.webp"
+            src={`/film/${name}-phone.mp4?v=${FILM_VERSION}`}
+            poster={`/film/${name}-phone.webp`}
             muted
             playsInline
             preload="auto"

@@ -32,6 +32,7 @@ pub enum CompanionActionKind {
     ResizeWindow,
     FullscreenWindow,
     FloatingWindow,
+    CloseWindow,
     PasteText,
     RemoteKey,
     Shortcut,
@@ -207,6 +208,7 @@ impl CompanionActionKind {
             "resize_window" => Self::ResizeWindow,
             "fullscreen_window" => Self::FullscreenWindow,
             "floating_window" => Self::FloatingWindow,
+            "close_window" => Self::CloseWindow,
             "paste_text" => Self::PasteText,
             "remote_key" => Self::RemoteKey,
             "shortcut" => Self::Shortcut,
@@ -266,7 +268,7 @@ impl CompanionActionKind {
                 capability: CompanionCapability::WindowArrangement,
                 permission: CompanionPermission::Input,
             },
-            FullscreenWindow | FloatingWindow => CompanionActionPolicy {
+            FullscreenWindow | FloatingWindow | CloseWindow => CompanionActionPolicy {
                 capability: CompanionCapability::WindowState,
                 permission: CompanionPermission::Input,
             },

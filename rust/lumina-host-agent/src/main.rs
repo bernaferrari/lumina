@@ -175,7 +175,10 @@ pub(crate) struct ViewerPresence(SharingState);
 
 impl Drop for ViewerPresence {
     fn drop(&mut self) {
-        self.0.inner.viewers.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0
+            .inner
+            .viewers
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         self.0.publish();
     }
 }
@@ -221,7 +224,9 @@ impl SharingState {
     /// desktop app read the count from state.json to show who is connected.
     pub(crate) fn presence(&self) -> ViewerPresence {
         let root = self.inner.parent.clone().unwrap_or_else(|| self.clone());
-        root.inner.viewers.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        root.inner
+            .viewers
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         root.publish();
         ViewerPresence(root)
     }
@@ -271,7 +276,10 @@ impl SharingState {
             document["serviceRunning"] = serde_json::Value::Bool(true);
             document["controlReady"] = serde_json::Value::Bool(true);
             document["videoState"] = serde_json::Value::String(video.state.as_str().to_owned());
-            document["viewers"] = serde_json::json!(self.inner.viewers.load(std::sync::atomic::Ordering::Acquire));
+            document["viewers"] = serde_json::json!(self
+                .inner
+                .viewers
+                .load(std::sync::atomic::Ordering::Acquire));
             if let Some(reason) = &video.reason {
                 document["videoFailReason"] = serde_json::Value::String(reason.clone());
             }
@@ -3467,7 +3475,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("state.json");
-        let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
         let state = SharingState::new(Some(path.clone()), serde_json::json!({"pid": 1}));
         assert_eq!(read()["viewers"], serde_json::json!(0));
         // A viewer's own encoder state counts against the root, never itself.

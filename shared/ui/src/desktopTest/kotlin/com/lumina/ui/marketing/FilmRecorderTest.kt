@@ -20,22 +20,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -52,6 +55,7 @@ import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionShortcut
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionTheme
+import com.lumina.engine.protocol.DesktopCompanionViewport
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.components.session.NativeDeckVideo
@@ -83,30 +87,60 @@ class FilmRecorderTest {
     private var workspace by mutableStateOf(1)
     private var focused by mutableStateOf("0x01")
 
-    private val windows = listOf(
-        Triple("0x01", "hyprland.rs — nvim", "nvim") to 1,
-        Triple("0x02", "btop", "Alacritty") to 1,
-        Triple("0x03", "~ — fastfetch", "Alacritty") to 1,
-        Triple("0x04", "Omarchy — Chromium", "chromium") to 2,
-        Triple("0x05", "Spotify", "Spotify") to 2,
-        Triple("0x06", "Signal", "Signal") to 3,
-        Triple("0x07", "Obsidian", "obsidian") to 4,
-    )
-    private val geometry = mapOf(
-        "0x01" to listOf(10, 40, 1010, 1030),
-        "0x02" to listOf(1030, 40, 880, 510),
-        "0x03" to listOf(1030, 560, 880, 510),
-        "0x04" to listOf(10, 40, 1260, 1030),
-        "0x05" to listOf(1280, 40, 630, 1030),
-        "0x06" to listOf(10, 40, 1900, 1030),
-        "0x07" to listOf(10, 40, 1900, 1030),
+    private val titles = linkedMapOf(
+        "0x01" to Triple("0x01", "hyprland.rs — nvim", "nvim"),
+        "0x02" to Triple("0x02", "btop", "Alacritty"),
+        "0x03" to Triple("0x03", "~ — fastfetch", "Alacritty"),
+        "0x04" to Triple("0x04", "Omarchy — Chromium", "chromium"),
+        "0x05" to Triple("0x05", "Spotify", "Spotify"),
+        "0x06" to Triple("0x06", "Signal", "Signal"),
+        "0x07" to Triple("0x07", "Obsidian", "obsidian"),
     )
 
+    /** Where each window was painted in the captured desktops: its picture comes from there. */
+    private val home = mapOf(
+        "0x01" to (1 to listOf(10, 40, 1010, 1030)),
+        "0x02" to (1 to listOf(1030, 40, 880, 510)),
+        "0x03" to (1 to listOf(1030, 560, 880, 510)),
+        "0x04" to (2 to listOf(10, 40, 1260, 1030)),
+        "0x05" to (2 to listOf(1280, 40, 630, 1030)),
+        "0x06" to (3 to listOf(10, 40, 1900, 1030)),
+        "0x07" to (4 to listOf(10, 40, 1900, 1030)),
+    )
+
+    /** Each workspace's tiling order, master first, like Hyprland's master layout. */
+    private val tiling = androidx.compose.runtime.mutableStateMapOf(
+        1 to listOf("0x01", "0x02", "0x03"),
+        2 to listOf("0x04", "0x05"),
+        3 to listOf("0x06"),
+        4 to listOf("0x07"),
+    )
+    private val masterWidth = androidx.compose.runtime.mutableStateMapOf(1 to 1010, 2 to 1260, 3 to 1010, 4 to 1010)
+
+    private val windows: List<Pair<Triple<String, String, String>, Int>>
+        get() = tiling.entries.sortedBy { it.key }.flatMap { (ws, list) -> list.map { titles.getValue(it) to ws } }
+
+    /** The master layout on a 1920×1080 screen under a 40px bar, with 10px gaps. */
+    private val geometry: Map<String, List<Int>>
+        get() = tiling.flatMap { (ws, list) ->
+            val master = masterWidth.getValue(ws)
+            list.mapIndexed { index, address ->
+                address to when {
+                    list.size == 1 -> listOf(10, 40, 1900, 1030)
+                    index == 0 -> listOf(10, 40, master, 1030)
+                    else -> {
+                        val rows = list.size - 1
+                        val h = (1030 - 10 * (rows - 1)) / rows
+                        listOf(20 + master, 40 + (index - 1) * (h + 10), 1890 - master, h)
+                    }
+                }
+            }
+        }.toMap()
     private fun invoke(action: DesktopCompanionAction) {
         when (action.type) {
             "workspace" -> action.target?.toIntOrNull()?.let { ws ->
                 workspace = ws
-                focused = windows.first { it.second == ws }.first.first
+                windows.firstOrNull { it.second == ws }?.let { focused = it.first.first }
             }
             "focus_window" -> action.target?.let { address ->
                 windows.firstOrNull { it.first.first == address }?.let {
@@ -115,6 +149,37 @@ class FilmRecorderTest {
                 }
             }
             "theme" -> action.target?.let { if (omarchyWebsiteTheme("omarchy:$it") != null) theme = it }
+            "reorder_window" -> action.target?.split('@')?.let { (source, target) ->
+                val ws = tiling.entries.firstOrNull { source in it.value }?.key ?: return@let
+                tiling[ws] = tiling.getValue(ws).map {
+                    when (it) {
+                        source -> target
+                        target -> source
+                        else -> it
+                    }
+                }
+                focused = source
+            }
+            "move_window_to_workspace" -> action.target?.split('@')?.let { parts ->
+                val address = parts.first()
+                val to = parts.last().toIntOrNull() ?: return@let
+                val from = tiling.entries.firstOrNull { address in it.value }?.key ?: return@let
+                tiling[from] = tiling.getValue(from) - address
+                tiling[to] = tiling.getValue(to) + address
+                tiling[from]?.firstOrNull()?.let { focused = it }
+            }
+            "close_window" -> action.target?.let { address ->
+                val ws = tiling.entries.firstOrNull { address in it.value }?.key ?: return@let
+                tiling[ws] = tiling.getValue(ws) - address
+                tiling[ws]?.firstOrNull()?.let { focused = it }
+            }
+            "resize_window" -> action.target?.split('@')?.let { parts ->
+                val address = parts[0]
+                val width = parts.getOrNull(2)?.toIntOrNull() ?: return@let
+                val ws = tiling.entries.firstOrNull { address in it.value }?.key ?: return@let
+                val master = if (tiling.getValue(ws).firstOrNull() == address) width else 1890 - width
+                masterWidth[ws] = master.coerceIn(480, 1420)
+            }
         }
     }
 
@@ -168,8 +233,16 @@ class FilmRecorderTest {
                 DesktopCompanionMenuItem("omarchy:trigger", label = "Trigger"),
                 DesktopCompanionMenuItem("omarchy:trigger:toggle", "omarchy:trigger", "Toggle"),
             ),
-            capabilities = listOf("move_window_to_workspace", "remote_navigation"),
+            capabilities = listOf(
+                "move_window_to_workspace",
+                "remote_navigation",
+                "reorder_window",
+                "resize_window",
+                "window_state",
+                "close_window",
+            ),
             videoEnabled = true,
+            workspaceViewport = DesktopCompanionViewport(0, 0, 1920, 1080),
         )
     }
 
@@ -197,8 +270,80 @@ class FilmRecorderTest {
             },
             modifier = modifier,
             label = "remote",
-        ) { (t, ws) ->
-            picture(t, ws)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        ) { (t, ws) -> SemanticDesktop(t, ws) }
+    }
+
+    /**
+     * The remote screen drawn from the fixture's own tiling: the bar and wallpaper from the
+     * capture, and each window cut from where it was captured and placed where it is now.
+     * So a swap, a move or a close shows on screen exactly as Hyprland would do it.
+     */
+    @Composable
+    private fun SemanticDesktop(t: String, ws: Int) {
+        val base = picture(t, ws) ?: return
+        val palette = omarchyWebsiteTheme("omarchy:$t")!!
+        val background = palette.background
+        val accent = palette.accent
+        val muted = palette.foreground.copy(alpha = 0.25f)
+        val placed = (tiling[ws] ?: emptyList()).map { address ->
+            val g = geometry.getValue(address)
+            val target = androidx.compose.ui.geometry.Rect(
+                g[0].toFloat(),
+                g[1].toFloat(),
+                (g[0] + g[2]).toFloat(),
+                (g[1] + g[3]).toFloat(),
+            )
+            // Keyed by window, so each one slides from where it was, not from its list slot.
+            androidx.compose.runtime.key(address) {
+                address to androidx.compose.animation.core.animateRectAsState(target, tween(380), label = address).value
+            }
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val ratio = 1920f / 1080f
+            val w = minOf(maxWidth, maxHeight * ratio)
+            androidx.compose.foundation.Canvas(Modifier.size(w, w / ratio).testTag("remote-screen")) {
+                val k = size.width / 1920f
+                drawRect(background)
+                drawImage(
+                    base,
+                    srcSize = androidx.compose.ui.unit.IntSize(base.width, (40f * base.height / 1080f).roundToInt()),
+                    dstSize = androidx.compose.ui.unit.IntSize(size.width.roundToInt(), (40f * k).roundToInt()),
+                )
+                placed.forEach { (address, rect) ->
+                    val (homeWs, g) = home.getValue(address)
+                    val source = picture(t, homeWs) ?: base
+                    val sx = source.width / 1920f
+                    // Inside Hyprland's 2px border, at the captured scale: a wider window shows
+                    // more of its own background rather than stretched text.
+                    val inset = 2
+                    val srcX = ((g[0] + inset) * sx).roundToInt()
+                    val srcY = ((g[1] + inset) * sx).roundToInt()
+                    val srcW = ((g[2] - inset * 2) * sx).roundToInt()
+                    val srcH = ((g[3] - inset * 2) * sx).roundToInt()
+                    val dstX = (rect.left + inset) * k
+                    val dstY = (rect.top + inset) * k
+                    val dstW = (rect.width - inset * 2) * k
+                    val dstH = (rect.height - inset * 2) * k
+                    val scale = dstH / srcH
+                    val shownW = minOf(srcW.toFloat(), dstW / scale)
+                    val fill = source.toPixelMap(srcX + srcW - 4, srcY + srcH / 2, 1, 1)[0, 0]
+                    drawRect(fill, Offset(dstX, dstY), Size(dstW, dstH))
+                    drawImage(
+                        source,
+                        srcOffset = androidx.compose.ui.unit.IntOffset(srcX, srcY),
+                        srcSize = androidx.compose.ui.unit.IntSize(shownW.roundToInt(), srcH),
+                        dstOffset = androidx.compose.ui.unit.IntOffset(dstX.roundToInt(), dstY.roundToInt()),
+                        dstSize = androidx.compose.ui.unit.IntSize((shownW * scale).roundToInt(), dstH.roundToInt()),
+                    )
+                    val border = if (address == focused) accent else muted
+                    drawRect(
+                        border,
+                        Offset(rect.left * k, rect.top * k),
+                        Size(rect.width * k, rect.height * k),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(inset * k),
+                    )
+                }
+            }
         }
     }
 
@@ -325,6 +470,31 @@ class FilmRecorderTest {
             return node.boundsInRoot.center
         }
 
+        /** A point on the remote screen, in host pixels (1920×1080), as scene pixels. */
+        fun host(x: Int, y: Int): Offset {
+            val screen = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "remote-screen" }
+                ?: error("The remote screen isn't showing")
+            val r = screen.boundsInRoot
+            return Offset(r.left + x / 1920f * r.width, r.top + y / 1080f * r.height)
+        }
+
+        /** The middle of a window as it's tiled right now. */
+        fun window(address: String): Offset {
+            val g = geometry.getValue(address)
+            return host(g[0] + g[2] / 2, g[1] + g[3] / 2)
+        }
+
+        /** Rest a finger on [from] until the window lifts, carry it to [to], and let go. */
+        fun lift(from: Offset, to: Offset, carry: Double = 1.1) {
+            moveTo(from)
+            hold(0.25)
+            press()
+            hold(0.75)
+            moveTo(to, carry)
+            hold(0.55)
+            release()
+        }
+
         /** Advance the film by [seconds], writing a frame every 1/fps. */
         fun hold(seconds: Double) = repeat((seconds * fps).roundToInt()) { tick() }
 
@@ -436,6 +606,45 @@ class FilmRecorderTest {
         theme = "tokyo-night"
         workspace = 1
         focused = "0x01"
+        tiling.clear()
+        tiling.putAll(mapOf(1 to listOf("0x01", "0x02", "0x03"), 2 to listOf("0x04", "0x05"), 3 to listOf("0x06"), 4 to listOf("0x07")))
+        masterWidth.putAll(mapOf(1 to 1010, 2 to 1260, 3 to 1010, 4 to 1010))
+    }
+
+    /** Windows you can pick up: swap two, send one to the next workspace, close one. */
+    @Test fun lift() {
+        if (out == null) return
+        reset()
+        com.lumina.ui.platform.desktopTouchPreview = true
+        try {
+            Take(
+                "lift",
+                390,
+                844,
+                2f,
+                touch = true,
+                mirror = androidx.compose.ui.unit.IntSize(1920, 1080) to { RemoteScreen(Modifier.fillMaxSize()) },
+            ) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { Deck() }
+            }.use { take ->
+                take.hold(1.0)
+                // Pick up btop and drop it on nvim: they trade places.
+                take.lift(take.window("0x02"), take.window("0x01"))
+                take.mark("swap")
+                take.hold(1.6)
+                // Carry fastfetch to the right edge: it moves to workspace 2.
+                take.lift(take.window("0x03"), Offset(take.width * take.scale - 14f, take.window("0x03").y))
+                take.mark("move")
+                take.hold(1.6)
+                // And drop btop on Close.
+                // The Close zone sits 28dp above the picture's bottom edge and is 48dp tall.
+                take.lift(take.window("0x02"), Offset(take.width * take.scale / 2f, take.height * take.scale - 52f * take.scale))
+                take.mark("close")
+                take.hold(1.8)
+            }
+        } finally {
+            com.lumina.ui.platform.desktopTouchPreview = false
+        }
     }
 
     /** Phone in hand, the computer beside it: one state, both screens. */

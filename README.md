@@ -46,6 +46,9 @@ workspaces, windows, keybinds, the Omarchy menu, your theme and your notificatio
 
 - **On a phone, that's the difference between usable and not.** Tap a workspace, tap a
   window, swipe to the next one. No pinching to find a 2-pixel target.
+- **The windows in the picture are real.** Rest a finger on one and it lifts: drop it on
+  another to swap, carry it to the edge to change workspace, pinch to resize, or drop it on
+  Close. You see where it lands before you let go.
 - **Desktop control works without the picture.** It runs on its own small, authenticated
   channel, so it keeps working with video off or on a weak connection.
 - **The phone sends actions, never commands.** "Focus this window" is checked against the
