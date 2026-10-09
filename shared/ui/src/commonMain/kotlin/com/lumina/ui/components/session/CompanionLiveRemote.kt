@@ -662,7 +662,8 @@ internal fun CompanionLiveRemote(
                                         enabled = keyboardGate.enabled,
                                     )
                                 }
-                            } else if (!videoOnly && controlsExpanded) {
+                            } else if (!videoOnly && controlsExpanded && immersive) {
+                                // Only in full screen, where the header (with Windows) is hidden.
                                 dock(Modifier.fillMaxWidth())
                             }
                         }

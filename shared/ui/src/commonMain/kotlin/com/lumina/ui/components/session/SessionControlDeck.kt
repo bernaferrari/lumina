@@ -579,6 +579,17 @@ internal fun SessionControlDeck(
                                                     )
                                                 }
                                             }
+                                            // Windows sits in the header beside search, so nothing floats over the desktop.
+                                            com.lumina.ui.components.LuminaTooltip("Windows · Ctrl+Alt+W") {
+                                                IconButton(onClick = ::openWindows) {
+                                                    Icon(
+                                                        com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
+                                                        "Windows",
+                                                        Modifier.size(20.dp),
+                                                        tint = fg,
+                                                    )
+                                                }
+                                            }
                                         }
                                         val connecting = (loading && snapshot == null) ||
                                             (
@@ -613,6 +624,10 @@ internal fun SessionControlDeck(
                                             Box {
                                                 val viewActions = buildList {
                                                     if (compactHeader) add(SessionMenuAction("Full screen") { immersive = true })
+                                                    // A physical keyboard is at hand on a desktop; this is for Super and friends.
+                                                    if (!phoneBar && !prefersOnScreenKeyboard) {
+                                                        add(SessionMenuAction("On-screen keyboard") { keyboardRequest++ })
+                                                    }
                                                     add(
                                                         SessionMenuAction("Fit desktop") {
                                                             if (nativeVideo != null) nativeVideo.onFit() else fitRequest++
