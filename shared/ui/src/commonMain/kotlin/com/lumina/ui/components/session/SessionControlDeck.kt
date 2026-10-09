@@ -1126,7 +1126,8 @@ internal fun SessionControlDeck(
                                             onClose = { toolPage = null },
                                             onFocused = { toolPage = null },
                                             onArrange = { toolPage = "arrange" },
-                                            onPinToggle = ::pinWindows,
+                                            // Pinning to the side needs a side: not on a phone.
+                                            onPinToggle = if (compactHeader) null else ::pinWindows,
                                         )
                                     }
                                 }

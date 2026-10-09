@@ -59,7 +59,7 @@ const thumbs = [
   { icon: GripIcon, text: "The Omarchy menu sits top left, like it does on your desktop." },
   { icon: null, text: "Swipe the workspace button to step; its ticks show where you'll land. Tap it to spread them all." },
   { icon: ArrowLeftRightIcon, text: "Swipe the window title to cycle focus. Tap it for every window." },
-  { icon: KeyboardIcon, text: "The keyboard floats under your thumb, with Super, Ctrl, Alt, Esc and the arrows." },
+  { icon: KeyboardIcon, text: "A trackpad and a keyboard float under your thumb. On the trackpad, Move and Resize are Hyprland's Super+drag." },
 ]
 
 const privacy = [
@@ -320,7 +320,7 @@ export default function Home() {
               {[
                 ["phone-deck-spread", "Lumina on a phone: the Omarchy menu, every workspace and the focused window along the top"],
                 ["phone-deck-windows", "Every window on the remote computer, grouped by workspace"],
-                ["phone-deck-keyboard", "The remote keyboard with Super, Ctrl and Alt"],
+                ["phone-deck-trackpad", "The trackpad, with Pointer, Move and Resize modes"],
               ].map(([shot, alt], index) => (
                 <div
                   key={shot}

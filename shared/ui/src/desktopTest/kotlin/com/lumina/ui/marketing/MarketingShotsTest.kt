@@ -343,6 +343,7 @@ class MarketingShotsTest {
         shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1 of 4") }) { Deck("tokyo-night") }
         shot("phone-deck-ws2", 390, 844) { Deck("tokyo-night", workspace = 2) }
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
+        shot("phone-deck-trackpad", 390, 844, actions = { click("Trackpad") }) { Deck("tokyo-night") }
     }
 
     /** Every remaining session surface, for design review (not used by the video). */

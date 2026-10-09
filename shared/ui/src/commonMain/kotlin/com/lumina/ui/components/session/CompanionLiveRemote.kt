@@ -128,9 +128,17 @@ internal fun CompanionLiveRemote(
     var keyboard by remember { mutableStateOf(false) }
     val keyboardTarget = snapshot.windows.firstOrNull { it.focused }?.address ?: DESKTOP_COMPOSER_TARGET
     val keyboardPanelState = remember(host, snapshot.generation, keyboardTarget) { StreamKeyboardPanelState() }
+    // The phone as a laptop: a trackpad or the keyboard docks under the picture, one at a time.
+    var trackpad by remember { mutableStateOf(false) }
     fun openKeyboard() {
         keyboardPanelState.closeComposer()
+        trackpad = false
         keyboard = true
+    }
+    fun openTrackpad() {
+        keyboardPanelState.closeComposer()
+        keyboard = false
+        trackpad = true
     }
     LaunchedEffect(keyboardRequest) {
         if (keyboardRequest > 0) {
@@ -178,7 +186,12 @@ internal fun CompanionLiveRemote(
             transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan))
     }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
-    LaunchedEffect(modalToolsOpen) { if (modalToolsOpen) keyboard = false }
+    LaunchedEffect(modalToolsOpen) {
+        if (modalToolsOpen) {
+            keyboard = false
+            trackpad = false
+        }
+    }
     LaunchedEffect(keyboardGate.enabled, videoWanted) {
         if (!keyboardGate.enabled) {
             keyboard = false
@@ -279,35 +292,24 @@ internal fun CompanionLiveRemote(
                 }
                 videoSurface?.invoke()
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
-                // In portrait the space under the picture is the trackpad; say so, quietly.
-                if (phoneBar && mode == SunshinePointerMode.Trackpad && !keyboard && viewport.height > viewport.width * 1.3f) {
-                    Text(
-                        "Drag to move · tap to click · three fingers to switch workspace",
-                        Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 88.dp, bottom = 20.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = colors.onSurfaceVariant.copy(alpha = 0.55f),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                // The keyboard floats in the thumb's corner rather than taking a bar of its own.
-                if (phoneBar && !keyboard && !modalToolsOpen) {
-                    Surface(
-                        onClick = ::openKeyboard,
-                        enabled = phoneKeyboardEnabled && !interactionsBlocked,
-                        shape = RoundedCornerShape(6.dp),
-                        color = colors.surfaceContainerHigh.copy(alpha = 0.94f),
-                        contentColor = colors.onSurface,
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 16.dp)
-                            .size(56.dp)
-                            .semantics { contentDescription = "Keyboard" },
+                // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
+                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen) {
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(24.dp))
-                        }
+                        ThumbButton(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Trackpad,
+                            "Trackpad",
+                            enabled = !interactionsBlocked,
+                            onClick = ::openTrackpad,
+                        )
+                        ThumbButton(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
+                            "Keyboard",
+                            enabled = phoneKeyboardEnabled && !interactionsBlocked,
+                            onClick = ::openKeyboard,
+                        )
                     }
                 }
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
@@ -637,7 +639,25 @@ internal fun CompanionLiveRemote(
                 NativeVideoOverlay(Alignment.BottomCenter) {
                     Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(if (videoOnly) 0.dp else 4.dp)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) { keyboardPanel() }
+                            Box(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
+                                if (trackpad) {
+                                    CompanionTrackpadPanel(
+                                        videoSize = videoSize,
+                                        enabled = !interactionsBlocked,
+                                        onInput = sendLiteral,
+                                        onWorkspaceSwipe = { direction ->
+                                            adjacentWorkspace(snapshot, direction)
+                                                ?.let { companionWorkspaceTargetAction(snapshot, enabled, it) }
+                                                ?.let { invoke(it.scopedTo(snapshot)) }
+                                        },
+                                        onDismiss = { trackpad = false },
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        onKeyboard = if (phoneKeyboardEnabled) ::openKeyboard else null,
+                                    )
+                                } else {
+                                    keyboardPanel()
+                                }
+                            }
                         }
                         if ((!keyboard || !keyboardGate.enabled) && controlsExpanded) {
                             dock(Modifier.fillMaxWidth())
@@ -816,6 +836,26 @@ private fun FineControlDockButton(
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/** A floating control in the thumb's corner: big enough to hit without looking. */
+@Composable
+private fun ThumbButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(6.dp),
+        color = colors.surfaceContainerHigh.copy(alpha = 0.94f),
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 6.dp,
+        modifier = Modifier.size(56.dp).semantics { contentDescription = label },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(24.dp))
         }
     }
 }

@@ -33,6 +33,8 @@ internal object OmarchyHomeIcons {
     }.build()
 
     // Session tools.
+    // A laptop trackpad: the surface over its two buttons.
+    val Trackpad = svg("OmarchyTrackpad", "M4 4h16v16H4z M4 15h16 M12 15v5")
     val Keyboard = svg("OmarchyKeyboard", "M2 5h20v14H2z M5 9h1 M9 9h1 M13 9h1 M17 9h1 M5 13h1 M9 13h1 M13 13h1 M17 13h1 M7 16h10")
 
     // A pushpin: head cap, pinched waist, flared collar, short needle. Symmetric about x = 12.
