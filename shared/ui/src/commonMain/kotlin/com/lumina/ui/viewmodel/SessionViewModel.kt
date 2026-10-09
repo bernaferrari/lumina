@@ -838,7 +838,8 @@ class SessionViewModel(
                 intent {
                     reduce { state.copy(clipboardPreview = preview) }
                     if (showToast) {
-                        postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
+                        // Short, like Chrome Remote Desktop: the text is already on this device.
+                        postSideEffect(SessionSideEffect.ShowToast("Copied from your computer"))
                     }
                 }
             },

@@ -31,8 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -81,10 +83,16 @@ internal fun CompanionTypingStrip(
     var field by remember { mutableStateOf(TextFieldValue(SENTINEL, TextRange(SENTINEL.length))) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    // Lumina's own keys instead of the phone's keyboard; remembered for the session.
+    var luminaKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
+    LaunchedEffect(luminaKeys) {
+        if (luminaKeys) {
+            keyboard?.hide()
+        } else {
+            focus.requestFocus()
+            keyboard?.show()
+        }
     }
 
     fun key(code: Int) {
@@ -103,60 +111,195 @@ internal fun CompanionTypingStrip(
         }
     }
 
-    Box(modifier.fillMaxWidth()) {
-        // Off-screen in all but name: it only exists to bring up and listen to the phone's keyboard.
-        BasicTextField(
-            value = field,
-            onValueChange = { next ->
-                if (!enabled) return@BasicTextField
-                val text = next.text
-                when {
-                    text.length < SENTINEL.length -> repeat(SENTINEL.length - text.length) { key(KEY_BACKSPACE) }
-                    text.startsWith(SENTINEL) -> typed(text.removePrefix(SENTINEL))
-                    else -> typed(text.replace("\u200B", ""))
-                }
-                field = TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
-            },
-            modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus)
-                .semantics { contentDescription = "Type on the computer" },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.None,
-                autoCorrectEnabled = false,
-            ),
-        )
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).background(colors.surfaceContainerHigh)
-                .border(width = 0.5.dp, color = colors.outlineVariant)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth()) {
+            // Off-screen in all but name: it only exists to bring up and listen to the phone's keyboard.
+            BasicTextField(
+                value = field,
+                onValueChange = { next ->
+                    if (!enabled) return@BasicTextField
+                    val text = next.text
+                    when {
+                        text.length < SENTINEL.length -> repeat(SENTINEL.length - text.length) { key(KEY_BACKSPACE) }
+                        text.startsWith(SENTINEL) -> typed(text.removePrefix(SENTINEL))
+                        else -> typed(text.replace("\u200B", ""))
+                    }
+                    field = TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
+                },
+                modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus)
+                    .semantics { contentDescription = "Type on the computer" },
+                // A password field, as Chrome Remote Desktop does: keyboards then drop their
+                // suggestion and toolbar rows and stop autocorrecting what goes to the computer.
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.None,
+                    autoCorrectEnabled = false,
+                ),
+            )
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.fillMaxWidth().height(48.dp).background(colors.surfaceContainerHigh)
+                    .border(width = 0.5.dp, color = colors.outlineVariant)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StripKey("Esc", enabled) { key(KEY_ESCAPE) }
-                StripKey("Tab", enabled) { key(KEY_TAB) }
-                listOf("Ctrl" to KEY_CTRL, "Alt" to KEY_ALT, "Super" to KEY_SUPER).forEach { (label, code) ->
-                    StripKey(label, enabled, latched = code in held) {
-                        held = if (code in held) held - code else held + code
+                val scroll = rememberScrollState()
+                Row(
+                    Modifier.weight(1f)
+                        // A soft fade at the end says there's more to scroll to.
+                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            if (scroll.value < scroll.maxValue) {
+                                drawRect(
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        0f to androidx.compose.ui.graphics.Color.Black,
+                                        1f to androidx.compose.ui.graphics.Color.Transparent,
+                                        startX = size.width - 28.dp.toPx(),
+                                        endX = size.width,
+                                    ),
+                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                                )
+                            }
+                        }
+                        .horizontalScroll(scroll),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StripKey("Esc", enabled) { key(KEY_ESCAPE) }
+                    StripKey("Tab", enabled) { key(KEY_TAB) }
+                    // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
+                    if (!luminaKeys) {
+                        listOf("Ctrl" to KEY_CTRL, "Alt" to KEY_ALT, "Super" to KEY_SUPER).forEach { (label, code) ->
+                            StripKey(label, enabled, latched = code in held) {
+                                held = if (code in held) held - code else held + code
+                            }
+                        }
+                    }
+                    remoteArrowKeysInOrder.forEach { (label, code) -> StripKey(label, enabled) { key(code) } }
+                }
+                IconButton(onClick = { luminaKeys = !luminaKeys }) {
+                    Icon(
+                        if (luminaKeys) OmarchyHomeIcons.Keyboard else OmarchyHomeIcons.Grid,
+                        if (luminaKeys) "Use the phone’s keyboard" else "Use Lumina’s keyboard",
+                        Modifier.size(20.dp),
+                    )
+                }
+                if (onTrackpad != null) {
+                    IconButton(onClick = onTrackpad) {
+                        Icon(OmarchyHomeIcons.Trackpad, "Trackpad", Modifier.size(20.dp))
                     }
                 }
-                remoteArrowKeysInOrder.forEach { (label, code) -> StripKey(label, enabled) { key(code) } }
-            }
-            if (onTrackpad != null) {
-                IconButton(onClick = onTrackpad) {
-                    Icon(OmarchyHomeIcons.Trackpad, "Trackpad", Modifier.size(20.dp))
+                IconButton(onClick = {
+                    keyboard?.hide()
+                    onClose()
+                }) {
+                    Icon(OmarchyHomeIcons.ChevronDown, "Hide keyboard", Modifier.size(20.dp))
                 }
             }
-            IconButton(onClick = {
-                keyboard?.hide()
-                onClose()
-            }) {
-                Icon(OmarchyHomeIcons.ChevronDown, "Hide keyboard", Modifier.size(20.dp))
+        }
+        if (luminaKeys) {
+            LuminaKeys(
+                enabled = enabled,
+                held = held,
+                onHeld = { held = it },
+                onType = ::typed,
+                onKey = ::key,
+            )
+        }
+    }
+}
+
+private const val KEY_SPACE = 32
+
+/**
+ * Lumina's own keyboard, in Omarchy's square, monospaced style: letters and digits, Shift,
+ * Backspace and Enter, and Ctrl, Super and Alt beside the space bar. The strip above keeps
+ * Esc, Tab and the arrows. Shift is one-shot, like the modifiers.
+ */
+@Composable
+private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> Unit, onType: (String) -> Unit, onKey: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    var shift by remember { mutableStateOf(false) }
+    val digits = "1234567890"
+    val shifted = "!@#$%^&*()"
+    val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    fun letter(char: Char) {
+        val text = if (shift) char.uppercaseChar() else char
+        onType(text.toString())
+        shift = false
+    }
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        KeyRow {
+            digits.forEachIndexed { index, char ->
+                VirtualKey(if (shift) shifted[index].toString() else char.toString(), enabled) {
+                    onType(if (shift) shifted[index].toString() else char.toString())
+                    shift = false
+                }
             }
         }
+        KeyRow { rows[0].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } } }
+        KeyRow(inset = 0.5f) {
+            rows[1].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
+        }
+        KeyRow {
+            VirtualKey("⇧", enabled, weight = 1.5f, latched = shift) { shift = !shift }
+            rows[2].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
+            VirtualKey("⌫", enabled, weight = 1.5f) { onKey(KEY_BACKSPACE) }
+        }
+        KeyRow {
+            listOf("Ctrl" to KEY_CTRL, "Super" to KEY_SUPER, "Alt" to KEY_ALT).forEach { (label, code) ->
+                VirtualKey(label, enabled, weight = 1.3f, latched = code in held, small = true) {
+                    onHeld(if (code in held) held - code else held + code)
+                }
+            }
+            VirtualKey(" ", enabled, weight = 4f) { if (held.isEmpty()) onType(" ") else onKey(KEY_SPACE) }
+            VirtualKey(",", enabled) { onType(",") }
+            VirtualKey(".", enabled) { onType(".") }
+            VirtualKey("↵", enabled, weight = 1.5f) { onKey(KEY_ENTER) }
+        }
+    }
+}
+
+@Composable
+private fun KeyRow(inset: Float = 0f, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (inset > 0f) androidx.compose.foundation.layout.Spacer(Modifier.weight(inset))
+        content()
+        if (inset > 0f) androidx.compose.foundation.layout.Spacer(Modifier.weight(inset))
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.VirtualKey(
+    label: String,
+    enabled: Boolean,
+    weight: Float = 1f,
+    latched: Boolean = false,
+    small: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .weight(weight)
+            .height(42.dp)
+            .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
+            .semantics { selected = latched }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = if (small) 12.sp else 16.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            ),
+            color = if (latched) colors.onPrimary else colors.onSurface,
+            maxLines = 1,
+        )
     }
 }
 
@@ -168,16 +311,16 @@ private fun StripKey(label: String, enabled: Boolean, latched: Boolean = false, 
     Box(
         Modifier
             .heightIn(min = 36.dp)
-            .widthIn(min = 40.dp)
+            .widthIn(min = 36.dp)
             .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(5.dp))
             .semantics { selected = latched }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
             color = if (latched) colors.onPrimary else colors.onSurface,
         )
     }
