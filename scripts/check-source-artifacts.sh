@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Generated mobile binaries belong in local builds or release artifacts.
+# Compiled products belong in local builds or release artifacts.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-tracked="$(git -C "$ROOT" ls-files -- '*.apk' '*.aab' '*.ipa' 'shared/engine/src/androidMain/jniLibs/**')"
+tracked="$(git -C "$ROOT" ls-files -- \
+  '*.apk' '*.aab' '*.ipa' '*.a' '*.so' '*.so.*' '*.dylib' '*.dll' '*.exe' \
+  '*.jar' '*.dmg' '*.deb' '*.rpm' '*.msi' '*.zip' \
+  'dist/**' 'rust/target/**' 'shared/engine/src/androidMain/jniLibs/**' \
+  'shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/**' \
+  ':!gradle/wrapper/gradle-wrapper.jar')"
 if [[ -n "$tracked" ]]; then
-  printf 'error: generated mobile artifacts are tracked in Git:\n%s\n' "$tracked" >&2
+  printf 'error: compiled artifacts are tracked in Git:\n%s\n' "$tracked" >&2
   exit 1
 fi
-echo "verified: no generated mobile binaries tracked"
+echo "verified: no compiled artifacts tracked (Gradle wrapper allowed)"

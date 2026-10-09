@@ -70,6 +70,22 @@ relay/devices.json
 .beads-credential-key
 dist/
 
+# Compiled products belong in build caches and release downloads, not Git.
+target/
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.dmg
+*.deb
+*.rpm
+*.msi
+*.zip
+
 # Generated iOS application project (source of truth: project.yml)
 app/ios/native/*.xcodeproj/
 
