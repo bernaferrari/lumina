@@ -91,7 +91,7 @@ Panel {
     settings: root.settings
   }
 
-  ShellIpc {
+  IpcHandler {
     target: root.ipcTarget
     function open(): void { root.open() }
     function close(): void { root.close() }

@@ -105,7 +105,7 @@ install_plugin() {
   rsync -a --delete "$SOURCE_DIR/plugin/" "$PLUGIN_DIR/" 2>/dev/null || cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/"
   chmod +x "$PLUGIN_DIR"/bin/*
   omarchy-shell -q shell rescanPlugins || true
-  omarchy plugin enable "$PLUGIN_ID" --yes >/dev/null 2>&1 || true
+  omarchy plugin enable "$PLUGIN_ID" >/dev/null 2>&1 || true
   # Beside Tailscale when it's in the bar: both answer "how do I reach this machine?"
   omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale >/dev/null 2>&1 || true
 }
@@ -134,7 +134,7 @@ cmd_remove() {
     "$AGENT" share stop || true
   fi
   say "Removing the bar widget…"
-  omarchy plugin disable "$PLUGIN_ID" --yes >/dev/null 2>&1 || true
+  omarchy plugin disable "$PLUGIN_ID" >/dev/null 2>&1 || true
   rm -rf "$PLUGIN_DIR" "$HOME/.local/share/lumina-omarchy"
   omarchy-shell -q shell rescanPlugins || true
   say "Removing menu entries…"
