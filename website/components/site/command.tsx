@@ -27,7 +27,7 @@ export function Command({ lines, label }: { lines: string[]; label: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </figcaption>
-      <pre className="overflow-x-auto px-4 py-4 leading-relaxed">
+      <pre className="px-4 py-4 leading-relaxed break-all whitespace-pre-wrap">
         {lines.map((line, index) => (
           <div key={index}>
             {line.startsWith("#") ? (

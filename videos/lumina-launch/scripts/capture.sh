@@ -42,7 +42,7 @@ takes="$project/assets/takes"
 mkdir -p "$takes"
 for pair in connected:connected-phone connected-mirror:connected-computer desk:desk; do
   ffmpeg -loglevel error -y -framerate 30 -i "$frames/${pair%%:*}/f%05d.jpg" \
-    -c:v libx264 -pix_fmt yuv420p -crf 14 -preset slow -movflags +faststart "$takes/${pair##*:}.mp4"
+    -vf "scale=in_range=full:out_range=tv,format=yuv420p" -c:v libx264 -profile:v high -level 4.2 -crf 14 -preset slow -movflags +faststart "$takes/${pair##*:}.mp4"
 done
 cp -f "$frames"/*.marks.json "$takes/"
 rm -rf "$frames"

@@ -5,6 +5,9 @@ import { PauseIcon, PlayIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+/** Bump when the recordings are re-encoded, so no browser keeps a stale range cache. */
+const FILM_VERSION = 3
+
 /** A line of narration that starts at `at` seconds into the recording. */
 export type Beat = { at: number; text: string }
 
@@ -21,14 +24,25 @@ function useFilm(beats: readonly Beat[]) {
     const video = lead.current
     if (!video) return
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    let onScreen = false
+    // Browsers refuse or pause muted video in background tabs, so every chance to play is retried.
+    const sync = () => {
+      if (onScreen && !reduced && !video.dataset.userPaused && document.visibilityState === "visible") {
+        if (video.paused) void video.play().catch(() => {})
+      } else if (!video.paused) {
+        video.pause()
+      }
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && !reduced && !video.dataset.userPaused) void video.play().catch(() => {})
-        else video.pause()
+        onScreen = entry.isIntersecting
+        sync()
       },
       { threshold: 0.35 },
     )
     observer.observe(video)
+    document.addEventListener("visibilitychange", sync)
+    video.addEventListener("canplay", sync)
     let frame = 0
     const tick = () => {
       let index = 0
@@ -41,12 +55,14 @@ function useFilm(beats: readonly Beat[]) {
     frame = requestAnimationFrame(tick)
     const onPlay = () => setPlaying(true)
     const onPause = () => setPlaying(false)
-    video.addEventListener("play", onPlay)
+    video.addEventListener("playing", onPlay)
     video.addEventListener("pause", onPause)
     return () => {
       observer.disconnect()
+      document.removeEventListener("visibilitychange", sync)
+      video.removeEventListener("canplay", sync)
       cancelAnimationFrame(frame)
-      video.removeEventListener("play", onPlay)
+      video.removeEventListener("playing", onPlay)
       video.removeEventListener("pause", onPause)
     }
   }, [beats])
@@ -159,7 +175,7 @@ export function ConnectedFilm({ beats }: { beats: readonly Beat[] }) {
         <div className="overflow-hidden border-2 border-primary bg-black transition-colors duration-300">
           <video
             ref={lead}
-            src="/film/connected-computer.mp4"
+            src={`/film/connected-computer.mp4?v=${FILM_VERSION}`}
             poster="/film/connected-computer.webp"
             muted
             loop
@@ -172,7 +188,7 @@ export function ConnectedFilm({ beats }: { beats: readonly Beat[] }) {
         <div className="absolute right-0 bottom-0 w-[24%] max-w-72 overflow-hidden rounded-[1.4rem] border-2 border-border bg-black p-1 shadow-2xl shadow-black/60 sm:rounded-[2rem] sm:p-1.5">
           <video
             ref={phone}
-            src="/film/connected-phone.mp4"
+            src={`/film/connected-phone.mp4?v=${FILM_VERSION}`}
             poster="/film/connected-phone.webp"
             muted
             playsInline
@@ -197,7 +213,7 @@ export function DeskFilm({ beats, src, poster, label }: { beats: readonly Beat[]
       <div className="overflow-hidden border-2 border-primary bg-black">
         <video
           ref={lead}
-          src={src}
+          src={`${src}?v=${FILM_VERSION}`}
           poster={poster}
           muted
           loop

@@ -4,8 +4,12 @@ Lumina lives in Omarchy the way Tailscale does: a widget in the bar, rows in the
 Omarchy menu, and firewall rules that open only to your own networks.
 
 ```bash
-omarchy/bin/lumina-omarchy install
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 ```
+
+[`install.sh`](install.sh) installs the build packages, builds `lumina-host-agent` into
+`~/.local/bin`, runs `doctor`, and then runs `lumina-omarchy install`. Run it again to
+update. From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
 
 That adds:
 
@@ -13,15 +17,15 @@ That adds:
   - Left click opens the panel; right click turns sharing on or off.
   - The monitor is hollow while sharing is off and lit while it's on. A dot in its
     corner means someone is watching right now.
-- **The panel**, built from the same parts as Omarchy's Tailscale panel:
-  - a sharing switch, and how many devices are watching
-  - this computer's Tailscale and local addresses (Enter copies)
-  - **Visible nearby**
-  - **Pair a device**: a QR code to scan with Lumina on a phone, drawn natively
-    like Omarchy's Wi‑Fi share card, plus Copy link
-  - the security code other devices see on first contact
-  - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` pairs, `c` copies the
-    address, `n` toggles nearby, `r` refreshes, Esc closes.
+- **The panel**, built from the same parts as Omarchy's Tailscale panel, and kept to
+  what you need:
+  - a sharing switch, how many devices are watching, and the security code
+  - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
+    like Omarchy's Wi‑Fi share card; it appears as soon as the panel opens
+  - one address to type instead (Tailscale if you have it), with a Copy button
+  - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
+    copies the address, `l` copies the pairing link, `n` toggles nearby, `r`
+    refreshes, Esc closes.
 - **Menu entries** in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between
   `lumina:begin` / `lumina:end` markers:
   - **Trigger › Share › Screen**, beside Clipboard, File and Folder

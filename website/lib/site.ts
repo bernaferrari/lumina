@@ -12,5 +12,7 @@ export const site = {
   repo: "https://github.com/bernaferrari/luminaflex",
   omarchyHostGuide: "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md",
   competitorResearch: "https://github.com/bernaferrari/luminaflex/blob/main/docs/research/remote-desktop-competitors.md",
+  installScript: "https://github.com/bernaferrari/luminaflex/blob/main/omarchy/install.sh",
+  installCommand: "curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash",
   status: "Engineering beta",
 } as const

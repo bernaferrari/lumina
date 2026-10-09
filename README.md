@@ -62,11 +62,14 @@ workspaces, windows, keybinds, the Omarchy menu, your theme and your notificatio
 ### One command, then it's in your bar.
 
 ```bash
-omarchy/bin/lumina-omarchy install
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 ```
 
+It builds Lumina from source (there are no binary releases yet), checks the machine, and
+sets up the bar. Run it again to update. [Read the script](omarchy/install.sh).
+
 - A Lumina widget in Omarchy's bar, beside Tailscale: sharing on or off, who is
-  watching, this computer's addresses, and a QR code to pair your phone.
+  watching, a QR code to scan with your phone, and the address to type instead.
 - Omarchy menu entries: **Trigger › Share › Screen** and **Setup › Lumina**.
 - Firewall rules for your own networks and Tailscale only, whichever you install first.
 
@@ -121,21 +124,17 @@ Linux capture and codec packages are listed in the
 ### Share an Omarchy computer
 
 ```bash
-git clone https://github.com/bernaferrari/luminaflex.git
-cd luminaflex
-./scripts/build-rust.sh release        # builds lumina-host-agent
-install -Dm755 rust/target/release/lumina-host-agent ~/.local/bin/lumina-host-agent
-lumina-host-agent doctor               # checks capture, input and network
-omarchy/bin/lumina-omarchy install     # bar widget, menu, firewall
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 ```
 
-Then click the Lumina icon in the bar and turn sharing on. The
+Then click Lumina in the bar, turn sharing on, and scan the code with your phone. The
 [Omarchy host guide](docs/omarchy-host.md) covers diagnostics, virtual input and
 current limits.
 
 ### Connect to it
 
 ```bash
+git clone https://github.com/bernaferrari/luminaflex.git && cd luminaflex
 ./gradlew :app:desktop:run             # the desktop app (macOS, Windows, Linux)
 make android                           # the Android app
 ./scripts/demo-web.sh                  # the browser app

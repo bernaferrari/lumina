@@ -22,7 +22,7 @@ MENU_END="  // lumina:end"
 UFW_COMMENT="lumina"
 PRIVATE_CIDRS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 SELF="$HOME/.local/bin/lumina-omarchy"
-SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 AGENT="${LUMINA_AGENT:-lumina-host-agent}"
 
 say() { printf '%s\n' "$*"; }

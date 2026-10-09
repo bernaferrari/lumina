@@ -98,7 +98,7 @@ const faq = [
   },
   {
     q: "How does it get into my Omarchy bar?",
-    a: "Run omarchy/bin/lumina-omarchy install. It adds a Lumina widget next to Tailscale, Omarchy menu entries under Trigger \u203a Share \u203a Screen and Setup \u203a Lumina, and firewall rules for your own networks and Tailscale only. lumina-omarchy remove takes it all back out.",
+    a: "Run the one-line installer from the Install section. It adds a Lumina widget next to Tailscale, Omarchy menu entries under Trigger \u203a Share \u203a Screen and Setup \u203a Lumina, and firewall rules for your own networks and Tailscale only. lumina-omarchy remove takes it all back out.",
   },
   {
     q: "Is it private? Do I need an account?",
@@ -334,26 +334,32 @@ export default function Home() {
               <Kicker>Lives in your bar</Kicker>
               <Heading>One command. Then it&apos;s in your bar.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Like Tailscale, Lumina becomes part of Omarchy. No browser admin page, no certificate warning, no PIN to
-                retype.
+                Like Tailscale, Lumina becomes part of Omarchy. Paste this into a terminal on your Omarchy machine:
               </p>
-              <div className="mt-8">
-                <Command label="On your Omarchy machine, from the repository" lines={["omarchy/bin/lumina-omarchy install"]} />
+              <div className="mt-6">
+                <Command label="Install, or update" lines={[site.installCommand]} />
               </div>
-              <ul className="mt-8 flex flex-col gap-3 text-sm">
+              <ol className="mt-8 grid gap-3 sm:grid-cols-3">
                 {[
-                  ["Bar widget", "beside Tailscale: sharing on or off, who's watching, your addresses, a QR code to pair."],
-                  ["Menu entries", "Trigger › Share › Screen, and Setup › Lumina."],
-                  ["Firewall rules", "for your own networks and Tailscale only, whichever you installed first."],
-                ].map(([title, body]) => (
-                  <li key={title} className="flex gap-3">
-                    <span className="text-primary">✓</span>
-                    <span className="text-muted-foreground">
-                      <span className="font-mono font-semibold text-foreground">{title}</span> {body}
-                    </span>
+                  ["Paste it", "It builds Lumina, checks your machine and sets up the bar."],
+                  ["Click Lumina", "In the bar, beside Tailscale. Turn sharing on."],
+                  ["Scan the code", "With Lumina on your phone. Confirm once; done."],
+                ].map(([title, body], index) => (
+                  <li key={title} className="border border-border p-4">
+                    <p className="font-mono text-xs text-primary">0{index + 1}</p>
+                    <p className="mt-1 font-mono text-sm font-semibold">{title}</p>
+                    <p className="mt-1 text-sm text-pretty text-muted-foreground">{body}</p>
                   </li>
                 ))}
-              </ul>
+              </ol>
+              <p className="mt-6 text-xs text-pretty text-muted-foreground">
+                No browser admin page, no certificate warning, no PIN to retype. It also adds Omarchy menu entries and
+                firewall rules for your own networks and Tailscale only.{" "}
+                <a href={site.installScript} className="underline underline-offset-4 hover:text-foreground">
+                  Read the script
+                </a>
+                .
+              </p>
             </div>
             <div className="min-w-0 lg:col-span-6 lg:pt-10">
               <BarWidget />
@@ -454,11 +460,10 @@ export default function Home() {
           <div className="mx-auto grid max-w-6xl gap-12 px-4 py-24 sm:px-6 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <Kicker>Get started</Kicker>
-              <Heading>Build it, share it, pair your phone.</Heading>
+              <Heading>Then connect from everything else.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Lumina is an engineering beta, so it builds from source for now.{" "}
-                <code className="font-mono text-foreground">doctor</code> tells you what&apos;s missing before anything
-                listens on the network. Then click the Lumina icon in your bar and turn sharing on.
+                Lumina is an engineering beta, so the apps build from source for now: there are no signed installers or
+                store builds yet. One clone gives you all of them.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
                 Read the Omarchy host guide
@@ -467,16 +472,14 @@ export default function Home() {
             </div>
             <div className="min-w-0 lg:col-span-7">
               <Command
-                label="On the Omarchy machine"
+                label="On your Mac, PC or Linux laptop"
                 lines={[
-                  `git clone ${site.repo}.git`,
-                  "cd luminaflex",
-                  "./scripts/build-rust.sh release",
-                  "install -Dm755 rust/target/release/lumina-host-agent ~/.local/bin/lumina-host-agent",
-                  "# Checks capture, input and network, without starting anything",
-                  "lumina-host-agent doctor",
-                  "# Bar widget, menu entries, firewall",
-                  "omarchy/bin/lumina-omarchy install",
+                  `git clone ${site.repo}.git && cd luminaflex`,
+                  "# The desktop app (needs JDK 17)",
+                  "./gradlew :app:desktop:run",
+                  "# Or the Android app, or the browser app",
+                  "make android",
+                  "./scripts/demo-web.sh",
                 ]}
               />
             </div>

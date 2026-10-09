@@ -26,17 +26,15 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color barIconColor: lumina.active ? barForeground : Qt.darker(barForeground, 1.55)
 
+  // Tailscale reaches it from anywhere, so it wins over the local address.
+  readonly property string address: lumina.tailscaleAddress !== "" ? lumina.tailscaleAddress : lumina.lanAddress
+
   // One flat list of actionable rows; the panel's sections are views over it.
   readonly property var rows: {
     var list = []
     if (!lumina.installed) return list
     list.push({ key: "toggle" })
-    if (lumina.active) {
-      if (lumina.tailscaleAddress !== "") list.push({ key: "tailscale" })
-      if (lumina.lanAddress !== "") list.push({ key: "lan" })
-    }
-    list.push({ key: "nearby" })
-    if (lumina.active) list.push({ key: lumina.pairLink !== "" ? "copyLink" : "pair" })
+    if (lumina.active && root.address !== "") list.push({ key: "address" })
     list.push({ key: "app" })
     return list
   }
@@ -52,12 +50,18 @@ Panel {
 
   function activate(key) {
     if (key === "toggle") lumina.toggleSharing()
-    else if (key === "tailscale") lumina.copy(lumina.tailscaleAddress)
-    else if (key === "lan") lumina.copy(lumina.lanAddress)
-    else if (key === "nearby") lumina.setNearby(!lumina.nearbyEnabled)
-    else if (key === "pair") lumina.pair()
-    else if (key === "copyLink") lumina.copy(lumina.pairLink)
+    else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
+  }
+
+  // The pairing code shows itself while sharing, like Omarchy's Wi‑Fi share card.
+  function showPairing() {
+    if (root.opened && lumina.active && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
+  }
+
+  Connections {
+    target: lumina
+    function onActiveChanged() { root.showPairing() }
   }
 
   function moveCursor(dy) {
@@ -74,6 +78,7 @@ Panel {
       cursorActive = false
       cursor = 0
       lumina.refresh()
+      root.showPairing()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
       // The pairing link is a credential: it never outlives the panel.
@@ -147,7 +152,8 @@ Panel {
       onTextKey: function(t) {
         if (t === "t" || t === "T") lumina.toggleSharing()
         else if (t === "p" || t === "P") lumina.pair()
-        else if (t === "c" || t === "C") lumina.copy(lumina.tailscaleAddress || lumina.lanAddress)
+        else if (t === "c" || t === "C") lumina.copy(root.address)
+        else if (t === "l" || t === "L") { if (lumina.pairLink !== "") lumina.copy(lumina.pairLink) }
         else if (t === "n" || t === "N") lumina.setNearby(!lumina.nearbyEnabled)
         else if (t === "r" || t === "R") lumina.refresh()
       }
@@ -243,88 +249,28 @@ Panel {
             }
           }
 
-          PanelSeparator { visible: lumina.installed; foreground: root.foreground }
-
-          Column {
-            visible: lumina.installed
-            width: parent.width
-            spacing: Style.space(6)
-
-            PanelSectionHeader {
-              text: "REACH THIS COMPUTER"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            ActionRow {
-              visible: lumina.active && lumina.tailscaleAddress !== ""
-              rowKey: "tailscale"
-              glyph: "󰖂"
-              title: lumina.tailscaleAddress
-              subtitle: "Tailscale · from anywhere"
-              trailing: "Copy"
-            }
-            ActionRow {
-              visible: lumina.active && lumina.lanAddress !== ""
-              rowKey: "lan"
-              glyph: "󰈀"
-              title: lumina.lanAddress
-              subtitle: "This network"
-              trailing: "Copy"
-            }
-            ActionRow {
-              rowKey: "nearby"
-              glyph: "󰀂"
-              title: "Visible nearby"
-              subtitle: lumina.nearbyEnabled ? "Lumina on this network lists this computer" : "Hidden; connect by address or pairing"
-              trailing: lumina.nearbyEnabled ? "On" : "Off"
-            }
-            Text {
-              visible: !lumina.active
-              width: parent.width
-              topPadding: Style.space(4)
-              text: "Turn sharing on to see this computer’s addresses."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              wrapMode: Text.WordWrap
-            }
-          }
-
-          PanelSeparator { visible: lumina.installed && lumina.active; foreground: root.foreground }
-
+          // Sharing: the code to scan, big enough to scan from across the desk.
           Column {
             visible: lumina.installed && lumina.active
             width: parent.width
-            spacing: Style.space(8)
+            spacing: Style.space(10)
+            topPadding: Style.space(4)
 
-            PanelSectionHeader {
-              text: "PAIR A DEVICE"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            ActionRow {
-              visible: lumina.pairLink === ""
-              rowKey: "pair"
-              glyph: "󰐲"
-              title: lumina.pairing ? "Making a pairing code…" : "Show pairing code"
-              subtitle: "Scan it with Lumina on your phone"
-              trailing: "P"
-            }
-
-            // The QR, drawn as native squares like Omarchy's Wi‑Fi share card.
             Rectangle {
               id: qrCard
-              visible: lumina.pairRows.length > 0
               readonly property int modules: lumina.pairRows.length
-              readonly property real cell: modules > 0 ? Math.floor(Math.min(parent.width, Style.space(300)) / modules) : 0
-              width: cell * modules
+              readonly property real side: Math.min(parent.width, Style.space(248))
+              readonly property real cell: modules > 0 ? Math.floor((side - Style.space(24)) / modules) : 0
+              width: modules > 0 ? cell * modules + Style.space(24) : side
               height: width
               anchors.horizontalCenter: parent.horizontalCenter
-              color: "white"
+              color: modules > 0 ? "white" : "transparent"
+              border.width: modules > 0 ? 0 : 1
+              border.color: root.dim
 
+              // Drawn as native squares, like Omarchy's Wi‑Fi share card.
               Column {
+                anchors.centerIn: parent
                 Repeater {
                   model: lumina.pairRows
                   Row {
@@ -342,16 +288,45 @@ Panel {
                   }
                 }
               }
+
+              Text {
+                visible: qrCard.modules === 0
+                anchors.centerIn: parent
+                text: lumina.pairing ? "Making a code…" : "Press p for a code"
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
             }
 
-            ActionRow {
-              visible: lumina.pairLink !== ""
-              rowKey: "copyLink"
-              glyph: "󰆏"
-              title: "Copy pairing link"
-              subtitle: "Send it privately: anyone with it can ask to connect"
-              trailing: "Copy"
+            Text {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: "Scan with Lumina on your phone"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.body
             }
+          }
+
+          ActionRow {
+            visible: lumina.installed && lumina.active && root.address !== ""
+            rowKey: "address"
+            glyph: lumina.tailscaleAddress !== "" ? "󰖂" : "󰈀"
+            title: root.address
+            subtitle: lumina.tailscaleAddress !== "" ? "Or type this address · Tailscale" : "Or type this address · this network"
+            trailing: "Copy"
+            trailingButton: true
+          }
+
+          Text {
+            visible: lumina.installed && !lumina.active
+            width: parent.width
+            text: "Turn sharing on, then scan the code with Lumina on your phone."
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
           }
 
           PanelSeparator { visible: lumina.installed; foreground: root.foreground }
@@ -376,6 +351,7 @@ Panel {
     property string title: ""
     property string subtitle: ""
     property string trailing: ""
+    property bool trailingButton: false
 
     width: parent ? parent.width : 0
     hasCursor: root.hasCursor(rowKey)
@@ -428,12 +404,33 @@ Panel {
       }
 
       Text {
-        visible: actionRow.trailing !== ""
+        visible: actionRow.trailing !== "" && !actionRow.trailingButton
         text: actionRow.trailing
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
         Layout.alignment: Qt.AlignVCenter
+      }
+
+      // A real button, not a whisper: the row's one action, in the accent.
+      Rectangle {
+        visible: actionRow.trailingButton
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: buttonLabel.implicitWidth + Style.space(20)
+        implicitHeight: buttonLabel.implicitHeight + Style.space(10)
+        color: actionRow.hasCursor ? root.accent : "transparent"
+        border.width: 1
+        border.color: root.accent
+
+        Text {
+          id: buttonLabel
+          anchors.centerIn: parent
+          text: actionRow.trailing
+          color: actionRow.hasCursor ? Commons.Color.background : root.accent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
       }
     }
 

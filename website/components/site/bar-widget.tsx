@@ -1,25 +1,37 @@
 import { PixelWordmark } from "@/components/site/pixel-wordmark"
 
-function Row({ glyph, title, subtitle, trailing }: { glyph: string; title: string; subtitle: string; trailing?: string }) {
-  return (
-    <div className="flex items-center gap-3 px-3 py-2">
-      <span aria-hidden className="w-4 text-center text-primary">{glyph}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-foreground">{title}</span>
-        <span className="block truncate text-[11px] text-muted-foreground">{subtitle}</span>
-      </span>
-      {trailing && <span className="text-[11px] text-muted-foreground">{trailing}</span>}
-    </div>
-  )
-}
+// A stand-in QR: a fixed pattern, so the page renders the same everywhere.
+const qr = [
+  "111111101011101111111",
+  "100000100110001000001",
+  "101110101001101011101",
+  "101110100111001011101",
+  "101110101100101011101",
+  "100000101011001000001",
+  "111111101010101111111",
+  "000000001101100000000",
+  "110110111010011101101",
+  "011001000111100110010",
+  "101011101100111010111",
+  "010100010011010001100",
+  "111010111101101110101",
+  "000000001010011001010",
+  "111111101101010111011",
+  "100000100110100100110",
+  "101110101011111010101",
+  "101110100100010110011",
+  "101110101110101001101",
+  "100000100011011010110",
+  "111111101101100111011",
+]
 
 /**
  * Lumina's Omarchy bar widget, drawn from omarchy/plugin/Panel.qml: the bar along the
- * top, and the panel it opens with sharing, addresses and pairing.
+ * top, and the panel it opens. Sharing on, a code to scan, one address to copy.
  */
 export function BarWidget() {
   return (
-    <div aria-hidden className="relative min-w-0 select-none font-mono text-xs">
+    <div aria-hidden className="relative min-w-0 font-mono text-xs select-none">
       {/* The bar */}
       <div className="flex h-8 items-center justify-between border-2 border-border bg-background px-2">
         <div className="flex items-center gap-1">
@@ -32,70 +44,42 @@ export function BarWidget() {
         </div>
         <span className="hidden text-muted-foreground sm:inline">Thursday 17:42</span>
         <div className="flex items-center gap-2.5 text-muted-foreground">
-          <span className="relative flex items-center gap-1 border border-primary bg-primary/15 px-1.5 py-0.5 text-primary">
+          <span className="flex items-center gap-1 border border-primary bg-primary/15 px-1.5 py-0.5 text-primary">
             <span className="size-1.5 bg-primary" />
             Lumina
           </span>
           <span className="hidden sm:inline">tailscale</span>
-          <span className="hidden sm:inline">wifi</span>
           <span>92%</span>
         </div>
       </div>
 
       {/* The panel it opens */}
-      <div className="mt-2 ml-auto w-full max-w-sm border-2 border-primary bg-card shadow-2xl shadow-black/40">
-        <div className="flex items-center justify-between border-b border-border px-3 py-3">
-          <PixelWordmark className="h-3 w-auto" />
-          <span className="flex items-center gap-2 text-muted-foreground">
-            1 watching
-            <span className="flex h-4 w-7 items-center justify-end bg-primary p-0.5">
-              <span className="size-3 bg-primary-foreground" />
-            </span>
+      <div className="mt-2 ml-auto w-full max-w-xs border-2 border-primary bg-card p-4 shadow-2xl shadow-black/40">
+        <div className="flex items-center justify-between">
+          <div>
+            <PixelWordmark className="h-3 w-auto" />
+            <p className="mt-1.5 text-[11px] text-muted-foreground">Sharing · 1 watching</p>
+          </div>
+          <span className="flex h-5 w-9 items-center justify-end bg-primary p-0.5">
+            <span className="size-4 bg-primary-foreground" />
           </span>
         </div>
-        <div className="px-3 pt-3 pb-1 text-[10px] tracking-widest text-muted-foreground">REACH THIS COMPUTER</div>
-        <Row glyph="◆" title="100.101.7.12" subtitle="Tailscale · from anywhere" trailing="copy" />
-        <Row glyph="◇" title="192.168.1.20" subtitle="This network" trailing="copy" />
-        <Row glyph="◎" title="Visible nearby" subtitle="Lumina on this network lists this computer" />
-        <div className="mx-3 my-1 border-t border-border" />
-        <div className="px-3 pt-2 pb-1 text-[10px] tracking-widest text-muted-foreground">PAIR A DEVICE</div>
-        <div className="flex items-center gap-3 px-3 py-2">
-          <QrGlyph />
+
+        <svg viewBox="-2 -2 25 25" shapeRendering="crispEdges" className="mx-auto mt-5 block w-44 bg-white">
+          {qr.flatMap((row, y) =>
+            [...row].map((bit, x) => (bit === "1" ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#111" /> : null)),
+          )}
+        </svg>
+        <p className="mt-3 text-center text-sm text-foreground">Scan with Lumina on your phone</p>
+
+        <div className="mt-4 flex items-center gap-3 border-t border-border pt-4">
           <span className="min-w-0 flex-1">
-            <span className="block text-foreground">Pairing code</span>
-            <span className="block text-[11px] text-muted-foreground">Scan it with Lumina on your phone</span>
+            <span className="block truncate text-foreground">100.101.7.12</span>
+            <span className="block truncate text-[11px] text-muted-foreground">Or type this address · Tailscale</span>
           </span>
+          <span className="border border-primary px-2.5 py-1 font-semibold text-primary">Copy</span>
         </div>
-        <Row glyph="⧉" title="Copy pairing link" subtitle="Send it privately" />
-        <div className="h-2" />
       </div>
     </div>
-  )
-}
-
-// A stand-in QR: a fixed pattern, so the page renders the same everywhere.
-const qr = [
-  "1111111010111",
-  "1000001001001",
-  "1011101011101",
-  "1011101000101",
-  "1011101011101",
-  "1000001010001",
-  "1111111010111",
-  "0000000011000",
-  "1101011101101",
-  "0110100010110",
-  "1011011101011",
-  "0100110010100",
-  "1110101101111",
-]
-
-function QrGlyph() {
-  return (
-    <svg viewBox="0 0 13 13" shapeRendering="crispEdges" className="size-14 shrink-0 bg-white p-1">
-      {qr.flatMap((row, y) =>
-        [...row].map((bit, x) => (bit === "1" ? <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill="#111" /> : null)),
-      )}
-    </svg>
   )
 }
