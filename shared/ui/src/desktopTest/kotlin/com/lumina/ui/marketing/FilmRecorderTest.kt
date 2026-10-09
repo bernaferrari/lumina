@@ -102,8 +102,9 @@ class FilmRecorderTest {
         "0x01" to (1 to listOf(10, 40, 1010, 1030)),
         "0x02" to (1 to listOf(1030, 40, 880, 510)),
         "0x03" to (1 to listOf(1030, 560, 880, 510)),
-        "0x04" to (2 to listOf(10, 40, 1260, 1030)),
-        "0x05" to (2 to listOf(1280, 40, 630, 1030)),
+        // Measured from desktop-*-2.png: Chromium ends at 1159, Spotify starts at 1169.
+        "0x04" to (2 to listOf(10, 40, 1150, 1030)),
+        "0x05" to (2 to listOf(1170, 40, 740, 1030)),
         "0x06" to (3 to listOf(10, 40, 1900, 1030)),
         "0x07" to (4 to listOf(10, 40, 1900, 1030)),
     )
@@ -115,7 +116,7 @@ class FilmRecorderTest {
         3 to listOf("0x06"),
         4 to listOf("0x07"),
     )
-    private val masterWidth = androidx.compose.runtime.mutableStateMapOf(1 to 1010, 2 to 1260, 3 to 1010, 4 to 1010)
+    private val masterWidth = androidx.compose.runtime.mutableStateMapOf(1 to 1010, 2 to 1150, 3 to 1010, 4 to 1010)
 
     private val windows: List<Pair<Triple<String, String, String>, Int>>
         get() = tiling.entries.sortedBy { it.key }.flatMap { (ws, list) -> list.map { titles.getValue(it) to ws } }
@@ -608,7 +609,7 @@ class FilmRecorderTest {
         focused = "0x01"
         tiling.clear()
         tiling.putAll(mapOf(1 to listOf("0x01", "0x02", "0x03"), 2 to listOf("0x04", "0x05"), 3 to listOf("0x06"), 4 to listOf("0x07")))
-        masterWidth.putAll(mapOf(1 to 1010, 2 to 1260, 3 to 1010, 4 to 1010))
+        masterWidth.putAll(mapOf(1 to 1010, 2 to 1150, 3 to 1010, 4 to 1010))
     }
 
     /** Windows you can pick up: swap two, send one to the next workspace, close one. */

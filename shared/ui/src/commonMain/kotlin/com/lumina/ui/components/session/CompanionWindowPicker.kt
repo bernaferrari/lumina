@@ -312,6 +312,7 @@ internal fun CompanionWindowPicker(
                 },
                 label = fineFindWindow,
                 modifier = Modifier.padding(horizontal = 12.dp),
+                colors = com.lumina.ui.components.filledSearchFieldColors(),
                 onSubmit = { highlighted?.let(::select) },
                 fieldModifier = Modifier.onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

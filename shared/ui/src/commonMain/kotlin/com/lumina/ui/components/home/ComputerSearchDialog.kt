@@ -127,7 +127,8 @@ internal fun ComputerSearchDialog(
             label = searchLabel,
             placeholder = stringResource(Res.string.home_search_placeholder),
             focusRequester = focus,
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            colors = com.lumina.ui.components.bareSearchFieldColors(),
             onSubmit = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) },
         )
         LaunchedEffect(Unit) { focus.requestFocus() }

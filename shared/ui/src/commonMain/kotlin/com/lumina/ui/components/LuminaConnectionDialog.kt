@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
@@ -351,6 +352,28 @@ private inline fun FormFieldFrame(
 }
 
 /** Form boundaries use the control outline, not the decorative divider or a translucent surface. */
+/**
+ * A search field that is the top row of a framed surface (a palette, a panel), not a box
+ * inside it: no outline and no fill, so the surface has one border, not two.
+ */
+@Composable
+fun bareSearchFieldColors(): TextFieldColors = omarchyTextFieldColors().copy(
+    focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent,
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+    disabledContainerColor = Color.Transparent,
+)
+
+/** A search box inside a framed panel: a soft fill instead of a second outline. */
+@Composable
+fun filledSearchFieldColors(): TextFieldColors = omarchyTextFieldColors().copy(
+    focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent,
+)
+
 @Composable
 fun omarchyTextFieldColors(): TextFieldColors {
     val colors = MaterialTheme.colorScheme

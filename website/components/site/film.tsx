@@ -6,7 +6,7 @@ import { PauseIcon, PlayIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /** Bump when the recordings are re-encoded, so no browser keeps a stale range cache. */
-const FILM_VERSION = 4
+const FILM_VERSION = 5
 
 /** A line of narration that starts at `at` seconds into the recording. */
 export type Beat = { at: number; text: string }

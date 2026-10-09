@@ -269,7 +269,8 @@ internal fun CompanionCommandPalette(
             onQueryChange = { query = it },
             label = "Search windows, workspaces and actions",
             placeholder = "Go to…",
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            colors = com.lumina.ui.components.bareSearchFieldColors(),
             autoFocus = true,
             onSubmit = { results.getOrNull(selected)?.let(::run) },
         )
