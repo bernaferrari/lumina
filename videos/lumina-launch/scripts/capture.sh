@@ -21,6 +21,11 @@ for theme in $themes; do
     --screenshot="$desktops/desktop-$theme-1.png" \
     "file://$project/capture/desktop.html?theme=$theme&ws=1" >/dev/null 2>&1
 done
+# Workspace 2 (Chromium + Spotify), for the film's opening swipe.
+"$chrome" --headless=new --disable-gpu --hide-scrollbars --allow-file-access-from-files \
+  --force-device-scale-factor=1 --window-size=1920,1080 \
+  --screenshot="$desktops/desktop-tokyo-night-2.png" \
+  "file://$project/capture/desktop.html?theme=tokyo-night&ws=2" >/dev/null 2>&1
 
 # 2. The real composables, driven with fixture data (2x density).
 cd "$repo"

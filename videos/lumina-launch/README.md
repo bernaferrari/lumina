@@ -1,8 +1,9 @@
 # Lumina launch film
 
-A 49-second, 1920×1080 HyperFrames composition staged as an Omarchy desktop:
-Waybar on top, each scene is a Hyprland workspace that slides in, captions
-arrive as mako notifications. Every app image is a real Compose render.
+"Two machines, one Hyprland": a 32-second, 1920×1080 HyperFrames film staged as
+one Omarchy session. A phone moves a laptop's Hyprland, nine digits connect them,
+and the whole film repaints through Omarchy themes. Every app image is a real
+Compose render. See BRIEF.md and STORYBOARD.md.
 
 ## Re-record after a UI change
 
@@ -21,5 +22,5 @@ npx hyperframes render --quality high --output renders/lumina-launch.mp4
 - `npx hyperframes preview` opens Studio for timeline edits.
 
 The film is silent so it reads on autoplay-muted feeds. To add music, place a track in
-`assets/` and add `<audio id="bgm" src="assets/<file>" data-start="0" data-duration="49">`
+`assets/` and add `<audio id="bgm" src="assets/<file>" data-start="0" data-duration="32">`
 inside `#root`.

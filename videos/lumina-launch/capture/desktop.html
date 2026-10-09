@@ -52,6 +52,23 @@
   .logo { color: var(--accent); white-space: pre; font-size: 15px; line-height: 1.15; font-weight: 700; }
   .k { color: var(--accent); font-weight: 700; }
   .sw { display: flex; gap: 0; margin-top: 10px; } .sw i { width: 30px; height: 18px; display: block; }
+  /* Workspace 2: Chromium on omarchy.org beside Spotify, as in the fixture snapshot. */
+  .grid.ws2 { grid-template-columns: 1.55fr 1fr; grid-template-rows: 1fr; }
+  .chrome { padding: 0; display: flex; flex-direction: column; }
+  .chrome .tabs { display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: var(--raised); color: var(--muted); font-size: 14px; }
+  .chrome .tabs b { color: var(--fg); background: var(--bg); padding: 4px 14px; font-weight: 400; }
+  .chrome .url { margin: 8px 16px; padding: 6px 14px; background: var(--raised); color: var(--muted); font-size: 14px; }
+  .site { flex: 1; padding: 70px 80px; display: flex; flex-direction: column; gap: 26px; }
+  .site h1 { font-size: 64px; line-height: 1.05; color: var(--fg); letter-spacing: -0.02em; }
+  .site p { font-size: 22px; line-height: 1.5; color: var(--muted); max-width: 760px; }
+  .site .cta { display: flex; gap: 16px; } .site .cta span { padding: 12px 22px; border: 2px solid var(--accent); color: var(--accent); }
+  .site .cta span.on { background: var(--accent); color: var(--bg); }
+  .spot { display: flex; flex-direction: column; gap: 18px; }
+  .art { height: 300px; background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--bg))); display: grid; place-items: center;
+    color: var(--bg); font-size: 120px; font-weight: 700; }
+  .track { font-size: 24px; color: var(--fg); } .artist { color: var(--muted); }
+  .prog { height: 6px; background: var(--raised); position: relative; } .prog::after { content: ""; position: absolute; inset: 0; width: 42%; background: var(--fg); }
+  .queue div { padding: 8px 0; border-bottom: 1px solid var(--raised); color: var(--muted); }
 </style>
 </head>
 <body>
@@ -105,6 +122,27 @@
   const ws = Number(q.get("ws") || 1);
   const r = document.documentElement.style;
   for (const k of ["bg", "fg", "accent", "surface", "raised", "muted", "border", "selection"]) r.setProperty("--" + k, t[k]);
+  if (ws === 2) {
+    const grid = document.querySelector(".grid");
+    grid.classList.add("ws2");
+    grid.innerHTML = `
+      <div class="win chrome focus">
+        <div class="tabs"><b>Omarchy</b><span>Hyprland Wiki</span><span>+</span></div>
+        <div class="url">omarchy.org</div>
+        <div class="site">
+          <h1>Beautiful, modern &amp;<br>opinionated Linux</h1>
+          <p>Omarchy turns a fresh Arch installation into a fully-configured, beautiful, and modern web development system based on Hyprland.</p>
+          <div class="cta"><span class="on">Install</span><span>Manual</span></div>
+        </div>
+      </div>
+      <div class="win spot">
+        <div class="fg"><span class="acc">Spotify</span> <span class="muted">— now playing</span></div>
+        <div class="art">◢◣</div>
+        <div><div class="track">Midnight City</div><div class="artist">M83</div></div>
+        <div class="prog"></div>
+        <div class="queue"><div>Up next · Intro — The xx</div><div>Teardrop — Massive Attack</div><div>Windowlicker — Aphex Twin</div></div>
+      </div>`;
+  }
   document.getElementById("ws").innerHTML = [1, 2, 3, 4, 5].map(n => `<span class="${n === ws ? "on" : ""}">${n}</span>`).join("");
   document.getElementById("tname").textContent = t.name;
   document.getElementById("tset").textContent = t.id;

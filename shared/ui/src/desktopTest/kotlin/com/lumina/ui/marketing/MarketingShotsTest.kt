@@ -341,6 +341,7 @@ class MarketingShotsTest {
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
         shot("phone-deck-windows", 390, 844, actions = { click("hyprland.rs — nvim, open windows") }) { Deck("tokyo-night") }
         shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1") }) { Deck("tokyo-night") }
+        shot("phone-deck-ws2", 390, 844) { Deck("tokyo-night", workspace = 2) }
         shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
     }
 
@@ -419,6 +420,32 @@ class MarketingShotsTest {
         }
         Home(1440)
         com.lumina.ui.components.home.ComputerSearchDialog(entries, {}, {}, initialQuery = query)
+    }
+
+    @Test fun lumina_id() {
+        shot("invite", 1440, 900) {
+            Home(1440)
+            com.lumina.ui.components.LuminaInvitationSheet(
+                visible = true,
+                url = "lumina://host?data=eyJ2ZXJzaW9uIjoxLCJuYW1lIjoib21hcmNoeSJ9",
+                webUrl = "https://lumina.app/connect#eyJ2ZXJzaW9uIjoxfQ",
+                isLoading = false,
+                onCopy = {},
+                onDismiss = {},
+                deviceId = "482913076",
+                password = "k7f-29x",
+            )
+        }
+        for ((name, typed) in listOf("phone-add-id-empty" to null, "phone-add-id" to "482 913 076")) {
+            shot(name, 390, 844, actions = { typed?.let { type(it) } }) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                com.lumina.ui.components.home.OmarchySetupSheet(
+                    preview = null, error = null, busy = false, onPreview = {}, onConfirm = {}, onDismiss = {},
+                    onVnc = {}, onRdp = {}, onDiscover = {}, onAddress = {}, onCode = { _, _ -> }, onSupportCode = {},
+                    relayEnabled = true, startWithAddress = true,
+                )
+            }
+        }
     }
 
     @Test fun launcher() {
