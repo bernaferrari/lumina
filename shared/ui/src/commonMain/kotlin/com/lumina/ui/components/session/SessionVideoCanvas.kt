@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -164,6 +165,7 @@ internal fun RemoteDesktopCanvas(
     val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value != null } }
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
+    val viewportHaptics = rememberLuminaHaptics()
     val transformModifier =
         if (supportsPinchZoomViewport && viewportZoom > 1f) {
             Modifier.graphicsLayer {
@@ -192,7 +194,21 @@ internal fun RemoteDesktopCanvas(
             }
             // Letterboxing belongs to the active host/app theme, rather than a
             // fixed black canvas that fights Omarchy's background color.
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            // Pinch and two-finger pan work anywhere in the video area, letterbox included,
+            // and read the fingers outside the zoom so the picture stays under them.
+            .luminaSpringViewportGestures(
+                enabled = supportsPinchZoomViewport && remoteInputEnabled,
+                initialZoom = viewportZoom,
+                initialPanX = viewportPanX,
+                initialPanY = viewportPanY,
+                haptics = viewportHaptics,
+                onViewportTransform = onViewportTransform,
+                // In trackpad mode the camera follows the remote cursor while zoomed.
+                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
+                frameWidth = frameSize.value?.first ?: 0,
+                frameHeight = frameSize.value?.second ?: 0,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         val activeFrameSize = frameSize.value
@@ -469,17 +485,6 @@ private fun VideoFrameCanvas(
                 onTrackpadDrag = onTrackpadDrag,
                 onRightClick = onRightClick,
                 onMouseScroll = onMouseScroll,
-            ).luminaSpringViewportGestures(
-                enabled = supportsPinchZoomViewport && remoteInputEnabled,
-                initialZoom = viewportZoom,
-                initialPanX = viewportPanX,
-                initialPanY = viewportPanY,
-                haptics = haptics,
-                onViewportTransform = onViewportTransform,
-                // In trackpad mode the camera follows the remote cursor while zoomed.
-                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
-                frameWidth = frameWidth,
-                frameHeight = frameHeight,
             ),
     ) {
         // Draw-phase reads: reading snapshot state here re-executes only this
@@ -506,21 +511,7 @@ private fun VideoFrameCanvas(
         ) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
-            drawCircle(
-                color = trackpadCursorColor.copy(alpha = 0.35f),
-                radius = 16f,
-                center = Offset(cx, cy),
-            )
-            drawCircle(
-                color = trackpadCursorColor,
-                radius = 8f,
-                center = Offset(cx, cy),
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 3f,
-                center = Offset(cx, cy),
-            )
+            drawPointerArrow(Offset(cx, cy))
         }
         collaboratorCursorFlow.value.filter { it.active }.forEach { cursor ->
             val cx = offsetX + cursor.x * drawWidth
@@ -933,5 +924,31 @@ internal fun SessionVideoRegion(
             viewModel = viewModel,
         ),
         modifier = modifier,
+    )
+}
+
+/**
+ * A plain arrow pointer, as every desktop draws one: white with a dark edge so it reads on
+ * any wallpaper, its tip exactly on the point that a tap clicks.
+ */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset) {
+    val k = 1.15.dp.toPx()
+    val outline = androidx.compose.ui.graphics.Path().apply {
+        moveTo(tip.x, tip.y)
+        lineTo(tip.x, tip.y + 17f * k)
+        lineTo(tip.x + 4.2f * k, tip.y + 13.2f * k)
+        lineTo(tip.x + 7f * k, tip.y + 19.6f * k)
+        lineTo(tip.x + 9.6f * k, tip.y + 18.5f * k)
+        lineTo(tip.x + 6.9f * k, tip.y + 12.2f * k)
+        lineTo(tip.x + 12.2f * k, tip.y + 12.2f * k)
+        close()
+    }
+    // A soft shadow, then the white body and its dark outline.
+    translate(left = 0.8f * k, top = 1.2f * k) { drawPath(outline, Color.Black.copy(alpha = 0.28f)) }
+    drawPath(outline, Color.White)
+    drawPath(
+        outline,
+        Color(0xFF1A1A1A),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f * k, join = androidx.compose.ui.graphics.StrokeJoin.Round),
     )
 }

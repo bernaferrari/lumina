@@ -159,6 +159,11 @@ fn host_arguments(config: &Config, base: &Path) -> Vec<String> {
         .filter(|argument| argument.as_str() != "--require-pairing")
         .cloned()
         .collect();
+    // Like Chrome Remote Desktop: the pointer stays out of the video and its real image
+    // is sent separately, so the viewer draws one pointer, at its own position, with no lag.
+    if !arguments.iter().any(|argument| argument == "--cursor-mode") {
+        arguments.extend(["--cursor-mode".to_owned(), "local".to_owned()]);
+    }
     arguments.extend(managed_arguments(base));
     if !config.nearby {
         arguments.push("--no-nearby".into());
@@ -222,6 +227,7 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--display",
         "--speed-preset",
         "--codec",
+        "--cursor-mode",
         "--on-disconnect",
         "--idle-timeout-minutes",
         "--max-session-minutes",

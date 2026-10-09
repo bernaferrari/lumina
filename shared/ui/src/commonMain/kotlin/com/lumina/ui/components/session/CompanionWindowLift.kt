@@ -319,7 +319,11 @@ internal fun Modifier.windowLift(
                 if (source != null && target != null) {
                     liftAction(snapshot(), enabled(), source.address, target)?.let {
                         committed = true
-                        onCommit(it)
+                        // Sent without the snapshot token: touching the picture moves the remote
+                        // pointer, and Omarchy's focus-follows-mouse then changes the desktop, so a
+                        // token would always be stale. The host still re-checks each window by
+                        // address against the live desktop before swapping, moving or closing it.
+                        onCommit(it.copy(generation = null, revision = null))
                     }
                 }
             } finally {

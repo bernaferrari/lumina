@@ -44,25 +44,27 @@ private const val FOLLOW_MARGIN = 0.18f
 
 private fun nearestSnap(value: Float): Float = ZoomSnapPoints.minByOrNull { abs(it - value) } ?: value
 
-/** Where a pan may go at [zoom]: the scaled picture always covers the viewport. */
-internal fun clampPan(pan: Offset, zoom: Float, size: IntSize): Offset =
-    // The session viewport scales its frame to cover the surface, so the content the pan
-    // travels within is the viewport itself — video == display in ViewportMath's terms.
-    ViewportMath.clampPan(
-        displayWidth = size.width.toFloat(),
-        displayHeight = size.height.toFloat(),
-        videoWidth = size.width.toFloat(),
-        videoHeight = size.height.toFloat(),
-        zoom = zoom,
-        pan = pan,
-    )
+/**
+ * Where a pan may go at [zoom]. The gestures cover the whole video area, letterbox included,
+ * and the picture is fitted inside it: zoomed in, it may grow into the letterbox and pan
+ * until its edges meet the area's edges, never further. Without a frame size, the picture
+ * is taken to fill the area.
+ */
+internal fun clampPan(pan: Offset, zoom: Float, size: IntSize, frameWidth: Int = 0, frameHeight: Int = 0): Offset = ViewportMath.clampPan(
+    displayWidth = size.width.toFloat(),
+    displayHeight = size.height.toFloat(),
+    videoWidth = if (frameWidth > 0) frameWidth.toFloat() else size.width.toFloat(),
+    videoHeight = if (frameHeight > 0) frameHeight.toFloat() else size.height.toFloat(),
+    zoom = zoom,
+    pan = pan,
+)
 
 /**
  * The pan that keeps [point] (unscaled local coordinates) inside the viewport's inner area
  * at [zoom], moving only as much as needed — a camera that follows the cursor to the edges
  * and holds still while it moves around the middle.
  */
-internal fun followPan(point: Offset, pan: Offset, zoom: Float, size: IntSize): Offset {
+internal fun followPan(point: Offset, pan: Offset, zoom: Float, size: IntSize, frameWidth: Int = 0, frameHeight: Int = 0): Offset {
     val center = Offset(size.width / 2f, size.height / 2f)
     val screen = center + (point - center) * zoom + pan
     val marginX = size.width * FOLLOW_MARGIN
@@ -77,7 +79,7 @@ internal fun followPan(point: Offset, pan: Offset, zoom: Float, size: IntSize): 
         screen.y > size.height - marginY -> size.height - marginY - screen.y
         else -> 0f
     }
-    return clampPan(pan + Offset(dx, dy), zoom, size)
+    return clampPan(pan + Offset(dx, dy), zoom, size, frameWidth, frameHeight)
 }
 
 /**
@@ -125,7 +127,7 @@ fun Modifier.luminaSpringViewportGestures(
             (size.width - drawWidth) / 2f + follow.x * drawWidth,
             (size.height - drawHeight) / 2f + follow.y * drawHeight,
         )
-        val target = followPan(point, pan, zoom, size)
+        val target = followPan(point, pan, zoom, size, frameWidth, frameHeight)
         if (target == pan) return@LaunchedEffect
         Animatable(pan, Offset.VectorConverter).animateTo(
             target,
@@ -153,7 +155,7 @@ fun Modifier.luminaSpringViewportGestures(
                     // Keep the content under the fingers fixed while scaling, then add the pan.
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val anchored = pan + (centroid - center) * (zoom - newZoom)
-                    pan = clampPan(anchored + event.calculatePan() * newZoom, newZoom, size)
+                    pan = clampPan(anchored + event.calculatePan() * newZoom, newZoom, size, frameWidth, frameHeight)
                     zoom = newZoom
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
@@ -177,7 +179,7 @@ fun Modifier.luminaSpringViewportGestures(
                         }
                         launch {
                             Animatable(fromPan, Offset.VectorConverter).animateTo(
-                                clampPan(fromPan, snapTarget, size),
+                                clampPan(fromPan, snapTarget, size, frameWidth, frameHeight),
                                 spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
                             ) { pan = value }
                         }
