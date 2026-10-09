@@ -154,7 +154,7 @@ internal class DesktopInvitationInstance private constructor(
 
         fun parseDesktopInvitation(raw: String): String? {
             if (raw.toByteArray(Charsets.UTF_8).size > MAX_URI_BYTES || raw.any { it.isWhitespace() || it.isISOControl() }) return null
-            if (!raw.startsWith("lumina://connect?", true) && !raw.startsWith("lumina://host?", true)) return null
+            if (!raw.startsWith("lumina://connect?", true) && !raw.startsWith("lumina://host?", true) && !raw.startsWith("lumina://pair?", true)) return null
             return runCatching { URI(raw) }.getOrNull()?.takeIf {
                 it.userInfo == null && it.port == -1 && it.rawQuery != null
             }?.let { raw }

@@ -23,23 +23,20 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class ReceivedFilesHistoryRecoveryDialogTest {
     @Test
-    fun bootstrapFailureIsNotAnEmptyHistoryAndActualRetryCannotFireWhileLoading() {
+    fun anUnreadableEmptyListReadsAsEmptyNotAsAnError() {
         Fixture(
             ReceivedCatalogRecovery(
                 loading = false,
                 error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
             ),
         ).use { fixture ->
-            assertFalse(fixture.hasText("No received files"), "A failed bootstrap is not successful empty history")
-            val retry = fixture.button("Try again")
-            fixture.assertVisibleTarget(retry)
-            fixture.tap(retry)
-            assertEquals(listOf("recover"), fixture.actions)
+            // Nothing listed and nothing to finish: there is nothing to act on, so no alarm.
+            assertTrue(fixture.hasText("No received files"))
+            assertFalse(fixture.hasButton("Try again"))
             fixture.update(ReceivedCatalogRecovery(loading = true))
-            assertFalse(fixture.hasButton("Try again"), "The ongoing bootstrap cannot admit another recovery click")
             assertTrue(fixture.hasText("Loading received files…"))
             assertFalse(fixture.hasText("No received files"))
-            assertEquals(listOf("recover"), fixture.actions)
+            assertTrue(fixture.actions.isEmpty())
         }
     }
 

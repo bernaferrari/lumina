@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -190,6 +191,8 @@ internal fun OmarchyHome(
     desktopLayout: Boolean = false,
     /** Opens Add computer on its ID-or-address page: the AnyDesk path, one click from first run. */
     onEnterId: (() -> Unit)? = null,
+    /** True while the first look for computers on this network is running. */
+    discovering: Boolean = false,
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
@@ -205,7 +208,12 @@ internal fun OmarchyHome(
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         if (isEmpty) {
-            item(key = "empty") { EmptyHome(onAdd = onAdd, onEnterId = onEnterId) }
+            // While the first scan runs, say so: "No computers yet" would be wrong a second later.
+            item(key = "empty") {
+                androidx.compose.animation.Crossfade(discovering, label = "empty-home") { looking ->
+                    if (looking) LookingHome(onAdd) else EmptyHome(onAdd = onAdd, onEnterId = onEnterId)
+                }
+            }
             return@LazyColumn
         }
         item(key = "heading") {
@@ -342,6 +350,54 @@ private fun AddComputerButton(onAdd: () -> Unit, label: String) {
             label,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
         )
+    }
+}
+
+/** The first moments: Lumina is looking on this network, and computers appear as they answer. */
+@Composable
+private fun LookingHome(onAdd: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 40.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Three squares lighting in turn, the pixel language of the wordmark.
+        val phase by androidx.compose.animation.core.rememberInfiniteTransition(label = "looking").animateFloat(
+            initialValue = 0f,
+            targetValue = 2.999f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing),
+            ),
+            label = "looking-phase",
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(3) { index ->
+                val lit = phase.toInt() == index
+                Box(Modifier.size(12.dp).background(if (lit) colors.primary else colors.primary.copy(alpha = 0.25f)))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Looking for computers…",
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.6).sp,
+            ),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "On this network and your tailnet. They show up here as they answer.",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 44.dp)) {
+            Text("Add one by address or ID", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+        }
     }
 }
 

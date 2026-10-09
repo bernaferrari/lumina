@@ -153,6 +153,7 @@ internal fun ComputerSearchDialog(
                 itemsIndexed(results, key = { _, entry -> entry.id }) { index, entry ->
                     LuminaPaletteRow(
                         title = entry.name,
+                        highlight = query,
                         detail = entry.detail,
                         trailing = when {
                             entry.current -> "Current"

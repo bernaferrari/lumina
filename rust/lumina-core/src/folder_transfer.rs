@@ -810,6 +810,20 @@ fn file_type_at(parent: &File, name: &str) -> io::Result<FileType> {
         fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode,
     ))
 }
+/// Linux's O_PATH walks a directory without the read permission a full open needs.
+fn traversal_flags() -> OFlags {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    return OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+}
+fn open_traversal(parent: &File, name: &str) -> io::Result<File> {
+    let file = File::from(fs::openat(parent, name, traversal_flags(), Mode::empty())?);
+    if !file.metadata()?.is_dir() {
+        return Err(invalid("Folder path is not a directory"));
+    }
+    Ok(file)
+}
 fn open_directory(parent: &File, name: &str) -> io::Result<File> {
     let fd = fs::openat(
         parent,
@@ -843,23 +857,34 @@ pub(crate) fn open_anchor(path: &Path) -> io::Result<File> {
     if !path.is_absolute() {
         return Err(invalid("Folder anchor must be absolute"));
     }
-    let mut file = File::from(fs::open(
-        "/",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
-    for component in path.components() {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(name) => {
-                let name = name
-                    .to_str()
-                    .ok_or_else(|| invalid("Folder anchor is not UTF8"))?;
-                valid_component(name)?;
-                file = open_directory(&file, name)?;
-            }
-            _ => return Err(invalid("Invalid folder anchor")),
-        }
+    let names = path
+        .components()
+        .filter_map(|component| match component {
+            Component::RootDir => None,
+            Component::Normal(name) => Some(
+                name.to_str()
+                    .ok_or_else(|| invalid("Folder anchor is not UTF8"))
+                    .and_then(|name| valid_component(name).map(|()| name)),
+            ),
+            _ => Some(Err(invalid("Invalid folder anchor"))),
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut file = File::from(fs::open("/", traversal_flags(), Mode::empty())?);
+    for (index, name) in names.iter().enumerate() {
+        file = if index + 1 < names.len() {
+            // Ancestors are only walked through, never read: Android apps may search
+            // /data and /data/user but not list them.
+            open_traversal(&file, name)?
+        } else {
+            open_directory(&file, name)?
+        };
+    }
+    if names.is_empty() {
+        return Ok(File::from(fs::open(
+            "/",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?));
     }
     Ok(file)
 }

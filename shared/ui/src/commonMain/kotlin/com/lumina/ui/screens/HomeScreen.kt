@@ -506,10 +506,11 @@ fun HomeScreen(
                             } else {
                                 null
                             },
+                            // Only when there's something to show: files, or downloads still finishing.
+                            // A list that couldn't be read is not a reason to show an empty button.
                             onReceivedFiles = if (receivedFiles.isEmpty() &&
-                                !receivedRecovery.loading &&
-                                receivedRecovery.error == null &&
-                                receivedRecovery.pendingCount == 0
+                                receivedRecovery.pendingCount == 0 &&
+                                receivedRecovery.retryableCount == 0
                             ) {
                                 null
                             } else {
@@ -524,6 +525,7 @@ fun HomeScreen(
                     ) {
                         OmarchyHome(
                             onEnterId = { openAddComputer(address = true) },
+                            discovering = state.isDiscovering,
                             // The user's own order (hosts, then saved hosts by last seen):
                             // availability flaps change a row's status, never its position.
                             hosts = computers,

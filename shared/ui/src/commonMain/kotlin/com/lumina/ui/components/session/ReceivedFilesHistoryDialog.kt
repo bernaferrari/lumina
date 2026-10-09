@@ -85,14 +85,12 @@ internal fun ReceivedFilesHistoryDialog(
                         body = null,
                         progress = true,
                     )
-                    recoveryError != null || recovery.retryableCount > 0 -> CenteredState(
+                    // Downloads that need a nudge are real work to finish. A list that couldn't be
+                    // read, with nothing in it, isn't: it reads as empty, and the folder is one tap away.
+                    recovery.retryableCount > 0 -> CenteredState(
                         icon = OmarchyHomeIcons.Warning,
-                        title = if (recoveryError != null) "Couldn’t show your files" else "Some downloads didn’t finish",
-                        body = if (recoveryError != null) {
-                            "They’re safe in the received folder; only this list couldn’t be read."
-                        } else {
-                            "Try again to finish them."
-                        },
+                        title = "Some downloads didn’t finish",
+                        body = "Try again to finish them.",
                         action = retry?.let { "Try again" to it },
                     )
                     else -> CenteredState(
@@ -183,7 +181,7 @@ private fun Notice(message: String, progress: Boolean = false, action: Pair<Stri
         ) {
             if (!progress) Icon(OmarchyHomeIcons.Warning, null, Modifier.size(16.dp), tint = colors.error)
             Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            action?.let { (label, run) -> OmarchyTextButton(onClick = run, modifier = Modifier.heightIn(min = 40.dp)) { Text(label) } }
+            action?.let { (label, run) -> OmarchyTextButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) } }
         }
         if (progress) LinearProgressIndicator(Modifier.fillMaxWidth())
     }

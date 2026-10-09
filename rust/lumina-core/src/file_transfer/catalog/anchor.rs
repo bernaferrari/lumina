@@ -58,8 +58,15 @@ impl AnchoredDirectory {
             return Err(invalid("Received directory changed"));
         }
         let mode = held.mode() & 0o777;
+        // Android creates app data directories 0771 with the app's own per-app group,
+        // so group write there grants nothing beyond this app. Anywhere else, and for
+        // any other group, group write is still refused.
+        let own_group_write = cfg!(target_os = "android")
+            && !self.private
+            && held.gid() == rustix::process::getegid().as_raw();
+        let foreign_write = mode & 0o002 != 0 || (mode & 0o020 != 0 && !own_group_write);
         if held.uid() != rustix::process::geteuid().as_raw()
-            || mode & 0o022 != 0
+            || foreign_write
             || mode & 0o500 != 0o500
             || (self.private && mode != 0o700)
         {

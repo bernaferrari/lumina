@@ -291,7 +291,7 @@ internal fun CompanionCommandPalette(
                         onChord == null -> "Needs screen viewing"
                         else -> null
                     }
-                    PaletteRow(entry, index == selected, runnable(entry), note) { run(entry) }
+                    PaletteRow(entry, index == selected, runnable(entry), note, query) { run(entry) }
                 }
             }
         }
@@ -299,10 +299,11 @@ internal fun CompanionCommandPalette(
 }
 
 @Composable
-private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, onClick: () -> Unit) {
+private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, query: String, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     com.lumina.ui.components.LuminaPaletteRow(
         title = entry.title,
+        highlight = query,
         detail = entry.detail,
         trailing = note ?: if (entry.current) "Current" else entry.kind.label,
         trailingAccent = entry.current && note == null,

@@ -49,6 +49,30 @@ internal fun pairingTestLink(
 }
 
 class PairingImportParserTest {
+    // Pairing v2: the QR code carries the certificate's fingerprint, not the certificate.
+    private val compact = "lumina://pair?n=omarchy&a=192.168.0.169%3A4434" +
+        "&f=SnMDFPd7s-yqOELbJQc6V11uzWZwiJ9sXqG-8zQNsSw&c=k3y%2Bcred%2Fential%3D&d=phone-1&p=view%2Cinput"
+
+    @Test
+    fun compactLinkPinsTheFingerprintAndIsSmall() {
+        assertTrue(compact.length < 220)
+        val parsed = PairingImportParser.parse(compact).getOrThrow()
+        assertEquals("omarchy", parsed.name)
+        assertEquals("192.168.0.169", parsed.host)
+        assertEquals(4434, parsed.port)
+        assertEquals("k3y+cred/ential=", parsed.credential)
+        assertEquals("phone-1", parsed.deviceId)
+        assertEquals(32, parsed.pin.size)
+        assertEquals("cert_" + parsed.fingerprint, parsed.hostId)
+        assertEquals(64, parsed.fingerprint.length)
+    }
+
+    @Test
+    fun compactLinkRejectsABadFingerprintOrScope() {
+        assertTrue(PairingImportParser.parse(compact.replace("&f=SnMD", "&f=xx")).isFailure)
+        assertTrue(PairingImportParser.parse(compact.replace("view%2Cinput", "root")).isFailure)
+        assertTrue(PairingImportParser.parse(compact.replace("&c=k3y%2Bcred%2Fential%3D", "")).isFailure)
+    }
 
     @Test
     fun ownerInvitationCanUseOnlyARelayRouteAndExpiresWithGuidance() {

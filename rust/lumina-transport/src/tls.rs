@@ -258,7 +258,20 @@ impl ServerCertVerifier for TrustedCertVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        if end_entity.as_ref() == self.trusted.as_slice() {
+        // A pin is either the host's exact DER certificate or its raw 32-byte SHA-256
+        // fingerprint (a DER certificate is never 32 bytes, so the two can't collide).
+        // Fingerprints keep pairing links and QR codes short.
+        let matches = if self.trusted.len() == 32 {
+            let pinned: String = self
+                .trusted
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            lumina_crypto::cert_fingerprint_hex(end_entity.as_ref()) == pinned
+        } else {
+            end_entity.as_ref() == self.trusted.as_slice()
+        };
+        if matches {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(rustls::Error::General("untrusted host certificate".into()))

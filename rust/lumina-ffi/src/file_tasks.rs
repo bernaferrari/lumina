@@ -767,12 +767,16 @@ impl FileTasks {
     }
     fn capture_failed_notification_attempt_for_test(
         &self,
-    ) -> Option<(std::sync::mpsc::Sender<LuminaFileTransfer>, LuminaFileTransfer)> {
+    ) -> Option<(
+        std::sync::mpsc::Sender<LuminaFileTransfer>,
+        LuminaFileTransfer,
+    )> {
         let mut watch = self.notification_attempt_watch.lock();
         let (id, _) = watch.as_ref()?;
-        let row = self.snapshot().into_iter().find(|row| {
-            &row.transfer_id == id && row.state == State::Failed
-        })?;
+        let row = self
+            .snapshot()
+            .into_iter()
+            .find(|row| &row.transfer_id == id && row.state == State::Failed)?;
         let (_, returned) = watch.take()?;
         Some((returned, row))
     }

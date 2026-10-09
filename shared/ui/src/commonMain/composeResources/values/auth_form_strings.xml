@@ -3,9 +3,9 @@
     <string name="auth_password">Password</string>
     <string name="auth_show_password">Show password</string>
     <string name="auth_hide_password">Hide password</string>
-    <string name="auth_mac_help">Use your Mac account for Screen Sharing.</string>
+    <string name="auth_mac_help">This Mac isn’t sharing with Lumina, so this uses its Screen Sharing: sign in with the name and password you use to log in to the Mac. To skip passwords, open Lumina on the Mac and choose Share this computer.</string>
     <string name="auth_vnc_help">Enter this computer’s VNC password.</string>
-    <string name="auth_auto_help">Use your Screen Sharing or VNC credentials.</string>
+    <string name="auth_auto_help">This computer uses Screen Sharing (VNC). On a Mac, that’s the name and password you use to log in to it.</string>
     <string name="auth_none_help">This computer is asking for credentials.</string>
     <string name="auth_rdp_help">Use your Windows account.</string>
 </resources>

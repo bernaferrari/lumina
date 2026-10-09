@@ -414,7 +414,7 @@
     <string name="ux_confirm_computer">Confirm computer</string>
     <string name="ux_pairing_trust">Only continue if you recognize this computer and received the link directly from its owner.</string>
     <string name="ux_identity_details">Verify computer identity</string>
-    <string name="ux_fingerprint_help">Compare this fingerprint with the one in Share this computer on that computer before trusting it.</string>
+    <string name="ux_fingerprint_help">Check that this security code matches the one shown on that computer.</string>
     <string name="ux_add_open">Add and open</string>
     <string name="ux_adding">Adding computer…</string>
     <string name="ux_paste">Paste link</string>

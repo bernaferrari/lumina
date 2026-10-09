@@ -97,6 +97,8 @@ internal fun SessionConnectDialog(
     pictureUnavailable: Boolean = false,
 ) {
     val failed = status == ConnectionStatus.ERROR
+    // Not an error so much as a first step: say what to do, and don't offer a retry that can't work.
+    val unpaired = failed && errorMessage == com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
     // After a while with no answer, say what usually causes it instead of spinning forever.
     var slow by remember(status) { mutableStateOf(false) }
     LaunchedEffect(status) {
@@ -111,7 +113,11 @@ internal fun SessionConnectDialog(
         maxPanelWidth = 420.dp,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (failed) {
+                if (unpaired) {
+                    com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
+                        Text("Got it")
+                    }
+                } else if (failed) {
                     OmarchyTextButton(onClick = onCancel) { Text("Back") }
                     com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(16.dp))
@@ -131,18 +137,23 @@ internal fun SessionConnectDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                if (failed) {
+                if (failed && !unpaired) {
                     com.lumina.ui.components.home.OmarchyHomeIcons.Warning
                 } else {
                     com.lumina.ui.components.home.OmarchyHomeIcons.Computer
                 },
                 null,
                 Modifier.size(24.dp),
-                tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = when {
+                    unpaired -> MaterialTheme.colorScheme.primary
+                    failed -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
             Text(
                 when {
                     pictureUnavailable -> "Screen sharing unavailable"
+                    unpaired -> "Pair with this computer first"
                     failed -> "Couldn’t connect"
                     waitingForPicture -> "Starting screen sharing…"
                     status == ConnectionStatus.NEGOTIATING -> "Securing the connection…"

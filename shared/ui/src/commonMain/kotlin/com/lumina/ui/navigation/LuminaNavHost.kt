@@ -234,6 +234,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     LaunchedEffect(initialDeepLink, deepLinkRevision) {
         val raw = initialDeepLink ?: return@LaunchedEffect
         if (raw.startsWith("lumina://host?", ignoreCase = true) ||
+            raw.startsWith("lumina://pair?", ignoreCase = true) ||
             ((raw.startsWith("https://", true) || raw.startsWith("http://", true)) && '#' in raw)
         ) {
             while (backStack.size > 1) popTopRoute()

@@ -19,6 +19,7 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
+import io.ktor.http.decodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -73,11 +74,17 @@ data class ParsedPairing(
     val relayRoutingPassword: String? = null,
     val directP2P: Boolean = true,
     val browserScreen: BrowserScreenRoute? = null,
+    /** Pairing v2: the host certificate's SHA-256, pinned instead of the certificate itself. */
+    val pinnedFingerprint: ByteArray? = null,
 ) {
     val hostId: String get() = browserScreen?.let { browserScreenHostId(it, requireNotNull(credential)) }
-        ?: "cert_${CertificateFingerprint.sha256Hex(requireNotNull(certificateDer))}"
+        ?: "cert_$fingerprint"
     val address: String get() = browserScreen?.applicationOrigin ?: if (directP2P) formatHostPort(host, port) else "Relay connection"
-    val fingerprint: String get() = certificateDer?.let(CertificateFingerprint::sha256Hex).orEmpty()
+    val fingerprint: String get() = pinnedFingerprint?.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+        ?: certificateDer?.let(CertificateFingerprint::sha256Hex).orEmpty()
+
+    /** What the session pins: the full certificate (v1) or its 32-byte fingerprint (v2). */
+    val pin: ByteArray get() = certificateDer ?: requireNotNull(pinnedFingerprint)
     override fun toString(): String = "ParsedPairing(hostId=$hostId, credential=<redacted>)"
 }
 
@@ -280,7 +287,7 @@ class PairingImportCoordinator(
                 trustedCertFingerprints = config.security.trustedCertFingerprints +
                     (parsed.hostId to parsed.fingerprint),
                 pairingCertificates = config.security.pairingCertificates +
-                    (parsed.hostId to Base64.Default.encode(requireNotNull(parsed.certificateDer))),
+                    (parsed.hostId to Base64.Default.encode(parsed.pin)),
             ),
             connectivity = config.connectivity.copy(
                 preconnectHosts = (
@@ -410,6 +417,7 @@ internal object PairingImportParser {
                     browserScreen = invitation.route,
                 )
             }
+            if (value.startsWith("lumina://pair?", ignoreCase = true)) return@runCatching parseCompact(value)
             require(value.startsWith("lumina://host?", ignoreCase = true)) { "Unsupported pairing link" }
             val encoded = value.substringAfter('?', missingDelimiterValue = "")
             require(encoded.startsWith("data=") && encoded.none { it == '&' || it == '#' }) { "Invalid pairing query" }
@@ -473,6 +481,48 @@ internal object PairingImportParser {
             },
         )
         return result
+    }
+
+    /**
+     * Pairing v2, from a QR code: `lumina://pair?n=<name>&a=<host:port>&f=<sha256, base64url>
+     * &c=<credential>&d=<device id>&p=<scopes>`. Small enough to scan easily, and the
+     * fingerprint pins the host exactly as strongly as the certificate did.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun parseCompact(value: String): ParsedPairing {
+        val query = value.substringAfter('?')
+        require(query.isNotEmpty() && query.length <= 2_048 && '#' !in query) { "Invalid pairing query" }
+        val fields = query.split('&').associate { part ->
+            val key = part.substringBefore('=')
+            val raw = part.substringAfter('=', missingDelimiterValue = "")
+            require(key.length == 1) { "Invalid pairing field" }
+            key to raw.decodeURLQueryComponent(plusIsSpace = true)
+        }
+        val name = fields["n"]?.trim().orEmpty().also { require(it.length in 1..128 && it.none(Char::isISOControl)) }
+        val endpoint = parseHostPort(requireNotNull(fields["a"]) { "Pairing endpoint is missing" }, 4433)
+            ?: error("Invalid pairing address")
+        require(endpoint.host.length <= 255 && endpoint.port in 1..65535 && endpoint.host.none { it.isWhitespace() || it in "/\\" })
+        val encodedFingerprint = requireNotNull(fields["f"]).also { require(it.matches(Regex("[A-Za-z0-9_-]{43}"))) }
+        val fingerprint = Base64.UrlSafe.decode(encodedFingerprint.padEnd(44, '='))
+        require(fingerprint.size == 32) { "Invalid fingerprint" }
+        val credential = requireNotNull(fields["c"]).trim().also { require(it.length in 1..512 && it.none(Char::isISOControl)) }
+        val deviceId = fields["d"]?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
+        require(deviceId.length in 1..128 && deviceId.none(Char::isISOControl))
+        val scopes = fields["p"]?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: listOf("view")
+        require(scopes.size <= 8)
+        val permissions = scopes.map { scope ->
+            DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) } ?: error("Unknown pairing permission")
+        }.toSet()
+        return ParsedPairing(
+            name = name,
+            host = endpoint.host,
+            port = endpoint.port,
+            certificateDer = null,
+            credential = credential,
+            deviceId = deviceId,
+            permissions = permissions,
+            pinnedFingerprint = fingerprint,
+        )
     }
 
     private fun looksLikePrivateKey(der: ByteArray): Boolean = der.size >= 6 &&

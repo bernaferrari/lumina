@@ -645,7 +645,7 @@ fn export_pairing_profile(
     }
     payload["deviceId"] = serde_json::Value::String(device_id.to_owned());
     payload["deviceName"] = serde_json::Value::String(device_name.to_owned());
-    payload["permissions"] = serde_json::to_value(scopes)?;
+    payload["permissions"] = serde_json::to_value(&scopes)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -660,11 +660,35 @@ fn export_pairing_profile(
     }
     let mut output = options.open(&tmp)?;
     use std::io::Write as _;
-    writeln!(
-        output,
-        "lumina://host?data={}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?)
-    )?;
+    let direct_only = payload.get("relayDeviceId").is_none();
+    if direct_only {
+        // Pairing v2: the certificate's SHA-256 fingerprint instead of the certificate
+        // itself, and plain query fields instead of base64 JSON, so the QR code stays
+        // small enough to scan from across a desk.
+        let hex = lumina_crypto::cert_fingerprint_hex(identity.cert().as_ref());
+        let fingerprint = (0..hex.len() / 2)
+            .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16))
+            .collect::<Result<Vec<u8>, _>>()?;
+        let field = |value: &str| {
+            url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+        };
+        writeln!(
+            output,
+            "lumina://pair?n={}&a={}&f={}&c={}&d={}&p={}",
+            field(&args.host_name),
+            field(address),
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&fingerprint),
+            field(&credential),
+            field(device_id),
+            field(&scopes.join(",")),
+        )?;
+    } else {
+        writeln!(
+            output,
+            "lumina://host?data={}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?)
+        )?;
+    }
     output.sync_all()?;
     std::fs::rename(tmp, path)?;
     println!("Pairing profile written to {}", path.display());
@@ -992,10 +1016,10 @@ struct Args {
     #[arg(long, help_heading = "Network")]
     advertise_address: Option<String>,
 
-    /// Name viewers see for this computer.
+    /// Name viewers see for this computer. Defaults to its hostname.
     #[arg(
         long,
-        default_value = "Lumina Host",
+        default_value_t = default_host_name(),
         help_heading = "Identity and pairing"
     )]
     host_name: String,
@@ -4533,4 +4557,17 @@ mod verb_tests {
         );
         assert_eq!(rewrite(&["agent"]), ["agent"]);
     }
+}
+
+/// The computer's own name, as people already know it: the hostname, else a neutral default.
+fn default_host_name() -> String {
+    let from_os = std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|name| name.trim().trim_end_matches(".local").to_owned());
+    from_os
+        .filter(|name| !name.is_empty() && name.len() <= 63 && !name.chars().any(char::is_control))
+        .unwrap_or_else(|| "Lumina Host".to_owned())
 }

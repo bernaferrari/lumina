@@ -775,6 +775,14 @@ impl Drop for NativeViewerSession {
 pub fn cert_fingerprint_from_path(cert_path: String) -> Result<String, LuminaFfiError> {
     let cert = tls::load_certificate(&PathBuf::from(cert_path))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // A 32-byte pin is already the SHA-256 fingerprint (see TrustedCertVerifier).
+    if cert.as_ref().len() == 32 {
+        return Ok(cert
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect());
+    }
     Ok(lumina_crypto::cert_fingerprint_hex(cert.as_ref()))
 }
 

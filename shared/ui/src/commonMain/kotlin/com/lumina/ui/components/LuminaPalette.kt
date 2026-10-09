@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -86,6 +87,8 @@ internal fun LuminaPaletteRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     trailingAccent: Boolean = false,
+    /** The search query: where it appears in the title, it's drawn in the accent. */
+    highlight: String = "",
     leading: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -101,7 +104,7 @@ internal fun LuminaPaletteRow(
         leading()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                title,
+                highlighted(title, highlight, colors.primary),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                 color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.5f),
                 maxLines = 1,
@@ -122,5 +125,28 @@ internal fun LuminaPaletteRow(
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             color = if (trailingAccent) colors.primary else colors.onSurfaceVariant,
         )
+    }
+}
+
+/** [text] with each case-insensitive occurrence of [query] drawn in [accent] and a little bolder. */
+internal fun highlighted(
+    text: String,
+    query: String,
+    accent: androidx.compose.ui.graphics.Color,
+): androidx.compose.ui.text.AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty()) return androidx.compose.ui.text.AnnotatedString(text)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var start = 0
+        while (start <= text.length) {
+            val hit = text.indexOf(needle, start, ignoreCase = true)
+            if (hit < 0) break
+            append(text.substring(start, hit))
+            withStyle(androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) {
+                append(text.substring(hit, hit + needle.length))
+            }
+            start = hit + needle.length
+        }
+        append(text.substring(start.coerceAtMost(text.length)))
     }
 }

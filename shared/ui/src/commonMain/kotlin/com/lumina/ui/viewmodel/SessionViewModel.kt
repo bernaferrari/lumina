@@ -1251,7 +1251,7 @@ class SessionViewModel(
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
                     // No pinned certificate: Lumina on that computer hasn't been paired with this device.
-                    val message = "This computer isn’t paired with Lumina yet. Pair it from Add computer, or connect to its Sunshine."
+                    val message = NOT_PAIRED_MESSAGE
                     reduce {
                         state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
                     }
@@ -3836,3 +3836,8 @@ internal fun nextSunshineVideoEnabled(
 } else {
     true
 }
+
+/** A Lumina host that hasn't paired with this device; the connect dialog explains how. */
+internal const val NOT_PAIRED_MESSAGE =
+    "This computer hasn’t paired with this device yet. On it, click Lumina in the bar, turn sharing on, " +
+        "and scan the code with your phone’s camera. You only do this once."

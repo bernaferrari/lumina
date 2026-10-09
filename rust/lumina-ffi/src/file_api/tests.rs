@@ -2219,7 +2219,10 @@ fn held_actual_upload_snapshot_cannot_follow_genuine_receiver_denial() {
     assert_eq!(returned.transfer_id, seen.id);
     assert_eq!(returned.state, State::Failed);
     assert_eq!(returned.error, Some(Failure::DestinationExists));
-    assert_eq!((returned.bytes_transferred, returned.total_bytes), (0, bytes.len() as u64));
+    assert_eq!(
+        (returned.bytes_transferred, returned.total_bytes),
+        (0, bytes.len() as u64)
+    );
     assert!(returned.received_file_token.is_none());
     assert!(!returned.can_cancel);
     assert_eq!(seen.start_id, seen.id);

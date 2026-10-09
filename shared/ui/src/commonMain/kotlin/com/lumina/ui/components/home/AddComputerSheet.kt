@@ -555,11 +555,15 @@ private fun ConfirmComputer(preview: PairingPreview) {
 }
 
 /**
- * A certificate fingerprint as every screen shows it: uppercase, groups of four, eight
- * groups a line. The sharing panel and the trust prompt must match character for character.
+ * The security code people compare: nine digits from the certificate's fingerprint,
+ * grouped like a Lumina ID ("482 913 076"). The Omarchy bar panel (Service.qml) and the
+ * sharing panel derive it the same way, so the two screens match at a glance; the full
+ * fingerprint still does the pinning.
  */
-internal fun formatFingerprint(hex: String): String =
-    hex.filter { it.isLetterOrDigit() }.uppercase().chunked(4).chunked(8).joinToString("\n") { it.joinToString(" ") }
+internal fun formatFingerprint(hex: String): String {
+    val digits = hex.filter { it.isLetterOrDigit() }.take(10).toLongOrNull(16) ?: return hex.uppercase()
+    return (digits % 1_000_000_000).toString().padStart(9, '0').chunked(3).joinToString(" ")
+}
 
 /** Monospace text in a recessed box: commands, fingerprints, and other exact strings. */
 @Composable
