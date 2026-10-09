@@ -765,7 +765,7 @@ internal fun SessionControlDeck(
                                                                 snapshot.notificationsAvailable
                                                             }?.let { notes ->
                                                                 SessionMenuAction(
-                                                                    if (notes.isEmpty()) "Notifications" else "Notifications · ${notes.size}",
+                                                                    "Notifications" + if (notes.isEmpty()) "" else " · ${notes.size}",
                                                                 ) { notificationsOpen = true } to
                                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Bell
                                                             },
