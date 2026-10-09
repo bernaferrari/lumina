@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.files.ReceivedCatalogRecovery
 import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.ui.components.LuminaDialogFrame
+import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -76,43 +76,45 @@ internal fun ReceivedFilesHistoryDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val retry = if (recovery.retryableCount > 0) onRetryFinishing else onRecover
-            when {
-                recovery.loading -> Notice(
-                    message = "Loading received files…",
-                    tone = colors.onSurfaceVariant,
-                    progress = true,
-                )
-                recoveryError != null -> Notice(
-                    message = recoveryError,
-                    tone = colors.error,
-                    action = retry?.let { "Try again" to it },
-                )
-                recovery.retryableCount > 0 -> Notice(
-                    message = "${recovery.retryableCount} downloads didn’t finish. Try again, or remove saved files below to make room.",
-                    tone = colors.error,
-                    action = retry?.let { "Try again" to it },
-                )
-                recovery.pendingCount > 0 -> Notice(
-                    message = "Finishing ${recovery.pendingCount} downloads…",
-                    tone = colors.onSurfaceVariant,
-                    progress = true,
-                )
-            }
-            if (entries.isEmpty() && !recovery.loading && recoveryError == null && recovery.pendingCount == 0) {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(OmarchyHomeIcons.Download, null, Modifier.size(28.dp), tint = colors.onSurfaceVariant)
-                    Text("No received files", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Files and folders you take from another computer show up here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
+            if (entries.isEmpty()) {
+                // With nothing listed, the state is the whole dialog: one calm message, one action.
+                when {
+                    recovery.loading || recovery.pendingCount > 0 -> CenteredState(
+                        icon = OmarchyHomeIcons.Download,
+                        title = if (recovery.loading) "Loading received files…" else "Finishing ${recovery.pendingCount} downloads…",
+                        body = null,
+                        progress = true,
+                    )
+                    recoveryError != null || recovery.retryableCount > 0 -> CenteredState(
+                        icon = OmarchyHomeIcons.Warning,
+                        title = if (recoveryError != null) "Couldn’t show your files" else "Some downloads didn’t finish",
+                        body = if (recoveryError != null) {
+                            "They’re safe in the received folder; only this list couldn’t be read."
+                        } else {
+                            "Try again to finish them."
+                        },
+                        action = retry?.let { "Try again" to it },
+                    )
+                    else -> CenteredState(
+                        icon = OmarchyHomeIcons.Download,
+                        title = "No received files",
+                        body = "Files and folders you take from another computer show up here.",
                     )
                 }
-            } else if (entries.isNotEmpty()) {
+            } else {
+                val retryNotice = retry?.let { "Try again" to it }
+                when {
+                    recovery.loading -> Notice("Loading received files…", progress = true)
+                    recoveryError != null -> Notice(
+                        "Some files couldn’t be listed. They’re safe in the received folder.",
+                        action = retryNotice,
+                    )
+                    recovery.retryableCount > 0 -> Notice(
+                        "${recovery.retryableCount} downloads didn’t finish. Try again, or remove files below to make room.",
+                        action = retryNotice,
+                    )
+                    recovery.pendingCount > 0 -> Notice("Finishing ${recovery.pendingCount} downloads…", progress = true)
+                }
                 val newestFirst = entries.asReversed()
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 380.dp)
@@ -134,38 +136,54 @@ internal fun ReceivedFilesHistoryDialog(
     }
 }
 
-/** A state worth knowing about, with the one action that resolves it beside it. */
+/** The dialog's only content when nothing is listed: an icon, a title, a line, one action. */
 @Composable
-private fun Notice(
-    message: String,
-    tone: androidx.compose.ui.graphics.Color,
+private fun CenteredState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    body: String?,
     progress: Boolean = false,
     action: Pair<String, () -> Unit>? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth()
-            .background(tone.copy(alpha = 0.08f), RoundedCornerShape(4.dp))
-            .border(1.dp, tone.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val inline = maxWidth >= 420.dp
-            val button: @Composable () -> Unit = {
-                action?.let { (label, run) ->
-                    OmarchyOutlinedButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
-                }
+        Icon(icon, null, Modifier.size(28.dp), tint = colors.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        body?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (progress) LinearProgressIndicator(Modifier.padding(top = 8.dp).width(160.dp))
+        action?.let { (label, run) ->
+            Spacer(Modifier.size(4.dp))
+            OmarchyButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
+                Text(label)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!progress) Icon(OmarchyHomeIcons.Warning, null, Modifier.size(18.dp), tint = tone)
-                    Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
-                    if (inline) button()
-                }
-                // Narrow windows give the fix its own line rather than squeezing it.
-                if (!inline && action != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { button() }
-            }
+        }
+    }
+}
+
+/** A slim line above the list: what's going on, and the one action that resolves it. */
+@Composable
+private fun Notice(message: String, progress: Boolean = false, action: Pair<String, () -> Unit>? = null) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!progress) Icon(OmarchyHomeIcons.Warning, null, Modifier.size(16.dp), tint = colors.error)
+            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            action?.let { (label, run) -> OmarchyTextButton(onClick = run, modifier = Modifier.heightIn(min = 40.dp)) { Text(label) } }
         }
         if (progress) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
