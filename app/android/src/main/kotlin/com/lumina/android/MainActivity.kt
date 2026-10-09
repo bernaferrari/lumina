@@ -93,6 +93,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        com.lumina.ui.platform.PictureInPicture.active = isInPictureInPictureMode
         if (!isInPictureInPictureMode) {
             suppressNextAutoPip = true
         }

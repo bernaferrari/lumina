@@ -199,6 +199,8 @@ internal fun SessionControlDeck(
     val selectionScope = rememberCoroutineScope()
     val selection = remember(selectionScope, hostId, snapshot?.generation) { SessionSelectionCoordinator(selectionScope) }
     var immersive by rememberSaveable { mutableStateOf(false) }
+    // A picture-in-picture window shows only the desktop.
+    val pictureInPicture = com.lumina.ui.platform.PictureInPicture.active
     var paletteOpen by remember { mutableStateOf(false) }
     var notificationsOpen by remember { mutableStateOf(false) }
     var keyboardRequest by remember { mutableStateOf(0) }
@@ -434,7 +436,7 @@ internal fun SessionControlDeck(
                                 }
                             }
                             Column(Modifier.fillMaxSize()) {
-                                if (!immersive) {
+                                if (!immersive && !pictureInPicture) {
                                     Row(
                                         Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -815,7 +817,7 @@ internal fun SessionControlDeck(
                                         }
                                     }
                                 }
-                                if (!immersive) {
+                                if (!immersive && !pictureInPicture) {
                                     HorizontalDivider(thickness = Dp.Hairline, color = scheme.outlineVariant.copy(alpha = 0.6f))
                                 }
                                 // A wall of "Unknown" helps no one: the diagnostic grid is for developer mode.
@@ -896,7 +898,8 @@ internal fun SessionControlDeck(
                                                 phoneBar = phoneBar,
                                                 keyboardRequest = keyboardRequest,
                                                 phoneKeyboardEnabled = literalInputEnabled,
-                                                immersive = immersive,
+                                                immersive = immersive || pictureInPicture,
+                                                pictureOnly = pictureInPicture,
                                                 onExitImmersive = { immersive = false },
                                                 interactionsBlocked = toolPage != null || windowChanging,
                                                 modalToolsOpen = toolPage != null,

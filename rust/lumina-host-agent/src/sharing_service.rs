@@ -460,7 +460,10 @@ fn detect_pairing_address(port: u16) -> Option<String> {
         let ip = socket.local_addr().ok()?.ip();
         (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
     };
-    tailscale.or_else(local).map(|ip| format!("{ip}:{port}"))
+    // Scanning a pairing code means the phone is in the room, so the local network comes
+    // first: a phone without Tailscale can't reach a tailnet address. Tailscale is the
+    // fallback when there's no local route (and `share pair --address` picks any address).
+    local().or(tailscale).map(|ip| format!("{ip}:{port}"))
 }
 
 #[cfg(test)]

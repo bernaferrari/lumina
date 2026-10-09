@@ -105,6 +105,8 @@ internal fun CompanionLiveRemote(
     interactionsBlocked: Boolean = false,
     modalToolsOpen: Boolean = false,
     immersive: Boolean = false,
+    /** Picture-in-picture: the desktop alone, with no controls over it. */
+    pictureOnly: Boolean = false,
     onExitImmersive: () -> Unit = {},
     videoSurface: (@Composable () -> Unit)? = null,
     nativeVideo: NativeDeckVideo? = null,
@@ -232,7 +234,7 @@ internal fun CompanionLiveRemote(
         val liftZones = with(density) { LiftZones.of(viewport, 40.dp.toPx(), 168.dp.toPx(), 48.dp.toPx(), 28.dp.toPx()) }
         val latestLift by rememberUpdatedState(Triple(snapshot, liftFrame, liftZones))
         val latestEnabled by rememberUpdatedState(enabled)
-        val liftAvailable = prefersOnScreenKeyboard &&
+        val liftAvailable = !pictureOnly && prefersOnScreenKeyboard &&
             inputEnabled &&
             enabled &&
             !modalToolsOpen &&
@@ -326,7 +328,7 @@ internal fun CompanionLiveRemote(
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
                 WindowLiftOverlay(liftState, snapshot, liftFrame, liftZones)
                 // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
-                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting) {
+                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting && !pictureOnly) {
                     Row(
                         Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -638,7 +640,9 @@ internal fun CompanionLiveRemote(
             )
         }
         val panel: @Composable () -> Unit = {
-            if (modalToolsOpen) {
+            if (pictureOnly) {
+                // Nothing over the picture in picture-in-picture.
+            } else if (modalToolsOpen) {
                 // Modal tools own the only interactive overlay until dismissed.
             } else if (floatingControls) {
                 Box(Modifier.fillMaxWidth()) {
