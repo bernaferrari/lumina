@@ -3461,7 +3461,6 @@ class SessionViewModel(
      * next trackpad drag carries on from that spot.
      */
     private fun followRealPointer(cursor: com.lumina.engine.protocol.RemoteCursor) = intent {
-        println("LUMINADEBUG cursor ${cursor.visible} ${cursor.x} ${cursor.y} local=${state.trackpadCursorX},${state.trackpadCursorY}")
         if (!cursor.visible || cursor.x !in 0f..1f || cursor.y !in 0f..1f) return@intent
         if (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastTrackpadMoveMs < 400) return@intent
         if (kotlin.math.abs(cursor.x - state.trackpadCursorX) < 0.002f && kotlin.math.abs(cursor.y - state.trackpadCursorY) < 0.002f) {

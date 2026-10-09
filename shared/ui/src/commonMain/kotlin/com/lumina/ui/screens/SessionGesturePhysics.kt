@@ -35,17 +35,18 @@ import kotlin.math.abs
 private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 4f
 
-/** Snap points the scale settles onto when a pinch ends. */
-private val ZoomSnapPoints = floatArrayOf(1f, 1.5f, 2f, 3f)
+/**
+ * Where a pinch settles when it ends: it stays where you left it, except that a near miss
+ * of the whole picture (under 1.15x) settles back to fitting the screen.
+ */
+private val ZoomSnapPoints = floatArrayOf(1f)
+private const val FIT_SNAP_BELOW = 1.15f
 private const val SNAP_EPSILON = 0.01f
-
-/** How much of a pinch becomes zoom (1 = all of it). */
-private const val PINCH_DAMPING = 0.65f
 
 /** Fraction of the viewport, per side, the followed cursor may enter before the camera moves. */
 private const val FOLLOW_MARGIN = 0.18f
 
-private fun nearestSnap(value: Float): Float = ZoomSnapPoints.minByOrNull { abs(it - value) } ?: value
+private fun nearestSnap(value: Float): Float = if (value < FIT_SNAP_BELOW) ZoomSnapPoints.first() else value
 
 /**
  * Where a pan may go at [zoom]. The gestures cover the whole video area, letterbox included,
@@ -153,15 +154,17 @@ fun Modifier.luminaSpringViewportGestures(
                         transformed = true
                         pinching = true
                     }
+                    // Like a photo viewer: the picture scales exactly with the fingers' spread,
+                    // the spot between them stays under them, and moving them pans one to one.
                     val centroid = event.calculateCentroid(useCurrent = true)
-                    // Damped: fingers on glass move more than people mean to zoom, so the
-                    // picture follows about two thirds of the pinch.
-                    val damped = kotlin.math.exp(kotlin.math.ln(event.calculateZoom().coerceIn(0.5f, 2f)) * PINCH_DAMPING)
-                    val newZoom = (zoom * damped).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                    // Keep the content under the fingers fixed while scaling, then add the pan.
+                    val newZoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val anchored = pan + (centroid - center) * (zoom - newZoom)
-                    pan = clampPan(anchored + event.calculatePan() * newZoom, newZoom, size, frameWidth, frameHeight)
+                    // The layer scales about its centre and then moves by `pan`, so a screen point
+                    // s shows content point p where s = center + (p - center) * zoom + pan.
+                    // Holding p under the centroid while zoom changes gives this pan:
+                    val fromCenter = centroid - center
+                    val anchored = fromCenter - (fromCenter - pan) * (newZoom / zoom)
+                    pan = clampPan(anchored + event.calculatePan(), newZoom, size, frameWidth, frameHeight)
                     zoom = newZoom
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
