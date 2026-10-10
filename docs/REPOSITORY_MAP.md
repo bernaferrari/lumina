@@ -50,7 +50,7 @@ Keep UI intent in `shared/ui`, connection policy in `shared/connectivity`,
 session/native orchestration in `shared/engine`, and protocol/media mechanics
 in the relevant Rust crate. Changes to an exported `lumina-ffi` surface also
 require the generated Kotlin/Swift binding path described in
-[`CONTRIBUTING.md`](../CONTRIBUTING.md#uniffi-bindings).
+[`CONTRIBUTING.md`](CONTRIBUTING.md#uniffi-bindings).
 
 ## Build and check map
 
@@ -74,13 +74,13 @@ fixtures; they do not turn local output into release evidence.
 
 | Path | Components and ports | Entry point and boundary |
 |---|---|---|
-| Local compose relay | `lumina-relay` HTTP `:8080`, QUIC `:4433`; `coturn`; optional `moq-relay` `:4443` | `docker compose up --build`; development/local network only |
+| Local compose relay | `lumina-relay` HTTP `:8080`, QUIC `:4433`; `coturn`; optional `moq-relay` `:4443` | `docker compose -f deploy/compose.yml up --build`; development/local network only |
 | Local web demo | Host QUIC `:4433`, gateway WebSocket `:8090`, static viewer `:8080` | `./scripts/demo-web.sh`; local LAN demo, stopped with `Ctrl-C` |
 | Omarchy/Hyprland host | Rust `lumina-host-agent`; optional gateway; logged-in graphical session | `./scripts/setup-omarchy.sh --dry-run`, then [`docs/omarchy-host.md`](omarchy-host.md); no pre-login/unattended guarantee |
 | Desktop package | Current-OS installer plus `dist/lumina-host-bundle-*` | `./scripts/package-desktop.sh`; local unsigned artifacts and identity metadata |
 | Production-shaped relay config | TLS relay, coturn, persistent SQLite volume, `RELAY_STATE_KEY` | `./scripts/onboard-relay-prod.sh`; configuration workflow only, not off-site acceptance |
 
-Keep `infra/relay/prod.env` and TLS keys out of version control. For the
+Keep `deploy/relay/prod.env` and TLS keys out of version control. For the
 operator-facing sequence and secret handling, use
 [`docs/DISTRIBUTION.md`](DISTRIBUTION.md). For host prerequisites and the
 `--doctor` diagnostic, use [`docs/omarchy-host.md`](omarchy-host.md).

@@ -17,8 +17,8 @@ root = Path(sys.argv[1]).resolve()
 
 required_files = [
     "README.md",
-    "CONTRIBUTING.md",
-    "ARCHITECTURE.md",
+    "docs/CONTRIBUTING.md",
+    "docs/ARCHITECTURE.md",
     "docs/CONTRIBUTOR_OPERATOR_GUIDE.md",
     "docs/DISTRIBUTION.md",
     "docs/REPOSITORY_MAP.md",
@@ -107,7 +107,7 @@ required_map_tokens = [
     "./scripts/build-rust-mobile.sh",
     "make test",
     "./scripts/package-desktop.sh",
-    "docker compose up --build",
+    "docker compose -f deploy/compose.yml up --build",
     "app/web/extension",
     "MOBILE_SCOPE=android",
     ":shared:eventlog",

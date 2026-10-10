@@ -7,13 +7,13 @@ services:
       - "3478:3478/udp"
       - "49160-49200:49160-49200/udp"
     volumes:
-      - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
 
   lumina-relay:
     build:
-      context: .
-      dockerfile: relay/Dockerfile
+      context: ..
+      dockerfile: deploy/relay/Dockerfile
     depends_on:
       - coturn
     ports:
@@ -36,9 +36,10 @@ services:
       retries: 3
 
   moq-relay:
+    profiles: ["moq"]
     build:
-      context: .
-      dockerfile: infra/moq-relay/Dockerfile
+      context: ..
+      dockerfile: deploy/moq-relay/Dockerfile
     ports:
       - "4443:4443"
     restart: unless-stopped

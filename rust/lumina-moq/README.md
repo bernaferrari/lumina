@@ -74,5 +74,5 @@ Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** uses
 
 ## Related
 
-- `plans/transport-preference.md`
+- `docs/design/transport-preference.md`
 - `rust/lumina-ffi/src/moq_transport.rs`

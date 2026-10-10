@@ -3,10 +3,10 @@
 Lumina is Kotlin Multiplatform + Compose over a Rust core. This gets you
 from clone to a local build; it does not make CI, physical-device, off-site,
 packaged-iOS, or signed-release claims. See the
-[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) for the
+[contributor/operator guide](CONTRIBUTOR_OPERATOR_GUIDE.md) for the
 evidence boundaries and operator workflow.
 
-Use the [repository map](docs/REPOSITORY_MAP.md) when deciding which module,
+Use the [repository map](REPOSITORY_MAP.md) when deciding which module,
 script, relay path, or browser extension contract a change belongs to.
 
 ## Development environment
@@ -14,8 +14,8 @@ script, relay path, or browser extension contract a change belongs to.
 | Tool | Version | Notes |
 |------|---------|-------|
 | **JDK** | 17 | Temurin recommended |
-| **Gradle** | 9.6.1 (wrapper) + AGP 9.2.1 | always use `./gradlew`, never a system Gradle |
-| **Rust** | 1.96 (pinned) | Installed automatically from `rust-toolchain.toml`; install `cargo-deny` for the full gate |
+| **Gradle** | 9.8.0 (wrapper) + AGP 9.4.1 | always use `./gradlew`, never a system Gradle |
+| **Rust** | 1.99 (pinned) | Installed automatically from `rust-toolchain.toml`; install `cargo-deny` for the full gate |
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
 
@@ -73,9 +73,9 @@ Two parallel artifacts exist:
 1. **`Lumina` static framework** (`:app:ios`) — a Compose UI shell factory
    only (`MainViewController()`); CI links it but nothing runs it.
 2. **The CocoaPods pair** (the intended Xcode consumption path):
-   [`shared/engine/lumina-ffi-ios/LuminaFfi.podspec`](shared/engine/lumina-ffi-ios/LuminaFfi.podspec)
+   [`shared/engine/lumina-ffi-ios/LuminaFfi.podspec`](../shared/engine/lumina-ffi-ios/LuminaFfi.podspec)
    (Rust XCFramework + Swift media views such as `LuminaGpuVideoView`) and
-   [`shared/engine/LuminaEngine.podspec`](shared/engine/LuminaEngine.podspec)
+   [`shared/engine/LuminaEngine.podspec`](../shared/engine/LuminaEngine.podspec)
    (Kotlin engine framework via a `syncFramework` script phase; depends on `LuminaFfi`).
 
 ```bash
@@ -165,4 +165,4 @@ make rust-prune-light # remove only incremental and dSYM caches
    never commits or pushes unless `--publish` is explicitly supplied; do not
    use `--publish` for a review-only change.
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](docs/SECURITY.md) before touching crypto or relay code.
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](SECURITY.md) before touching crypto or relay code.

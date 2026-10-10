@@ -74,7 +74,7 @@ const privacy = [
   ["No account", "Nothing to sign up for. No vendor cloud in the middle."],
   ["Encrypted end to end", "QUIC, with each computer's identity pinned the first time you pair."],
   ["Tailscale just works", "Away from it, a 9-digit Lumina ID goes through a connection server you run."],
-  ["Open source", "Rust and Kotlin, MIT or Apache-2.0. Read every line."],
+  ["Open source", "Rust and Kotlin, MIT licensed. Read every line."],
 ] as const
 
 const features = [
@@ -568,7 +568,7 @@ export default function Home() {
           <div className="flex flex-col gap-3">
             <PixelWordmark className="h-3.5 w-auto self-start" />
             <p className="max-w-md text-sm text-muted-foreground">
-              Open source under MIT or Apache-2.0. Not affiliated with Omarchy or Hyprland; built for the people who
+              Open source under MIT. Not affiliated with Omarchy or Hyprland; built for the people who
               love them.
             </p>
           </div>

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${ROOT}/infra/certs"
+OUT="${ROOT}/deploy/certs"
 mkdir -p "$OUT"
 
 if [[ -f "${OUT}/relay.crt" && -f "${OUT}/relay.key" ]]; then

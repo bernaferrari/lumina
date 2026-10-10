@@ -27,7 +27,7 @@ theme, so they follow the visitor's choice.
 After a UI change, re-record and sync them:
 
 ```sh
-../videos/lumina-launch/scripts/capture.sh
+../docs/videos/lumina-launch/scripts/capture.sh
 python3 scripts/sync-shots.py
 ```
 

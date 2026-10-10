@@ -7,7 +7,7 @@ Run before claiming **P0 green**. Record results below — do **not** mark parit
 **Gateway native FS (local web):** `./scripts/gateway-fs-smoke.sh` — private device pairing, pinned host authentication and negotiated video codec/profile. Full UI: `./scripts/demo-web.sh`. This is a trusted local bridge that decrypts native media for the browser.
 
 **Auxiliary scripts:** WAN TURN — `./scripts/wan-turn-smoke.sh` or `./scripts/verify-turn.sh` (bootstrap iceServers must include STUN+TURN) · WAN soak — `./scripts/wan-soak.sh` (health + TURN REST + gateway FS + hold) · Latency bakeoff — `./scripts/latency-bakeoff.sh` → [LATENCY_BAKEOFF.md](LATENCY_BAKEOFF.md).
-Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smoke). Relay URL: Settings, `config/default.yaml`, or `LUMINA_DEFAULT_RELAY_URL` ([`DISTRIBUTION.md`](DISTRIBUTION.md)).
+Steps from [`docs/design/crd-parity.md`](design/crd-parity.md#manual-acceptance-smoke). Relay URL: Settings, `config/default.yaml`, or `LUMINA_DEFAULT_RELAY_URL` ([`DISTRIBUTION.md`](DISTRIBUTION.md)).
 
 | # | Scenario | Date | Environment | Pass/Fail | Notes |
 |---|----------|------|-------------|-----------|-------|
@@ -25,4 +25,4 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 
 **Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
 
-**Related:** `plans/crd-parity.md` · `./scripts/verify-turn.sh` (operators)
+**Related:** `docs/design/crd-parity.md` · `./scripts/verify-turn.sh` (operators)

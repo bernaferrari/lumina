@@ -112,7 +112,7 @@ not store availability.
 Other Linux compositors use a portal/PipeWire backend that is not yet validated. The
 desktop app also connects to existing **RDP** and **VNC** machines, and works next to
 **Sunshine** if you already run it. The full breakdown is in the
-[architecture platform matrix](ARCHITECTURE.md#6-platform-matrix).
+[architecture platform matrix](docs/ARCHITECTURE.md#6-platform-matrix).
 
 ## Get started
 
@@ -124,7 +124,7 @@ desktop app also connects to existing **RDP** and **VNC** machines, and works ne
 - Android SDK/NDK or Xcode only for those targets; Docker only for the connection server
 
 Linux capture and codec packages are listed in the
-[development environment guide](CONTRIBUTING.md#development-environment).
+[development environment guide](docs/CONTRIBUTING.md#development-environment).
 
 ### Share an Omarchy computer
 
@@ -187,11 +187,11 @@ flowchart LR
 - [`rust/`](rust): capture, codecs, crypto, transports, the host agent and the
   connection server.
 - [`omarchy/`](omarchy): the Omarchy bar widget and installer.
-- [`website/`](website): the landing page. [`videos/`](videos): the launch film, built
+- [`website/`](website): the landing page. [`docs/videos/`](docs/videos): the launch film, built
   from real app renders.
 
 Start with the [repository map](docs/REPOSITORY_MAP.md), then
-[Architecture](ARCHITECTURE.md) for the session lifecycle and protocol flow.
+[Architecture](docs/ARCHITECTURE.md) for the session lifecycle and protocol flow.
 
 ## Security
 
@@ -232,14 +232,17 @@ and headless hosting, and wider physical and off-site validation.
 
 ## Contributing
 
-Start with [Contributing](CONTRIBUTING.md) for setup, the test matrix, UniFFI
+Start with [Contributing](docs/CONTRIBUTING.md) for setup, the test matrix, UniFFI
 regeneration, style rules and the pull-request checklist. The
 [contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) covers module
 boundaries, safe host operation, diagnostics privacy and evidence rules. Protocol,
 crypto, credential and connection-server changes should begin with
-[Architecture](ARCHITECTURE.md) and [Security](docs/SECURITY.md).
+[Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md).
 
 ## License
 
-Your choice of the [Apache License 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT).
+Lumina is licensed under the [MIT License](LICENSE).
+
+Third-party code keeps its original license. The Sunshine adapter includes
+[Apache-licensed Starfire code](rust/lumina-sunshine/NOTICE-STARFIRE).
 Contributions are accepted under the same terms.

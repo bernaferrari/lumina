@@ -5,11 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-ENV_FILE="${ENV_FILE:-infra/relay/prod.env}"
-COMPOSE=(docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE")
+ENV_FILE="${ENV_FILE:-deploy/relay/prod.env}"
+COMPOSE=(docker compose -f deploy/compose.yml -f deploy/compose.tls.yml -f deploy/compose.prod.yml --env-file "$ENV_FILE")
 
 if [[ ! -f "$ENV_FILE" ]]; then
-  echo "Missing ${ENV_FILE} — copy infra/relay/prod.env.example and configure."
+  echo "Missing ${ENV_FILE} — copy deploy/relay/prod.env.example and configure."
   exit 1
 fi
 
@@ -49,17 +49,22 @@ RELAY_TLS_CERT_HOST="${RELAY_TLS_CERT_HOST:-}"
 RELAY_TLS_KEY_HOST="${RELAY_TLS_KEY_HOST:-}"
 
 if [[ -z "$RELAY_TLS_CERT_HOST" || -z "$RELAY_TLS_KEY_HOST" ]]; then
-  if [[ -f infra/certs/relay.crt && -f infra/certs/relay.key ]]; then
-    RELAY_TLS_CERT_HOST="infra/certs/relay.crt"
-    RELAY_TLS_KEY_HOST="infra/certs/relay.key"
+  if [[ -f deploy/certs/relay.crt && -f deploy/certs/relay.key ]]; then
+    RELAY_TLS_CERT_HOST="$ROOT/deploy/certs/relay.crt"
+    RELAY_TLS_KEY_HOST="$ROOT/deploy/certs/relay.key"
   else
     echo "    No RELAY_TLS_CERT_HOST/KEY — generating dev certs"
     ./scripts/generate-dev-certs.sh
-    RELAY_TLS_CERT_HOST="infra/certs/relay.crt"
-    RELAY_TLS_KEY_HOST="infra/certs/relay.key"
+    RELAY_TLS_CERT_HOST="$ROOT/deploy/certs/relay.crt"
+    RELAY_TLS_KEY_HOST="$ROOT/deploy/certs/relay.key"
     RELAY_PUBLIC_PORT="${RELAY_PUBLIC_PORT:-8443}"
   fi
 fi
+
+# Compose files now live in deploy/. Resolve custom paths from the repository
+# root before handing them to Compose, so the existing ENV_FILE convention holds.
+[[ "$RELAY_TLS_CERT_HOST" == /* ]] || RELAY_TLS_CERT_HOST="$ROOT/$RELAY_TLS_CERT_HOST"
+[[ "$RELAY_TLS_KEY_HOST" == /* ]] || RELAY_TLS_KEY_HOST="$ROOT/$RELAY_TLS_KEY_HOST"
 
 for cert_path in "$RELAY_TLS_CERT_HOST" "$RELAY_TLS_KEY_HOST"; do
   if [[ ! -f "$cert_path" ]]; then
@@ -71,18 +76,18 @@ done
 export ROOT RELAY_TLS_CERT_HOST RELAY_TLS_KEY_HOST RELAY_PUBLIC_PORT
 
 echo "==> Render coturn production config"
-mkdir -p infra/coturn
+mkdir -p deploy/coturn
 export TURN_SECRET EXTERNAL_IP DOMAIN
 python3 - <<'PY'
 import os
 import pathlib
 
 root = pathlib.Path(os.environ["ROOT"])
-template = (root / "infra/coturn/turnserver.prod.conf.example").read_text()
+template = (root / "deploy/coturn/turnserver.prod.conf.example").read_text()
 out = template.replace("REPLACE_WITH_STRONG_SECRET", os.environ["TURN_SECRET"])
 out = out.replace("REPLACE_WITH_PUBLIC_IPV4", os.environ["EXTERNAL_IP"])
 out = out.replace("lumina.example.com", os.environ["DOMAIN"])
-path = root / "infra/coturn/turnserver.prod.conf"
+path = root / "deploy/coturn/turnserver.prod.conf"
 path.write_text(out)
 # Contains the TURN secret — keep it readable by owner only.
 os.chmod(path, 0o600)

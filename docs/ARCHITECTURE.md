@@ -119,7 +119,7 @@ Browser host invitations rotate and expire on the capture owner.
 MoQ's salted credential-derived media path has a separate trust/reordering policy;
 it does not provide paired WebRTC's per-device control authority. The local web
 gateway decrypts before browser delivery and is a trusted local bridge.
-See [Security](docs/SECURITY.md) and the [version 2 wire protocol](docs/PAIRED_RELAY_PROTOCOL.md)
+See [Security](SECURITY.md) and the [version 2 wire protocol](PAIRED_RELAY_PROTOCOL.md)
 for boundaries, record layout and verification gates.
 
 ### Relay role (`lumina-relay`)

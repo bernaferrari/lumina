@@ -1,32 +1,29 @@
-# Production TLS relay stack (includes base + TLS overlays).
+# Production overrides, layered over compose.yml and compose.tls.yml.
 #
 # Quick start:
 #   ./scripts/onboard-relay-prod.sh
 # Manual:
-#   docker compose -f docker-compose.prod.yml --env-file infra/relay/prod.env up -d
+#   docker compose -f deploy/compose.yml -f deploy/compose.tls.yml \
+#     -f deploy/compose.prod.yml --env-file deploy/relay/prod.env up -d
 #
-# ── Required environment (set in infra/relay/prod.env) ──────────────────────
+# ── Required environment (set in deploy/relay/prod.env) ──────────────────────
 #   DOMAIN        Public hostname clients connect to, e.g. relay.example.com
 #   TURN_SECRET   Shared secret for TURN credential derivation
 #   RELAY_STATE_KEY  Base64-encoded 32-byte key for durable relay credentials
 # ── Optional (with defaults) ────────────────────────────────────────────────
 #   RELAY_PUBLIC_PORT        Public HTTPS port           (default 443)
-#   RELAY_TLS_CERT_HOST      Host path to TLS cert       (default ./infra/certs/relay.crt)
-#   RELAY_TLS_KEY_HOST       Host path to TLS key        (default ./infra/certs/relay.key)
+#   RELAY_TLS_CERT_HOST      Host path to TLS cert       (default ./certs/relay.crt)
+#   RELAY_TLS_KEY_HOST       Host path to TLS key        (default ./certs/relay.key)
 #   RELAY_TLS_CERT / RELAY_TLS_KEY
 #                            In-container cert/key paths (default /certs/relay.{crt,key})
 #   TURN_USERNAME            TURN username               (default lumina)
 
-include:
-  - docker-compose.yml
-  - docker-compose.tls.yml
-
 services:
   coturn:
     volumes: !override
-      - ./infra/coturn/turnserver.prod.conf:/etc/coturn/turnserver.conf:ro
-      - ${RELAY_TLS_CERT_HOST:-./infra/certs/relay.crt}:/etc/coturn/certs/relay.crt:ro
-      - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/etc/coturn/certs/relay.key:ro
+      - ./coturn/turnserver.prod.conf:/etc/coturn/turnserver.conf:ro
+      - ${RELAY_TLS_CERT_HOST:-./certs/relay.crt}:/etc/coturn/certs/relay.crt:ro
+      - ${RELAY_TLS_KEY_HOST:-./certs/relay.key}:/etc/coturn/certs/relay.key:ro
 
   lumina-relay:
     restart: always
@@ -34,8 +31,8 @@ services:
       - "${RELAY_PUBLIC_PORT:-443}:8080"
       - "4433:4433"
     volumes: !override
-      - ${RELAY_TLS_CERT_HOST:-./infra/certs/relay.crt}:/certs/relay.crt:ro
-      - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/certs/relay.key:ro
+      - ${RELAY_TLS_CERT_HOST:-./certs/relay.crt}:/certs/relay.crt:ro
+      - ${RELAY_TLS_KEY_HOST:-./certs/relay.key}:/certs/relay.key:ro
       # Named volume → SQLite registry survives container recreation.
       - lumina-relay-data:/data
     environment:

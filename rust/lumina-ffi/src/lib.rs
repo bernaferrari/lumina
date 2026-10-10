@@ -1,7 +1,7 @@
 #![allow(clippy::await_holding_lock)]
 
 // Transport connect paths: `moq_transport`, `webrtc_transport`, QUIC in `session_api::connect()`.
-// See plans/transport-architecture.md.
+// See docs/design/transport-architecture.md.
 
 mod access_api;
 mod audio;

@@ -1,6 +1,6 @@
 """Copy the app renders the site uses into public/shots as WebP.
 
-Run after ../videos/lumina-launch/scripts/capture.sh re-records the app:
+Run after ../docs/videos/lumina-launch/scripts/capture.sh re-records the app:
     python3 scripts/sync-shots.py
 """
 import pathlib
@@ -9,7 +9,7 @@ import sys
 from PIL import Image
 
 root = pathlib.Path(__file__).resolve().parent.parent
-source = root.parent / "videos/lumina-launch/assets/shots"
+source = root.parent / "docs/videos/lumina-launch/assets/shots"
 target = root / "public/shots"
 themes = [line.split('"')[1] for line in (root / "lib/themes.ts").read_text().splitlines() if line.strip().startswith('["')]
 themed = ["deck-live", "deck-windows", "deck-palette-theme"]

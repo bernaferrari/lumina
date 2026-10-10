@@ -29,10 +29,10 @@ DerivedData/
 *.dSYM
 
 # Dev TLS material (generate via scripts/generate-dev-certs.sh)
-infra/certs/
+deploy/certs/
 
 # Generated production coturn config (contains TURN_SECRET)
-infra/coturn/turnserver.prod.conf
+deploy/coturn/turnserver.prod.conf
 
 # Rust
 rust/target/
@@ -92,3 +92,6 @@ app/ios/native/*.xcodeproj/
 # Agent skills installed with `npx skills add` (restore from skills-lock.json)
 .agents/skills/
 .claude/skills/
+
+# Local issue tracking is not project source.
+.beads/

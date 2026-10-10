@@ -58,10 +58,10 @@ import kotlin.test.Test
 
 /**
  * Renders the production composables with fixture data for the launch video in
- * `videos/lumina-launch`. Does nothing unless `LUMINA_MARKETING_SHOTS` names an
+ * `docs/videos/lumina-launch`. Does nothing unless `LUMINA_MARKETING_SHOTS` names an
  * output directory; `LUMINA_MARKETING_DESKTOPS` supplies the remote-screen PNGs
  * (`desktop-<theme>.png`) drawn inside the session. Run through
- * `videos/lumina-launch/scripts/capture.sh` so a UI change can re-record the video.
+ * `docs/videos/lumina-launch/scripts/capture.sh` so a UI change can re-record the video.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class MarketingShotsTest {

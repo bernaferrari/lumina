@@ -46,4 +46,4 @@ SMOKE_RESULT=Pass SMOKE_NOTES="video+input OK" ./scripts/crd-smoke-record-moq.sh
 
 - `rust/lumina-moq/README.md`
 - `docs/CRD_SMOKE.md` row **7**
-- `plans/transport-architecture.md`
+- `docs/design/transport-architecture.md`

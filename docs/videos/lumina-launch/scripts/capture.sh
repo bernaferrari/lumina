@@ -2,12 +2,12 @@
 # Re-records every app screenshot used by the launch video from the production
 # Compose UI. Run after any UI change, then re-render the video:
 #
-#   videos/lumina-launch/scripts/capture.sh
-#   (cd videos/lumina-launch && npx hyperframes render --quality high --output renders/lumina.mp4)
+#   docs/videos/lumina-launch/scripts/capture.sh
+#   (cd docs/videos/lumina-launch && npx hyperframes render --quality high --output renders/lumina.mp4)
 set -euo pipefail
 
 project="$(cd "$(dirname "$0")/.." && pwd)"
-repo="$(cd "$project/../.." && pwd)"
+repo="$(cd "$project/../../.." && pwd)"
 chrome="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 desktops="$project/capture/desktops"
 shots="$project/assets/shots"

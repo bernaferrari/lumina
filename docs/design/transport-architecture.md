@@ -30,7 +30,7 @@ Rust `lumina_core::negotiate` remains for **host-side session manager** and test
 - **Video**: MoQT subscriber/publisher via relay (`lumina-moq`, port **4443**).
 - **Control**: Lumina QUIC on **4433** — viewer opens video+control streams; host with `--moq-relay` accepts **control only** (`moq_control.rs` / `connect_moq_viewer`).
 
-See `docs/MOQ_SMOKE.md`, `shared/engine/.../vnc/VncFileChannel.kt`, and `plans/transport-preference.md`.
+See `docs/MOQ_SMOKE.md`, `shared/engine/.../vnc/VncFileChannel.kt`, and `docs/design/transport-preference.md`.
 
 ## Adding a transport (checklist)
 
@@ -50,6 +50,6 @@ Session wire choice: **`AppSettings.transportPreference`** and optional **`Conne
 
 ## Related
 
-- `plans/transport-preference.md` — product behavior
-- `plans/crd-parity.md` — CRD smoke / WAN
+- `docs/design/transport-preference.md` — product behavior
+- `docs/design/crd-parity.md` — CRD smoke / WAN
 - `rust/lumina-moq/README.md` — MOQ roadmap

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # ── Builder ──────────────────────────────────────────────────────────────────
-FROM rust:1.96-bookworm AS builder
+FROM rust:1.99-bookworm AS builder
 WORKDIR /app
 
 # Build only the deployable binaries (host agent + relay).
@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.title="Lumina Relay" \
       org.opencontainers.image.description="Production Lumina relay (HTTP signaling + device registry)" \
       org.opencontainers.image.source="${LUMINA_SOURCE}" \
       org.opencontainers.image.version="${LUMINA_VERSION}" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.authors="Lumina Contributors" \
       org.opencontainers.image.documentation="https://github.com/bernaferrari/luminaflex/blob/main/README.md"
 

@@ -98,17 +98,17 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 
 ## Manual acceptance (smoke)
 
-Run before claiming “P0 green”. Record results in [`docs/CRD_SMOKE.md`](../docs/CRD_SMOKE.md) — do not claim green without evidence.
+Run before claiming “P0 green”. Record results in [`docs/CRD_SMOKE.md`](../CRD_SMOKE.md) — do not claim green without evidence.
 
 1. **Web:** Open viewer → connect with 9-digit ID (no script hints visible).
 2. **Desktop app:** Home → Find my devices → open a card (or quick start).
 3. **Relay:** Host shows ID/password; viewer connects from “Connect with a code”.
 4. **Continue:** Last device card reconnects.
-5. **Transport preference:** Change session transport (or per-computer override) → connect via relay and confirm expected transport (`plans/transport-preference.md`).
+5. **Transport preference:** Change session transport (or per-computer override) → connect via relay and confirm expected transport (`docs/design/transport-preference.md`).
 
 ---
 
 ## Related plans
 
-- `plans/README.md` — performance vs RustDesk / CRD
-- `plans/screens-parity.md` — Screens.app feature matrix (advanced)
+- `docs/design/README.md` — performance vs RustDesk / CRD
+- `docs/design/screens-parity.md` — Screens.app feature matrix (advanced)

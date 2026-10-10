@@ -21,7 +21,7 @@ relay has been deployed or accepted on a public network. Use a private test
 host first and keep the production environment file out of version control.
 
 ```bash
-cp infra/relay/prod.env.example infra/relay/prod.env
+cp deploy/relay/prod.env.example deploy/relay/prod.env
 # edit DOMAIN, TURN_SECRET, RELAY_STATE_KEY, EXTERNAL_IP, TLS paths
 ./scripts/onboard-relay-prod.sh
 ```

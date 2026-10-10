@@ -3,7 +3,7 @@ name = "lumina-sunshine"
 description = "Bounded native Sunshine GameStream session backend"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT AND Apache-2.0"
 
 [dependencies]
 serde = { workspace = true }

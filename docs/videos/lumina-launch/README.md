@@ -8,8 +8,8 @@ Compose render. See BRIEF.md and STORYBOARD.md.
 ## Re-record after a UI change
 
 ```sh
-videos/lumina-launch/scripts/capture.sh      # ~90 s: desktop mocks + Compose renders → assets/shots
-cd videos/lumina-launch
+docs/videos/lumina-launch/scripts/capture.sh      # ~90 s: desktop mocks + Compose renders → assets/shots
+cd docs/videos/lumina-launch
 npx hyperframes check
 npx hyperframes render --quality high --output renders/lumina-launch.mp4
 ```

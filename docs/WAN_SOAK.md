@@ -47,7 +47,7 @@ RELAY_URL=https://relay.example.com RUN_GATEWAY_FS=0 ./scripts/wan-soak.sh
 ## Prod deploy
 
 ```bash
-cp infra/relay/prod.env.example infra/relay/prod.env
+cp deploy/relay/prod.env.example deploy/relay/prod.env
 # DOMAIN, TURN_SECRET, EXTERNAL_IP, TLS paths
 ./scripts/onboard-relay-prod.sh
 RELAY_URL=https://$DOMAIN ./scripts/wan-soak.sh
