@@ -67,6 +67,8 @@ fun SettingsScreen(
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
+                // The system draws the title and back button when it owns navigation.
+                if (com.lumina.ui.navigation.LocalNativeNavigation.current != null) return@Scaffold
                 // The header shares the content column, so the back arrow and title line up
                 // with the rows below instead of hugging the window edge.
                 Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {

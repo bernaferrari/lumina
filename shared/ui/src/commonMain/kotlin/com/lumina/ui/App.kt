@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.eventlog.InteractionLogger
@@ -33,6 +34,12 @@ fun LuminaApp(
     logAppClose: Boolean = false,
     initialDeepLink: String? = null,
     deepLinkRevision: Int = 0,
+    /** iOS 26: the system's navigation stack hosts the pages (see [NativeNavigation]). */
+    nativeNavigation: com.lumina.ui.navigation.NativeNavigation? = null,
+    /** Set to render one page of that stack instead of the whole app. */
+    page: Any? = null,
+    /** The theme's accent and darkness, so native bars can match it. */
+    onAppearance: ((accentArgb: Long, dark: Boolean) -> Unit)? = null,
 ) {
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
@@ -74,14 +81,27 @@ fun LuminaApp(
     val seededScheme = rememberLuminaDynamicColorScheme(darkTheme, config.app.accent)
     val dynamicScheme = remember(localTheme, seededScheme) { localTheme?.colorScheme() ?: seededScheme }
 
+    if (onAppearance != null) {
+        val accent = dynamicScheme.primary.toArgb().toLong() and 0xFFFFFFFFL
+        LaunchedEffect(accent, darkTheme) { onAppearance(accent, darkTheme) }
+    }
+
     CompositionLocalProvider(
         LocalSessionWindowHost provides sessionWindowHost,
+        com.lumina.ui.navigation.LocalNativeNavigation provides nativeNavigation,
     ) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
-            RelayBootstrapOnLaunch()
-            AppLockGate(config = config) {
+            val pageRoute = page as? androidx.navigation3.runtime.NavKey
+            if (pageRoute != null && nativeNavigation != null) {
+                // A page pushed by the system stack: the root already unlocked and bootstrapped.
                 PlatformChrome()
-                LuminaNavHost(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
+                com.lumina.ui.navigation.LuminaNativePage(pageRoute, nativeNavigation)
+            } else {
+                RelayBootstrapOnLaunch()
+                AppLockGate(config = config) {
+                    PlatformChrome()
+                    LuminaNavHost(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
+                }
             }
         }
     }

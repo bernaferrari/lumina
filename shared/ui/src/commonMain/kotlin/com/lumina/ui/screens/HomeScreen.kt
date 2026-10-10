@@ -492,9 +492,30 @@ fun HomeScreen(
         LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val desktopLayout = maxWidth >= 840.dp
+                // iOS 26: the system toolbar holds Share and Settings (and the occasional
+                // buttons below), wearing Liquid Glass; its taps arrive as commands.
+                val native = com.lumina.ui.navigation.LocalNativeNavigation.current
+                val invitationAvailable = !state.relayUrl.isNullOrBlank() && !state.relayDeviceId.isNullOrBlank()
+                val receivedAvailable = !(receivedFiles.isEmpty() && receivedRecovery.pendingCount == 0 && receivedRecovery.retryableCount == 0)
+                if (native != null) {
+                    LaunchedEffect(native, receivedAvailable, invitationAvailable) {
+                        native.onHomeExtras(receivedAvailable, invitationAvailable)
+                    }
+                    LaunchedEffect(native) {
+                        native.homeCommands.collect { command ->
+                            when (command) {
+                                com.lumina.ui.navigation.HomeToolbarCommand.SHARE -> shareThisComputer()
+                                com.lumina.ui.navigation.HomeToolbarCommand.SETTINGS -> onOpenSettings()
+                                com.lumina.ui.navigation.HomeToolbarCommand.RECEIVED_FILES -> receivedFilesOpen = true
+                                com.lumina.ui.navigation.HomeToolbarCommand.INVITATION -> viewModel.openInvitationDialog()
+                            }
+                        }
+                    }
+                }
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
                     topBar = {
+                        if (native != null) return@Scaffold
                         LuminaHomeBar(
                             onShare = shareThisComputer,
                             onOpenSettings = onOpenSettings,

@@ -5,15 +5,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.window.ComposeUIViewController
 import com.lumina.ui.LuminaApp
 import com.lumina.ui.di.startLuminaKoin
+import com.lumina.ui.navigation.NativeNavigation
+import com.lumina.ui.navigation.luminaPageTitle
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import platform.UIKit.UIViewController
 
 private var koinStarted = false
 private data class InvitationLink(val uri: String? = null, val revision: Int = 0)
 private val invitationLinks = MutableStateFlow(InvitationLink())
 
+/** Links opened from outside: invitations, and pairing codes scanned with the Camera app. */
 fun openInvitation(raw: String) {
-    if (raw.startsWith("lumina://connect?", ignoreCase = true)) {
+    val accepted = listOf("lumina://connect?", "lumina://pair?", "lumina://host?").any { raw.startsWith(it, ignoreCase = true) }
+    if (accepted) {
         invitationLinks.update { InvitationLink(raw, it.revision + 1) }
     }
 }
@@ -25,9 +31,58 @@ private fun ensureKoin() {
     }
 }
 
+/** Before iOS 26: Compose draws everything, navigation included. */
 @Suppress("ktlint:standard:function-naming")
-fun MainViewController() = ComposeUIViewController {
+fun MainViewController(): UIViewController = ComposeUIViewController {
     ensureKoin()
     val link by invitationLinks.collectAsState()
     LuminaApp(initialDeepLink = link.uri, deepLinkRevision = link.revision)
+}
+
+private val homeCommands = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+/** A tap on one of Home's system toolbar buttons (see HomeToolbarCommand). */
+fun homeCommand(name: String) {
+    homeCommands.tryEmit(name)
+}
+
+/** The title the system bar shows for a page. */
+fun pageTitle(route: Any): String = luminaPageTitle(route)
+
+/**
+ * iOS 26 root: Home (and any session over it) in Compose, inside the system's navigation
+ * stack. Pages Compose opens are handed to [onPush]; Swift pushes them natively.
+ */
+@Suppress("ktlint:standard:function-naming")
+fun NativeRootViewController(
+    onPush: (Any) -> Unit,
+    onPop: () -> Unit,
+    onImmersive: (Boolean) -> Unit,
+    onHomeExtras: (Boolean, Boolean) -> Unit,
+    onAppearance: (Long, Boolean) -> Unit,
+): UIViewController = ComposeUIViewController {
+    ensureKoin()
+    val link by invitationLinks.collectAsState()
+    LuminaApp(
+        initialDeepLink = link.uri,
+        deepLinkRevision = link.revision,
+        nativeNavigation = NativeNavigation(
+            push = { onPush(it) },
+            pop = onPop,
+            onImmersiveChange = onImmersive,
+            onHomeExtras = onHomeExtras,
+            homeCommands = homeCommands,
+        ),
+        onAppearance = onAppearance,
+    )
+}
+
+/** One page pushed on the system's navigation stack, drawn by Compose. */
+@Suppress("ktlint:standard:function-naming")
+fun PageViewController(route: Any, onPush: (Any) -> Unit, onPop: () -> Unit): UIViewController = ComposeUIViewController {
+    ensureKoin()
+    LuminaApp(
+        nativeNavigation = NativeNavigation(push = { onPush(it) }, pop = onPop),
+        page = route,
+    )
 }

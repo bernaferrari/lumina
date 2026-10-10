@@ -1,5 +1,6 @@
 package com.lumina.ui.screens
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -93,10 +94,13 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
+            // The system draws the title and back button when it owns navigation; Add stays.
+            val native = com.lumina.ui.navigation.LocalNativeNavigation.current != null
             TopAppBar(
-                title = { Text(stringResource(Res.string.ux_manage_computers)) },
+                title = { if (!native) Text(stringResource(Res.string.ux_manage_computers)) },
+                windowInsets = if (native) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    if (!native) IconButton(onClick = onBack) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Back,
                             contentDescription = stringResource(Res.string.ab_back_cd),

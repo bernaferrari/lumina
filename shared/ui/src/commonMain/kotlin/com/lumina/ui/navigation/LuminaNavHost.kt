@@ -60,6 +60,20 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     var homeResumeToken by remember { mutableIntStateOf(0) }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
+    // iOS 26: pages go to the system's stack; Compose keeps Home and the session.
+    val native = LocalNativeNavigation.current
+    if (native != null) {
+        LaunchedEffect(native) {
+            androidx.compose.runtime.snapshotFlow { backStack.toList() }.collect { stack ->
+                val pages = stack.filter(::isNativePage)
+                if (pages.isNotEmpty()) {
+                    pages.forEach(native.push)
+                    backStack.removeAll(pages)
+                }
+                native.onImmersiveChange(stack.any { it is LuminaSessionRoute })
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     val receivedFilesHistory: ReceivedFilesHistory = koinInject()
