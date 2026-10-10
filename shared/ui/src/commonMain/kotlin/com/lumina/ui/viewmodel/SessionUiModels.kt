@@ -34,6 +34,8 @@ data class SessionUiState(
     val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),
     val audioSupported: Boolean = false,
     val audioEnabled: Boolean = false,
+    /** Asking the computer to let this device in, while its answer is pending or after a no. */
+    val accessAsk: AccessAskUi? = null,
     val recordingSupported: Boolean = false,
     val recordingEnabled: Boolean = false,
     val clipboardPreview: String? = null,
@@ -170,3 +172,12 @@ sealed interface SessionSideEffect {
 
     data class ShowToast(val message: String) : SessionSideEffect
 }
+
+/** "Ask to connect": what the connect dialog shows while the computer's person decides. */
+data class AccessAskUi(
+    val hostName: String,
+    /** The computer's security code, once it identified itself; null while reaching it. */
+    val code: String? = null,
+    /** Set when the answer was no, or the computer couldn't be reached. */
+    val error: String? = null,
+)

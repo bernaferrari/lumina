@@ -35,8 +35,9 @@ Panel {
   readonly property var rows: {
     var list = []
     if (!lumina.installed) return list
+    if (lumina.asking) { list.push({ key: "allow" }); list.push({ key: "decline" }) }
     list.push({ key: "toggle" })
-    if (lumina.active && root.address !== "") list.push({ key: "address" })
+    if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
     list.push({ key: "app" })
     return list
@@ -52,7 +53,9 @@ Panel {
   }
 
   function activate(key) {
-    if (key === "toggle") lumina.toggleSharing()
+    if (key === "allow") lumina.answer(true)
+    else if (key === "decline") lumina.answer(false)
+    else if (key === "toggle") lumina.toggleSharing()
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
     else if (key.indexOf("device:") === 0) {
@@ -66,12 +69,13 @@ Panel {
 
   // The pairing code shows itself while sharing, like Omarchy's Wi‑Fi share card.
   function showPairing() {
-    if (root.opened && lumina.active && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
+    if (root.opened && lumina.active && !lumina.asking && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
   }
 
   Connections {
     target: lumina
     function onActiveChanged() { root.showPairing() }
+    function onAskingChanged() { root.showPairing() }
   }
 
   function moveCursor(dy) {
@@ -114,6 +118,8 @@ Panel {
     function stop(): string { lumina.stop(); return "ok" }
     function toggleSharing(): string { lumina.toggleSharing(); return "ok" }
     function pair(): string { root.open(); lumina.pair(); return "ok" }
+    // The host calls this when a device asks to connect: show the question right away.
+    function ask(): string { root.open(); lumina.refresh(); root.cursorActive = true; root.cursor = 0; return "ok" }
     function status(): string { return lumina.summary }
   }
 
@@ -229,6 +235,53 @@ Panel {
             }
           }
 
+          // Someone asks to connect: the one thing that matters until it's answered.
+          Rectangle {
+            visible: lumina.installed && lumina.asking !== null
+            width: parent.width
+            implicitHeight: askColumn.implicitHeight + Style.space(24)
+            color: "transparent"
+            border.width: 1
+            border.color: root.accent
+
+            Column {
+              id: askColumn
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: Style.space(12)
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                text: lumina.asking ? lumina.asking.name + " wants to connect" : ""
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.heading
+                font.bold: true
+                wrapMode: Text.WordWrap
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                text: lumina.asking ? "From " + lumina.asking.from + ". It should show the code " + lumina.asking.code + ". Allow it only if you’re expecting it." : ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                wrapMode: Text.WordWrap
+              }
+
+              Row {
+                spacing: Style.space(8)
+                topPadding: Style.space(4)
+                AskButton { rowKey: "allow"; label: "Allow"; primary: true }
+                AskButton { rowKey: "decline"; label: "Decline"; primary: false }
+              }
+            }
+          }
+
           Text {
             textFormat: Text.PlainText
             visible: lumina.actionStatus !== "" || lumina.lastError !== ""
@@ -260,9 +313,10 @@ Panel {
             }
           }
 
-          // Sharing: the code to scan, big enough to scan from across the desk.
+          // Sharing: the code to scan, big enough to scan from across the desk. It steps
+          // aside while someone asks to connect, so the question is all there is to read.
           Column {
-            visible: lumina.installed && lumina.active
+            visible: lumina.installed && lumina.active && lumina.asking === null
             width: parent.width
             spacing: Style.space(10)
             topPadding: Style.space(4)
@@ -323,7 +377,7 @@ Panel {
           }
 
           ActionRow {
-            visible: lumina.installed && lumina.active && root.address !== ""
+            visible: lumina.installed && lumina.active && root.address !== "" && lumina.asking === null
             rowKey: "address"
             glyph: lumina.tailscaleAddress !== "" ? "󰖂" : "󰈀"
             title: root.address
@@ -385,6 +439,37 @@ Panel {
           }
         }
       }
+    }
+  }
+
+  component AskButton: Rectangle {
+    id: askButton
+    property string rowKey: ""
+    property string label: ""
+    property bool primary: false
+    readonly property bool focused: root.hasCursor(rowKey) || askMouse.containsMouse
+    implicitWidth: askLabel.implicitWidth + Style.space(28)
+    implicitHeight: askLabel.implicitHeight + Style.space(14)
+    color: primary || focused ? root.accent : "transparent"
+    border.width: 1
+    border.color: root.accent
+
+    Text {
+      id: askLabel
+      anchors.centerIn: parent
+      text: askButton.label
+      color: askButton.primary || askButton.focused ? Commons.Color.background : root.accent
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+      font.bold: true
+    }
+
+    MouseArea {
+      id: askMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.activate(askButton.rowKey)
     }
   }
 

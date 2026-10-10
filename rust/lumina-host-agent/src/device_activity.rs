@@ -56,6 +56,15 @@ pub fn expired_codes(all: &BTreeMap<String, DeviceActivity>, now_ms: u64) -> Vec
         .collect()
 }
 
+/// A device let in by "Ask to connect" says its name up front.
+pub fn name_device(trust_store: &Path, device_id: &str, name: &str) {
+    if let Some(name) = clean_name(name) {
+        update(device_id, &activity_path(trust_store), |activity| {
+            activity.name = Some(name)
+        });
+    }
+}
+
 /// Drop the records of devices that no longer exist.
 pub fn forget_records(trust_store: &Path, device_ids: &[String]) {
     let path = activity_path(trust_store);

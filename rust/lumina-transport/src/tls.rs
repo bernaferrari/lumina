@@ -237,6 +237,77 @@ mod identity_tests {
     }
 }
 
+/// First contact with a computer that isn't paired: any certificate is accepted (its
+/// signatures still checked) and recorded, so the person can compare its security code
+/// with the one on the computer before anything is trusted.
+#[derive(Debug)]
+struct FirstContactVerifier {
+    seen: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+
+impl ServerCertVerifier for FirstContactVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        if let Ok(mut seen) = self.seen.lock() {
+            *seen = Some(end_entity.as_ref().to_vec());
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &SIGNATURE_ALGS)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &SIGNATURE_ALGS)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        TrustedCertVerifier {
+            trusted: Vec::new(),
+        }
+        .supported_verify_schemes()
+    }
+}
+
+/// Client config for [`FirstContactVerifier`]; the returned slot holds the host's certificate.
+pub fn first_contact_client_config(
+    transport: Arc<quinn::TransportConfig>,
+) -> Result<(quinn::ClientConfig, Arc<std::sync::Mutex<Option<Vec<u8>>>>)> {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let verifier = Arc::new(FirstContactVerifier { seen: seen.clone() });
+    let mut client_crypto =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|error| LuminaError::Transport(error.to_string()))?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_no_client_auth();
+    client_crypto.alpn_protocols = vec![b"lumina/1".to_vec()];
+    let mut client_config = quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?,
+    ));
+    client_config.transport_config(transport);
+    Ok((client_config, seen))
+}
+
 #[derive(Debug, Clone)]
 struct TrustedCertVerifier {
     trusted: Vec<u8>,

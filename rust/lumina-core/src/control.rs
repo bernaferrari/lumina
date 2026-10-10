@@ -101,6 +101,11 @@ pub const SESSION_FEATURE_REMOTE_CURSOR: &str = "remote_cursor";
 /// Negotiated, AEAD-protected zlib envelope for a large companion response.
 pub const MSG_COMPANION_RESPONSE_DEFLATE: u8 = 55;
 pub const SESSION_FEATURE_COMPANION_DEFLATE: &str = "companion_deflate_v1";
+/// Viewer → host, as the first message instead of a handshake: a device that isn't paired
+/// asks the person at the computer to let it in. Payload: [`AccessRequestPayload`].
+pub const MSG_ACCESS_REQUEST: u8 = 56;
+/// Host → viewer: the answer to [`MSG_ACCESS_REQUEST`]. Payload: [`AccessDecisionPayload`].
+pub const MSG_ACCESS_DECISION: u8 = 57;
 pub const SESSION_FEATURE_VIDEO_DATAGRAMS: &str = "video_datagrams_fec_v1";
 pub const SESSION_FEATURE_VIDEO_RECEIPTS: &str = "video_receipts_v1";
 
@@ -450,6 +455,32 @@ pub struct ViewerWaitingPayload {
 /// Machine-readable key for an action a viewer wants elevated permission for.
 /// Known values: `file_transfer`, `input`, `clipboard`, `tunnel`.
 pub type PermissionAction = String;
+
+/// What a device that isn't paired tells the computer it asks to join.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessRequestPayload {
+    /// What the device calls itself ("Galaxy S25"), shown in the computer's prompt.
+    pub device_name: String,
+}
+
+/// The person at the computer's answer. When granted, the device is paired from now on:
+/// the credential and id work exactly like a pairing link's.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessDecisionPayload {
+    pub granted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// The computer's name, as it shares under.
+    #[serde(default)]
+    pub host_name: String,
+    /// Why it was refused, in words for people ("Declined on Omarchy").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
 
 /// Viewer → host: request an action the current permission profile denies.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

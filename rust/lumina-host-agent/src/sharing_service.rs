@@ -53,6 +53,11 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
+    /// Answer the device asking to connect right now.
+    Answer {
+        #[arg(value_parser = ["allow", "decline"])]
+        answer: String,
+    },
     /// Stop a device from connecting. Its open session ends within seconds.
     Forget {
         /// The device id shown by `share devices`.
@@ -330,6 +335,8 @@ pub fn dispatch() -> Result<bool> {
                     "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str()),
                     "viewers": state.as_ref().filter(|_| running).and_then(|v| v["viewers"].as_u64()).unwrap_or(0),
                     "videoState": state.as_ref().filter(|_| running).and_then(|v| v["videoState"].as_str()),
+                    // A device waiting for an answer, for the bar panel.
+                    "asking": super::access_request::pending_question(&base).filter(|_| running),
                 })
             );
         }
@@ -472,6 +479,18 @@ pub fn dispatch() -> Result<bool> {
                     println!("{}  ({used}{from})\n  id: {}", device.name, device.id);
                 }
             }
+        }
+        Action::Answer { answer } => {
+            let question = super::access_request::pending_question(&base)
+                .ok_or_else(|| anyhow::anyhow!("No device is asking to connect right now."))?;
+            let reply = super::access_request::Answer {
+                id: question.id,
+                allow: answer == "allow",
+            };
+            fs::write(
+                super::access_request::answer_path(&base),
+                serde_json::to_vec(&reply)?,
+            )?;
         }
         Action::Forget { device } => {
             let status = Command::new(std::env::current_exe()?)

@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel
 
+import com.lumina.engine.access.pairingLink
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.resolver.RouteResolutionException
@@ -1256,6 +1257,7 @@ class SessionViewModel(
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
                     // No pinned certificate: Lumina on that computer hasn't been paired with this device.
+                    accessAddress = negotiated.hostAddress
                     val message = NOT_PAIRED_MESSAGE
                     reduce {
                         state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
@@ -2147,6 +2149,71 @@ class SessionViewModel(
         // Bare transport classifications (FfiException "ConnectionFailed", a
         // plain "connection failed") stay transient and go to auto-reconnect.
         return RustBridgeErrorMapping.classify(error) is ConnectionFailureKind.Auth
+    }
+
+    /** Where to ask, for the computer that turned out not to be paired. */
+    private var accessAddress: String? = null
+    private var pendingAccess: com.lumina.engine.access.PendingComputerAccess? = null
+
+    /** True when the unpaired computer can be asked from here. */
+    val canAskToConnect: Boolean get() = accessAddress != null
+
+    /**
+     * "Ask to connect": the computer's person sees this device's name and its security code,
+     * and allows or declines. Allowing pairs the device exactly like scanning its code.
+     */
+    fun askToConnect() = intent {
+        val address = accessAddress ?: return@intent
+        val hostName = state.hostDisplayName.ifBlank { "the computer" }
+        reduce { state.copy(accessAsk = AccessAskUi(hostName = hostName)) }
+        val pending = try {
+            com.lumina.engine.access.askComputerAccess(address, com.lumina.engine.platform.thisDeviceName())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            reduce { state.copy(accessAsk = AccessAskUi(hostName, error = error.message ?: "Couldn’t reach $hostName.")) }
+            return@intent
+        }
+        pendingAccess = pending
+        reduce { state.copy(accessAsk = state.accessAsk?.copy(code = com.lumina.ui.components.home.formatFingerprint(pending.fingerprintHex))) }
+        val answer = try {
+            pending.answer()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            pending.cancel()
+            throw cancelled
+        } catch (error: Exception) {
+            if (pendingAccess === pending) {
+                reduce { state.copy(accessAsk = state.accessAsk?.copy(error = error.message ?: "No answer from $hostName.")) }
+            }
+            return@intent
+        } finally {
+            if (pendingAccess === pending) pendingAccess = null
+        }
+        if (state.accessAsk == null) return@intent
+        val link = answer.pairingLink()
+        if (!answer.granted || link == null) {
+            reduce { state.copy(accessAsk = state.accessAsk?.copy(error = answer.message ?: "Not allowed on $hostName.")) }
+            return@intent
+        }
+        val pairing = org.koin.mp.KoinPlatform.getKoin().get<com.lumina.connectivity.pairing.PairingImportCoordinator>()
+        pairing.importPairing(link).fold(
+            onSuccess = { host ->
+                accessAddress = null
+                reduce { state.copy(accessAsk = null, errorMessage = null) }
+                postSideEffect(SessionSideEffect.ShowToast("$hostName let you in"))
+                connect(host.id)
+            },
+            onFailure = { error ->
+                reduce { state.copy(accessAsk = state.accessAsk?.copy(error = error.message ?: "Allowed, but this device couldn’t save the pairing.")) }
+            },
+        )
+    }
+
+    /** Withdraws the question; the computer's prompt goes away. */
+    fun cancelAskToConnect() = intent {
+        pendingAccess?.cancel()
+        pendingAccess = null
+        reduce { state.copy(accessAsk = null) }
     }
 
     fun retryConnect(): Job {

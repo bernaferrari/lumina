@@ -28,6 +28,9 @@ Item {
   property var pairRows: []
   property bool pairing: false
 
+  // A device asking to connect right now: {id, name, from, code, expiresMs}, or null.
+  property var asking: null
+
   // Devices that can connect: [{id, name, pairedMs, lastUsedMs, lastAddress}], newest use first.
   property var devices: []
   property string _devicesOutput: ""
@@ -111,6 +114,14 @@ Item {
     }
   }
 
+  // Answers the device asking right now; allowing pairs it for good.
+  function answer(allow) {
+    if (!installed || !asking) return
+    var name = asking.name
+    asking = null
+    runAction([agent, "share", "answer", allow ? "allow" : "decline"], allow ? "Letting " + name + " in…" : "")
+  }
+
   // Ends its open session too; the host checks trust every few seconds.
   function forget(id) {
     if (!installed || String(id || "") === "") return
@@ -138,6 +149,7 @@ Item {
       videoState = String(status.videoState || "")
       if (status.port) port = Number(status.port)
       fingerprint = String(status.fingerprint || "")
+      asking = status.asking && status.asking.id ? status.asking : null
       lastError = ""
     } catch (e) {
       lastError = "Couldn’t read Lumina’s status"

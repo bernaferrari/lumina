@@ -255,6 +255,26 @@ class ReviewShotsTest {
                 }
             }
         }
+        for ((label, access) in listOf(
+            "ask" to null,
+            "ask-waiting" to com.lumina.ui.viewmodel.AccessAskUi("Omarchy", code = "637 681 455"),
+            "ask-declined" to com.lumina.ui.viewmodel.AccessAskUi("Omarchy", code = "637 681 455", error = "Declined on Omarchy."),
+        )) {
+            sizes("session-$label") { n, w, h ->
+                shot(n, w, h) {
+                    com.lumina.ui.components.session.SessionConnectDialog(
+                        title = "Omarchy",
+                        pathLabel = "On this network",
+                        status = ConnectionStatus.ERROR,
+                        errorMessage = com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE,
+                        onCancel = {},
+                        onRetry = {},
+                        access = access,
+                        onAsk = {},
+                    )
+                }
+            }
+        }
         sizes("session-stage") { n, w, h ->
             shot(n, w, h) {
                 com.lumina.ui.components.session.SessionConnectionStage(ConnectionStatus.CONNECTING, false, {}, Modifier.fillMaxSize())

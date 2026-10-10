@@ -416,6 +416,9 @@ fun SessionScreen(
         onCancel = { viewModel.disconnect() },
         onRetry = { viewModel.retryConnect() },
         onReady = onConnected,
+        access = state.accessAsk,
+        onAsk = if (viewModel.canAskToConnect || state.accessAsk != null) ({ viewModel.askToConnect() }) else null,
+        onCancelAsk = { viewModel.cancelAskToConnect() },
     )
     if (overHome) return
 

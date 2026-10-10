@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -95,10 +96,17 @@ internal fun SessionConnectDialog(
     onRetry: () -> Unit,
     waitingForPicture: Boolean = false,
     pictureUnavailable: Boolean = false,
+    access: com.lumina.ui.viewmodel.AccessAskUi? = null,
+    onAsk: (() -> Unit)? = null,
+    onCancelAsk: () -> Unit = {},
 ) {
     val failed = status == ConnectionStatus.ERROR
     // Not an error so much as a first step: say what to do, and don't offer a retry that can't work.
     val unpaired = failed && errorMessage == com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
+    if (unpaired && onAsk != null) {
+        AskToConnectDialog(title, access, onAsk = onAsk, onCancelAsk = onCancelAsk, onBack = onCancel)
+        return
+    }
     // After a while with no answer, say what usually causes it instead of spinning forever.
     var slow by remember(status) { mutableStateOf(false) }
     LaunchedEffect(status) {
@@ -182,6 +190,92 @@ internal fun SessionConnectDialog(
     }
 }
 
+/**
+ * A computer this device isn't paired with: ask the person there, like AnyDesk's accept
+ * prompt but with no password to read out. Both screens show the same security code, so
+ * nobody in between can pose as the computer.
+ */
+@Composable
+private fun AskToConnectDialog(
+    title: String,
+    access: com.lumina.ui.viewmodel.AccessAskUi?,
+    onAsk: () -> Unit,
+    onCancelAsk: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val waiting = access != null && access.error == null
+    val refused = access?.error != null
+    com.lumina.ui.components.LuminaConnectionDialog(
+        title = title,
+        onDismiss = { if (waiting) onCancelAsk() else onBack() },
+        maxPanelWidth = 420.dp,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (waiting) {
+                    com.lumina.ui.components.OmarchyOutlinedButton(onClick = onCancelAsk, modifier = Modifier.heightIn(min = 40.dp)) {
+                        Text("Cancel")
+                    }
+                } else {
+                    OmarchyTextButton(onClick = onBack) { Text("Back") }
+                    com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.heightIn(min = 40.dp)) {
+                        Text(if (refused) "Ask again" else "Ask to connect")
+                    }
+                }
+            }
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                if (refused) com.lumina.ui.components.home.OmarchyHomeIcons.Warning else com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+                null,
+                Modifier.size(24.dp),
+                tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                when {
+                    refused -> "Not allowed"
+                    waiting && access?.code == null -> "Asking $title…"
+                    waiting -> "Waiting for $title"
+                    else -> "Ask to connect?"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                when {
+                    refused -> access?.error.orEmpty()
+                    waiting && access?.code == null -> "Reaching $title."
+                    waiting -> "Someone at $title needs to allow this device. Its screen should show this code:"
+                    else -> "This device isn’t paired with $title yet. Ask, and someone there can let you in. " +
+                        "Or scan the code in Lumina on that computer."
+                },
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            val code = access?.code
+            if (waiting && code != null) {
+                Text(
+                    code,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        letterSpacing = 1.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { contentDescription = "Security code ${code.replace(" ", "")}" },
+                )
+            }
+            if (waiting) {
+                LinearProgressIndicator(Modifier.padding(top = 6.dp).width(96.dp).height(2.dp))
+            }
+        }
+    }
+}
+
 /** Initial connection stays over Home until the current stream has a picture to show. */
 @Composable
 internal fun SessionConnectionPresentation(
@@ -198,6 +292,9 @@ internal fun SessionConnectionPresentation(
     onRetry: () -> Unit,
     onReady: () -> Unit,
     pictureRequiresPresentationSurface: Boolean = false,
+    access: com.lumina.ui.viewmodel.AccessAskUi? = null,
+    onAsk: (() -> Unit)? = null,
+    onCancelAsk: () -> Unit = {},
 ) {
     // A surface-dependent decoder needs the session UI to mount before it can
     // produce a picture. Desktop native/VNC/RDP decode before presentation.
@@ -221,5 +318,8 @@ internal fun SessionConnectionPresentation(
         onRetry = onRetry,
         waitingForPicture = waitingForPicture && pictureError == null,
         pictureUnavailable = waitingForPicture && pictureError != null,
+        access = access,
+        onAsk = onAsk,
+        onCancelAsk = onCancelAsk,
     )
 }

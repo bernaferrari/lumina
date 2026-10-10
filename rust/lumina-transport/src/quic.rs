@@ -160,6 +160,24 @@ impl QuicClient {
         })
     }
 
+    /// For asking a computer that isn't paired yet: accepts its certificate and keeps it.
+    pub fn first_contact(
+        config: QuicConfig,
+    ) -> Result<(Self, Arc<std::sync::Mutex<Option<Vec<u8>>>>)> {
+        let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
+        let (client_config, seen) = tls::first_contact_client_config(transport)?;
+        let (mut endpoint, diagnostics) = crate::quic_diagnostics::client(config.bind_addr)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        endpoint.set_default_client_config(client_config);
+        Ok((
+            Self {
+                endpoint,
+                diagnostics,
+            },
+            seen,
+        ))
+    }
+
     pub async fn connect(&self, remote: SocketAddr) -> Result<QuicConnection> {
         let (connecting, pending) = match &self.diagnostics {
             Some(probe) => {

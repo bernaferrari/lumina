@@ -6,6 +6,7 @@ mod clipboard_sync;
 mod viewer_video;
 // Keep the platform-independent parser tests available on every host; the
 // Hyprland adapter is intentionally inactive outside Linux.
+mod access_request;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod companion;
 mod companion_replay;
@@ -568,7 +569,7 @@ fn read_private_credential(path: &std::path::Path) -> anyhow::Result<String> {
     Ok(credential)
 }
 
-fn generate_device_credential() -> anyhow::Result<String> {
+pub(crate) fn generate_device_credential() -> anyhow::Result<String> {
     // KeyPair generation supplies fresh cryptographic randomness without
     // exposing a private key. The public encoding is used only as a high
     // entropy opaque access credential and is stored in the private trust file.
@@ -1025,6 +1026,10 @@ struct Args {
     )]
     host_name: String,
 
+    /// Don't let devices that aren't paired ask the person at this computer to connect.
+    #[arg(long, help_heading = "Session rules")]
+    no_ask_to_connect: bool,
+
     /// Action when the viewer disconnects: none, lock, sleep, shutdown. None by default:
     /// a locked screen can't be captured, so a dropped connection would lock you out.
     #[arg(long, default_value = "none", help_heading = "Session rules")]
@@ -1416,6 +1421,22 @@ async fn main() -> anyhow::Result<()> {
         })
     };
     device_activity::configure(&args.trust_store);
+    if args.require_pairing && !args.no_ask_to_connect {
+        let mut scopes: Vec<String> = ["view", "input", "clipboard", "file_transfer"]
+            .map(String::from)
+            .to_vec();
+        scopes.extend(pairing_companion_scopes(
+            args.allow_app_launch,
+            args.allow_theme,
+            args.allow_system,
+        ));
+        access_request::configure(
+            args.trust_store.clone(),
+            identity.cert().as_ref().to_vec(),
+            args.host_name.clone(),
+            scopes,
+        );
+    }
     let live_trust = Arc::new(trust_store::LiveTrustState::new(
         device_trust,
         anonymous_seed,
@@ -1827,7 +1848,7 @@ async fn run_trust_supervisor<F>(
 /// The direct listener and its real-peer regression fixture use one admission
 /// seam so candidate selection cannot diverge from the public connection path.
 async fn authenticate_direct_control(
-    control: &mut lumina_transport::quic::ControlStream,
+    control: &mut dyn lumina_transport::handshake::HandshakeIo,
     live_trust: &trust_store::LiveTrustState,
 ) -> lumina_core::error::Result<(
     lumina_transport::handshake::AuthenticatedSession,
@@ -1902,8 +1923,23 @@ async fn stream_to_client(
             })??;
     // E2EE handshake (host side). Control and tunnel traffic remain unavailable
     // until the viewer proves the session credential and control crypto is on.
+    // A device that isn't paired opens with an access request instead of a handshake.
+    let first = tokio::time::timeout(Duration::from_secs(3), control_stream.recv_message())
+        .await
+        .map_err(|_| {
+            lumina_core::error::LuminaError::Auth("viewer handshake timed out".into())
+        })??;
+    if first.kind == lumina_core::control::MSG_ACCESS_REQUEST {
+        access_request::handle(&mut control_stream, first, connection.remote_address()).await?;
+        let _ = live_trust.refresh();
+        return Ok(());
+    }
+    let mut peeked = access_request::Peeked {
+        first: Some(first),
+        inner: &mut control_stream,
+    };
     let (video_key, permissions, host_permissions, admitted_grant) =
-        match authenticate_direct_control(&mut control_stream, &live_trust).await {
+        match authenticate_direct_control(&mut peeked, &live_trust).await {
             Ok((authenticated, admitted_grant)) => {
                 audit::record_auth_attempt(&session_id, true);
                 device_activity::admitted(
