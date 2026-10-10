@@ -83,7 +83,7 @@ def prepare(app, cache, identity='-', keychain=None):
     document = plistlib.loads(info.read_bytes())
     if document.get('CFBundleIdentifier') != 'com.lumina.desktop':
         raise ValueError('The app is not the Lumina release bundle.')
-    document.update(SUFeedURL='https://github.com/bernaferrari/luminaflex/releases/latest/download/appcast.xml',
+    document.update(SUFeedURL='https://github.com/bernaferrari/lumina/releases/latest/download/appcast.xml',
                     SUPublicEDKey=public_key(), SUEnableAutomaticChecks=True,
                     SUAllowsAutomaticUpdates=False, SUAutomaticallyUpdate=False, SUSendProfileInfo=False)
     document['CFBundleShortVersionString'] = run(ROOT / 'scripts/release-metadata.sh', '--version-only').decode().strip()

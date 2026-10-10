@@ -6,248 +6,183 @@
 
 <p align="center">
   <strong>Omarchy, anywhere.</strong><br>
-  Your Omarchy desktop from your phone, another laptop or a browser.<br>
-  Made for Hyprland, private by default, and dressed in your theme.
+  Your desktop from your phone, another computer or a browser.<br>
+  Made for Hyprland. Private by default. In your theme.
 </p>
 
 <p align="center">
-  <a href="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml"><img src="https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-1.99-000000?logo=rust" alt="Rust 1.99"></a>
+  <a href="https://github.com/bernaferrari/lumina/actions/workflows/ci.yml"><img src="https://github.com/bernaferrari/lumina/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7F52FF" alt="MIT license"></a>
   <a href="https://kotlinlang.org/docs/multiplatform.html"><img src="https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin Multiplatform"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/status-engineering%20beta-F4B400" alt="Engineering beta"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-1.99-000000?logo=rust" alt="Rust 1.99"></a>
 </p>
 
 <p align="center">
   <img src="website/public/shots/deck-live-tokyo-night.webp" width="720" alt="A live Omarchy session in Lumina, in the Tokyo Night theme">
 </p>
 
-> [!IMPORTANT]
-> Lumina is an engineering beta. Everything below is implemented in this
-> repository, but there are no signed installers or app-store builds yet:
-> you build it from source. See [Status](#status).
+## A remote desktop that understands your desktop
 
-## Why Lumina
+Lumina combines screen sharing with real controls for your Omarchy computer.
+Switch workspaces, find a window, open an app or use the Omarchy menu directly
+from your phone. The controls stay useful with video turned off.
 
-### It works on Hyprland. Most remote desktops don't.
-
-| Tool | Hosting a Hyprland / Wayland desktop, per its own documentation |
-|---|---|
-| AnyDesk | Incoming sessions require Xorg. |
-| RustDesk | Wayland support is experimental, and it needs a portal Hyprland doesn't provide. |
-| TeamViewer | Experimental, compositor by compositor. |
-| **Lumina** | Captures through Hyprland's own screencopy: no portal prompt, no XWayland, no monitor chooser. |
-
-Sources are linked in the [competitor research](docs/research/remote-desktop-competitors.md).
-
-### It understands your desktop, not just its pixels.
-
-Other tools send a picture and a mouse. Lumina also talks to Hyprland, so it knows your
-workspaces, windows, keybinds, the Omarchy menu, your theme and your notifications.
-
-- **On a phone, that's the difference between usable and not.** Tap a workspace, tap a
-  window, swipe to the next one. No pinching to find a 2-pixel target.
-- **The windows in the picture are real.** Rest a finger on one and it lifts: drop it on
-  another to swap, carry it to the edge to change workspace, pinch to resize, or drop it on
-  Close. You see where it lands before you let go.
-- **Desktop control works without the picture.** It runs on its own small, authenticated
-  channel, so it keeps working with video off or on a weak connection.
-- **The phone sends actions, never commands.** "Focus this window" is checked against the
-  live desktop by the host before anything happens.
+- **Workspaces and windows.** Tap to focus, swipe between windows, or lift a window
+  from the picture and drop it to swap, move, resize or close it.
+- **Keyboard and mouse.** Type with your phone keyboard, send text, use desktop
+  shortcuts, or control the pointer with touch and trackpad modes.
+- **Apps and commands.** Use the host's menus and your own action deck without
+  navigating tiny controls in a screenshot.
+- **File transfer.** Move files between your devices within an authenticated session.
+- **Your theme, everywhere.** Lumina follows the Omarchy host's theme, with support
+  for all 22 built-in themes.
+- **Private connections.** Pair with a QR code, verify the computer's security code,
+  and reconnect using its saved identity. No account is required.
 
 <p align="center">
-  <img src="website/public/shots/phone-deck.webp" width="230" alt="Lumina on a phone: the phone Waybar with the Omarchy menu, workspace and focused window">
+  <img src="website/public/shots/phone-deck.webp" width="230" alt="Omarchy controls on a phone">
   &nbsp;
-  <img src="website/public/shots/phone-deck-windows.webp" width="230" alt="Every window, grouped by workspace">
+  <img src="website/public/shots/phone-deck-windows.webp" width="230" alt="Windows grouped by workspace">
   &nbsp;
-  <img src="website/public/shots/phone-deck-keyboard.webp" width="230" alt="The keyboard with Super, Ctrl and Alt">
+  <img src="website/public/shots/phone-deck-keyboard.webp" width="230" alt="Remote keyboard with desktop modifiers">
 </p>
-
-### Developer installation from source
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
-```
-
-It builds Lumina from source (there are no binary releases yet), checks the machine, and
-sets up the bar. This developer route tracks `main`; a versioned alpha package is not yet published.
-Run it again to update. If input permission is missing, it reports what remains and asks
-you to run `lumina-omarchy setup-input`, then log out and back in. [Read the script](omarchy/install.sh).
-
-- A Lumina widget in Omarchy's bar, beside Tailscale: sharing on or off, who is
-  watching, a QR code to scan with your phone, and the address to type instead.
-- Omarchy menu entries: **Trigger › Share › Screen** and **Setup › Lumina**.
-- Firewall rules for your own networks and Tailscale only, whichever you install first.
-
-No browser admin page, no certificate warning, no PIN to retype. Details in
-[omarchy/README.md](omarchy/README.md).
-
-### Private by default.
-
-- No account and no vendor cloud.
-- End-to-end encrypted over QUIC, with each computer's identity pinned when you pair.
-- Tailscale works as-is. Away from it, a 9-digit Lumina ID goes through a connection
-  server you run yourself.
-- Open source, in Rust and Kotlin.
-
-### It looks like Omarchy, because it is.
-
-All 22 Omarchy themes, and on an Omarchy machine Lumina follows the current theme live.
-It's keyboard-first: Ctrl+Alt+Space searches windows and actions, and Ctrl+Alt+1–9
-switches workspaces.
-
-## Everywhere else, too
-
-One app on every platform. The table describes what's implemented in this repository,
-not store availability.
-
-| Platform | Share it | Connect from it | Media path |
-|---|:---:|:---:|---|
-| **Omarchy / Hyprland** | ✓ | ✓ | Hyprland screencopy · software AV1 |
-| **macOS** | ✓ | ✓ | ScreenCaptureKit · VideoToolbox |
-| **Windows** | ✓ | ✓ | DXGI · Media Foundation |
-| **Android** | ✓ | ✓ | MediaProjection · MediaCodec |
-| **iOS** | — | ✓ | VideoToolbox / dav1d |
-| **Web** | — | ✓ | WebCodecs, as an installable app |
-
-Other Linux compositors use a portal/PipeWire backend that is not yet validated. The
-desktop app also connects to existing **RDP** and **VNC** machines, and works next to
-**Sunshine** if you already run it. The full breakdown is in the
-[architecture platform matrix](docs/ARCHITECTURE.md#6-platform-matrix).
 
 ## Get started
 
-### Prerequisites
+### 1. Install the Omarchy host
 
-- JDK 17
-- Rust 1.99, pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
-- The checked-in Gradle wrapper; no system Gradle needed
-- Android SDK/NDK or Xcode only for those targets; Docker only for the connection server
-
-Linux capture and codec packages are listed in the
-[development environment guide](docs/CONTRIBUTING.md#development-environment).
-
-### Share an Omarchy computer
+Run this on the computer you want to control:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
 ```
 
-After the prerequisite checks pass, click Lumina in the bar, turn sharing on, and scan the code with your phone.
-If setup needs attention, follow the installer’s instructions and run `lumina-omarchy check` again. The
-[Omarchy host guide](docs/omarchy-host.md) covers diagnostics, virtual input and
-current limits.
+The installer builds the host, checks capture and input permissions, and adds
+Lumina to your Omarchy bar and menu. Click the bar icon to turn sharing on and
+show your pairing code. If setup needs attention, it explains the remaining step;
+`lumina-omarchy check` checks readiness again.
 
-### Connect to it
+See the [Omarchy setup guide](omarchy/README.md) for input permissions, firewall
+rules, removal and command-line controls. The [host guide](docs/omarchy-host.md)
+covers capture configuration and troubleshooting.
+
+### 2. Open Lumina on your other device
+
+The apps can currently be built from source. Versioned packages are distributed
+through [GitHub Releases](https://github.com/bernaferrari/lumina/releases) when
+published; macOS distribution requires signing and notarization.
 
 ```bash
-git clone https://github.com/bernaferrari/luminaflex.git && cd luminaflex
-./gradlew :app:desktop:run             # the desktop app (macOS, Windows, Linux)
-make android                           # the Android app
-./scripts/demo-web.sh                  # the browser app
+git clone https://github.com/bernaferrari/lumina.git
+cd lumina
+
+# Build the desktop native runtime, then open the app
+SKIP_MOBILE=1 ./scripts/build-rust.sh debug
+./gradlew :app:desktop:run -Plumina.nativeProfile=debug --max-workers=2
 ```
 
-In Lumina, choose **Add computer**. Pick it from **nearby**, type its address or
-Lumina ID, or scan the QR code from the bar widget. You confirm its security code
-the first time; after that it's one click.
+Use `make android` for Android, the [iOS guide](app/ios/native/README.md) for iPhone/iPad,
+or `./scripts/demo-web.sh` for the browser. Build prerequisites are listed in
+[Contributing](docs/CONTRIBUTING.md#development-environment).
 
-### Common commands
+### 3. Pair and connect
 
-| Goal | Command |
-|---|---|
+Choose **Add computer** and scan the code from Omarchy's bar. You can also select a
+nearby computer or enter its address. Confirm the security code on the host for
+first-time access; Lumina remembers the pairing for subsequent connections.
+
+Use the same network or your existing **Tailscale** network. Connecting by Lumina
+ID outside those networks requires a [self-hosted connection server](docs/DISTRIBUTION.md#self-host-relay-operators).
+
+## Updates without losing your pairing
+
+The Omarchy bar and **Settings → Updates** check signed releases from GitHub.
+Linux automatic installation is optional and waits until all connections end,
+including control-only sessions and file transfers. Pairing and host settings are
+retained, with rollback if the new host cannot start.
+
+macOS packages use Sparkle for native update checks and explicit installation.
+Viewing and sharing sessions block app updates. See [Release updates](docs/updates.md)
+for publishing, supported packages and signing requirements.
+
+## Platforms and connections
+
+Omarchy/Hyprland is the primary host experience. The repository also contains
+native host and viewer implementations for other platforms:
+
+| Platform | Share a screen | Connect to a computer |
+| --- | :---: | :---: |
+| Omarchy / Hyprland | ✓ | ✓ |
+| macOS | ✓ | ✓ |
+| Windows | ✓ | ✓ |
+| Android | ✓ | ✓ |
+| iPhone / iPad | — | ✓ |
+| Browser | — | ✓ |
+
+Platform implementations have different validation and packaging coverage; this
+is not a claim of app-store availability. Other Linux compositors, login-screen
+and headless hosting need further validation. See the
+[platform matrix](docs/ARCHITECTURE.md#6-platform-matrix) and
+[capability evidence](docs/CAPABILITY_EVIDENCE.md) for the supported scope.
+
+The desktop app also includes **VNC**, **RDP** and **Sunshine** connections.
+Native Omarchy controls and streaming are independent, so you can use the controls
+without a screen stream.
+
+## Built with Kotlin and Rust
+
+Kotlin Multiplatform shares the app's domain, state and Compose UI. Rust handles
+capture, encoding, transport and cryptography through UniFFI. Host actions are
+validated against the live desktop before execution.
+
+| Directory | Contents |
+| --- | --- |
+| [`app/`](app) | Desktop, Android, iOS and browser entry points |
+| [`shared/`](shared) | Kotlin Multiplatform UI, domain and engine |
+| [`rust/`](rust) | Native engine, host agent and connection server |
+| [`omarchy/`](omarchy) | Bar integration and host installer |
+| [`website/`](website) | Product website |
+| [`docs/`](docs) | Guides, architecture, validation and launch assets |
+
+Start with the [repository map](docs/REPOSITORY_MAP.md) or
+[architecture guide](docs/ARCHITECTURE.md).
+
+## Development
+
+| Task | Command |
+| --- | --- |
 | Run the desktop app | `make desktop` |
-| Build the Android debug app | `make android` |
+| Desktop with Compose Hot Reload | `./gradlew :app:desktop:hotRunDesktop --auto --max-workers=2` |
+| Build Android | `make android` |
 | Run the browser app | `./scripts/demo-web.sh` |
-| Start a development connection server | `make relay` |
-| Build a desktop installer | `make package-desktop` |
-| Build Android and iOS native libraries | `./scripts/build-rust-mobile.sh` |
+| Build a desktop package | `make package-desktop` |
+| Run local tests | `make test` |
 | Check documentation links | `make docs-check` |
-| Run the complete local test gate | `make test` |
-| Reclaim Rust build disk | `make rust-prune` |
+| Reclaim Rust build space | `make rust-prune` |
 
-Android JNI libraries, iOS XCFrameworks and app packages are build outputs and are not
-committed. The development connection server listens on HTTP `:8080` and QUIC `:4433`;
-production needs HTTPS, TURN and your own secrets
-([self-hosting guide](docs/DISTRIBUTION.md#self-host-relay-operators)).
+JDK 17, Rust 1.99 and the checked-in Gradle wrapper are required. Android and iOS
+builds additionally need their platform SDKs. Native libraries and app packages
+are generated outputs; they are not checked into Git.
 
-## How it's built
-
-```mermaid
-flowchart LR
-    Client["Desktop · Android · iOS · Web"] --> UI["Compose UI · Orbit state"]
-    UI --> Domain["Domain · persistence · policy"]
-    UI --> Engine["Protocol engine"]
-    Engine --> FFI["UniFFI bridge"]
-    FFI --> Native["Rust capture · codecs · crypto · transport"]
-    Engine --> Protocols["QUIC · WebRTC · VNC · RDP · MoQ"]
-    Native <--> Relay["Self-hosted connection server"]
-```
-
-- [`app/`](app): desktop, Android, iOS and web entry points.
-- [`shared/`](shared): Kotlin Multiplatform domain, engine, connectivity and Compose UI.
-- [`rust/`](rust): capture, codecs, crypto, transports, the host agent and the
-  connection server.
-- [`omarchy/`](omarchy): the Omarchy bar widget and installer.
-- [`website/`](website): the landing page. [`docs/videos/`](docs/videos): the launch film, built
-  from real app renders.
-
-Start with the [repository map](docs/REPOSITORY_MAP.md), then
-[Architecture](docs/ARCHITECTURE.md) for the session lifecycle and protocol flow.
+See [Contributing](docs/CONTRIBUTING.md) for setup and the test matrix, and the
+[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) for module
+boundaries and host operation. Runtime validation and measured performance are
+tracked in the [quality scorecard](docs/QUALITY_SCORECARD.md) and
+[latency bakeoff](docs/LATENCY_BAKEOFF.md).
 
 ## Security
 
-Native sessions use authenticated ephemeral X25519 key exchange, HKDF-SHA256 and
-separate ChaCha20-Poly1305 keys for control, video and audio. Credentials are sealed at
-rest with platform-backed key storage where available. Browser paths have different
-forward-secrecy properties depending on the gateway; read [Security](docs/SECURITY.md)
-before running a public connection server or web viewer.
+Native sessions pin the host's identity during pairing and use authenticated
+key exchange with separate encrypted channels for control, video and audio.
+Saved credentials use platform-backed key storage where available. Browser
+connections have different trust boundaries; review the
+[security guide](docs/SECURITY.md) before exposing a gateway or connection server.
 
-Report vulnerabilities through GitHub's private
-[security advisory form](https://github.com/bernaferrari/luminaflex/security/advisories/new),
-not a public issue.
-
-## Honest claims
-
-Lumina doesn't say it's faster than RustDesk, AnyDesk or anything else until a matched
-test shows it. Claims need evidence, and the gates are in the repository:
-
-```bash
-make test       # formatting, dependency policy, Rust/Kotlin/web tests
-make quality-9  # engineering gate plus runtime and evidence checks
-```
-
-A local pass isn't physical-device or off-site evidence. The
-[quality scorecard](docs/QUALITY_SCORECARD.md),
-[capability manifest](docs/CAPABILITY_EVIDENCE.md),
-[latency bakeoff](docs/LATENCY_BAKEOFF.md) and [WAN soak](docs/WAN_SOAK.md) say exactly
-what has and hasn't been measured. The [positioning notes](docs/POSITIONING.md) list every
-public claim with its source.
-
-## Status
-
-[Release updates](docs/updates.md) use signed GitHub Releases: the Linux sharing
-host waits for sessions to end and preserves pairing; macOS packages embed
-Sparkle. macOS publishing requires Developer ID signing and notarization credentials.
-
-Native clients, host and viewer flows, the connection server, the browser app and the
-Omarchy integration all exist in source and are under active development. The supported
-path today is building from source, plus local unsigned packaging. Still to do: signing
-and notarization, store builds, a packaged iOS app, hosted infrastructure, login-screen
-and headless hosting, and wider physical and off-site validation.
-
-## Contributing
-
-Start with [Contributing](docs/CONTRIBUTING.md) for setup, the test matrix, UniFFI
-regeneration, style rules and the pull-request checklist. The
-[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) covers module
-boundaries, safe host operation, diagnostics privacy and evidence rules. Protocol,
-crypto, credential and connection-server changes should begin with
-[Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md).
+Report vulnerabilities through the
+[private security advisory form](https://github.com/bernaferrari/lumina/security/advisories/new).
 
 ## License
 
-Lumina is licensed under the [MIT License](LICENSE).
-
-Third-party code keeps its original license. The Sunshine adapter includes
-[Apache-licensed Starfire code](rust/lumina-sunshine/NOTICE-STARFIRE), and the
-browser VNC viewer uses [MPL-licensed noVNC](app/web/src/vendor/novnc-LICENSE.txt).
-Contributions are accepted under the same terms.
+[MIT](LICENSE). Third-party components retain their own licenses, including
+[Starfire](rust/lumina-sunshine/NOTICE-STARFIRE),
+[noVNC](app/web/src/vendor/novnc-LICENSE.txt) and the packaged Sparkle framework.

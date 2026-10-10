@@ -99,7 +99,7 @@ kotlin {
     cocoapods {
         name = "LuminaEngine"
         summary = "Lumina Rust engine bindings"
-        homepage = "https://github.com/bernaferrari/luminaflex"
+        homepage = "https://github.com/bernaferrari/lumina"
         version = "0.1.0"
         ios.deploymentTarget = iosDeploymentTarget
         pod("LuminaFfi") {

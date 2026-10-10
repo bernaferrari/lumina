@@ -4,7 +4,7 @@ Lumina lives in Omarchy the way Tailscale does: a widget in the bar, rows in the
 Omarchy menu, and firewall rules that open only to your own networks.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
 ```
 
 [`install.sh`](install.sh) installs the build packages, builds `lumina-host-agent` into

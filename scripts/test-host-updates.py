@@ -242,6 +242,17 @@ class HostUpdates(unittest.TestCase):
             self.assertEqual('current', self.updater.perform('check')['state'])
         self.assertEqual([], self.updater.operations)
 
+    def test_apply_discovers_release_when_no_prior_check_exists(self):
+        self.assertEqual('current', self.updater.perform('apply')['state'])
+        self.assertEqual('0.2.0', self.updater.installed_version())
+
+    def test_invalid_signed_manifest_is_rejected_without_service_changes(self):
+        self.manifest.write_text('[]')
+        self.signature = publisher.sign(self.manifest, self.key)
+        self.assertEqual('error', self.updater.perform('check')['state'])
+        self.assertEqual([], self.updater.operations)
+        self.assertEqual('0.1.0', self.updater.installed_version())
+
     def test_runtime_install_uses_versioned_files_and_retains_user_state(self):
         plugins = self.home / '.config/omarchy/plugins'
         old = plugins / 'lumina'

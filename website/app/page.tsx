@@ -118,7 +118,7 @@ const faq = [
   },
   {
     q: "Is it ready to use today?",
-    a: "Lumina is an engineering beta. Everything on this page is implemented in the open-source repository, but there are no signed installers or app-store builds yet. You build it from source.",
+    a: "Lumina is open source. Install the Omarchy host with the command below and build the viewer for your device. Versioned packages are distributed through GitHub Releases when published; app-store distribution is separate.",
   },
 ] as const
 
@@ -508,7 +508,7 @@ export default function Home() {
               <Kicker>Get started</Kicker>
               <Heading>Then connect from everything else.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Lumina is an engineering beta, so the apps build from source for now: there are no signed installers or
+                Build the apps from source, or check GitHub Releases for published packages. There are no
                 store builds yet. One clone gives you all of them.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
@@ -520,7 +520,7 @@ export default function Home() {
               <Command
                 label="On your Mac, PC or Linux laptop"
                 lines={[
-                  `git clone ${site.repo}.git && cd luminaflex`,
+                  `git clone ${site.repo}.git && cd lumina`,
                   "# The desktop app (needs JDK 17)",
                   "./gradlew :app:desktop:run",
                   "# Or the Android app, or the browser app",

@@ -49,7 +49,7 @@ brew install dav1d libvpx opus pkg-config
 ## Get the code
 
 ```bash
-git clone https://github.com/bernaferrari/luminaflex && cd lumina
+git clone https://github.com/bernaferrari/lumina && cd lumina
 ./scripts/build-rust.sh     # Rust core + UniFFI Kotlin bindings
 ./gradlew :app:desktop:run  # launch the desktop viewer
 ```

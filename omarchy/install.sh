@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Developer source installation of Lumina for Omarchy:
 #
-#   curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
 #
 # Installs the build packages, builds the host from source (there are no binary
 # releases yet), puts lumina-host-agent on PATH, checks the machine, and adds
 # Lumina to Omarchy's bar and menu. Run it again to update.
 set -euo pipefail
 
-REPO="${LUMINA_REPO:-https://github.com/bernaferrari/luminaflex.git}"
+REPO="${LUMINA_REPO:-https://github.com/bernaferrari/lumina.git}"
 BRANCH="${LUMINA_BRANCH:-main}"
 SRC="${LUMINA_SRC:-$HOME/.local/share/lumina/src}"
 BIN="$HOME/.local/bin"

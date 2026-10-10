@@ -79,7 +79,7 @@ the trust anchor, and never upload the private file as a release artifact.
 
 ```bash
 gh secret set LUMINA_UPDATE_PRIVATE_KEY \
-  --repo bernaferrari/luminaflex \
+  --repo bernaferrari/lumina \
   < "$HOME/.lumina/release-signing/update-ed25519.pem"
 gh workflow run release-host.yml --ref main -f version=YOUR_COMMITTED_VERSION
 ```

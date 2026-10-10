@@ -184,7 +184,7 @@ distributable signed iOS app shell.
 Read [`docs/SECURITY.md`](SECURITY.md) before changing authentication,
 credential custody, protocol framing, relay routes, pairing, or host commands.
 Report vulnerabilities through the repository's
-[private security advisory form](https://github.com/bernaferrari/luminaflex/security/advisories/new),
+[private security advisory form](https://github.com/bernaferrari/lumina/security/advisories/new),
 not a public issue.
 
 Before opening a change:

@@ -14,7 +14,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
-REPOSITORY = 'bernaferrari/luminaflex'
+REPOSITORY = 'bernaferrari/lumina'
 PUBLIC_KEY = ROOT / 'distribution/updates/update-public.pem'
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 ET.register_namespace('sparkle', SPARKLE)

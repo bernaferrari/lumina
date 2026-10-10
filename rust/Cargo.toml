@@ -25,7 +25,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT"
-repository = "https://github.com/bernaferrari/luminaflex"
+repository = "https://github.com/bernaferrari/lumina"
 authors = ["Lumina Contributors"]
 
 [workspace.dependencies]

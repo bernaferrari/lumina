@@ -9,10 +9,10 @@ export const site = {
   url: (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(/\/$/, ""),
   /** The deployed browser viewer (app/web). The site hides "Open in browser" until it is set. */
   webAppUrl: process.env.NEXT_PUBLIC_WEB_APP_URL?.replace(/\/$/, "") || null,
-  repo: "https://github.com/bernaferrari/luminaflex",
-  omarchyHostGuide: "https://github.com/bernaferrari/luminaflex/blob/main/docs/omarchy-host.md",
-  competitorResearch: "https://github.com/bernaferrari/luminaflex/blob/main/docs/research/remote-desktop-competitors.md",
-  installScript: "https://github.com/bernaferrari/luminaflex/blob/main/omarchy/install.sh",
-  installCommand: "curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash",
-  status: "Engineering beta",
+  repo: "https://github.com/bernaferrari/lumina",
+  omarchyHostGuide: "https://github.com/bernaferrari/lumina/blob/main/docs/omarchy-host.md",
+  competitorResearch: "https://github.com/bernaferrari/lumina/blob/main/docs/research/remote-desktop-competitors.md",
+  installScript: "https://github.com/bernaferrari/lumina/blob/main/omarchy/install.sh",
+  installCommand: "curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash",
+  status: "Open source",
 } as const

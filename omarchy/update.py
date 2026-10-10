@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 import importlib.util
 
-REPOSITORY = 'bernaferrari/luminaflex'
+REPOSITORY = 'bernaferrari/lumina'
 FEED = f'https://github.com/{REPOSITORY}/releases/latest/download/lumina-update.json'
 UNIT = 'lumina-sharing.service'
 MAX_BUNDLE = 256 * 1024 * 1024
@@ -112,7 +112,7 @@ def verify_manifest(payload, signature, public_key):
         if checked.returncode:
             raise UpdateError('The release could not be verified. Nothing was installed.')
     document = json.loads(payload)
-    if document.get('schema') != 'lumina.update/v1' or document.get('channel') != 'stable':
+    if not isinstance(document, dict) or document.get('schema') != 'lumina.update/v1' or document.get('channel') != 'stable':
         raise UpdateError('This is not a supported stable release.')
     version(document.get('version'))
     return document
@@ -120,7 +120,8 @@ def verify_manifest(payload, signature, public_key):
 
 def artifact_for(document, architecture):
     architecture = {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(architecture, architecture)
-    artifact = document.get('artifacts', {}).get('linux-' + architecture)
+    artifacts = document.get('artifacts', {})
+    artifact = artifacts.get('linux-' + architecture) if isinstance(artifacts, dict) else None
     if not isinstance(artifact, dict):
         raise UpdateError('There is no release for this computer yet.')
     name = artifact.get('name', '')
@@ -128,7 +129,8 @@ def artifact_for(document, architecture):
     if name != expected or artifact.get('url') != f'https://github.com/{REPOSITORY}/releases/download/v{document["version"]}/{name}':
         raise UpdateError('The release artifact does not match its version.')
     size = artifact.get('size')
-    if type(size) is not int or not 0 < size <= MAX_BUNDLE or not re.fullmatch('[0-9a-f]{64}', artifact.get('sha256', '')):
+    checksum = artifact.get('sha256')
+    if type(size) is not int or not 0 < size <= MAX_BUNDLE or not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum):
         raise UpdateError('The release artifact metadata is invalid.')
     return artifact
 
@@ -356,6 +358,10 @@ class Updater:
                     return self.record('unchecked', 'Automatic updates on.' if automatic == 'on' else 'Automatic updates off.')
                 if command == 'cancel':
                     return self.record('available', 'Update postponed.', pending=False)
+                if command == 'apply' and not (self.cache / 'manifest.json').is_file():
+                    checked = self.check()
+                    if checked['state'] != 'available':
+                        return checked
                 if command == 'apply' or command == 'tick' and self.state().get('pending'):
                     return self.apply()
                 if command == 'tick' and self.state().get('state') != 'unchecked' and time.time() - self.state().get('checkedAt', 0) < 3600:

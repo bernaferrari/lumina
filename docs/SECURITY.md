@@ -78,4 +78,4 @@ Run the browser suite with `node --test app/web/test/*.test.mjs`. Run the explic
 
 ## Responsible disclosure
 
-Do not report credentials or vulnerabilities in public issues. Use [GitHub private vulnerability reporting](https://github.com/bernaferrari/luminaflex/security/advisories/new) with a description and reproduction.
+Do not report credentials or vulnerabilities in public issues. Use [GitHub private vulnerability reporting](https://github.com/bernaferrari/lumina/security/advisories/new) with a description and reproduction.
