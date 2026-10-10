@@ -63,12 +63,15 @@ enum Action {
 #[serde(default)]
 struct Config {
     nearby: bool,
+    /// The computer's sound plays on the device, like every other remote desktop app.
+    audio: bool,
     arguments: Vec<String>,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             nearby: true,
+            audio: true,
             arguments: vec![],
         }
     }
@@ -174,6 +177,9 @@ fn host_arguments(config: &Config, base: &Path) -> Vec<String> {
     // is sent separately, so the viewer draws one pointer, at its own position, with no lag.
     if !arguments.iter().any(|argument| argument == "--cursor-mode") {
         arguments.extend(["--cursor-mode".to_owned(), "local".to_owned()]);
+    }
+    if config.audio && !arguments.iter().any(|argument| argument == "--audio") {
+        arguments.push("--audio".to_owned());
     }
     arguments.extend(managed_arguments(base));
     if !config.nearby {
@@ -677,6 +683,7 @@ mod tests {
     fn companion_permission_flags_survive_config_reload_and_unit_rebuild() {
         let config = Config {
             nearby: false,
+            audio: true,
             arguments: vec![
                 "--fps".into(),
                 "30".into(),

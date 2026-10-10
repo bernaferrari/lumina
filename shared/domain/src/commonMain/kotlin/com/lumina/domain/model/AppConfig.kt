@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class LuminaConfig(
-    val version: Int = 1,
+    val version: Int = 2,
     val app: AppSettings = AppSettings(),
     val streaming: StreamingSettings = StreamingSettings(),
     val connectivity: ConnectivitySettings = ConnectivitySettings(),
@@ -188,7 +188,11 @@ data class SecuritySettings(
     /** Imported pairing certificates keyed by their stable host identity. */
     val pairingCertificates: Map<String, String> = emptyMap(),
     val auditLogging: Boolean = false,
-    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+    /**
+     * Nothing by default, like Chrome Remote Desktop and AnyDesk: a locked screen can't be
+     * captured, so locking after a dropped connection would lock you out of your own computer.
+     */
+    val onDisconnectAction: HostPowerAction = HostPowerAction.NONE,
     /** CIDR allowlist enforced at the QUIC accept boundary (e.g. "192.168.1.0/24"). Empty = allow all. */
     val allowCidrList: List<String> = emptyList(),
     /** Hard cap on a single session's duration in minutes; 0 = unlimited. */

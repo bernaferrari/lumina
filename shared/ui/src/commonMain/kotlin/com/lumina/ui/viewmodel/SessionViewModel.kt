@@ -1710,6 +1710,11 @@ class SessionViewModel(
                         )
                     }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // The computer's sound plays here from the start, like every other remote
+                    // desktop app; the toolbar's speaker turns it off.
+                    if (state.audioSupported && !companionSession && !state.browserScreenViewOnly) {
+                        featureController.toggleAudio()
+                    }
                     // Arm the health clocks from stream start: a wanted
                     // video path that produces neither a frame nor an
                     // idle-healthy statement past the Starting grace is

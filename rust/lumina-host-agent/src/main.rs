@@ -1025,8 +1025,9 @@ struct Args {
     )]
     host_name: String,
 
-    /// Action when the viewer disconnects: none, lock, sleep, shutdown.
-    #[arg(long, default_value = "lock", help_heading = "Session rules")]
+    /// Action when the viewer disconnects: none, lock, sleep, shutdown. None by default:
+    /// a locked screen can't be captured, so a dropped connection would lock you out.
+    #[arg(long, default_value = "none", help_heading = "Session rules")]
     on_disconnect: String,
 
     /// Inspect or migrate old credentials; retained records cannot authenticate.

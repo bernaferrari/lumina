@@ -45,8 +45,16 @@ impl CollabCallback for Quiet {
     fn on_cursor(&self, _: String, _: String, _: f32, _: f32, _: bool) {}
     fn on_participant(&self, _: String, _: String, _: bool) {}
 }
+static AUDIO: AtomicU64 = AtomicU64::new(0);
 impl AudioCallback for Quiet {
-    fn on_audio_frame(&self, _: u64, _: u32, _: u8, _: Vec<u8>) {}
+    fn on_audio_frame(&self, _: u64, rate: u32, channels: u8, samples: Vec<u8>) {
+        if AUDIO.fetch_add(1, Ordering::Relaxed) == 0 {
+            println!(
+                "first audio frame: {rate} Hz, {channels} ch, {} bytes",
+                samples.len()
+            );
+        }
+    }
 }
 impl ChatCallback for Quiet {
     fn on_chat(&self, _: String, _: bool, _: u64) {}
@@ -64,6 +72,7 @@ fn main() {
         .set_credential(Some(credential.clone()))
         .expect("credential");
     session.connect().expect("connect");
+    session.start_audio().expect("audio");
     println!("connected codec={:?}", session.negotiated_video_codec());
     let cursors = Arc::new(AtomicU64::new(0));
     let packets = Arc::new(AtomicU64::new(0));
@@ -92,9 +101,10 @@ fn main() {
     for second in 0..seconds {
         std::thread::sleep(std::time::Duration::from_secs(1));
         println!(
-            "t={second}s packets={} cursor_updates={}",
+            "t={second}s packets={} cursor_updates={} audio_frames={}",
             packets.load(Ordering::Relaxed),
-            cursors.load(Ordering::Relaxed)
+            cursors.load(Ordering::Relaxed),
+            AUDIO.load(Ordering::Relaxed)
         );
     }
     session.disconnect().ok();

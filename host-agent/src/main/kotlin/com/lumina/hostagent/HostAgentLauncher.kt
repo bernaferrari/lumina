@@ -29,7 +29,7 @@ object HostAgentLauncher {
         val speedPreset: Int = 10,
         /** H264 on Windows (Media Foundation) is preferred for realtime desktop capture. */
         val codec: String = defaultHostCodec(),
-        val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
+        val onDisconnect: HostPowerAction = HostPowerAction.NONE,
         val certOut: String? = null,
         val audio: Boolean = false,
         val nearbyEnabled: Boolean = true,
@@ -227,7 +227,9 @@ object HostAgentLauncher {
 
 private fun defaultHostCodec(): String {
     val os = System.getProperty("os.name").lowercase()
-    return if (os.contains("win")) "h264" else "av1"
+    // H.264 is hardware-encoded on Windows and Mac (VideoToolbox) and decoded by every viewer;
+    // AV1 encode is software on almost every Mac and heavy on the CPU.
+    return if (os.contains("win") || os.contains("mac")) "h264" else "av1"
 }
 
 private fun HostPowerAction.toCliFlag(): String = when (this) {

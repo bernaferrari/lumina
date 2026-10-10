@@ -19,7 +19,6 @@ struct VtEncoder {
     int32_t fps;
     int32_t bitrate_bps;
     int32_t codec_type;
-    dispatch_semaphore_t encode_sem;
     uint8_t *latest_payload;
     size_t latest_len;
     int latest_keyframe;
@@ -33,6 +32,63 @@ static int32_t even_dim(int32_t value) {
     return value - (value % 2);
 }
 
+/// Appends to the encoder's packet buffer, growing it as needed.
+static int append_bytes(struct VtEncoder *enc, size_t *used, size_t *capacity, const void *bytes, size_t len) {
+    if (*used + len > *capacity) {
+        size_t next = (*capacity == 0) ? 64 * 1024 : *capacity;
+        while (next < *used + len) {
+            next *= 2;
+        }
+        uint8_t *grown = (uint8_t *)realloc(enc->latest_payload, next);
+        if (grown == NULL) {
+            return 0;
+        }
+        enc->latest_payload = grown;
+        *capacity = next;
+    }
+    memcpy(enc->latest_payload + *used, bytes, len);
+    *used += len;
+    return 1;
+}
+
+static const uint8_t kStartCode[4] = {0, 0, 0, 1};
+
+/// The length-prefix size of this stream's NAL units and, on keyframes, its parameter sets
+/// (SPS/PPS, plus VPS for HEVC) written in front as Annex B, which every viewer decodes.
+static int append_parameter_sets(
+    struct VtEncoder *enc, CMFormatDescriptionRef format, int keyframe, size_t *used, size_t *capacity, int *nal_length) {
+    size_t count = 0;
+    int header = 4;
+    OSStatus status;
+    int hevc = enc->codec_type == kCMVideoCodecType_HEVC;
+    if (hevc) {
+        status = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, 0, NULL, NULL, &count, &header);
+    } else {
+        status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, 0, NULL, NULL, &count, &header);
+    }
+    if (status != noErr) {
+        return 0;
+    }
+    *nal_length = header;
+    if (!keyframe) {
+        return 1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *set = NULL;
+        size_t set_len = 0;
+        status = hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, i, &set, &set_len, NULL, NULL)
+                      : CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &set, &set_len, NULL, NULL);
+        if (status != noErr || set == NULL) {
+            return 0;
+        }
+        if (!append_bytes(enc, used, capacity, kStartCode, 4) || !append_bytes(enc, used, capacity, set, set_len)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/// Runs inside VTCompressionSessionCompleteFrames, so the encode call sees its packet.
 static void vt_output_callback(
     void *output_callback_ref_con,
     void *source_frame_ref_con,
@@ -42,54 +98,81 @@ static void vt_output_callback(
     (void)source_frame_ref_con;
     (void)info_flags;
     struct VtEncoder *enc = (struct VtEncoder *)output_callback_ref_con;
-    if (status != noErr || sample_buffer == NULL || enc == NULL) {
-        if (enc != NULL) {
-            dispatch_semaphore_signal(enc->encode_sem);
-        }
+    if (enc == NULL || status != noErr || sample_buffer == NULL) {
         return;
     }
-
     CMBlockBufferRef data_buffer = CMSampleBufferGetDataBuffer(sample_buffer);
     if (data_buffer == NULL) {
-        dispatch_semaphore_signal(enc->encode_sem);
         return;
     }
-
-    size_t length = 0;
-    char *data_pointer = NULL;
-    if (CMBlockBufferGetDataPointer(data_buffer, 0, NULL, &length, &data_pointer) != kCMBlockBufferNoErr ||
-        data_pointer == NULL || length == 0) {
-        dispatch_semaphore_signal(enc->encode_sem);
+    size_t total = CMBlockBufferGetDataLength(data_buffer);
+    if (total == 0) {
         return;
-    }
-
-    free(enc->latest_payload);
-    enc->latest_payload = (uint8_t *)malloc(length);
-    if (enc->latest_payload != NULL) {
-        memcpy(enc->latest_payload, data_pointer, length);
-        enc->latest_len = length;
-    } else {
-        enc->latest_len = 0;
     }
 
     CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample_buffer, false);
     Boolean not_sync = false;
     if (attachments != NULL && CFArrayGetCount(attachments) > 0) {
         CFDictionaryRef dict = (CFDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-        CFBooleanRef not_sync_ref =
-            (CFBooleanRef)CFDictionaryGetValue(dict, kCMSampleAttachmentKey_NotSync);
+        CFBooleanRef not_sync_ref = (CFBooleanRef)CFDictionaryGetValue(dict, kCMSampleAttachmentKey_NotSync);
         if (not_sync_ref != NULL) {
             not_sync = CFBooleanGetValue(not_sync_ref);
         }
     }
+    int keyframe = not_sync ? 0 : 1;
 
-    CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample_buffer);
-    enc->latest_keyframe = not_sync ? 0 : 1;
+    // The block buffer may be split across several memory blocks: copy it out whole.
+    uint8_t *avcc = (uint8_t *)malloc(total);
+    if (avcc == NULL) {
+        return;
+    }
+    if (CMBlockBufferCopyDataBytes(data_buffer, 0, total, avcc) != kCMBlockBufferNoErr) {
+        free(avcc);
+        return;
+    }
+
+    size_t used = 0;
+    size_t capacity = 0;
+    free(enc->latest_payload);
+    enc->latest_payload = NULL;
+    enc->latest_len = 0;
+    int ok = 1;
+    if (enc->codec_type == kCMVideoCodecType_H264 || enc->codec_type == kCMVideoCodecType_HEVC) {
+        // VideoToolbox writes length-prefixed NAL units (AVCC/HVCC) without parameter sets.
+        int nal_length = 4;
+        ok = append_parameter_sets(
+            enc, CMSampleBufferGetFormatDescription(sample_buffer), keyframe, &used, &capacity, &nal_length);
+        size_t offset = 0;
+        while (ok && offset + (size_t)nal_length <= total) {
+            size_t unit = 0;
+            for (int i = 0; i < nal_length; i++) {
+                unit = (unit << 8) | avcc[offset + (size_t)i];
+            }
+            offset += (size_t)nal_length;
+            if (unit == 0 || offset + unit > total) {
+                ok = 0;
+                break;
+            }
+            ok = append_bytes(enc, &used, &capacity, kStartCode, 4) &&
+                 append_bytes(enc, &used, &capacity, avcc + offset, unit);
+            offset += unit;
+        }
+    } else {
+        ok = append_bytes(enc, &used, &capacity, avcc, total);
+    }
+    free(avcc);
+    if (!ok) {
+        free(enc->latest_payload);
+        enc->latest_payload = NULL;
+        return;
+    }
+
+    enc->latest_len = used;
+    enc->latest_keyframe = keyframe;
     enc->latest_width = enc->width;
     enc->latest_height = enc->height;
-    enc->latest_pts_us = (int64_t)pts.value;
-    enc->has_packet = enc->latest_payload != NULL && enc->latest_len > 0;
-    dispatch_semaphore_signal(enc->encode_sem);
+    enc->latest_pts_us = (int64_t)CMSampleBufferGetPresentationTimeStamp(sample_buffer).value;
+    enc->has_packet = 1;
 }
 
 static int recreate_session(struct VtEncoder *enc, int32_t width, int32_t height, OSType pixel_format) {
@@ -124,6 +207,12 @@ static int recreate_session(struct VtEncoder *enc, int32_t width, int32_t height
     }
 
     VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    // A remote desktop shows each frame the moment it exists: no B-frames, no lookahead.
+    VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+    VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_MaxFrameDelayCount, (__bridge CFNumberRef) @(0));
+    if (enc->codec_type == kCMVideoCodecType_H264) {
+        VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel);
+    }
     VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef) @(enc->bitrate_bps));
     VTSessionSetProperty(enc->session, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef) @(enc->fps));
     VTSessionSetProperty(
@@ -168,11 +257,6 @@ VtEncoder *vt_encoder_create(
     enc->fps = fps > 0 ? fps : 60;
     enc->bitrate_bps = (bitrate_kbps > 0 ? bitrate_kbps : 12000) * 1000;
     enc->codec_type = codec_type;
-    enc->encode_sem = dispatch_semaphore_create(0);
-    if (enc->encode_sem == NULL) {
-        free(enc);
-        return NULL;
-    }
     int32_t w = even_dim(width > 0 ? width : 1280);
     int32_t h = even_dim(height > 0 ? height : 720);
     if (!recreate_session(enc, w, h, kCVPixelFormatType_32BGRA)) {
@@ -255,7 +339,8 @@ static int vt_encode_pixel_buffer_internal(
     }
 
     encoder->has_packet = 0;
-    CMTime pts = CMTimeMake(pts_us, 1);
+    // pts_us counts frames; at the frame rate's timescale rate control sees real time.
+    CMTime pts = CMTimeMake(pts_us, encoder->fps > 0 ? encoder->fps : 60);
     CFDictionaryRef frame_props = NULL;
     if (force_keyframe) {
         frame_props = CFDictionaryCreate(
@@ -282,8 +367,8 @@ static int vt_encode_pixel_buffer_internal(
         return 0;
     }
 
-    dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC));
-    if (dispatch_semaphore_wait(encoder->encode_sem, timeout) != 0) {
+    // Deliver this frame now: the output callback runs before this returns.
+    if (VTCompressionSessionCompleteFrames(encoder->session, pts) != noErr) {
         return 0;
     }
 

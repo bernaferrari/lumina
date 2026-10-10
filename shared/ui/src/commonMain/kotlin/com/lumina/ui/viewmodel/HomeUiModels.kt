@@ -50,7 +50,7 @@ data class HomeSettingsState(
     val auditLogging: Boolean = false,
     val developerMode: Boolean = false,
     val hotCorners: Boolean = true,
-    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+    val onDisconnectAction: HostPowerAction = HostPowerAction.NONE,
     val trustedHosts: List<String> = emptyList(),
     val lastConnectedHostId: String? = null,
     val menuBarIconEnabled: Boolean = true,
