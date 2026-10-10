@@ -93,8 +93,6 @@ Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rd
 | `routes/api_routes.rs` | Bearer automation API |
 | `routes/health_routes.rs` | health + bootstrap |
 
-Python relay is archived under `scripts/archive/relay/` — do not extend it.
-
 ## Adding features (checklist)
 
 1. **Pure logic / policy** → `domain` or a `*Math` / `*Policy` object with unit tests.

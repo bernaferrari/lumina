@@ -1,8 +1,7 @@
 //! Lumina relay — Rust production relay (device registry + WebRTC signaling).
 //!
 //! All logic lives in the [`lumina_relay`] library crate; this binary just wires
-//! the runtime, opens the durable SQLite registry, and serves the router. The
-//! former Python `relay-server.py` was archived under `scripts/archive/relay/`.
+//! the runtime, opens the durable SQLite registry, and serves the router.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;

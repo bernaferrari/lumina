@@ -62,7 +62,6 @@ config/host-cert.der
 # Python
 __pycache__/
 *.pyc
-relay/devices.json
 
 # Beads / Dolt files (added by bd init)
 .dolt/
@@ -89,9 +88,12 @@ target/
 # Generated iOS application project (source of truth: project.yml)
 app/ios/native/*.xcodeproj/
 
-# Agent skills installed with `npx skills add` (restore from skills-lock.json)
+# Local agent tooling and generated instructions are not project source.
 .agents/skills/
-.claude/skills/
+.claude/
+AGENTS.md
+CLAUDE.md
+skills-lock.json
 
 # Local issue tracking is not project source.
 .beads/

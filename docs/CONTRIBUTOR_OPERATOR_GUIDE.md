@@ -189,8 +189,7 @@ not a public issue.
 
 Before opening a change:
 
-1. Run `bd prime`, claim or create the relevant issue, and keep the issue notes
-   aligned with what was actually implemented.
+1. Link the relevant issue and describe what the change implements.
 2. Keep native and Kotlin changes behind stable typed contracts; regenerate
    UniFFI bindings whenever an exported surface changes.
 3. Add focused tests for malformed input, cancellation, reconnect, stale
@@ -206,6 +205,3 @@ record any upstream modification, and keep the distribution status in
 `docs/DISTRIBUTION.md` truthful. Documentation changes should link to a
 repeatable local command or to an evidence-manifest entry rather than using a
 version number, commit title, or badge as proof.
-
-The repository's root `AGENTS.md` is authoritative for session completion and
-beads synchronization requirements.

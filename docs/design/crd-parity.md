@@ -110,5 +110,5 @@ Run before claiming “P0 green”. Record results in [`docs/CRD_SMOKE.md`](../C
 
 ## Related plans
 
-- `docs/design/README.md` — performance vs RustDesk / CRD
+- `docs/design/README.md` — design notes index
 - `docs/design/screens-parity.md` — Screens.app feature matrix (advanced)

@@ -10,7 +10,9 @@ LUMINA_SHARING_DIR="${LUMINA_SHARING_DIR:-$HOME/.lumina/developer-web}"
 cleanup() { jobs -p | xargs kill 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 HOST_BIND="$HOST_BIND" WS_BIND="$WS_BIND" LUMINA_SHARING_DIR="$LUMINA_SHARING_DIR" WITH_GATEWAY=1 ./scripts/start-host.sh &
-LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" python3 relay/relay-server.py &
+# The viewer connects directly to the paired Rust gateway above; it only needs
+# a loopback static file server, not a separate registration/signaling relay.
+python3 -m http.server "$RELAY_PORT" --bind 127.0.0.1 --directory "$ROOT/app/web" &
 echo "Open http://127.0.0.1:${RELAY_PORT} once the host finishes building."
 echo "In Advanced settings, use ws://127.0.0.1:${WS_BIND##*:}. The local gateway authenticates its private pairing file."
 echo "This trusted gateway decrypts the native stream for the browser. Ctrl+C to stop."
