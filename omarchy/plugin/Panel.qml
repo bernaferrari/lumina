@@ -201,7 +201,6 @@ Panel {
               width: parent.width
               title: "Lumina"
               meta: lumina.summary
-              detail: lumina.active && lumina.shortFingerprint !== "" ? "Code " + lumina.shortFingerprint : ""
               foreground: root.foreground
               fontFamily: root.fontFamily
               iconOpacity: lumina.active ? 1.0 : 0.5
@@ -215,7 +214,7 @@ Panel {
                 }
               }
               trailingControl: Component {
-                ToggleSwitch {
+                SharingSwitch {
                   id: sharingSwitch
                   visible: lumina.installed
                   checked: lumina.active
@@ -436,6 +435,17 @@ Panel {
             title: "Open Lumina"
             subtitle: "Connect to your other computers"
             trailing: ""
+          }
+
+          Text {
+            visible: lumina.installed && lumina.active && lumina.asking === null && lumina.shortFingerprint !== ""
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: "Security code · " + lumina.shortFingerprint
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
           }
         }
       }
