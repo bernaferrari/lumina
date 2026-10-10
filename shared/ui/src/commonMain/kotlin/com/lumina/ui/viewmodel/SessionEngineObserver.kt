@@ -114,7 +114,20 @@ internal class SessionEngineObserver(
             }
         }
         observationScope.launch {
+            // The host sends whatever it last copied the moment we connect. That is old news:
+            // writing it would clobber what was copied on this device, so only changes count.
+            val connectedAt = Clock.System.now()
+            var first = true
             protocolEngine.observeClipboard().collectLatest { payload ->
+                val initialSnapshot = first && Clock.System.now() - connectedAt < 3.seconds
+                first = false
+                if (initialSnapshot) {
+                    lastRemoteClipboardReceived = payload.text?.trim()
+                    return@collectLatest
+                }
+                // Already here: a repeat, or the host echoing what this device just sent.
+                val text = payload.text?.trim()
+                if (text != null && (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent)) return@collectLatest
                 applyRemoteClipboard(payload, showToast = true, onClipboardPreview)
             }
         }
@@ -213,6 +226,7 @@ internal class SessionEngineObserver(
                                 return@collectLatest
                             }
                             lastLocalClipboardSent = text
+                            lastRemoteClipboardReceived = null
                             lastLocalImageHash = null
                             protocolEngine.sendClipboard(ClipboardPayload(text = text))
                         }

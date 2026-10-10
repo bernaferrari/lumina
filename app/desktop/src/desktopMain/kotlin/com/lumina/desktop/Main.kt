@@ -41,13 +41,13 @@ fun main(args: Array<String>) {
         }
     }
     try {
+        // Once per process: application {} recomposes whenever a link arrives.
+        NativeLibraryLoader.ensureLoaded()
+        startLuminaKoin()
+        // The sharing host agent lives in :host-agent, which only this app can see.
+        DesktopHostLauncher.install(DesktopHostAgentLauncher)
         application {
             val link by links.collectAsState()
-            NativeLibraryLoader.ensureLoaded()
-            startLuminaKoin()
-            // The sharing host agent lives in :host-agent, which only this app can see.
-            DesktopHostLauncher.install(DesktopHostAgentLauncher)
-
             val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
 
             LuminaDesktopShell(
