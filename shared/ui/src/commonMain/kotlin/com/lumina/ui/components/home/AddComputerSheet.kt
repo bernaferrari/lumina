@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.platform.rememberCodeScanner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -154,6 +155,17 @@ internal fun OmarchySetupSheet(
         go(AddComputerPage.Nearby)
         onDiscover()
     }
+    // A pairing code goes straight to reviewing that computer; anything else read from a
+    // code (an address, an ID) lands in the field to check before connecting.
+    val scan = rememberCodeScanner { scanned ->
+        if (isPairingInvitation(scanned)) {
+            pairingErrorDismissed = false
+            onPreview(scanned)
+        } else {
+            address = scanned
+            if (page != AddComputerPage.Connect) go(AddComputerPage.Connect)
+        }
+    }
     LuminaConnectionDialog(
         title = when {
             preview != null -> stringResource(Res.string.add_confirm_title)
@@ -243,6 +255,15 @@ internal fun OmarchySetupSheet(
             when (page) {
                 AddComputerPage.Choices -> {
                     LuminaChoiceGroup {
+                        if (scan != null) {
+                            LuminaChoiceRow(
+                                stringResource(Res.string.add_scan),
+                                scan,
+                                icon = OmarchyHomeIcons.Scan,
+                                detail = stringResource(Res.string.add_scan_detail),
+                            )
+                            LuminaChoiceDivider()
+                        }
                         if (supportsMdnsDiscovery) {
                             LuminaChoiceRow(
                                 stringResource(Res.string.ux_nearby),

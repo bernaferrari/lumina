@@ -16,6 +16,8 @@
     <string name="ux_status_online">Online</string>
     <string name="ux_recordings">Recordings</string>
     <string name="add_address_or_invite">ID or address</string>
+    <string name="add_scan">Scan code</string>
+    <string name="add_scan_detail">The code your other computer shows when you pair</string>
     <string name="add_address_or_invite_detail">A Lumina ID, an address, or an invitation link</string>
     <string name="add_setup">It isn’t set up yet</string>
     <string name="add_setup_detail">Install Lumina on it first, then come back</string>

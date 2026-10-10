@@ -200,7 +200,8 @@ fn pairing_permission_arguments(arguments: &[String]) -> Vec<String> {
             "--allow-app-launch" | "--allow-theme" | "--allow-system" => {
                 exported.push(flag.clone())
             }
-            "--relay" | "--relay-device-id" | "--relay-routing-password-file" => {
+            // The name the computer shares under is the name the new device shows.
+            "--host-name" | "--relay" | "--relay-device-id" | "--relay-routing-password-file" => {
                 exported.push(flag.clone());
                 if let Some(value) = arguments.next() {
                     exported.push(value.clone());

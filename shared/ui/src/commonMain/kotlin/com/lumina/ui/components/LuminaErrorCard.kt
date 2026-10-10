@@ -30,7 +30,7 @@ fun LuminaErrorCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "Couldn’t find devices",
+    title: String = "No computers found",
     supportingText: String? = "Make sure Lumina is open on the other computer and you’re on the same Wi‑Fi, or add it by its Lumina ID.",
     retryEnabled: Boolean = true,
 ) {

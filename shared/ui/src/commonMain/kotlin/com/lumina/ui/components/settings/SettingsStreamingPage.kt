@@ -105,6 +105,14 @@ internal fun SettingsStreamingPage(
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
     )
+    SettingsSectionHeader(title = "Sound", subtitle = null)
+    SettingsToggle(
+        title = "Computer sound",
+        description = "Play the other computer's sound on this device. When you share this computer, its sound goes too.",
+        checked = settings.computerSound,
+        onCheckedChange = { on -> updateSetting { it.copy(features = it.features.copy(sessionAudio = on)) } },
+        shape = settingsGroupShape(index = 0, count = 1),
+    )
     // Comparing modes needs a live session, so it only appears during one.
     if (onComparePerformance != null) {
         SettingsSectionHeader(title = "Performance", subtitle = "Try each encoder on this connection.")

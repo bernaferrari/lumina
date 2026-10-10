@@ -1711,8 +1711,9 @@ class SessionViewModel(
                     }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     // The computer's sound plays here from the start, like every other remote
-                    // desktop app; the toolbar's speaker turns it off.
-                    if (state.audioSupported && !companionSession && !state.browserScreenViewOnly) {
+                    // desktop app; the toolbar's speaker turns it off, Settings for good.
+                    val computerSound = runCatching { configRepository.getConfig().features.sessionAudio }.getOrDefault(true)
+                    if (computerSound && state.audioSupported && !companionSession && !state.browserScreenViewOnly) {
                         featureController.toggleAudio()
                     }
                     // Arm the health clocks from stream start: a wanted

@@ -39,7 +39,7 @@ internal fun SettingsNetworkPage(
         )
         SettingsToggle(
             title = stringResource(Res.string.settings_tailscale),
-            description = "Reach devices through your private tailnet.",
+            description = "Reach your computers through your private tailnet.",
             checked = settings.tailscaleEnabled,
             onCheckedChange = onTailscaleChanged,
         )

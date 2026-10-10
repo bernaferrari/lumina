@@ -224,7 +224,7 @@ class HomeViewModel(
                 state.copy(
                     isDiscovering = false,
                     discoveryError = e.message ?: "Nearby search is unavailable. Try again.",
-                    statusMessage = "Couldn’t find devices. Try again in a moment.",
+                    statusMessage = "Couldn’t find computers. Try again in a moment.",
                 )
             }
             if (showErrors) {

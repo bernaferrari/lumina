@@ -41,6 +41,8 @@ data class HomeSettingsState(
     val streamQualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO,
     val highQualityColor: Boolean = false,
     val smoothScaling: Boolean = true,
+    /** The other computer's sound plays here, and this one's goes along when it's shared. */
+    val computerSound: Boolean = true,
     val streamQualitySummary: String = "Smart · 1080p",
     val frameRateLock: Boolean = true,
     val targetFps: Int = 60,
@@ -147,6 +149,7 @@ internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
         streamQualityPreset = visibleQualityPreset,
         highQualityColor = streaming.wideColorEnabled || streaming.qualityPreset == StreamQualityPreset.WIDE_P3,
         smoothScaling = viewer.smoothScaling,
+        computerSound = features.sessionAudio,
         streamQualitySummary = "${profile.label} · ${profile.detailLine}",
         frameRateLock = streaming.frameRateLock,
         targetFps = streaming.targetFps,

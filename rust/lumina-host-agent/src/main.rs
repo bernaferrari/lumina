@@ -4578,5 +4578,17 @@ fn default_host_name() -> String {
         .map(|name| name.trim().trim_end_matches(".local").to_owned());
     from_os
         .filter(|name| !name.is_empty() && name.len() <= 63 && !name.chars().any(char::is_control))
+        .map(|name| display_host_name(&name))
         .unwrap_or_else(|| "Lumina Host".to_owned())
+}
+
+/// Host names are usually lowercase ("omarchy"); people read "Omarchy".
+fn display_host_name(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if name.chars().all(|c| !c.is_uppercase()) => {
+            first.to_uppercase().chain(chars).collect()
+        }
+        _ => name.to_owned(),
+    }
 }

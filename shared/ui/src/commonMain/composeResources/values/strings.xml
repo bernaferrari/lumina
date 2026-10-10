@@ -52,7 +52,7 @@
     <string name="quick_step1_title">Share from the host</string>
     <string name="quick_step1_body">Open Lumina on that computer and finish the sharing setup.</string>
     <string name="quick_step2_title">Find on this device</string>
-    <string name="quick_step2_body">Tap Find my devices on your network, or type the Lumina ID shown on the host.</string>
+    <string name="quick_step2_body">Tap Find nearby computers, or type the Lumina ID shown on the other computer.</string>
     <string name="quick_step3_title">Open and control</string>
     <string name="quick_step3_body">Tap Open on the right card. Use ≡ for files, audio, and display options.</string>
 
@@ -77,7 +77,7 @@
     <string name="settings_title">Settings</string>
     <string name="settings_done">Done</string>
     <string name="settings_intro">Personalize discovery, streaming, and privacy.</string>
-    <string name="settings_auto_find">Find devices automatically</string>
+    <string name="settings_auto_find">Find computers automatically</string>
     <string name="settings_auto_find_desc">Looks for computers on your Wi‑Fi when you open the app.</string>
     <string name="settings_auto_find_soon">Coming soon on this device — enter an address or use a saved computer for now.</string>
     <string name="settings_auto_connect">Open last computer automatically</string>

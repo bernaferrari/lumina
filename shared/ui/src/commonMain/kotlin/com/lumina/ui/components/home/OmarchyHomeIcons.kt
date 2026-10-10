@@ -369,6 +369,40 @@ internal object OmarchyHomeIcons {
         horizontalLineTo(15f)
     }
 
+    /** A viewfinder around a code: scan the pairing code on the other screen. */
+    val Scan = icon("OmarchyScan") {
+        moveTo(4f, 8f)
+        verticalLineTo(5f)
+        horizontalLineTo(8f)
+        moveTo(16f, 5f)
+        horizontalLineTo(20f)
+        verticalLineTo(8f)
+        moveTo(20f, 16f)
+        verticalLineTo(19f)
+        horizontalLineTo(16f)
+        moveTo(8f, 19f)
+        horizontalLineTo(4f)
+        verticalLineTo(16f)
+        moveTo(9f, 9f)
+        horizontalLineTo(11f)
+        verticalLineTo(11f)
+        horizontalLineTo(9f)
+        close()
+        moveTo(13f, 9f)
+        horizontalLineTo(15f)
+        verticalLineTo(11f)
+        horizontalLineTo(13f)
+        close()
+        moveTo(9f, 13f)
+        horizontalLineTo(11f)
+        verticalLineTo(15f)
+        horizontalLineTo(9f)
+        close()
+        moveTo(13f, 13f)
+        horizontalLineTo(15f)
+        verticalLineTo(15f)
+    }
+
     val Code = icon("OmarchyCode") {
         moveTo(5f, 5f)
         horizontalLineTo(19f)
