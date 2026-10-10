@@ -1,0 +1,268 @@
+//! Pointer images from the desktop's Xcursor theme.
+//!
+//! Some compositors (Hyprland 0.56) answer cursor capture with the right size and hotspot
+//! but fully transparent pixels. The hotspot still identifies the shape, so the viewer can
+//! be shown the very same pointer from the theme the compositor draws it with.
+use lumina_core::remote_cursor::{CursorShape, MAX_CURSOR_EDGE};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+/// Most common first: where several shapes share a hotspot, the likelier one wins.
+const SHAPES: &[&str] = &[
+    "default",
+    "left_ptr",
+    "text",
+    "xterm",
+    "pointer",
+    "hand2",
+    "grabbing",
+    "grab",
+    "ew-resize",
+    "ns-resize",
+    "col-resize",
+    "row-resize",
+    "nwse-resize",
+    "nesw-resize",
+    "crosshair",
+    "not-allowed",
+    "help",
+    "alias",
+    "n-resize",
+    "e-resize",
+    "s-resize",
+    "w-resize",
+    "vertical-text",
+    "zoom-in",
+];
+const IMAGE: u32 = 0xfffd_0002;
+
+#[derive(Default)]
+pub(crate) struct ThemeCursors {
+    loaded: bool,
+    shapes: Vec<CursorShape>,
+    by_key: HashMap<(u32, u32, u32, u32), Option<CursorShape>>,
+}
+
+impl ThemeCursors {
+    /// The theme pointer with this exact size and hotspot, or none when it is ambiguous.
+    pub(crate) fn matching(
+        &mut self,
+        width: u32,
+        height: u32,
+        hx: u32,
+        hy: u32,
+    ) -> Option<CursorShape> {
+        if !self.loaded {
+            self.loaded = true;
+            self.shapes = load_theme_shapes();
+        }
+        let shapes = &self.shapes;
+        self.by_key
+            .entry((width, height, hx, hy))
+            .or_insert_with(|| {
+                shapes
+                    .iter()
+                    .find(|s| {
+                        s.width == width
+                            && s.height == height
+                            && s.hotspot_x == hx
+                            && s.hotspot_y == hy
+                    })
+                    .cloned()
+            })
+            .clone()
+    }
+}
+
+fn load_theme_shapes() -> Vec<CursorShape> {
+    let theme = std::env::var("XCURSOR_THEME")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "default".into());
+    let size: u32 = std::env::var("XCURSOR_SIZE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(24);
+    let dirs = icon_dirs();
+    let mut shapes = Vec::new();
+    for name in SHAPES {
+        if let Some(file) = find_cursor(&dirs, &theme, name, 0) {
+            if let Ok(bytes) = std::fs::read(&file) {
+                shapes.extend(parse_xcursor(&bytes, size));
+            }
+        }
+    }
+    shapes
+}
+
+fn icon_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join(".local/share/icons"));
+        dirs.push(home.join(".icons"));
+    }
+    let data =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(
+        data.split(':')
+            .filter(|d| !d.is_empty())
+            .map(|d| Path::new(d).join("icons")),
+    );
+    dirs.push("/usr/share/pixmaps".into());
+    dirs
+}
+
+/// Follows `Inherits=` like libXcursor, with a depth bound against cycles.
+fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<PathBuf> {
+    if depth > 4 || theme.contains('/') {
+        return None;
+    }
+    for dir in dirs {
+        let file = dir.join(theme).join("cursors").join(name);
+        if file.is_file() {
+            return Some(file);
+        }
+    }
+    for dir in dirs {
+        let Ok(index) = std::fs::read_to_string(dir.join(theme).join("index.theme")) else {
+            continue;
+        };
+        for parent in index
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Inherits="))
+            .flat_map(|list| list.split([',', ';']))
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && *p != theme)
+        {
+            if let Some(found) = find_cursor(dirs, parent, name, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// First frame of every image at the nominal size; pixels are premultiplied ARGB.
+fn parse_xcursor(bytes: &[u8], size: u32) -> Vec<CursorShape> {
+    let u32_at = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if bytes.get(0..4) != Some(b"Xcur") {
+        return Vec::new();
+    }
+    let Some(count) = u32_at(12) else {
+        return Vec::new();
+    };
+    let mut shapes: Vec<CursorShape> = Vec::new();
+    for index in 0..count.min(64) as usize {
+        let entry = 16 + index * 12;
+        let (Some(kind), Some(nominal), Some(position)) =
+            (u32_at(entry), u32_at(entry + 4), u32_at(entry + 8))
+        else {
+            break;
+        };
+        if kind != IMAGE || nominal != size {
+            continue;
+        }
+        let at = position as usize;
+        let (Some(width), Some(height), Some(hx), Some(hy)) = (
+            u32_at(at + 16),
+            u32_at(at + 20),
+            u32_at(at + 24),
+            u32_at(at + 28),
+        ) else {
+            continue;
+        };
+        if width == 0
+            || height == 0
+            || width > MAX_CURSOR_EDGE
+            || height > MAX_CURSOR_EDGE
+            || hx >= width
+            || hy >= height
+        {
+            continue;
+        }
+        // Animated cursors repeat the size; the first frame stands for the shape.
+        if shapes.iter().any(|s| {
+            s.width == width && s.height == height && s.hotspot_x == hx && s.hotspot_y == hy
+        }) {
+            continue;
+        }
+        let start = at + 36;
+        let Some(pixels) = bytes.get(start..start + (width * height * 4) as usize) else {
+            continue;
+        };
+        let rgba = pixels
+            .chunks_exact(4)
+            .flat_map(|p| {
+                // Little-endian ARGB words are B, G, R, A in memory.
+                let a = p[3];
+                let straight = |v: u8| {
+                    if a == 0 {
+                        0
+                    } else {
+                        ((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8
+                    }
+                };
+                [straight(p[2]), straight(p[1]), straight(p[0]), a]
+            })
+            .collect();
+        let shape = CursorShape {
+            width,
+            height,
+            hotspot_x: hx,
+            hotspot_y: hy,
+            rgba,
+        };
+        if shape.validate().is_ok() {
+            shapes.push(shape);
+        }
+    }
+    shapes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xcursor(width: u32, height: u32, hx: u32, hy: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend(b"Xcur");
+        out.extend(16u32.to_le_bytes());
+        out.extend(0x1_0000u32.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        out.extend(IMAGE.to_le_bytes());
+        out.extend(24u32.to_le_bytes());
+        out.extend(28u32.to_le_bytes());
+        for value in [36, IMAGE, 24, 1, width, height, hx, hy, 0] {
+            out.extend((value as u32).to_le_bytes());
+        }
+        for _ in 0..width * height {
+            out.extend([0x40, 0x20, 0x10, 0x80]);
+        }
+        out
+    }
+
+    #[test]
+    fn parses_premultiplied_argb_into_straight_rgba() {
+        let shapes = parse_xcursor(&xcursor(2, 2, 1, 0), 24);
+        assert_eq!(shapes.len(), 1);
+        let shape = &shapes[0];
+        assert_eq!(
+            (shape.width, shape.height, shape.hotspot_x, shape.hotspot_y),
+            (2, 2, 1, 0)
+        );
+        assert_eq!(&shape.rgba[..4], &[0x20, 0x40, 0x80, 0x80]);
+    }
+
+    #[test]
+    fn ignores_other_sizes_and_garbage() {
+        assert!(parse_xcursor(&xcursor(2, 2, 1, 0), 32).is_empty());
+        assert!(parse_xcursor(b"nope", 24).is_empty());
+        assert!(parse_xcursor(&xcursor(2, 2, 5, 0), 24).is_empty());
+    }
+}

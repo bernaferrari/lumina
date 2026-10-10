@@ -122,6 +122,7 @@ pub struct CursorCapture {
     shape: Option<CursorShape>,
     last: Option<RemoteCursorUpdate>,
     opened: Instant,
+    theme: crate::cursor_theme::ThemeCursors,
 }
 impl CursorCapture {
     pub fn new(display_index: usize) -> Result<Self> {
@@ -191,6 +192,7 @@ impl CursorCapture {
             shape: None,
             last: None,
             opened: Instant::now(),
+            theme: Default::default(),
         })
     }
     /// Returns a complete latest snapshot only when something changes. One frame
@@ -221,7 +223,19 @@ impl CursorCapture {
                     rgba: straight_rgba(&p.buffer.memory, p.buffer.format)?,
                 };
                 shape.validate()?;
-                self.shape = Some(shape);
+                // Blank pixels with a real hotspot (Hyprland 0.56): the theme has the image.
+                let blank = shape.rgba.chunks_exact(4).all(|p| p[3] == 0);
+                let themed = blank
+                    .then(|| {
+                        self.theme.matching(
+                            shape.width,
+                            shape.height,
+                            shape.hotspot_x,
+                            shape.hotspot_y,
+                        )
+                    })
+                    .flatten();
+                self.shape = Some(themed.unwrap_or(shape));
             }
         }
         if self.pending.is_none()

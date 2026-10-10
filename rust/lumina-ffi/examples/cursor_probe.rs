@@ -1,0 +1,99 @@
+//! Viewer-side pointer probe: connect through the exported session API, exactly as the
+//! apps do, and print every host pointer update the control pump delivers.
+//! Usage: cursor_probe <host:port> <cert.der> <credential> [seconds]
+use lumina_ffi::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+struct Cursor(Arc<AtomicU64>);
+impl CursorCallback for Cursor {
+    fn on_remote_cursor(&self, c: LuminaRemoteCursor) {
+        let n = self.0.fetch_add(1, Ordering::Relaxed);
+        if n < 40 || n % 50 == 0 {
+            println!(
+                "cursor #{n} x={:.1} y={:.1} visible={} reset={} image={}x{} hot={},{} bytes={}",
+                c.x,
+                c.y,
+                c.visible,
+                c.reset,
+                c.width,
+                c.height,
+                c.hotspot_x,
+                c.hotspot_y,
+                c.rgba.len()
+            );
+        }
+    }
+}
+struct Packets(Arc<AtomicU64>);
+impl EncodedPacketCallback for Packets {
+    fn on_packet(&self, _: LuminaEncodedPacket) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+struct Quiet;
+impl ClipboardCallback for Quiet {
+    fn on_clipboard(&self, text: String) {
+        println!("clipboard {} chars", text.len());
+    }
+    fn on_clipboard_image(&self, _: String, _: Vec<u8>) {}
+}
+impl FileTransferCallback for Quiet {
+    fn on_transfers_changed(&self, _: Vec<LuminaFileTransfer>) {}
+}
+impl CollabCallback for Quiet {
+    fn on_cursor(&self, _: String, _: String, _: f32, _: f32, _: bool) {}
+    fn on_participant(&self, _: String, _: String, _: bool) {}
+}
+impl AudioCallback for Quiet {
+    fn on_audio_frame(&self, _: u64, _: u32, _: u8, _: Vec<u8>) {}
+}
+impl ChatCallback for Quiet {
+    fn on_chat(&self, _: String, _: bool, _: u64) {}
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let (host, cert, credential) = (&args[1], &args[2], &args[3]);
+    let seconds: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(15);
+    let caps = serde_json::json!({
+        "transport": "QUIC", "video_codec": "H264", "host_addr": host, "cert_path": cert,
+    });
+    let session = NativeViewerSession::open("probe".into(), None, caps.to_string()).expect("open");
+    session
+        .set_credential(Some(credential.clone()))
+        .expect("credential");
+    session.connect().expect("connect");
+    println!("connected codec={:?}", session.negotiated_video_codec());
+    let cursors = Arc::new(AtomicU64::new(0));
+    let packets = Arc::new(AtomicU64::new(0));
+    session.start_metrics_pump(Box::new(NoMetrics)).ok();
+    session
+        .start_cursor_pump(Box::new(Cursor(cursors.clone())))
+        .expect("cursor pump");
+    session
+        .start_encoded_frame_pump(Box::new(Packets(packets.clone())))
+        .expect("frames");
+    session
+        .start_control_pump(
+            Box::new(Quiet),
+            Box::new(Quiet),
+            Box::new(Quiet),
+            Box::new(Quiet),
+            Box::new(Quiet),
+        )
+        .expect("control pump");
+    for second in 0..seconds {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        println!(
+            "t={second}s packets={} cursor_updates={}",
+            packets.load(Ordering::Relaxed),
+            cursors.load(Ordering::Relaxed)
+        );
+    }
+    session.disconnect().ok();
+}
+struct NoMetrics;
+impl MetricsCallback for NoMetrics {
+    fn on_metrics(&self, _: LuminaStreamMetrics) {}
+}
