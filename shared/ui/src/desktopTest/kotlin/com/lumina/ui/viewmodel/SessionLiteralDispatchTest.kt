@@ -394,7 +394,8 @@ class SessionLiteralDispatchTest {
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
             val failed = harness.awaitFinalState { harness.engine.desktopActions.size == 1 && !it.companionLoading }
             assertNull(failed.companionErrorMessage, "A rejected app launch is not a disconnected companion")
-            assertEquals(error.message, failed.companionFeedback?.message)
+            // People see the friendly wording, never the raw protocol text.
+            assertEquals(com.lumina.ui.viewmodel.session.friendlyCompanionError(error.message), failed.companionFeedback?.message)
             val controls = sessionControlCapabilities(
                 failed.companionSnapshot,
                 failed.watchOnlyMode,
